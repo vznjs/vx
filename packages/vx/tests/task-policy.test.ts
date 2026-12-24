@@ -142,11 +142,11 @@ describe('taskPolicy: what a cached task may read, write and plan to save', () =
     // The task's own `outputs.clean` beats the workspace's.
     const own = node({ ...cached, outputs: { files: ['dist/**'], clean: true } })
     expect(taskPolicy(args({ run: { cleanOutputs: false } }, own)).keepOutputs).toBe(false)
-    // An additive task never cleans by glob, so it keeps nothing either.
+    // An additive one too: what guards a kept output guards its own.
     const both = taskPolicy(
       args({ run: { cleanOutputs: false } }, { ...node(), addsToOutputsOf: ['q#build'] }),
     )
-    expect(both.keepOutputs).toBe(false)
+    expect(both.keepOutputs).toBe(true)
   })
 
   it('retries: the task beats the run, an explicit 0 included; a known flake may get one', () => {

@@ -116,7 +116,10 @@ for (const [name, files, cached] of [
     )
     const first = vx(['run', 'cg#build'], `cg-${name.replace(/\W+/g, '-')}-1`)
     const said = first.stdout.toString() + first.stderr.toString()
-    expect([first.exitCode, /changed after its key|untracked there/.test(said)]).toEqual([0, false])
+    expect([
+      first.exitCode,
+      /changed after its key|where it ran, but not in this one/.test(said),
+    ]).toEqual([0, false])
     const again = vx(['run', 'cg#build'], `cg-${name.replace(/\W+/g, '-')}-2`)
     expect([again.exitCode, /cg#build · linux\.small#/.test(again.stdout.toString())]).toEqual([
       0,
@@ -364,6 +367,29 @@ export default { plugins: [dte({ workers: { linux: { machines: { small: { max: 1
   const log = out.match(/\(log: ([^)]+)\)/)?.[1]
   if (log !== undefined) await rm(path.dirname(log), { recursive: true, force: true })
   expect(out).toMatch(/linux.small#1  failed  prepare exited 4: ERR_PNPM_NO_LOCKFILE none/)
+}, 60_000)
+
+// A worker stayed on the snapshot's own commit: keyed on the commit id, every
+// worker was refused, and an uncached tag named a commit that exists nowhere
+// (2026-12-23).
+it('a task reads the checkout’s own commit id with uncommitted changes', async () => {
+  await commitProject(
+    'id',
+    `export default { name: 'id', tasks: {
+  keyed: { exec: { command: 'mkdir -p dist && git rev-parse HEAD > dist/id && cat src >> dist/id' },
+    inputs: { files: ['src'], workspaceRuntime: ['git rev-parse HEAD'] },
+    outputs: { files: ['dist/**'] }, cache: true },
+  tag: { exec: { command: 'mkdir -p gen && git rev-parse HEAD > gen/id' }, outputs: { files: ['gen/**'] } },
+} }
+`,
+    { src: 'committed\n' },
+  )
+  await writeFile(path.join(root, 'id/src'), 'uncommitted\n')
+  const head = Bun.spawnSync(['git', 'rev-parse', 'HEAD'], { cwd: root }).stdout.toString()
+  const run = vx(['run', 'id#keyed', 'id#tag'], 'commit-id')
+  expect(run.exitCode, run.stderr.toString()).toBe(0)
+  expect(await readFile(path.join(root, 'id/dist/id'), 'utf8')).toBe(`${head}uncommitted\n`)
+  expect(await readFile(path.join(root, 'id/gen/id'), 'utf8')).toBe(head)
 }, 60_000)
 
 it('workers run the tracked files as they are, uncommitted changes too', async () => {

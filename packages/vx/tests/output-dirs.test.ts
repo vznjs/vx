@@ -11,6 +11,7 @@
 // walk (and therefore the restore).
 
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -25,7 +26,8 @@ import {
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
+import * as cacheInputs from '../src/cache/index.js'
 import { indexDb, Cache } from '../src/cache/index.js'
 import {
   OUTPUT_DIRS_CAP,
@@ -184,13 +186,13 @@ describe('Cache.recordOutputDirs / outputDirsCurrent', () => {
       ino: cache.memo.loadOutputFilesBatch(['h1']).get('h1')![0]!.ino ?? null,
     })
     w('dist/a.js', 'changed and longer')
-    cache.memo.recordOutputStamps('h1', proj, root)
+    void cache.memo.recordOutputStamps('h1', proj, root)
     expect(stamped().ino).toBeNull()
     // CONTROL: the saved bytes back, same size and mtime as the row: stamped.
     w('dist/a.js', 'x')
     const r = cache.memo.loadOutputFilesBatch(['h1']).get('h1')![0]!
     utimesSync(path.join(proj, 'dist/a.js'), new Date(r.mtimeMs), new Date(r.mtimeMs))
-    cache.memo.recordOutputStamps('h1', proj, root)
+    void cache.memo.recordOutputStamps('h1', proj, root)
     expect(stamped().ino).not.toBeNull()
   })
 
@@ -204,7 +206,7 @@ describe('Cache.recordOutputDirs / outputDirsCurrent', () => {
         entry: { taskId: 'p#build', command: 'x', durationMs: 1, stdout: '' },
       })
     // CONTROL: the file as saved is stamped, and the stamp is read pending.
-    cache.memo.recordOutputStamps('h1', proj, root)
+    void cache.memo.recordOutputStamps('h1', proj, root)
     expect(stamped()).not.toBeNull()
     await save()
     expect(stamped()).toBeNull()
@@ -410,7 +412,7 @@ describe('Cache.recordOutputDirs / outputDirsCurrent', () => {
 
   it('a file row is current only while the file is there with its recorded size', async () => {
     // Stamped as the miss path does after a save (item 886).
-    cache.memo.recordOutputStamps('h1', proj, proj)
+    void cache.memo.recordOutputStamps('h1', proj, proj)
     const files = cache.memo.loadOutputFilesBatch(['h1']).get('h1')!
     expect(await cache.memo.isOutputsCurrent(proj, files)).toBe(true)
     // A different size under a forged identical mtime is not current (the
@@ -575,6 +577,65 @@ describe('warm hits through run() with the short-circuit', () => {
     expect(existsSync(path.join(dist(), 'stray.js'))).toBe(false)
     expect(existsSync(path.join(dist(), 'sub/in.js'))).toBe(true)
   })
+
+  // Root outputs had no record: every cached run listed each one's folder
+  // and read each entry by itself.
+  it('directories of root outputs are recorded with the project’s, and any change in them is seen', async () => {
+    const out = (rel: string) => path.join(root, 'out/a', rel)
+    await writeFile(
+      path.join(root, 'packages/a/vx.config.mjs'),
+      `export default { tasks: { build: {
+        exec: { command: 'mkdir -p dist ../../out/a/sub && cp src/index.js dist/own.js && cp src/index.js ../../out/a/out.js && cp src/index.js ../../out/a/sub/in.js' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'], workspaceFiles: ['out/a/**'] }, cache: true,
+      } } }\n`,
+    )
+    const recorded = () => {
+      const c = db()
+      const { hash } = indexDb(c).query("SELECT hash FROM entries WHERE task = 'build'").get() as {
+        hash: string
+      }
+      const dirs = c.memo.loadOutputDirsBatch([hash]).get(hash) ?? []
+      c.close()
+      return dirs.map((r) => r.path).sort()
+    }
+    const built = 'export const v = 1\n'
+    const settle = async (): Promise<void> => {
+      await Bun.sleep(OUTPUT_DIRS_RACY_MS + 10)
+      expect((await runBuild()).ok).toBe(true)
+      expect(recorded()).toEqual(['dist', 'workspace-outputs/out/a', 'workspace-outputs/out/a/sub'])
+    }
+    const lists = spyOn(cacheInputs, 'resolveWorkspaceOutputTree')
+    const listed = async (): Promise<number> => {
+      lists.mockClear()
+      const r = await runBuild()
+      expect(r.outcomes.map((o) => o.status)).toEqual(['cache-hit'])
+      return lists.mock.calls.length
+    }
+    try {
+      expect((await runBuild()).ok).toBe(true)
+      await settle()
+      expect(await listed()).toBe(0)
+      for (const change of [
+        () => writeFileSync(out('stray.js'), 'stray'),
+        () => writeFileSync(out('sub/in.js'), 'export const v = 2\n'),
+        () => rmSync(out('sub/in.js')),
+        () => mkdirSync(out('empty')),
+        () => rmSync(path.join(root, 'out'), { recursive: true }),
+        () => chmodSync(out('sub'), 0o700),
+        () => writeFileSync(path.join(dist(), 'stray.js'), 'stray'),
+      ]) {
+        change()
+        expect(await listed(), String(change)).toBeGreaterThan(0)
+        expect(readdirSync(out('')).sort(), String(change)).toEqual(['out.js', 'sub'])
+        expect(readdirSync(dist())).toEqual(['own.js'])
+        expect(readFileSync(out('sub/in.js'), 'utf8')).toBe(built)
+        await settle()
+        expect(await listed()).toBe(0)
+      }
+    } finally {
+      lists.mockRestore()
+    }
+  }, 30_000)
 
   it('a restore records the directories at run end, once they are old enough', async () => {
     // The restore renames into its directories inside the racy window, so

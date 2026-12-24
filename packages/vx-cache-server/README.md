@@ -61,8 +61,14 @@ read:
 - A merge queue's (`merge_group`) run writes its base branch, since
   queued code is about to land. Its ref is
   `refs/heads/gh-readonly-queue/<base>/pr-<n>-<sha>`.
-- A `pull_request_target`, `issue_comment` or `workflow_run` run writes
-  nothing: it may run a fork's code.
+- A run writes only on an event that builds its own ref:
+  - `push`, `merge_group`, `schedule`, `workflow_dispatch`, `release`
+  - `pull_request` and its two review events
+  - `create`, `deployment`, `deployment_status`
+- Any other run reads only, since it may build a fork's code:
+  `pull_request_target`, `issue_comment`, `repository_dispatch`.
+- Distributed task execution needs a run that writes: start it with
+  `workflow_dispatch`, not `repository_dispatch`.
 
 `AUDIENCE` is the `aud` a token must name: the origin clients reach the
 server at, such as `https://cache.example.com`.

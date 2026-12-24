@@ -44,8 +44,6 @@ export function killTree(
 ): void
 export function sweepDeadShell(child: Child, escapees: boolean): void // a shell dead of no vx signal: SIGKILL its group at once
 export function pauseTree(child: Child, signal: 'SIGSTOP' | 'SIGCONT'): void // Ctrl-Z, fg: the group, never the channel
-export function markStopped(stopped: boolean): void // Ctrl-Z, fg: a task's timeout skips the time stopped
-export function runTime(): number // performance.now() less the time stopped: the clock a task's duration reads
 export async function untilGroupsGone(children: readonly Child[], graceMs: number): Promise<Child[]>
 export function signalThrough(child: Child, fd: number): void
 export function closeSignalChannel(child: Child): void
@@ -508,7 +506,8 @@ sandbox violations). Core's own executor, `localExecutor`, is the same
   when its `signal` aborts and no run holds them); a cached task's
   `req.sandbox.keyed` lists the project directories its key answers
   for, so such an executor can build the request again on its own
-  machine (`WorkerRuntime.prepare`);
+  machine (`WorkerRuntime.prepare`), and `WorkerRuntime.declares` /
+  `.writes` say what a task's key names and where its command may write;
   `servers: true` says a remote one starts a task's persistent
   dependencies where it runs the task (`req.servers`, each a `ServerSpec
 { taskId; command; cwd; env; readyWhen?; timeoutMs?; sandbox? }`, in dependency
@@ -627,7 +626,11 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   write that left an input's bytes withholds the entry), `committedOutputs?`
   (committed outputs an earlier build changed, absolute path to the blob the
   key folds: an executor with its own checkout writes them with
-  `writeIndexBlobs`), `platform?` (one of the task's
+  `writeIndexBlobs`), `editedOutputs?` (committed outputs the command starts
+  from as edited here: such an executor sends them), `onKeptEdit?` (it left an
+  output someone wrote here meanwhile as it is; core then saves nothing from
+  this disk), `describeInputs?` (an uncached task's inputs, described when
+  asked), `attempts?` (how many tries the task has), `platform?` (one of the task's
   `exec.platforms` the executor's `platforms` lists: run it there; its key
   folds it), `worker?` (the type of the executor's `workers` to run it
   on: `exec.worker`, else the first with one of its platforms; unkeyed),
@@ -636,7 +639,8 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   only of a task no dependant reads on this machine).
   `outputs` is the DECLARED output globs (`files` project-relative,
   `workspaceFiles` root-relative) — what an executor running elsewhere has
-  to bring back.
+  to bring back; `shared`: another task writes under them too, so the
+  files' change times must stay as they are.
 - `ExecuteSandbox` — `baseAllowRead`, `baseDenyRead`,
   `reportWithin` (the project: denials there are reported), `reportLinked`
   (the canonical directories of the linked workspace packages core
@@ -683,12 +687,15 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   hit would have matched; held in memory for the attempt and never
   persisted (`env`/`runtime` values may be secrets — `entry_inputs` stores
   digests only).
-- `ExecuteResult extends RunResult { violations; outputs?; changed?; outputsMissing?; outputsMissingFacts?; replayed?; deadServers?; where?; queuedMs? }` —
+- `ExecuteResult extends RunResult { violations; outputs?; changed?; lacked?; outputsMissing?; outputsMissingFacts?; replayed?; deadServers?; where?; queuedMs?; foreignOutputs? }` —
   `outputs` is `{ kind: 'disk' }` or `{ kind: 'deferred'; materialize }`
   (outputs left remote, fetched only if a local consumer needs them), or,
   to a `trailing` request alone, `{ kind: 'trailing'; landed }`: on their
   way here; the run waits for `landed` before it ends, and a rejection
-  fails the run.
+  fails the run. `foreignOutputs` names what something else put under the
+  outputs while the command ran, where the executor can tell (a sandbox on
+  Linux, for a task with no `network` or `unixSockets` grant: a program it
+  asks may write for it): the save leaves it out.
   A `remote` executor checks the declared outputs where they were written
   (`missingOutputs`, core's rule) and returns the globs that matched
   nothing as `outputsMissing`: core fails the task naming them, as it
@@ -699,13 +706,16 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   `replayed` says nothing ran: the result is an earlier run's, from the
   executor's own store. Core counts the task as a remote hit, so the look's
   few milliseconds never become its usual time.
+  `lacked` names a file the key folds that the machine which ran the task did
+  not have: core saves nothing.
   A `servers` executor names in `deadServers` each server of the request
-  that failed where it ran (`{ taskId, exitCode, began, notReady? }`): core fails
+  that failed where it ran (`{ taskId, exitCode, began, notReady?, output? }`): core fails
   that server's row, and with `began: false` (it died or never became
   ready before the command began) skips the task blocked by it and says
   why as a warning, as a server here skips its dependants; with `true`
   the task's own exit stands and neither it nor what builds on it is
-  saved, as when a server here dies under it.
+  saved, as when a server here dies under it. `output`, the end of what it
+  printed, is kept as that row's failed output (`vx last --log`).
   `spawnFailed: true` says the command never started (its 127 is the
   executor's, so no "command not found" line follows; A-41).
   `leftRunning: true` says a process the command left still ran when
@@ -717,7 +727,10 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   changed where an executor ran it elsewhere, and the untracked ones it
   found there: one the key read, or one its inputs declare (this disk
   lacks it, so the key never folded it), withholds core's save under the
-  key, with the line an input changed here gets.
+  key, with the line an input changed here gets. What a task that passed
+  changed there is kept for its dependants: a key that folds one of those
+  files here names the old bytes, so it replays nothing
+  (`KeyedTasks.keyedElsewhere`).
   Checked at the
   seam (`assertExecuteResult`): a plugin that resolves something else is
   refused with one line naming the executor, the task and the field

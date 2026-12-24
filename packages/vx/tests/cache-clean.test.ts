@@ -343,6 +343,8 @@ describe('vx cache clean with no bound clears the cache', () => {
         )
         expect([proc.exitCode, existsSync(path.join(st, 'store.db'))]).toEqual([null, true])
         expect((held.query('SELECT count(*) AS n FROM entries').get() as { n: number }).n).toBe(1)
+        // This checkout's own runs go on meanwhile.
+        expect((await vx(['run', 'build', '--all'])).code).toBe(0)
       } finally {
         held.close()
       }
@@ -620,6 +622,60 @@ describe('vx cache clean with no bound clears the cache', () => {
         expect((await vx(['run', 'build', '--all'])).out).toContain('local 1✓')
       } finally {
         if (!released) release()
+      }
+    },
+    TIMEOUT,
+  )
+  // Builds back to back both here and there overlapped, so the store was
+  // never free, and the clean gave this checkout's lock back at each try.
+  it(
+    'a clean gets its turn beside builds that never pause here and in another checkout',
+    async () => {
+      const wt = `${root}-wt`
+      expect((await vx(['run', 'build', '--all'])).code).toBe(0)
+      gitIn(root)('worktree', 'add', '-q', wt)
+      const env = { ...process.env, NO_COLOR: '1', HOME: home, VX_CACHE_DIR: '' }
+      const loops = [root, wt].map((cwd) =>
+        // Its own store connection for 0.8 s of every 0.9, as a build holds it:
+        // the next vx takes that long to start and open the store.
+        Bun.spawn(
+          [
+            process.execPath,
+            '-e',
+            `const { acquireRunLock } = await import(${JSON.stringify(path.resolve(import.meta.dir, '../src/orchestrator/index.ts'))})
+             const { Database } = await import('bun:sqlite')
+             const { existsSync } = await import('node:fs')
+             await Bun.sleep(${cwd === root ? 0 : 400})
+             for (;;) {
+               const release = await acquireRunLock(${JSON.stringify(cwd)}, { log: () => {} })
+               const file = process.argv[1]
+               const db = existsSync(file) ? new Database(file) : undefined
+               db?.query('SELECT count(*) FROM sqlite_master').get()
+               console.log('up')
+               await Bun.sleep(800)
+               db?.close()
+               await release()
+               await Bun.sleep(100)
+             }`,
+            path.join(store(), 'store.db'),
+          ],
+          { cwd, env, stdout: 'pipe', stderr: 'inherit' },
+        ),
+      )
+      try {
+        for (const l of loops) await l.stdout.getReader().read()
+        const clean = Bun.spawn([process.execPath, BIN, 'cache', 'clean'], {
+          cwd: root,
+          env,
+          stdout: 'ignore',
+          stderr: 'ignore',
+        })
+        const ended = await Promise.race([clean.exited, Bun.sleep(20_000)])
+        clean.kill()
+        expect(ended).toBe(0)
+      } finally {
+        for (const l of loops) l.kill()
+        await rm(wt, { recursive: true, force: true })
       }
     },
     TIMEOUT,

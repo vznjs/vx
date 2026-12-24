@@ -6,31 +6,41 @@
 import {
   existsSync,
   chmodSync,
+  closeSync,
   constants,
+  copyFileSync,
+  fstatSync,
   linkSync,
   lstatSync,
   mkdirSync,
+  openSync,
   renameSync,
   readdirSync,
   readFileSync,
   readlinkSync,
   realpathSync,
   rmSync,
+  rmdirSync,
+  utimesSync,
   statSync,
   symlinkSync,
+  type Stats,
   writeFileSync,
 } from 'node:fs'
-import { chmod, copyFile, utimes } from 'node:fs/promises'
 import path from 'node:path'
 import { rootConfigPaths } from './deny-scan.js'
+import { viewStage } from './tmp.js'
 import { sandboxHost } from '@vzn/vx'
 import type { ResolvedSandboxConfig, SandboxedRunArgs } from '@vzn/vx'
 
 const {
   atOrUnder,
+  globOf,
   isMountableLiteral,
+  isUnderAny,
   localBindingOn,
   namedHead,
+  namedPath,
   sandboxReads,
   wildcardAt,
   toRealPath,
@@ -83,7 +93,7 @@ export type TaskSandboxConfig = Omit<SrtTaskConfig, 'filesystem'> & {
  */
 export function bindableWrites(paths: readonly string[]): string[] {
   if (process.platform !== 'linux') return [...paths]
-  return unique(paths.filter((p) => !holdsGlobChar(p)).map(bindOf))
+  return unique(paths.filter((p) => !holdsBackslash(p)).map(bindOf))
 }
 
 /**
@@ -101,7 +111,7 @@ export function linkedWriteBinds(
   if (process.platform !== 'linux' || linked === undefined) return []
   const out: Array<readonly [string, string]> = []
   for (const { link, target } of linked) {
-    if (holdsGlobChar(target) || holdsGlobChar(link)) continue
+    if (holdsBackslash(target) || holdsBackslash(link)) continue
     // The grant names the link itself (`out.txt -> build/out.txt`): its
     // target's folder bound at the link's covered every file beside it, at
     // the project root the whole project, sources gone. The link is laid as
@@ -287,6 +297,9 @@ export function withRootWalls(
   return { wrapped: out + wrapped.slice(at), unmasked }
 }
 
+/** The projects of one folder beyond which it is shown as one mount. */
+const MANY_WALLS = 100
+
 /**
  * `allow.writeRoot`: a folder of many projects as ONE mount, a folder of vx's
  * own that holds an empty one per project. A wall a project took bwrap 2.4 s
@@ -301,15 +314,10 @@ function wallViews(
   const count = new Map<string, number>()
   for (const d of hidden) count.set(path.dirname(d), (count.get(path.dirname(d)) ?? 0) + 1)
   const views = new Map<string, string>()
-  const vx = nearestVx(root)
-  if (vx === undefined) return views
   for (const [dir, n] of count) {
-    if (n <= VIEW_FROM || dir === root || hidden.includes(dir)) continue
+    if (n <= MANY_WALLS || dir === root || hidden.includes(dir)) continue
     if (after.links.some((l) => atOrUnder(l, dir))) continue
-    const stage = viewStages.get(after.tag) ?? viewStage(vx, after.tag)
-    viewStages.set(after.tag, stage)
-    holdStage(stage)
-    const view = path.join(stage, `w${views.size}`)
+    const view = path.join(viewStage(after.tag), `w${views.size}`)
     const point = (at: string, folder: boolean): void => {
       const to = path.join(view, path.relative(dir, at))
       mkdirSync(folder ? to : path.dirname(to), { recursive: true })
@@ -432,7 +440,7 @@ export function withFolderModes(wrapped: string): string {
   const masks: { root: string; at: number; dirs: Set<string> }[] = []
   for (let i = 0; i < end; i++) {
     const op = words[i]![0]
-    const two = op === '--ro-bind' || op === '--bind' || op === '--dev-bind'
+    const two = op === '--ro-bind' || op === '--bind' || op === '--dev-bind' || op === '--symlink'
     if (!two && op !== '--tmpfs' && op !== '--dir') continue
     const w = words[i + (two ? 2 : 1)]
     if (w === undefined) break
@@ -473,7 +481,6 @@ function withDirs(wrapped: string, dirs: readonly string[]): string {
 }
 
 function bindOf(p: string): string {
-  if (!isMountableLiteral(p)) return p
   try {
     if (statSync(p).isDirectory()) return p
   } catch {
@@ -495,7 +502,7 @@ export function widenedEntries(paths: readonly string[]): Map<string, Set<string
   const out = new Map<string, Set<string>>()
   if (process.platform !== 'linux') return out
   for (const p of paths) {
-    if (holdsGlobChar(p) || bindOf(p) === p) continue
+    if (holdsBackslash(p) || bindOf(p) === p) continue
     const dir = toRealPath(path.dirname(p))
     if (out.has(dir)) continue
     try {
@@ -669,8 +676,6 @@ export function cutLinks(
 export function punchWritePaths(
   readPath: string,
   writePaths: readonly string[],
-  /** Whether a link child's real path may be bound; one it may not is dropped. */
-  reachable: (real: string) => boolean = () => true,
   /** Filled with the folders left whole (`MANY_ENTRIES`), but for `cwd` and above, where outputs are staged. */
   whole?: { readonly cwd: string; readonly dirs: Set<string> },
 ): string[] {
@@ -711,14 +716,13 @@ export function punchWritePaths(
         // ../b`) bound by its target granted what the whole grant never
         // did: bound unpunched, the link stays a link into the deny (item
         // 1006's glob hit, through the punch).
-        if (!reachable(toRealPath(child))) continue
         out.push(child)
         continue
       }
     } catch {
       // vanished between readdir and lstat: nothing to bind either way
     }
-    out.push(...punchWritePaths(child, under, reachable, whole))
+    out.push(...punchWritePaths(child, under, whole))
   }
   return out
 }
@@ -768,20 +772,17 @@ export function wholeFirst(wrapped: string, config: TaskSandboxConfig): string {
 const warnedGlob = new Set<string>()
 
 /**
- * SRT drops every Linux write path holding `[`, `]`, `*` or `?` (it reads
- * one as a glob, and a write path must be a path) or a backslash (Bun's
- * realpath refuses it; `bindableReads`), and no spelling keeps
- * it. Left in, the read grants were punched around a bind that never came,
- * the directory vanished from the task's view, its write read "Directory
- * nonexistent" with no word of the grant, and the refused write went
- * unreported, judged against it. Dropped from the binds instead, and said
- * once: the remedy is the deepest directory above it whose name holds none.
+ * SRT drops a Linux write path holding a backslash (Bun's realpath refused
+ * it; `bindableReads`), and no spelling keeps it: a `[`, `]`, `*` or `?`
+ * goes to it marked literal (`literalReadPaths`). Left in, the read grants
+ * were punched around a bind that never came, the directory vanished from
+ * the task's view, its write read "Directory nonexistent" with no word of
+ * the grant, and the refused write went unreported, judged against it.
+ * Dropped from the binds instead, and said once: the remedy is the deepest
+ * directory above it whose name holds none.
  */
-function holdsGlobChar(grant: string): boolean {
-  const stripped = srtStripped(grant)
-  const glob = wildcardAt(stripped)
-  const slash = stripped.indexOf('\\')
-  const at = glob === -1 ? slash : slash === -1 ? glob : Math.min(glob, slash)
+function holdsBackslash(grant: string): boolean {
+  const at = grant.indexOf('\\')
   if (at === -1) return false
   if (!warnedGlob.has(grant)) {
     warnedGlob.add(grant)
@@ -789,9 +790,9 @@ function holdsGlobChar(grant: string): boolean {
       kind: 'line',
       tone: 'warn',
       text:
-        `[vx] sandbox: the write grant ${grant} holds ${globChar(grant[at]!)}, and the Linux ` +
-        `sandbox mounts no write path that does, so a write under it is refused. Grant the ` +
-        `directory above it instead: ${grant.slice(0, grant.lastIndexOf(path.sep, at) + 1)}\n`,
+        `[vx] sandbox: the write grant ${grant} holds a backslash, and the Linux sandbox ` +
+        `mounts no write path that does, so a write under it is refused. Grant the directory ` +
+        `above it instead: ${grant.slice(0, grant.lastIndexOf(path.sep, at) + 1)}\n`,
     })
   }
   return true
@@ -800,8 +801,7 @@ function holdsGlobChar(grant: string): boolean {
 /** A trailing `/**` SRT strips before it asks whether a path is a glob. */
 const srtStripped = (grant: string): string => grant.replace(/\/\*\*$/, '')
 
-const globChar = (c: string): string =>
-  c === '[' || c === ']' ? 'a bracket' : c === '\\' ? 'a backslash' : `a ${c}`
+const globChar = (c: string): string => (c === '\\' ? 'a backslash' : `a ${c}`)
 
 /**
  * The files of `rels` (workspace-relative, as the task's inputs resolve)
@@ -828,7 +828,9 @@ export function keyedOutsideGrants(
 ): string[] {
   const head = (g: string): string => {
     const at = wildcardAt(g)
-    return at === -1 ? g : g.slice(0, g.lastIndexOf(path.sep, at)) || path.sep
+    // `app/[id]/x.ts`, a grant's match, is a name and no pattern.
+    if (at === -1 || statOrAbsent(g) !== undefined) return g
+    return g.slice(0, g.lastIndexOf(path.sep, at)) || path.sep
   }
   const { config } = sandbox
   const reach = new Set([...sandbox.baseAllowRead, ...config.allowRead].map(head))
@@ -839,8 +841,7 @@ export function keyedOutsideGrants(
       if (path.dirname(p) === p) return false
     }
   }
-  const ignore = config.ignore?.read ?? []
-  const globs = ignore.map((pat) => new Bun.Glob(pat))
+  const ignored = ignoresPath(config.ignore?.read ?? [])
   // A grant from the request's own baselines may be spelled from the root
   // as given, one from the config canonical: the file is asked both ways.
   const real = toRealPath(workspaceRoot)
@@ -848,16 +849,33 @@ export function keyedOutsideGrants(
   for (const rel of rels) {
     const abs = path.join(real, rel)
     if (reached(abs) || (real !== workspaceRoot && reached(path.join(workspaceRoot, rel)))) continue
-    if (ignore.includes(abs) || globs.some((g) => g.match(abs))) continue
+    if (ignored(abs)) continue
     // A grant is held canonical (`toRealPath`), so a linked input
     // (`babel.config.json -> ../../shared/…`) granted by its own name was
     // refused, and the fix line named the grant it had. Asked as the task
     // sees it: every link on its way readable where it lies, the target
     // too. Only for a file no grant reached by name.
     if (toRealPath(abs) !== abs && sandboxReads(sandbox, abs)) continue
+    // Deleted or renamed since the inputs were listed: a pattern's grant names what is there.
+    if (lstatOrAbsent(abs) === undefined) continue
     out.push(abs)
   }
   return out
+}
+
+/**
+ * Whether an `ignore` list of paths covers a path: a pattern is matched
+ * as written and as a glob, and one that names a folder covers what is in
+ * it, as the same word does in a grant (`ignore: { read: ['secret/'] }`
+ * silenced nothing, nor did `app/\[id\]/`, nor a pattern of a project that
+ * lies under `[client]/`).
+ */
+export function ignoresPath(patterns: readonly string[]): (p: string) => boolean {
+  if (patterns.length === 0) return () => false
+  const written = patterns.map((p) => (p.length > 1 ? p.replace(/\/+$/, '') : p))
+  const names = new Set(written.flatMap((p) => [p, namedPath(p) ?? p]))
+  const globs = written.filter((p) => /[*?[{\\!]/.test(p)).map(globOf)
+  return (p) => isUnderAny(p, names) || globs.some((g) => g.match(p))
 }
 
 /**
@@ -924,29 +942,16 @@ export function buildCustomConfig(
   // read grant above it is punched around it all the same.
   const punched = [...allowWrite, ...linkedWriteBinds(c.linkedWrites).map(([, at]) => at)]
   const reads = [...baselines.allowRead, ...c.allowRead]
-  // Asked only of a link a punch meets: a target under the deny anchor is
-  // bound only where some read grant already reaches it.
-  let fence: { denied: string[]; granted: string[] } | undefined
-  const reachable = (real: string): boolean => {
-    fence ??= { denied: denyRead.map(toRealPath), granted: reads.map(toRealPath) }
-    // A target above a grant is laid as the link it is (`punchedLinks`),
-    // which mounts nothing: behind it stands only what the grants bound.
-    // Dropped, `shared -> ../lib/shared` hid a granted `../lib/shared/s.json`.
-    return (
-      !fence.denied.some((d) => atOrUnder(real, d)) ||
-      fence.granted.some((g) => atOrUnder(real, g) || atOrUnder(g, real))
-    )
-  }
   const dir = baselines.dir ?? baselines.cwd
   const whole = dir === undefined ? undefined : { cwd: dir, dirs: new Set<string>() }
-  let allowRead = unique(reads.flatMap((r) => punchWritePaths(r, punched, reachable, whole)))
+  let allowRead = unique(reads.flatMap((r) => punchWritePaths(r, punched, whole)))
   const split = [
     ...punchedWriteGlobs(c.writeGlobs ?? [], c.allowRead, allowWrite, baselines.cwd).keys(),
   ]
   if (split.length > 0) {
     allowWrite.push(...split)
     punched.push(...split)
-    allowRead = unique(reads.flatMap((r) => punchWritePaths(r, punched, reachable, whole)))
+    allowRead = unique(reads.flatMap((r) => punchWritePaths(r, punched, whole)))
   }
 
   const custom: TaskSandboxConfig = {
@@ -1048,6 +1053,12 @@ type StageOpts = {
   linked?: readonly { link: string; target: string }[] | undefined
   /** Directories the task's outputs claim whole: nothing else is staged. */
   owned: readonly string[]
+  /** Another task writes in them too: what is there is copied, not linked (`linkTree`). */
+  shared?: boolean
+  /** Folders the command starts without, while empty (`startsWithout`). */
+  without?: readonly string[] | undefined
+  /** The task's directory, where `cwd` is another: the stage lies in its `.vx`, never one beside an output. */
+  home?: string
   tag: string
 }
 
@@ -1077,6 +1088,8 @@ function stagePlan(
       return o
     }
   })
+  const stageRoot = nearestVx(opts.home ?? cwd)
+  if (stageRoot === undefined) return undefined
   // A grant named twice (`out/` and `out`) is staged once: a second link
   // tree over the first threw, and nothing was staged.
   let mounts: ReadonlySet<string> | undefined
@@ -1091,7 +1104,11 @@ function stagePlan(
       // over a bound checkout) has the same device: only the mount table names
       // it. One under it (`dist/assets`) would move aside with it too.
       if (!st.isDirectory() || st.dev !== lstatSync(cwd).dev) return false
-      return ![...(mounts ??= mountPoints())].some((m) => atOrUnder(m, g))
+      // Nor may one hold it and not the stage (a volume over `build/`), or the
+      // stage and not it (one over `.vx`): no file is renamed from one mount to another.
+      return ![...(mounts ??= mountPoints())].some(
+        (m) => atOrUnder(m, g) || atOrUnder(g, m) !== atOrUnder(path.join(stageRoot, 'tmp'), m),
+      )
     } catch {
       return false
     }
@@ -1143,8 +1160,6 @@ function stagePlan(
       if (words[i]![0] === '--remount-ro' && unquoted(words[i + 1]![0]) === cwd) remounts.push(i)
     if (remounts.length === 0) return undefined
   }
-  const stageRoot = nearestVx(cwd)
-  if (stageRoot === undefined) return undefined
   return { dirs, words, end, mask, remounts, stageRoot }
 }
 
@@ -1152,7 +1167,10 @@ function stagePlan(
  * The write grants `stagedOutputs` would stage if the outputs claimed
  * them whole: where claiming one lets the task remove it.
  */
-export function stageableGrants(wrapped: string, opts: Omit<StageOpts, 'tag' | 'owned'>): string[] {
+export function stageableGrants(
+  wrapped: string,
+  opts: Omit<StageOpts, 'tag' | 'owned' | 'without'>,
+): string[] {
   return stagePlan(wrapped, { ...opts, owned: opts.granted })?.dirs ?? []
 }
 
@@ -1186,30 +1204,137 @@ function settleMode(dir: string, mode: number): void {
   }
 }
 
-/** Makes `to` hold what `from` holds, entry by entry, `to` itself and each folder both have kept. */
-function settleInto(from: string, to: string): void {
+/** A file or link `linkTree` laid, and the host's it was laid from. */
+interface LaidFile {
+  readonly ino: number
+  readonly mtimeMs: number
+  /** A copy's: with its mode changed, or its date put back, it is the task's. */
+  ctimeMs?: number
+  /** A copy's with more than one name: how many, and the host's. */
+  names?: { count: number; readonly src: string[] }
+  /** A symlink's is another inode, and any file's is on overlayfs. */
+  readonly host: { readonly ino: number; readonly birthtimeMs: number }
+}
+
+/** What `linkTree` laid in the stage, by its path there; undefined for a folder. */
+type Laid = Map<string, LaidFile | undefined>
+
+/** The copies made of files with more than one name, by the host's inode. */
+type Copies = Map<number, { at: string; file: LaidFile }>
+
+/** Whether `at` was laid as a folder. */
+const laidFolder = (at: string, laid: Laid): boolean => laid.has(at) && laid.get(at) === undefined
+
+/**
+ * Whether the task left `at`, a file or a link of the stage, as it was laid. A
+ * file written in place is the host's too, and no date says by whom: the
+ * task's, as its output lost is worse than a save undone.
+ */
+function asLaid(at: string, laid: Laid): boolean {
+  const was = laid.get(at)
+  if (was === undefined) return false
+  const is = lstatSync(at)
+  if (is.ino !== was.ino || is.mtimeMs !== was.mtimeMs) return false
+  if (was.ctimeMs === undefined || is.ctimeMs === was.ctimeMs) return true
+  // Another of its names removed moves its change time too: its bytes tell.
+  const { names } = was
+  return (
+    names !== undefined && is.nlink < names.count && names.src.some((src) => sameFile(at, is, src))
+  )
+}
+
+/** Whether `src` has the mode and the bytes of `at`, whose stats are `is`. */
+function sameFile(at: string, is: Stats, src: string): boolean {
+  const of = lstatOrAbsent(src)
+  return (
+    of?.isFile() === true &&
+    of.size === is.size &&
+    of.mode === is.mode &&
+    readFileSync(src).equals(readFileSync(at))
+  )
+}
+
+/** Whether the task made or changed anything in `dir`, a folder of the stage. */
+function wroteIn(dir: string, laid: Laid): boolean {
+  if (!laidFolder(dir, laid)) return true
+  return readdirSync(dir, { withFileTypes: true }).some((e) => {
+    const at = path.join(dir, e.name)
+    return e.isDirectory() ? wroteIn(at, laid) : !asLaid(at, laid)
+  })
+}
+
+/** Removes from the host's `at` what the task removed from the stage's `from`: what lay there as it started, and nothing put there since, which `theirs` takes. A save in place goes with it: a task's own write before the removal looks the same. */
+function takeAway(from: string, at: string, laid: Laid, theirs: string[]): void {
+  const st = lstatOrAbsent(at)
+  if (st === undefined) return
+  if (!laid.has(from)) {
+    theirs.push(at)
+    return
+  }
+  const was = laid.get(from)
+  if (!st.isDirectory()) {
+    // Another file may have its inode, given out again: at another birth time.
+    const { ino, birthtimeMs } = was?.host ?? {}
+    if (st.ino === ino && st.birthtimeMs === birthtimeMs) rmSync(at, { force: true })
+    else theirs.push(at)
+    return
+  }
+  if (was !== undefined) {
+    theirs.push(at)
+    return
+  }
+  // A directory's entries go only with write on itself.
+  settleMode(at, (st.mode & 0o7777) | 0o700)
+  for (const name of readdirSync(at))
+    takeAway(path.join(from, name), path.join(at, name), laid, theirs)
+  if (readdirSync(at).length === 0) rmdirSync(at)
+  else settleMode(at, st.mode & 0o7777)
+}
+
+/**
+ * Brings to `to` what the task changed in `from`, entry by entry, `to` itself
+ * and each folder both have kept. What the task left alone is left alone: git
+ * or a person may have replaced, added or removed files in `to` while it ran,
+ * and a `git pull` during a docs build was undone.
+ */
+function settleInto(from: string, to: string, laid: Laid, theirs: string[]): void {
   // The task may have left either read-only (`chmod 555`), and its mode is an output's.
   const mode = lstatSync(from).mode & 0o7777
   chmodSync(from, mode | 0o700)
   settleMode(to, mode | 0o700)
   const kept = new Map(readdirSync(from, { withFileTypes: true }).map((e) => [e.name, e]))
   for (const e of readdirSync(to, { withFileTypes: true })) {
+    const at = path.join(from, e.name)
     const new_ = kept.get(e.name)
-    if (new_ === undefined || new_.isDirectory() !== e.isDirectory())
-      removeStage(path.join(to, e.name))
-    else if (e.isDirectory()) {
-      settleInto(path.join(from, e.name), path.join(to, e.name))
+    if (new_ === undefined) takeAway(at, path.join(to, e.name), laid, theirs)
+    else if (new_.isDirectory() && e.isDirectory()) {
+      settleInto(at, path.join(to, e.name), laid, theirs)
       kept.delete(e.name)
+    } else if (new_.isDirectory() !== e.isDirectory()) {
+      const there = path.join(to, e.name)
+      if (new_.isDirectory() ? wroteIn(at, laid) : !asLaid(at, laid)) removeStage(there)
+      else kept.delete(e.name)
     }
   }
   // Over a file: atomic, and nothing at all where both are one file (the stage is hard links).
   for (const [name, e] of kept) {
     const at = path.join(from, name)
-    const held = e.isDirectory() ? lstatSync(at).mode & 0o7777 : undefined
+    if (!e.isDirectory()) {
+      if (!asLaid(at, laid)) renameSync(at, path.join(to, name))
+      continue
+    }
+    if (!wroteIn(at, laid)) continue
+    if (laidFolder(at, laid)) {
+      // The host's was removed meanwhile: only what the task wrote comes back.
+      mkdirSync(path.join(to, name))
+      settleInto(at, path.join(to, name), laid, theirs)
+      continue
+    }
+    const held = lstatSync(at).mode & 0o7777
     // A directory changes parent only with write on itself.
-    if (held !== undefined) chmodSync(at, held | 0o700)
+    chmodSync(at, held | 0o700)
     renameSync(at, path.join(to, name))
-    if (held !== undefined) chmodSync(path.join(to, name), held)
+    chmodSync(path.join(to, name), held)
   }
   settleMode(to, mode)
 }
@@ -1228,23 +1353,24 @@ function settleInto(from: string, to: string): void {
  * The host's directory stays as it was meanwhile: a concurrent task still
  * reads it, and a run killed while the task runs loses nothing (its stage is
  * swept). After the
- * task the host's directory is made to hold what the staged one does (it goes
- * when the task removed it and made none); the rest (mount points bwrap made,
+ * task the host's directory takes what the task changed in the staged one (it
+ * goes when the task removed it and made none); the rest (mount points bwrap made,
  * a stray write vx reports) goes with the stage. Returns the line and the
- * restore, which throws when a replace fails, or undefined where nothing
- * is staged.
+ * restore, which throws when a replace fails and returns what others put in
+ * the directories meanwhile, or undefined where nothing is staged.
  */
 export function stagedOutputs(
   wrapped: string,
   opts: StageOpts,
-): { wrapped: string; restore: () => void; dirs: readonly string[] } | undefined {
+): { wrapped: string; restore: () => string[]; dirs: readonly string[] } | undefined {
   const plan = stagePlan(wrapped, opts)
   if (plan === undefined) return undefined
   const { dirs, words, end, mask, remounts, stageRoot } = plan
   const { cwd } = opts
   // Named as a restore's staging is, so a killed run's is swept (`sweepStaging`).
   const stage = path.join(stageRoot, 'tmp', `${process.pid.toString(36)}-${opts.tag}`)
-  const restore = (): void => {
+  const laid: Laid = new Map()
+  const restore = (): string[] => {
     if (lstatOrAbsent(stage) === undefined) {
       dropStage(stage)
       throw new UserError(
@@ -1253,18 +1379,31 @@ export function stagedOutputs(
     }
     const failed: string[] = []
     const replaced: string[] = []
+    const theirs: string[] = []
     for (const d of dirs) {
       const fresh = path.join(stage, path.basename(d))
       const made = lstatOrAbsent(fresh)
       try {
-        if (made === undefined) removeStage(d)
+        if (made === undefined) {
+          if (laid.has(fresh)) takeAway(fresh, d, laid, theirs)
+          else if (lstatOrAbsent(d) !== undefined && readdirSync(d).length === 0) rmdirSync(d)
+          else if (lstatOrAbsent(d) !== undefined) theirs.push(d)
+        }
         // A link or file in its place would land on the host where the grant
         // let the task write only inside a directory.
         else if (!made.isDirectory()) replaced.push(path.basename(d))
         // The host's folder stays the folder it was: a server standing in it,
         // or a watcher of it, held the old, deleted one after a rename.
-        else if (lstatOrAbsent(d)?.isDirectory() === true) settleInto(fresh, d)
-        else renameDirAcross(fresh, d)
+        else if (lstatOrAbsent(d)?.isDirectory() === true) {
+          settleInto(fresh, d, laid, theirs)
+          // Made by the task, and vx's only while untouched (`sweepMadeFolders`).
+          if (opts.without?.includes(d) === true) utimesSync(d, made.atime, new Date())
+        } else if (!laid.has(fresh)) renameDirAcross(fresh, d)
+        else if (wroteIn(fresh, laid)) {
+          // Refused where a link or a file took its place: the task may write neither.
+          mkdirSync(d)
+          settleInto(fresh, d, laid, theirs)
+        }
       } catch {
         failed.push(d)
       }
@@ -1283,13 +1422,18 @@ export function stagedOutputs(
         `the task left a file or a link at ${names}, which its write grant and outputs name as a folder: write inside the folder, or grant and declare the file`,
       )
     }
+    return theirs
   }
   try {
     mkdirSync(stage, { recursive: true })
     holdStage(stage)
-    for (const d of dirs) linkTree(d, path.join(stage, path.basename(d)))
+    const copies = opts.shared === true ? new Map() : undefined
+    for (const d of dirs)
+      if (opts.without?.includes(d) !== true || readdirSync(d).length > 0)
+        linkTree(d, path.join(stage, path.basename(d)), laid, copies)
   } catch {
-    rmSync(stage, { recursive: true, force: true })
+    // A read-only folder may be laid already.
+    removeStage(stage)
     dropStage(stage)
     return undefined
   }
@@ -1324,6 +1468,111 @@ export function stagedOutputs(
   return { wrapped: out, restore, dirs }
 }
 
+/**
+ * `stagedOutputs` for the task's directory, then for each other folder that
+ * holds one the command starts without (`../out/p`, `build/site`): there
+ * nothing is linked, as it is empty. The deeper first: each stage is bound
+ * right after its mask, so a later one lies below those before it.
+ */
+export function stagedEverywhere(
+  wrapped: string,
+  opts: StageOpts,
+): { wrapped: string; restore?: () => string[]; dirs: readonly string[] } {
+  const beside = new Set((opts.without ?? []).map((d) => path.dirname(d)))
+  beside.delete(opts.cwd)
+  const parents = [...beside].sort((a, b) => b.length - a.length)
+  const own = parents.filter((p) => atOrUnder(p, opts.cwd))
+  const outside = parents.filter((p) => !atOrUnder(p, opts.cwd))
+  const restores: (() => string[])[] = []
+  const dirs: string[] = []
+  for (const cwd of [...own, opts.cwd, ...outside]) {
+    const at =
+      cwd === opts.cwd
+        ? opts
+        : {
+            ...opts,
+            cwd,
+            home: opts.cwd,
+            owned: opts.owned.map(toRealPath).filter((d) => opts.without?.includes(d) === true),
+            tag: new Bun.CryptoHasher('sha256')
+              .update(opts.tag + cwd)
+              .digest('hex')
+              .slice(0, 16),
+          }
+    const staged = stagedOutputs(wrapped, at)
+    if (staged === undefined) continue
+    wrapped = staged.wrapped
+    restores.push(staged.restore)
+    dirs.push(...staged.dirs)
+  }
+  if (restores.length === 0) return { wrapped, dirs }
+  const restore = (): string[] => {
+    const theirs: string[] = []
+    const failed: unknown[] = []
+    for (const one of restores) {
+      try {
+        theirs.push(...one())
+      } catch (err) {
+        failed.push(err)
+      }
+    }
+    if (failed.length > 0) throw failed[0]
+    return theirs
+  }
+  return { wrapped, restore, dirs }
+}
+
+/**
+ * Linux: the folders a command starts without that `stagedOutputs` did not
+ * stage, because a grant beside them (`write: ['dist/', 'log.txt']`) binds
+ * the task's whole directory: that bind lets the task make and remove them,
+ * so their own is dropped and the empty folder goes.
+ */
+export function withoutFolders(wrapped: string, without: readonly string[]): string {
+  const words = [...wrapped.matchAll(SHELL_WORD)]
+  const end = words.findIndex((w) => w[0] === '--')
+  if (end === -1) return wrapped
+  const at = words.slice(0, end).map((w) => unquoted(w[0]))
+  const drop = new Set<number>()
+  for (const d of without) {
+    const over = at.findLastIndex(
+      (w, i) =>
+        w === '--bind' && at[i + 1] === at[i + 2] && at[i + 1] !== d && atOrUnder(d, at[i + 1]!),
+    )
+    if (over === -1) continue
+    const own: number[] = []
+    const held = at.some((w, i) => {
+      if (!path.isAbsolute(w)) return false
+      if (w === d && at[i - 1] === '--bind' && at[i + 1] === d) return own.push(i - 1) === 0
+      if (w === d && at[i - 2] === '--bind' && at[i - 1] === d) return false
+      // Something else is laid in it, or over it after the bind.
+      if (atOrUnder(w, d)) return true
+      if (i <= over + 2 || !atOrUnder(d, w)) return false
+      // Read-only above that bind leaves the bind as it is.
+      if (at[i - 1] === '--remount-ro') return atOrUnder(w, at[over + 1]!)
+      return at[i - 1] === '--tmpfs' || /^--(?:ro-)?bind(?:-try)?$/.test(at[i - 2]!)
+    })
+    if (held) continue
+    try {
+      rmdirSync(d)
+    } catch {
+      continue
+    }
+    for (const i of own)
+      drop
+        .add(i)
+        .add(i + 1)
+        .add(i + 2)
+  }
+  let out = ''
+  let last = 0
+  for (const i of [...drop].sort((a, b) => a - b)) {
+    out += wrapped.slice(last, words[i]!.index)
+    last = words[i]!.index + words[i]![0].length
+  }
+  return out + wrapped.slice(last)
+}
+
 /** The `.vx` nearest above `dir`: the workspace's, which `sweepStaging` sweeps. */
 function nearestVx(dir: string): string | undefined {
   for (let d = dir; ; d = path.dirname(d)) {
@@ -1334,149 +1583,73 @@ function nearestVx(dir: string): string | undefined {
 }
 
 /**
- * A copy of `from` at `to` whose files are hard links: no byte is copied.
- * Each directory keeps its mode, set once filled (a read-only one could
- * take nothing): the restore puts the copy on the host, and a 0700 one
- * came back at the umask's mode.
+ * Copies the file at `src` to `dst` with its mode and dates; false where a link
+ * must do: not a plain file, another user's, or one vx may not read. Opened
+ * once and never through a link, which a task beside this one may put there.
  */
-function linkTree(from: string, to: string): void {
-  mkdirSync(to)
-  for (const e of readdirSync(from, { withFileTypes: true })) {
-    const src = path.join(from, e.name)
-    const dst = path.join(to, e.name)
-    if (e.isDirectory()) linkTree(src, dst)
-    else if (e.isSymbolicLink()) symlinkSync(readlinkSync(src), dst)
-    else linkSync(src, dst)
+function copyOf(src: string, dst: string, laid: Laid, copies: Copies): boolean {
+  let fd: number
+  try {
+    fd = openSync(src, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  } catch {
+    // quiet: the link says it, or needs no read
+    return false
   }
-  chmodSync(to, statSync(from).mode & 0o7777)
-}
-
-/** Folders shown as a view: `[view, folder]`, and the grants left for the wrap. */
-export type ReadViews = { views: Array<[string, string]>; reads: string[]; stage?: string }
-
-const VIEW_FROM = 100
-
-/** A larger file is mounted in its view, not copied to it. */
-const COPIED_UP_TO = 1024 * 1024
-
-const viewStages = new Map<string, string>()
-
-function viewStage(vx: string, tag: string): string {
-  return path.join(vx, 'tmp', `${process.pid.toString(36)}-${tag}v`)
-}
-
-export function dropReadViews(tag: string): void {
-  const stage = viewStages.get(tag)
-  if (stage === undefined) return
-  viewStages.delete(tag)
-  rmSync(stage, { recursive: true, force: true })
-  dropStage(stage)
+  try {
+    const st = fstatSync(fd)
+    if (!st.isFile() || st.uid !== process.geteuid!()) return false
+    const twin = st.nlink > 1 ? copies.get(st.ino) : undefined
+    if (twin !== undefined) {
+      linkSync(twin.at, dst)
+      // Its making moved the change time of the other names too.
+      twin.file.ctimeMs = lstatSync(dst).ctimeMs
+      twin.file.names!.count++
+      twin.file.names!.src.push(src)
+      laid.set(dst, twin.file)
+      return true
+    }
+    copyFileSync(`/proc/self/fd/${String(fd)}`, dst, constants.COPYFILE_FICLONE)
+    chmodSync(dst, st.mode & 0o7777)
+    // Up to a microsecond late: `cp -u` and `make` take an earlier one for old.
+    utimesSync(dst, st.atimeMs / 1000, st.mtimeMs / 1000 + 5e-7)
+    const { ino, mtimeMs, ctimeMs } = lstatSync(dst)
+    const host = { ino: st.ino, birthtimeMs: st.birthtimeMs }
+    const names = st.nlink > 1 ? { names: { count: 1, src: [src] } } : {}
+    const file: LaidFile = { ino, mtimeMs, ctimeMs, host, ...names }
+    laid.set(dst, file)
+    if (st.nlink > 1) copies.set(st.ino, { at: dst, file })
+    return true
+  } finally {
+    closeSync(fd)
+  }
 }
 
 /**
- * Many granted files of one folder as ONE mount. bwrap's time grows by the
- * square of its mounts (2,000 files took 7 s) and it takes 9,000 words at
- * most, so a folder with more than `VIEW_FROM` granted files, and nothing
- * else granted or denied in it, is shown as a folder of vx's own that holds
- * a copy of each. Not a hard link: one more link is a change of the file to
- * vx's own checks, and a dependency's output "changed while the task ran".
+ * A copy of `from` at `to` whose files are hard links: no byte is copied.
+ * Each directory keeps its mode, set once filled (a read-only one could
+ * take nothing): the restore puts the copy on the host, and a 0700 one
+ * came back at the umask's mode. `laid` notes what it laid, for the restore.
+ * `copies`, those made by the host's inode, has files copied: a link made and dropped moves a file's change time, by which vx
+ * tells whose it is in a folder tasks share: a page removed by one stayed, and
+ * another's entry held it. Elsewhere a big folder is not worth its copy.
  */
-export async function readViews(
-  reads: readonly string[],
-  others: readonly string[],
-  cwd: string,
-  tag: string,
-  /** The links the wrap lays, `[target, at]`: one in a view is laid there. */
-  links: ReadonlyArray<readonly [string, string]>,
-): Promise<ReadViews> {
-  const none = { views: [], reads: [...reads] }
-  if (reads.length <= VIEW_FROM) return none
-  const files: string[] = []
-  const rest: string[] = []
-  const laid = new Set(links.map(([, at]) => at))
-  for (const r of reads) (lstatOrAbsent(r)?.isFile() === true ? files : rest).push(r)
-  const count = new Map<string, number>()
-  for (const f of files)
-    for (let d = path.dirname(f); d !== path.dirname(d); d = path.dirname(d))
-      count.set(d, (count.get(d) ?? 0) + 1)
-  // A folder with a mount in or around it keeps its own.
-  const busy = new Set<string>([cwd])
-  for (const o of [...rest.filter((r) => !laid.has(r)), ...others, cwd])
-    for (let d = o; d !== path.dirname(d); d = path.dirname(d)) busy.add(d)
-  const tops = [...count]
-    .filter(([d, n]) => n > VIEW_FROM && !busy.has(d) && !rest.some((r) => atOrUnder(d, r)))
-    .map(([d]) => d)
-    .sort((a, b) => a.length - b.length)
-  const dirs: string[] = []
-  for (const d of tops) if (!dirs.some((t) => atOrUnder(d, t))) dirs.push(d)
-  const root = nearestVx(cwd)
-  if (dirs.length === 0 || root === undefined) return none
-  const stage = viewStage(root, tag)
-  const made = new Set<string>()
-  viewStages.set(tag, stage)
-  holdStage(stage)
-  try {
-    dirs.forEach((_, i) => mkdirSync(path.join(stage, String(i)), { recursive: true }))
-    const kept: string[] = []
-    const big: string[] = []
-    const copies: Array<() => Promise<void>> = []
-    for (const f of files) {
-      const i = dirs.findIndex((d) => atOrUnder(f, d))
-      if (i === -1) {
-        kept.push(f)
-        continue
-      }
-      const at = path.join(stage, String(i), path.relative(dirs[i]!, f))
-      const dir = path.dirname(at)
-      if (!made.has(dir)) mkdirSync(dir, { recursive: true })
-      made.add(dir)
-      const st = statSync(f)
-      if (st.size > COPIED_UP_TO) {
-        writeFileSync(at, '')
-        big.push(f)
-        continue
-      }
-      copies.push(async () => {
-        await copyFile(f, at, constants.COPYFILE_FICLONE)
-        await chmod(at, st.mode)
-        await utimes(at, st.atime, st.mtime)
-      })
+function linkTree(from: string, to: string, laid: Laid, copies?: Copies): void {
+  mkdirSync(to)
+  laid.set(to, undefined)
+  for (const e of readdirSync(from, { withFileTypes: true })) {
+    const src = path.join(from, e.name)
+    const dst = path.join(to, e.name)
+    if (e.isDirectory()) {
+      linkTree(src, dst, laid, copies)
+      continue
     }
-    const inView = new Set<string>()
-    for (const [target, link] of links) {
-      const i = dirs.findIndex((d) => atOrUnder(link, d))
-      if (i === -1 || inView.has(link)) continue
-      inView.add(link)
-      const at = path.join(stage, String(i), path.relative(dirs[i]!, link))
-      mkdirSync(path.dirname(at), { recursive: true })
-      symlinkSync(target, at)
-    }
-    for (let i = 0; i < copies.length; i += 64)
-      await Promise.all(copies.slice(i, i + 64).map((copy) => copy()))
-    return {
-      views: [
-        ...dirs.map((d, i): [string, string] => [path.join(stage, String(i)), d]),
-        ...big.map((f): [string, string] => [f, f]),
-      ],
-      reads: [...rest.filter((r) => !inView.has(r)), ...kept],
-      stage,
-    }
-  } catch {
-    rmSync(stage, { recursive: true, force: true })
-    return none
+    if (e.isSymbolicLink()) symlinkSync(readlinkSync(src), dst)
+    else if (copies !== undefined && copyOf(src, dst, laid, copies)) continue
+    else linkSync(src, dst)
+    const { ino, mtimeMs } = lstatSync(dst)
+    // Asked for by its own name, and after the link: overlayfs numbers one file's two names apart.
+    const host = lstatSync(src)
+    laid.set(dst, { ino, mtimeMs, host: { ino: host.ino, birthtimeMs: host.birthtimeMs } })
   }
-}
-
-/** The views' mounts, last of bwrap's: each folder's parent is there by then. */
-export function withReadViews(wrapped: string, views: ReadViews['views']): string {
-  if (views.length === 0) return wrapped
-  // Before the masks close: a folder is made for each mount.
-  for (const w of wrapped.matchAll(SHELL_WORD))
-    if (w[0] === '--remount-ro' || w[0] === '--')
-      return (
-        wrapped.slice(0, w.index) +
-        views.map(([from, at]) => `--ro-bind ${shellQuote(from)} ${shellQuote(at)} `).join('') +
-        wrapped.slice(w.index)
-      )
-  throw new Error("vx: the sandbox's line ends in a way vx does not know, so the task is not run")
+  chmodSync(to, statSync(from).mode & 0o7777)
 }

@@ -754,6 +754,23 @@ describe('a selector narrowed by a git range (D-44)', () => {
     expect([d.gitSince, d.isPath, d.withDependents]).toEqual(['HEAD~1', true, true])
   })
 
+  // `[main]` was a class of letters: api changed, and admin, api and data ran.
+  it('refuses a folder glob with a git ref outside braces, naming the braced form', () => {
+    for (const [f, ref, meant] of [
+      ['./libs/*[main]', 'main', '{libs/*}[main]'],
+      ['!./libs/*[origin/main]', 'origin/main', '!{libs/*}[origin/main]'],
+      ['..../libs/**[HEAD~1]...', 'HEAD~1', '...{libs/**}[HEAD~1]...'],
+    ]) {
+      expect(() => parseFilter(f!, ROOT)).toThrow(
+        `filter "${f}" ends in [${ref}] right after a *, which a path reads as letters, not a git ref. A directory takes a git ref braced: did you mean ${meant}?`,
+      )
+      expect(parseFilter(meant!, ROOT).gitSince).toBe(ref!)
+    }
+    // CONTROL: a class anywhere else is a glob's.
+    for (const f of ['./libs/[lc]*', './libs/*[lc]ore', './libs/[lc]'])
+      expect(parseFilter(f, ROOT).isPath).toBe(true)
+  })
+
   it('selects the changed ones among the selected, then expands', () => {
     expect(sel('@s/*[HEAD]', ['core'])).toEqual([])
     expect(sel('@s/*[HEAD]', ['core', '@s/lib'])).toEqual(['@s/lib'])

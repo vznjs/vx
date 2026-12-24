@@ -190,7 +190,7 @@ describe.skipIf(process.platform !== 'linux')(
         ) as { filesystem?: { allowWrite?: string[] } }
         return c.filesystem?.allowWrite ?? []
       }
-      expect(write([path.join(dir, 'dist', '**')])).toEqual([path.join(dir, 'dist', '**')])
+      expect(write([path.join(dir, 'dist', '**')])).toEqual([path.join(dir, 'dist')])
       // CONTROLS on their own grants: a directory stays exact, and a FILE
       // is still widened to its directory — so the row above is the glob
       // branch and not a widening that stopped happening.
@@ -355,19 +355,13 @@ describe('localBinding port list — the pure halves', () => {
       set('CLAUDE_TMPDIR', undefined)
       // Unset, the root is this user's own: one `/tmp/claude/vx-tasks` for
       // every user refused a second user's every sandboxed task.
-      expect(portBridgeSocket('t', 1)).toBe(
-        `/tmp/vx-tasks-${process.getuid!()}/vx-task-${process.pid}-t/vx-port-t-1.sock`,
-      )
+      expect(portBridgeSocket('t', 1)).toBe(`/tmp/vx-${process.getuid!()}/t/vx-port-t-1.sock`)
       set('CLAUDE_CODE_TMPDIR', undefined)
       set('CLAUDE_TMPDIR', '/legacy')
-      expect(portBridgeSocket('t', 1)).toBe(
-        `/legacy/vx-tasks/vx-task-${process.pid}-t/vx-port-t-1.sock`,
-      )
+      expect(portBridgeSocket('t', 1)).toBe(`/legacy/vx-tasks/t/vx-port-t-1.sock`)
       // CONTROL: the current name wins over the older one.
       set('CLAUDE_CODE_TMPDIR', '/current')
-      expect(portBridgeSocket('t', 1)).toBe(
-        `/current/vx-tasks/vx-task-${process.pid}-t/vx-port-t-1.sock`,
-      )
+      expect(portBridgeSocket('t', 1)).toBe(`/current/vx-tasks/t/vx-port-t-1.sock`)
     } finally {
       set('CLAUDE_CODE_TMPDIR', saved[0])
       set('CLAUDE_TMPDIR', saved[1])
@@ -671,9 +665,8 @@ describe.skipIf(!available || process.platform !== 'linux')(
   'a brace in a write grant names each alternative, and the grant works',
   () => {
     // The measurement `MOUNT_WILDCARDS` (sandbox/paths.ts) cites:
-    // `write: ['g/{a,b}.txt']` is expanded to two file grants, each gets a
-    // placeholder file and is widened to `g/` like any file-shaped grant,
-    // so the task writes `g/a.txt`. Sent to the scan instead, a grant
+    // `write: ['g/{a,b}.txt']` is expanded to two file grants, each
+    // widened to `g/` like any file-shaped grant, so the task writes `g/a.txt`. Sent to the scan instead, a grant
     // matches nothing before the task has written, and the write fails
     // with `Read-only file system` (item 577).
     let fixture: Fixture

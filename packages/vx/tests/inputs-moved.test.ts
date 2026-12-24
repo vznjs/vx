@@ -318,6 +318,37 @@ describe('inputs.stability: what a write during the command means', () => {
     TIMEOUT,
   )
 
+  // `lint` had ended before the write, and it was the one named.
+  it(
+    'names the task that ran as the input was written, not one that had ended',
+    async () => {
+      const signals = await mkdtemp(path.join(os.tmpdir(), 'vx-moved-signals-'))
+      const waitFor = (file: string) =>
+        `i=0; while [ ! -f ${signals}/${file} ] && [ $i -lt 1000 ]; do sleep 0.01; i=$((i+1)); done`
+      const task = (command: string, rest: string): string =>
+        `{ exec: { command: ${JSON.stringify(command)} }, ${rest} }`
+      await addProject(root, 'app', {
+        config: `export default { tasks: {
+          read: ${task(`touch ${signals}/started; ${waitFor('written')}`, "inputs: { files: ['a.ts'] }, outputs: { files: [] }, cache: true")},
+          lint: ${task(waitFor('started'), 'inputs: { files: [] }')},
+          build: ${task(`${waitFor('started')}; sleep 0.4; echo 2 > a.ts; touch ${signals}/written`, 'inputs: { files: [] }')},
+        } }`,
+        files: { 'a.ts': 'const x = 1\n' },
+      })
+      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n')
+      commit()
+      status = []
+      const tasks = ['read', 'lint', 'build']
+      expect((await run({ cwd: root, tasks, log: logger, concurrency: 3 })).ok).toBe(true)
+      expect(status.filter((l) => MOVED.test(l))).toEqual([
+        '[vx] app#read: `packages/app/a.ts` changed after its key was taken while app#build ran — the result stands, but is not saved under a key that no longer describes it' +
+          ALONGSIDE('app#build'),
+      ])
+      await rm(signals, { recursive: true, force: true })
+    },
+    TIMEOUT,
+  )
+
   // An uncached dependency under 'mutable' is judged by its bytes at a
   // cached dependant's save, as a saving task's re-check is: only while no
   // other command that may write there ran. `meddle` put the bytes back, so
@@ -623,18 +654,18 @@ describe('inputs.stability: what a write during the command means', () => {
 
 describe('the other moves', () => {
   it(
-    'an input the task hard-links: the line says only its ctime moved, and mutable saves it',
+    'an input the task runs chmod on: the line says only its ctime moved, and mutable saves it',
     async () => {
-      // A hard link bumps the source's ctime and nothing else, which the
+      // A chmod bumps the source's ctime and nothing else, which the
       // line called a change and answered with a hint for a rewrite. It is
       // still withheld: an edit undone with its mtime put back reads the same.
       // The sleep only clears the kernel's coarse tick (~10 ms, fs-clock.ts),
-      // which can date a link made at once before the command began.
+      // which can date a chmod made at once before the command began.
       const config = (stability: string) => `
         export default {
           tasks: {
             build: {
-              exec: { command: 'sleep 0.1 && mkdir -p dist && ln src/a.txt dist/a.txt' },
+              exec: { command: 'sleep 0.1 && mkdir -p dist && chmod 644 src/a.txt && cp src/a.txt dist/a.txt' },
               inputs: { files: ['src/**']${stability} },
               outputs: { files: ['dist/**'] }, cache: true,
             },
@@ -649,7 +680,7 @@ describe('the other moves', () => {
       commit()
       await runTask('build')
       expect(status.filter((l) => l.includes('packages/app/src/a.txt'))).toEqual([
-        "[vx] app#build: `packages/app/src/a.txt`'s ctime moved while the task ran, but not its bytes or mtime (a hard link, chmod or chown) — vx cannot tell that from an edit undone, so the result stands but is not saved; if the task hard-links it, copy it instead, or set inputs.stability: { strategy: 'mutable' }",
+        "[vx] app#build: `packages/app/src/a.txt`'s ctime moved while the task ran, but not its bytes or mtime (a chmod or chown) — vx cannot tell that from an edit undone, so the result stands but is not saved; if the task does it, set inputs.stability: { strategy: 'mutable' }",
       ])
       await writeFile(
         path.join(app, 'vx.config.mjs'),

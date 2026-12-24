@@ -17,7 +17,6 @@ export {
   markTree,
   releaseGroup,
   resourceUsageToCpuRss,
-  runTime,
   sandboxArgTooLongText,
   shellQuote,
   signalExitCode,
@@ -43,7 +42,6 @@ export {
   braceAlternatives,
   embeddedBinaryPath,
   executablePath,
-  forgetPlaceholder,
   grantPrefix,
   helperDirs,
   helperEnv,
@@ -54,7 +52,6 @@ export {
   isTmpdirRefusal,
   lstatOrAbsent,
   normalizeGlob,
-  notePlaceholder,
   notify,
   printable,
   procfsIsOwn,
@@ -66,6 +63,7 @@ export {
   storesHome,
   taskShell,
   xxh3hex,
+  runTime,
 } from '../util/index.js'
 export {
   dropStage,
@@ -75,6 +73,7 @@ export {
   repoFacts,
   repoRootOf,
 } from '../cache/index.js'
+export { madeFolders } from './made-folders.js'
 export {
   MOUNT_WILDCARDS,
   absolutize,

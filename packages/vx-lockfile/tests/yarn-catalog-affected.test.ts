@@ -100,3 +100,16 @@ it("scope 'workspace': a catalog edit under the same yarn.lock selects every pro
   await catalog('^7.0.0')
   expect(affectedIds(root, 'build')).toEqual(['a#build', 'b#build', 'seven#build', 'six#build'])
 })
+
+// Read under the new catalog, no package of the old lockfile reached the entry
+// the old one led to, and an entry nobody reaches is every project's.
+it('a catalog bump to a range another package uses selects the package that uses the catalog', async () => {
+  await setup('')
+  const bumped = lock()
+  await catalog('5.0.0')
+  await writeFile(path.join(root, 'yarn.lock'), `${bumped}\n${pkg('is-number', '5.0.0', '5.0.0')}`)
+  commitAll(root)
+  await catalog('^6.0.0')
+  await writeFile(path.join(root, 'yarn.lock'), bumped)
+  expect(affectedIds(root, 'build')).toEqual(['a#build'])
+})

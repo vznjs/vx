@@ -20,6 +20,8 @@ const FACTORIES: Record<string, string[]> = {
   'vx-otel': ['otel'],
   'vx-ci': ['github'],
 }
+/** What makes a factory fill every hook it has. */
+const OPTIONS: Record<string, unknown> = { turboCache: { oidc: true } }
 const LIFECYCLE = new Set(['name'])
 
 describe('the plugins guide lists the hooks each shipped plugin fills', () => {
@@ -33,14 +35,14 @@ describe('the plugins guide lists the hooks each shipped plugin fills', () => {
       rows[pkg] = [...cell.matchAll(/`([a-z]+)`/g)].map((m) => m[1]!).sort()
       const mod = (await import(path.join(PACKAGES, pkg, 'src', 'index.ts'))) as Record<
         string,
-        () => Record<string, unknown>
+        (options?: unknown) => Record<string, unknown>
       >
       const hooks = new Set<string>()
       for (const n of names) {
         // github() declines off Actions; the row is what it fills on Actions.
         const was = process.env['GITHUB_ACTIONS']
         process.env['GITHUB_ACTIONS'] = 'true'
-        const plugin = mod[n]!()
+        const plugin = mod[n]!(OPTIONS[n])
         if (was === undefined) delete process.env['GITHUB_ACTIONS']
         else process.env['GITHUB_ACTIONS'] = was
         for (const [k, v] of Object.entries(plugin))

@@ -11,6 +11,7 @@
 // wraps around this handle. Every layer speaks `CacheLayer` (layer.ts).
 
 import { Database } from 'bun:sqlite'
+import { lstatSync } from 'node:fs'
 import { closeDb } from '../index-db/index.js'
 import { splitTaskId } from '../util/index.js'
 import {
@@ -32,7 +33,8 @@ import {
 import { LocalMemo, type RemoteHits, type StoreMemo } from '../memo/index.js'
 import { MAX_DECOMPRESSED_ARTIFACT_BYTES } from './zstd.js'
 import { foldKey } from './key-fold.js'
-import { behindLink } from './linked-inputs.js'
+import { behindLink, type LinkedHasher } from './linked-inputs.js'
+import { cutWindow } from './last-boot.js'
 import { WalCheckpointer } from './checkpointer.js'
 import * as lookup from './lookup.js'
 import * as restoring from './restore.js'
@@ -78,6 +80,8 @@ export interface RemoteTraffic {
   /** Uploads queued or running across every remote. */
   inFlight: number
   readonly keys: Map<string, RemoteKeyTraffic>
+  /** Of the saves sent, whether a remote has each: false where one was turned off first. */
+  readonly saves: Map<string, boolean>
 }
 
 /**
@@ -91,6 +95,19 @@ export function hashFileSeen(
   seen: (ctimeMs: number) => void,
 ): Promise<string> {
   return ownHasher(memo) ? memo.hashFileSeen(file, seen) : memo.hashFile(file)
+}
+
+/** The hasher `behindLink` takes, over `memo`: the digest and its file's stamp from one stat. */
+export function linkedHasher(memo: TaskMemo): LinkedHasher {
+  return (file, seen) => {
+    if (seen === undefined) return memo.hashFile(file)
+    if (ownHasher(memo)) return memo.hashFileSeen(file, seen)
+    try {
+      const st = lstatSync(file)
+      seen(st.ctimeMs, st.dev)
+    } catch {}
+    return memo.hashFile(file)
+  }
 }
 
 /**
@@ -118,6 +135,20 @@ export async function hashFilesOf(
 /** Core's own memo, its `hashFile` not replaced since (a test's double). */
 function ownHasher(memo: TaskMemo): memo is LocalMemo {
   return memo instanceof LocalMemo && memo.hashFile === LocalMemo.prototype.hashFile
+}
+
+/**
+ * Whether a file written at `ctimeMs` may have lost its bytes to a stop of the
+ * machine (`last-boot.ts`); undefined where none is known.
+ */
+export function doubtedSinceBoot(layer: CacheLayer): ((ctimeMs: number) => boolean) | undefined {
+  const local = layer instanceof Cache ? layer : (layer as { local?: unknown }).local
+  if (!(local instanceof Cache)) return undefined
+  const ix = storeIndexOf(local)
+  const cut = guard(ix, () => cutWindow(ix.db))
+  if (cut === undefined) return undefined
+  const [from, to] = cut
+  return (ctimeMs) => ctimeMs >= from && ctimeMs <= to
 }
 
 /**
@@ -229,7 +260,7 @@ export class Cache implements CacheLayer {
   /** The run's hits pulled from those remotes, and their bytes on the wire. */
   readonly downloads: { count: number; bytes: number } = { count: 0, bytes: 0 }
   /** The same remotes' traffic per key, filled by the same `LayeredCache`. */
-  readonly traffic: RemoteTraffic = { inFlight: 0, keys: new Map() }
+  readonly traffic: RemoteTraffic = { inFlight: 0, keys: new Map(), saves: new Map() }
   private readonly ix: StoreIndex
 
   /** A reading verb's open: it never resets the index (the constructor's `mode`). */
@@ -280,11 +311,11 @@ export class Cache implements CacheLayer {
   }
 
   /**
-   * This run looks at the inputs under its saves once more at its end: until
-   * `swept`, no other run takes what it saves (`unswept.ts`).
+   * This run looks at the inputs under its saves once more: until `passSwept`
+   * or `swept`, no other run takes what it saves (`unswept.ts`).
    */
   sweepsFor(root: string, sinceMs: number): void {
-    this.ix.sweeps = { root, sinceMs, marked: false }
+    this.ix.sweeps = { root, sinceMs, left: new Set() }
   }
   swept(): void {
     unswept.swept(this.ix)
@@ -296,6 +327,10 @@ export class Cache implements CacheLayer {
   /** Of `hashes`, each entry a run of `root` that is over left unlooked at → when that run began. */
   unsweptOf(root: string, hashes: readonly string[]): Map<string, number> {
     return unswept.unsweptOf(this.ix, root, hashes)
+  }
+  /** Whether this run's entry is in and not looked at since. */
+  isUnswept(hash: string): boolean {
+    return this.ix.sweeps?.left.has(hash) === true
   }
   /** Their inputs held: any run may take them. */
   passSwept(hashes: readonly string[]): void {
@@ -346,7 +381,7 @@ export class Cache implements CacheLayer {
       hashFile,
       (f) => this.ix.localMemo.relFor(input.workspaceRoot, f),
       (v) => digestValue(this.ix, v),
-      (link) => behindLink(link, hashFile, input.taskId),
+      async (link) => input.linked?.get(link) ?? behindLink(link, hashFile, input.taskId),
     )
   }
 
@@ -459,6 +494,7 @@ export class Cache implements CacheLayer {
     workspaceRoot?: string
     inputComponents?: readonly TaskInputRow[]
     /** See `CacheLayer.save`. */
+    held?: boolean
   }): Promise<void> {
     return saving.save(this.ix, args)
   }

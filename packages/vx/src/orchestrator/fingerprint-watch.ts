@@ -9,17 +9,26 @@
 // that may have written one ran (`wrote`), so a run with no such task never
 // touches the files again.
 
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
+import type { TaskNode } from '../graph/index.js'
 import { FILE_HASH_RACY_MS, racyWindowMs } from '../memo/index.js'
 import { type Logger, warnOf } from '../report/index.js'
 import { statOrAbsent } from '../util/index.js'
-import { hashExtra, UNHASHED } from './lockfile-claim.js'
+import {
+  type BuiltFiles,
+  builtMoved,
+  type OutputWriters,
+  type ExtraHashes,
+  hashExtra,
+  UNHASHED,
+} from './lockfile-claim.js'
 
 export class FingerprintWatch {
   private pending = false
   private movedFiles: string[] | undefined
   private said = false
+  private fresh: ExtraHashes | undefined
 
   /**
    * `names`: the claimed files; `read`: the bytes of those that existed;
@@ -32,6 +41,8 @@ export class FingerprintWatch {
     private readonly at: number,
     /** The extra files keys folded (a patch a lockfile names), root-relative, with their hashes. */
     private readonly extras: ReadonlyMap<string, string> = new Map(),
+    /** The run's own hashes of them, and what they left out. */
+    private readonly run?: ExtraHashes,
   ) {}
 
   /** A task that may rewrite a claimed file (`mayWriteFingerprint`) ran a command. */
@@ -98,6 +109,19 @@ export class FingerprintWatch {
   }
 
   /**
+   * Whether every one still holds what the run read, asked while it goes: one
+   * that does not is `movedOutside`'s to find at the end, as if never asked.
+   */
+  async holds(): Promise<boolean> {
+    if (this.movedFiles !== undefined) return false
+    if ((this.movedOutside() ?? (await this.movedExtras())) === undefined) return true
+    this.movedFiles = undefined
+    this.said = false
+    this.pending = true
+    return false
+  }
+
+  /**
    * The extra files keys folded (a patch a lockfile names) that moved since:
    * edited and installed with the lockfile's bytes left as they were.
    * One written since the read moved, whatever it holds now: an edit put back
@@ -109,14 +133,37 @@ export class FingerprintWatch {
     return this.movedExtrasBut(() => false)
   }
 
-  /** `movedExtras`, with what one of the run's own commands wrote judged by its bytes. */
+  /**
+   * `movedExtras`, with what one of the run's own commands wrote judged by its
+   * bytes. `switched`: git moved to other files since, so a claimed file
+   * written since moved as well, whatever it holds now.
+   */
   async movedExtrasBut(
     spared: (abs: string, ctimeMs: number) => boolean,
+    switched = false,
   ): Promise<readonly string[] | undefined> {
     if (this.movedFiles !== undefined) return undefined
     const moved: string[] = []
+    // Hashed afresh, as the run's own hashes are of the start.
+    const declared = this.run?.declared
+    const built = new Map<string, BuiltFiles>()
+    const fresh: ExtraHashes = {
+      held: new Map(),
+      built,
+      ...(declared === undefined ? {} : { declared }),
+    }
+    this.fresh = fresh
+    // Put back too: another branch checked out, installed, and this one again.
+    // Without the switch, an install that rewrites its lockfile as it was.
+    if (switched)
+      for (const f of this.names) {
+        const abs = path.join(this.workspaceRoot, f)
+        const st = this.read.has(f) ? statOrAbsent(abs) : undefined
+        if (st !== undefined && this.since(st.ctimeMs) && !spared(abs, st.ctimeMs)) moved.push(f)
+      }
     for (const [rel, hash] of this.extras) {
       const abs = path.resolve(this.workspaceRoot, rel)
+      const touched = new Set<string>()
       let st
       try {
         st = statSync(abs)
@@ -128,13 +175,17 @@ export class FingerprintWatch {
         continue
       if (
         st.isDirectory()
-          ? this.writtenUnder(abs, spared)
+          ? this.writtenUnder(realpathSync(abs), spared, await declared?.(), touched)
           : this.since(st.ctimeMs) && !spared(abs, st.ctimeMs)
       ) {
         moved.push(rel)
         continue
       }
-      if ((await hashExtra(this.workspaceRoot, rel).catch(() => '')) !== hash) moved.push(rel)
+      if ((await hashExtra(this.workspaceRoot, rel, fresh).catch(() => '')) !== hash)
+        moved.push(rel)
+      // Put back by the end, a file read others in between: no hash is that.
+      for (const files of built.get(abs) ?? [])
+        if (files.by.some((id) => touched.has(id))) files.hash += '\0written'
     }
     if (moved.length === 0) return undefined
     this.movedFiles = moved
@@ -142,22 +193,43 @@ export class FingerprintWatch {
     return moved
   }
 
+  /** Of `tasks`, those whose key took a built file that `movedExtrasBut` found moved. */
+  async movedBuilt(tasks: Iterable<TaskNode>): Promise<readonly string[]> {
+    if (this.run === undefined || this.fresh === undefined) return []
+    return builtMoved(tasks, this.run, this.fresh)
+  }
+
   /** One written just before the read (an install, then the run at once) is judged by its bytes. */
   private since(ctimeMs: number): boolean {
     return ctimeMs >= this.at
   }
 
-  /** Whether a file under `dir`, of those its hash reads, was written since the run read it. */
-  private writtenUnder(dir: string, spared: (abs: string, ctimeMs: number) => boolean): boolean {
+  /** Whether a file under `dir` (a real path), of those its hash reads, was written since the run read it. */
+  private writtenUnder(
+    dir: string,
+    spared: (abs: string, ctimeMs: number) => boolean,
+    declared: OutputWriters | undefined,
+    /** Filled with the tasks declaring a file so written. */
+    touched: Set<string>,
+    seen = new Set<string>(),
+  ): boolean {
+    if (seen.has(dir)) return false
+    seen.add(dir)
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       if (UNHASHED.has(e.name)) continue
-      const abs = path.join(dir, e.name)
-      if (e.isDirectory()) {
-        if (this.writtenUnder(abs, spared)) return true
+      const at = path.join(dir, e.name)
+      const st = e.isDirectory() ? undefined : statOrAbsent(at)
+      // A link is followed to its real place, as the hash does.
+      const abs = st !== undefined && !e.isFile() ? realpathSync(at) : at
+      if (e.isDirectory() || st?.isDirectory() === true) {
+        if (this.writtenUnder(abs, spared, declared, touched, seen)) return true
         continue
       }
-      const st = statOrAbsent(abs)
-      if (st !== undefined && this.since(st.ctimeMs) && !spared(abs, st.ctimeMs)) return true
+      if (st !== undefined && this.since(st.ctimeMs) && !spared(abs, st.ctimeMs)) {
+        const by = declared?.(abs) ?? []
+        if (by.length === 0) return true
+        for (const id of by) touched.add(id)
+      }
     }
     return false
   }

@@ -102,9 +102,7 @@ it('folders listed ahead of a look are not listed by it, unless one moved', asyn
   const { dir, listing, keyFiles } = await project()
   const listedAt = Date.now()
   const at = dirReads()
-  expect(
-    withDirReads(at, () => addedInput([listing()], keyFiles, listedAt, undefined, true)),
-  ).toBeUndefined()
+  expect(withDirReads(at, () => addedInput([listing()], keyFiles, listedAt, true))).toBeUndefined()
   listAhead(at)
   const reads = spyOn(fs, 'readdirSync')
   try {

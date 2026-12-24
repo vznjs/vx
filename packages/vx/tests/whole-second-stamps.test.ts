@@ -202,7 +202,7 @@ describe('a whole-second stamp', () => {
         entry: { taskId: 'p#build', command: 'x', durationMs: 1, stdout: '' },
       })
       setSystemTime(new Date(stamp + 120))
-      cache.memo.recordOutputStamps(hash, proj, root)
+      void cache.memo.recordOutputStamps(hash, proj, root)
       writeFileSync(out, 'BBBB')
       return cache.memo.isOutputsCurrent(proj, cache.memo.loadOutputFilesBatch([hash]).get(hash)!)
     }
@@ -230,7 +230,7 @@ describe('a whole-second stamp', () => {
     setSystemTime(new Date(stamp + 120))
     const taken = new Map([[out, fs.lstatSync(out)]])
     const stamped = (hash: string, racyKept: boolean) => {
-      cache.memo.stampUnstored?.(hash, proj, root, taken, new Map(), racyKept)
+      void cache.memo.stampUnstored?.(hash, proj, root, taken, new Map(), racyKept)
       return cache.memo.stampedRowsOf?.(hash)?.[0] as { ino?: number; racyDigest?: unknown }
     }
     // With its bytes' hash: a same-size rewrite later in the second keeps

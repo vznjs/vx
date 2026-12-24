@@ -792,6 +792,22 @@ export function excludeWorkspaceOutputs(
     }
   }
   if (writers.length === 0) return
+  // Asked once per list: every task shares Turbo's `globalDependencies`, and
+  // `.env*` may name any output's folder, so per task it was the square.
+  const met = new Map<string, readonly { w: (typeof writers)[number]; outs: string[] }[]>()
+  const meeting = (reads: readonly string[]) => {
+    const key = reads.join('\0')
+    let found = met.get(key)
+    if (found === undefined) {
+      found = candidates(reads).flatMap((i) => {
+        const w = writers[i]!
+        const outs = w.globs.filter((out) => reads.some((g) => outputsOverlap(g, out)))
+        return outs.length === 0 ? [] : [{ w, outs }]
+      })
+      met.set(key, found)
+    }
+    return found
+  }
   for (const p of projects) {
     for (const t of p.tasks) {
       const inputs = t.task?.['inputs'] as { workspaceFiles?: unknown } | undefined
@@ -799,13 +815,12 @@ export function excludeWorkspaceOutputs(
       const files = inputs.workspaceFiles as string[]
       const reads = positive(files.flatMap((f) => (typeof f === 'string' ? [f] : expand(f))))
       if (reads.length === 0) continue
-      for (const i of candidates(reads)) {
-        const w = writers[i]!
+      const listed = new Set(files)
+      for (const { w, outs } of meeting(reads)) {
         if (w.task === t) continue
-        for (const out of w.globs) {
-          if (files.includes(`!${out}`)) continue
+        for (const out of outs) {
+          if (listed.has(`!${out}`)) continue
           const read = reads.filter((g) => outputsOverlap(g, out))
-          if (read.length === 0) continue
           // A glob wholly inside the output is a literal here: its `!` would
           // cancel it, which `vx lock` refuses.
           const literal =
@@ -822,6 +837,7 @@ export function excludeWorkspaceOutputs(
             break
           }
           files.push(`!${out}`)
+          listed.add(`!${out}`)
         }
         if (t.task?.['inputs'] === undefined) break
       }

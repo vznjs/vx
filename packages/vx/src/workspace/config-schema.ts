@@ -2601,8 +2601,8 @@ function assertStringArray(v: unknown, where: string): void {
   if (!Array.isArray(v) || v.some((s) => typeof s !== 'string' || s.length === 0)) {
     throw new UserError(`${where} must be an array of non-empty strings`)
   }
-  // No path, host or name holds a NUL; a write grant with one reached the
-  // placeholder create as an internal error.
+  // No path, host or name holds a NUL; a write grant with one ended
+  // as an internal error.
   const nul = (v as string[]).find((s) => s.includes('\0'))
   if (nul !== undefined) {
     throw new UserError(`${where}: ${JSON.stringify(nul)} holds a NUL byte`)
@@ -2750,6 +2750,12 @@ function validateSandbox(sandbox: unknown, where: string): void {
       assertStringArray(g[f], `${where}.sandbox.ignore.${f}`)
       if (f === 'read' || f === 'write')
         assertOwnHome(g[f] as string[], `${where}.sandbox.ignore.${f}`)
+      const neg = (g[f] as string[]).find((p) => p.startsWith('!'))
+      if (neg !== undefined)
+        throw new UserError(
+          `${where}.sandbox.ignore.${f}: ${JSON.stringify(neg)} starts with '!', but \`ignore\` ` +
+            `excludes nothing: list only what the report should leave out`,
+        )
     }
   }
 }

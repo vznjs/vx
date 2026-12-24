@@ -149,9 +149,12 @@
 @vzn/vx-otel OTEL_SDK_DISABLED
 @vzn/vx-otel OTEL_SERVICE_NAME
 @vzn/vx-otel OTEL_TRACES_EXPORTER
+@vzn/vx-sandbox ALL_PROXY
 @vzn/vx-sandbox CLAUDE_CODE_TMPDIR
 @vzn/vx-sandbox CLAUDE_TMPDIR
 @vzn/vx-sandbox HOME
+@vzn/vx-sandbox HTTPS_PROXY
+@vzn/vx-sandbox HTTP_PROXY
 @vzn/vx-sandbox JAVA_TOOL_OPTIONS
 @vzn/vx-sandbox PATH
 @vzn/vx-sandbox VX_DEBUG_STRACE

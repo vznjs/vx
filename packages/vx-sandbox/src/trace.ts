@@ -255,6 +255,19 @@ export function takeLogRecord(record: LogRecord): void {
 }
 
 /**
+ * The key a proxy record names. The task's proxy URL holds it percent-encoded
+ * (`==` is `%3D%3D`), and a client that sends the user name as it stands there
+ * (axios since 1.18) named no task: its refusal was reported to nobody.
+ */
+function keyOf(encoded: string | undefined): string {
+  try {
+    return decodeURIComponent(encoded ?? '')
+  } catch {
+    return encoded ?? ''
+  }
+}
+
+/**
  * Start collecting SRT's store records for `command`; the returned function
  * stops and hands them over, with `settle` once every record the task's
  * Linux observer (`observer`, its socket) sent is read. The store is a
@@ -281,7 +294,7 @@ export function collectRecords(
         const fresh = Math.min(total - seen, all.length)
         seen = total
         for (const v of fresh > 0 ? all.slice(-fresh) : []) {
-          collecting.get(v.encodedCommand ?? '')?.push({ line: v.line, timestamp: v.timestamp })
+          collecting.get(keyOf(v.encodedCommand))?.push({ line: v.line, timestamp: v.timestamp })
         }
       },
     )

@@ -79,8 +79,12 @@ export function createTables(db: Database, store: 'main' | 'store' = 'main'): vo
       -- The run whose save or download wrote the entry as it stands
       -- (created_at is when): \`vx last --log\` shows a run's log from the
       -- entry only when it holds that run's output.
-      run_id         TEXT
+      run_id         TEXT,
+      -- Set from a run's save to its look at what lies under the entry again
+      -- (cache/unswept.ts): the run's root and start.
+      unswept        TEXT
     );
+    CREATE INDEX IF NOT EXISTS ${store}.entries_unswept ON entries(hash) WHERE unswept IS NOT NULL;
     -- An entry's stdout, which the <hash>.tar.zst artifact also
     -- carries so it survives a remote round trip; a local hit replays it
     -- from here. Its own table: an UPDATE rewrites a whole record, and the
@@ -593,7 +597,7 @@ export function pruneHistoryRows(db: Database, cutoff: number): number {
 
 // The index's schema. A mismatch drops and recreates the index: no
 // migrations, so any change to what it stores bumps this.
-export const SCHEMA_VERSION = 'v62'
+export const SCHEMA_VERSION = 'v63'
 
 /**
  * SQL predicate selecting `runs` rows that record an EXECUTION.

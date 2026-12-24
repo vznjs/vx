@@ -17,6 +17,7 @@ import {
   isCacheHit,
   isGroupTask,
   isKeyFailed,
+  isStarting,
   markKeyFailed,
   type SandboxFix,
   type TaskNode,
@@ -1111,7 +1112,10 @@ export function formatTaskAbortedLine(
   if (neverStarted(o)) {
     return formatTaskRow(null, 'not run', '', '', '', id, colors, bl)
   }
-  return formatTaskRow(o.durationMs, 'aborted', 'aborted', '', '', id, colors, ranCells(o, blocks))
+  const cells = ranCells(o, blocks)
+  if (isStarting(o))
+    return formatTaskRow(o.durationMs, 'starting', 'info', '', '', id, colors, cells)
+  return formatTaskRow(o.durationMs, 'aborted', 'aborted', '', '', id, colors, cells)
 }
 
 /**
@@ -1295,10 +1299,12 @@ export function formatKeptLines(node: TaskNode, text: string, colors: ColorSuppo
 export function formatPersistentList(
   nodes: readonly TaskNode[],
   colors: ColorSupport = NO_COLOR,
+  /** The ones not ready yet. */
+  starting: ReadonlySet<TaskNode> = new Set(),
 ): string[] {
   return nodes.map(
     (n) =>
-      `  ${paint('info', '▸', colors)} ${paintTaskId(n, colors)} ${paint('muted', 'running', colors)}`,
+      `  ${paint('info', '▸', colors)} ${paintTaskId(n, colors)} ${paint('muted', starting.has(n) ? 'starting' : 'running', colors)}`,
   )
 }
 
@@ -1315,6 +1321,9 @@ function formatBlockFooter(o: TaskOutcome, colors: ColorSupport): string {
   // hit, probe and restore, not the stored exec time
   // (`TaskOutcome.cache.stored.durationMs`).
   if (neverStarted(o)) return ` ${paint('notRun', 'not run', colors)}`
+  // Nothing ran: `success` beside an edited prompt said its command had.
+  if (o.cache?.kept === true && o.status === 'success')
+    return ` ${paint(KEPT.color, KEPT.word, colors)}`
   const dur = paint('muted', `(${formatElapsed(o.durationMs)})`, colors)
   const tag = formatStatusTag(o, colors)
   return ` ${dur} ${tag}${flakyNote(o, colors)}`
@@ -1328,7 +1337,7 @@ function formatStatusTag(o: TaskOutcome, colors: ColorSupport): string {
     case 'skipped':
       return paint('warn', word, colors)
     case 'aborted':
-      return paint('aborted', word, colors)
+      return paint(isStarting(o) ? 'muted' : 'aborted', word, colors)
     default:
       return paint('muted', word, colors)
   }

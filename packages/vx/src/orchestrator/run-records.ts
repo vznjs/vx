@@ -22,6 +22,7 @@ import {
   failedOnRefusals,
   isGroupTask,
   isKeyFailed,
+  isTwin,
   observesKey,
   taskDefinition,
   type TaskNode,
@@ -55,7 +56,7 @@ export function foldOutcomes(
   return {
     outcomes,
     subscriber: (e) => {
-      if (e.kind !== 'task:complete' || nodes.get(e.node.id) !== e.node) return
+      if (e.kind !== 'task:complete' || nodes.get(e.node.id) !== e.node || isTwin(e.node)) return
       outcomes.push(e.outcome)
       if (each === undefined) return
       // The bus would swallow it unsaid: a lost keep or history row is told.

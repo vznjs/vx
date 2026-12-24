@@ -302,8 +302,7 @@ targets `linkedDeps` finds (unchanged):
 6. **Withheld targets are reported.** A denial whose real path lies
    under a withheld D is reported alongside those inside A, and the
    usual fail-on-violation policy applies. The orchestrator appends one
-   line per withheld package hit, in the shape of
-   `untouchedPlaceholderLine`, and only when such a violation exists, so
+   line per withheld package hit, and only when such a violation exists, so
    it never reddens a pass:
 
    > vx: `@x/app#test` read `packages/ui` through `node_modules/@x/ui`,

@@ -4,6 +4,7 @@
 // and the one that needs them restores them, through the workspace's own
 // cache (design packages/vx/docs/design/dte-2026-10.md, "Files").
 
+import { without } from './miss-save.js'
 import path from 'node:path'
 import {
   type CacheLayer,
@@ -14,9 +15,10 @@ import {
   sayRemoteFault,
 } from '../cache/index.js'
 import type { CapturedChunk } from '../exec/index.js'
-import { lstatOrAbsent, secretMask, thrownMessage } from '../util/index.js'
+import { lstatOrAbsent, relPosix, secretMask, thrownMessage } from '../util/index.js'
 import { LINK_MODE, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
-import { noteLaid, ownLeftovers } from './hit-restore.js'
+import { ownLeftovers } from './hit-restore.js'
+import { laidRows, noteLaid } from './laid-rows.js'
 import { decodeOutputLog, encodeOutputLog, maskedOutputLog } from './output-log.js'
 
 /** The task a `TaskArtifacts` call names: where its outputs are and what ran. */
@@ -42,10 +44,14 @@ export interface ArtifactTask {
    * upstream's, which an additive task builds on, not its entry's.
    */
   readonly others?: ReadonlySet<string>
+  /** `ExecuteResult.foreignOutputs`: files and folders its entry leaves out. */
+  readonly foreign?: readonly string[] | undefined
   /** `outputs.clean: false`: a restore leaves its earlier entries' files. */
   readonly keep?: boolean
   /** The copy a restore lays (`TaskArtifacts.copyOf`), and no other build of the key: null when no cache holds it. */
   readonly copy?: string
+  /** Called once a restore holds the entry, before it lays a file: what must be read or cleared here first. */
+  readonly before?: () => Promise<void>
 }
 
 /** What a task's run left besides its files: its output, and its time and usage. */
@@ -111,6 +117,11 @@ export interface TaskArtifacts {
    */
   resend(key: string): Promise<boolean>
   /**
+   * Another machine of the run saved entry `key`, its upload took, and this one
+   * reads none of it: the run's save of it here sends no second copy.
+   */
+  savedElsewhere?(key: string): void
+  /**
    * Whether a remote the workspace writes took entry `key` when `save`
    * uploaded it; undefined when it writes none. Another machine of the
    * run reads the remotes alone, so false there means only this one has it, and
@@ -122,12 +133,36 @@ export interface TaskArtifacts {
    * size, over a limit), or undefined where the upload only failed.
    */
   refused?(key: string): Promise<string | undefined>
+  /**
+   * Whether the entry `restore` laid for `task` this run holds `file`
+   * (absolute); undefined when it laid none. A folder a task keeps
+   * (`outputs.clean: false`) holds files of older runs beside it.
+   */
+  laid?(
+    task: { readonly id: string; readonly projectDir: string },
+    file: string,
+  ): boolean | undefined
 }
 
 export function taskArtifacts(cache: CacheLayer, workspaceRoot: string): TaskArtifacts {
+  const laidNames = new WeakMap<object, ReadonlySet<string>>()
   return {
+    laid(task, file) {
+      const rows = laidRows(cache, task.id)
+      if (rows === undefined) return undefined
+      let names = laidNames.get(rows)
+      if (names === undefined) laidNames.set(rows, (names = new Set(rows.map((r) => r.path))))
+      const has = (base: string, prefix: string): boolean => {
+        // Under a folder's link, it is the link the entry holds.
+        for (let at = file; at.startsWith(base + path.sep); at = path.dirname(at))
+          if (names.has(prefix + relPosix(base, at))) return true
+        return false
+      }
+      return has(task.projectDir, '') || has(workspaceRoot, WORKSPACE_OUTPUT_PREFIX)
+    },
+
     async save(key, task, run) {
-      const [tree, wsTree] = await Promise.all([
+      const [ownTree, rootTree] = await Promise.all([
         resolveOutputTree({
           projectDir: task.projectDir,
           outputs: task.outputs.files,
@@ -135,6 +170,9 @@ export function taskArtifacts(cache: CacheLayer, workspaceRoot: string): TaskArt
         }),
         resolveWorkspaceOutputTree({ workspaceRoot, outputs: task.outputs.workspaceFiles }),
       ])
+      const folders = (task.others?.size ?? 0) === 0
+      const tree = without(task.foreign, ownTree, folders)
+      const wsTree = without(task.foreign, rootTree, folders)
       const mine = (f: string) => task.others?.has(f) !== true
       const files = tree.files.filter(mine)
       const ws = wsTree.files.filter(mine)
@@ -183,13 +221,15 @@ export function taskArtifacts(cache: CacheLayer, workspaceRoot: string): TaskArt
       if (entry === null) return null
       // The remote held another build too.
       if (task.copy !== undefined && (await cache.copyOf?.(key)) !== task.copy) return null
+      await task.before?.()
       await cache.restoreOutputs(key, task.projectDir, workspaceRoot, task.outputs)
       // Stamped as a hit's restore stamps them: the run's save of an
       // additive task saves a found file only when an entry's stamped row
       // vouches for it, and the landing leaves one it finds current as it
       // lies. Unstamped, the orchestrator saved only what the landing
       // changed, over the worker's whole entry (2026-12-03).
-      cache.memo.recordOutputStamps?.(key, task.projectDir, workspaceRoot)
+      const stamped = cache.memo.recordOutputStamps?.(key, task.projectDir, workspaceRoot)
+      if (stamped !== undefined) await stamped
       noteLaid(
         cache,
         task.id,
@@ -240,6 +280,7 @@ export function taskArtifacts(cache: CacheLayer, workspaceRoot: string): TaskArt
     shareAs: (key, as) => cache.shareAs?.(key, as) ?? Promise.resolve(false),
     copyOf: (key) => cache.copyOf?.(key) ?? Promise.resolve(undefined),
     refused: async (key) => cache.refused?.(key),
+    savedElsewhere: (key) => cache.savedElsewhere?.(key),
     resend: (key) => cache.resend?.(key) ?? Promise.resolve(false),
     uploaded: (key) => cache.uploaded?.(key) ?? Promise.resolve(undefined),
   }

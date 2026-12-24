@@ -15,6 +15,7 @@ import {
   foldedDeps,
   isGroupTask,
   isTaskPattern,
+  leavingTasks,
   outputsOverlap,
   parseDependencySpec,
   type TaskNode,
@@ -31,6 +32,7 @@ import {
 } from '../workspace/index.js'
 import { applyGraphStage } from './graph-stage.js'
 import { hasHook } from './plugin-host.js'
+import { readerLinks, throughReaderLinks } from './stable-keys.js'
 import type { VxPlugin } from './plugin.js'
 import { isDefaultBuild } from '../graph/index.js'
 import { relPosix } from '../util/index.js'
@@ -300,7 +302,8 @@ export function affectedRoots(
   // An unfolded dependency's outputs its key hashes move it all the same: the
   // reading the input-is-output refusal advises (`inputs.tasks: []`, files
   // over the dep's outputs).
-  for (const [up, id] of outputReaders(nodes, folded, workspaceRoot)) edge(up, id)
+  for (const [up, id] of outputReaders(nodes, folded, workspaceRoot, changes.links ?? []))
+    edge(up, id)
   let next = 0
   const seed = (is: (n: TaskNode) => boolean): void => {
     for (const n of nodes.values()) {
@@ -347,85 +350,111 @@ function outputReaders(
   nodes: ReadonlyMap<string, TaskNode>,
   folded: ReadonlyMap<string, readonly string[]>,
   workspaceRoot: string,
+  tracked: readonly string[],
 ): Array<[string, string]> {
-  if (![...nodes.values()].some((n) => n.deps.some((d) => !folded.get(n.id)!.includes(d)))) {
-    return []
-  }
-  // Whether `to` is reached from `from` along `next`, walked until found.
-  const reaches = (from: string, to: string, next: (id: string) => readonly string[]) => {
+  const leaving = leavingTasks(nodes, (id) => folded.get(id)!)
+  if (leaving.size === 0) return []
+  /** All that `from` reaches along `next`. */
+  const closure = (from: string, next: (id: string) => readonly string[]): Set<string> => {
     const seen = new Set<string>()
     const stack = [...next(from)]
     while (stack.length > 0) {
       const d = stack.pop()!
-      if (d === to) return true
       if (seen.has(d) || !nodes.has(d)) continue
       seen.add(d)
       stack.push(...next(d))
     }
-    return false
+    return seen
   }
-  // Two patterns whose literal folders part ways share no path: told by
-  // strings, before the full glob question is asked of every pair.
-  const folders = new Map<string, string>()
+  // The literal folder a pattern starts with, '' for the root: two patterns
+  // whose folders part ways share no path, told without the full glob question.
   const folderOf = (glob: string): string => {
-    let f = folders.get(glob)
-    if (f === undefined) {
-      const parts = glob.split('/')
-      const wild = parts.findIndex((s) => /[*?{}[\]\\()!]/.test(s))
-      f = `${(wild === -1 ? parts : parts.slice(0, wild)).join('/')}/`
-      if (f === '/') f = ''
-      folders.set(glob, f)
-    }
-    return f
-  }
-  const mayMeet = (a: string, b: string): boolean => {
-    const x = folderOf(a)
-    const y = folderOf(b)
-    return x.startsWith(y) || y.startsWith(x)
+    const parts = glob.replace(/\/+$/, '').split('/')
+    const wild = parts.findIndex((s) => /[*?{}[\]\\()!]/.test(s))
+    return (wild === -1 ? parts : parts.slice(0, wild)).filter((s) => s !== '.').join('/')
   }
   const at = (globs: readonly string[] | undefined, base: string) =>
     (globs ?? []).filter((g) => !g.startsWith('!')).map((g) => path.posix.join(base, g))
-  // Writers by project folder: a `files` read meets only its own project's
-  // `files` outputs, the root project's, and `workspaceFiles` outputs.
-  const byRel = new Map<string, Array<{ id: string; writes: string[] }>>()
-  const anywhere: Array<{ id: string; writes: string[] }> = []
-  const all: Array<{ id: string; writes: string[] }> = []
+  // Every output by its folder, and by each folder above that one.
+  interface Output {
+    id: string
+    glob: string
+    /** The project of an `outputs.files` entry; undefined = `workspaceFiles`. */
+    rel: string | undefined
+  }
+  const inFolder = new Map<string, Output[]>()
+  const below = new Map<string, Output[]>()
+  const put = (map: Map<string, Output[]>, key: string, o: Output): void => {
+    const list = map.get(key)
+    if (list === undefined) map.set(key, [o])
+    else list.push(o)
+  }
   const rels = new Map<string, string>()
   for (const n of nodes.values()) {
     const rel = relPosix(workspaceRoot, n.projectDir)
     rels.set(n.id, rel)
-    const own = at(n.config.outputs?.files, rel)
-    const ws = at(n.config.outputs?.workspaceFiles, '')
-    if (own.length + ws.length === 0) continue
-    const w = { id: n.id, writes: [...own, ...ws] }
-    all.push(w)
-    if (ws.length > 0) anywhere.push(w)
-    else if (rel !== '') {
-      const list = byRel.get(rel)
-      if (list === undefined) byRel.set(rel, [w])
-      else list.push(w)
+    const outputs: Output[] = [
+      ...at(n.config.outputs?.files, rel).map((glob) => ({ id: n.id, glob, rel })),
+      ...at(n.config.outputs?.workspaceFiles, '').map((glob) => ({
+        id: n.id,
+        glob,
+        rel: undefined,
+      })),
+    ]
+    for (const o of outputs) {
+      const folder = folderOf(o.glob)
+      put(inFolder, folder, o)
+      if (folder !== '') for (const f of foldersAbove(folder)) put(below, f, o)
     }
   }
-  const rootWriters = all.filter((w) => rels.get(w.id) === '' && !anywhere.includes(w))
+  // Asked once per pattern: a shared one (`tsconfig*.json`) meets every output.
+  const met = new Map<string, readonly Output[]>()
+  const meets = (read: string): readonly Output[] => {
+    let found = met.get(read)
+    if (found === undefined) {
+      const folder = folderOf(read)
+      const near = [...(inFolder.get(folder) ?? []), ...(below.get(folder) ?? [])]
+      if (folder !== '') for (const f of foldersAbove(folder)) near.push(...(inFolder.get(f) ?? []))
+      met.set(read, (found = near.filter((o) => outputsOverlap(read, o.glob))))
+    }
+    return found
+  }
   const pairs: Array<[string, string]> = []
+  // A fresh clone holds no built folder: nothing in the diff leads through a
+  // link to one, so the link's own words say what it reads.
+  const links = readerLinks(nodes, workspaceRoot, tracked, [])
   for (const n of nodes.values()) {
+    if (!leaving.has(n.id)) continue
     const rel = rels.get(n.id)!
-    const wide = (n.config.inputs?.workspaceFiles?.length ?? 0) > 0 || rel === ''
-    const reads = [...at(n.config.inputs?.files, rel), ...at(n.config.inputs?.workspaceFiles, '')]
-    if (reads.length === 0) continue
-    const candidates = wide ? all : [...(byRel.get(rel) ?? []), ...anywhere, ...rootWriters]
-    for (const w of candidates) {
-      if (
-        w.id === n.id ||
-        !reads.some((r) => w.writes.some((o) => mayMeet(r, o) && outputsOverlap(r, o)))
-      )
-        continue
-      const direct = n.deps.includes(w.id)
-      if (!direct && !reaches(n.id, w.id, (id) => nodes.get(id)?.deps ?? [])) continue
-      if (!reaches(n.id, w.id, (id) => folded.get(id) ?? [])) pairs.push([w.id, n.id])
+    const writers = new Set<string>()
+    // `files` stop at the project: they meet its own outputs, the root
+    // project's, and those anywhere (`workspaceFiles`).
+    for (const read of at(n.config.inputs?.files, rel))
+      for (const o of meets(read))
+        if (o.rel === undefined || o.rel === rel || o.rel === '' || rel === '') writers.add(o.id)
+    const own = at(n.config.inputs?.files, rel)
+    for (const read of throughReaderLinks(own, links).slice(own.length))
+      for (const o of meets(read)) writers.add(o.id)
+    for (const read of at(throughReaderLinks(n.config.inputs?.workspaceFiles ?? [], links), ''))
+      for (const o of meets(read)) writers.add(o.id)
+    writers.delete(n.id)
+    if (writers.size === 0) continue
+    const under = closure(n.id, (id) => nodes.get(id)!.deps)
+    let keyed: Set<string> | undefined
+    for (const w of writers) {
+      if (!under.has(w)) continue
+      keyed ??= closure(n.id, (id) => folded.get(id) ?? [])
+      if (!keyed.has(w)) pairs.push([w, n.id])
     }
   }
   return pairs
+}
+
+/** Every folder above `folder`, the root as `''`. */
+function* foldersAbove(folder: string): Generator<string> {
+  for (let i = folder.lastIndexOf('/'); i > 0; i = folder.lastIndexOf('/', i - 1))
+    yield folder.slice(0, i)
+  yield ''
 }
 
 /**

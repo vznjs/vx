@@ -399,7 +399,7 @@ keepRunNotes(db, runId, notes: RunNotes): void // RunNotes: { steps?, warnings?,
 keptSteps(db, runId): RunStep[] // [] when the run kept none
 keptWarnings(db, runId): string[] // [] when it said none or they are gone
 keptFailures(db, runId): Map<string, KeptFailure> // by task id
-failuresTrimmed(db, runId): boolean // 50 newer runs kept failures: what runId kept is gone
+failuresTrimmed(db, runId): boolean // only later runs keep any: what runId kept is gone
 
 export interface RunStep {
   id: string // 'vx:prefetch'
@@ -660,6 +660,7 @@ export function expandHits(
   db: Database,
   scope?: { runId: string } | { fromId: number } | { since: number },
 ): number
+export function keptHitsSince(db: Database, since: number): { hits: number; restored: number } // counted where they lie
 export function newestRow(db, project, task, read, below?): T | null // read()'s newest row, the task's packed runs written out only until none is newer
 export function firstRowAfter(db, project, task, read, above): T | null // the same, upward
 export function projectsOf(db: Database, task: string): { project: string; ran: boolean }[] // packed hits read where they lie
@@ -674,9 +675,9 @@ A run writes no `runs` row for a cache hit. It packs each hit as it settles (`pa
 
 `expandHits(db)` writes every kept row out (a `scope` only its runs':
 one run, a window by first `runs` id, or since a time; a row per hit of
-every run since the last reader took `vx why` 7 s): the `runs` rows `runRecordOf` would have built (`hitRecords`; `tests/hit-rows.test.ts` holds the two to each other) and the flaky record's first hit of a key, a transaction per run. Every reader of `runs` or the flaky record calls it first, for the runs it reads: `vx last --sql` for all, `vx info` before its counts, the `metrics.ts` and `failure-mode.ts` readers, `runFailures` and `taskLog`, `LocalHistoryProvider.loadFor` / `loadAll` / `recentTaskIds`, and a write of a failed key or a late upload error. It asks a connection once, and again after that connection keeps hits. `vx why` and `vx last --log` ask for a task's newest run through `newestRow`. `tests/kept-hits.test.ts` fails a source file that reads those rows without it.
+every run since the last reader took `vx why` 7 s): the `runs` rows `runRecordOf` would have built (`hitRecords`; `tests/hit-rows.test.ts` holds the two to each other) and the flaky record's first hit of a key, a transaction per run. Every reader of `runs` or the flaky record calls it first, for the runs it reads: `vx last --sql` for all, the `metrics.ts` and `failure-mode.ts` readers, `runFailures` and `taskLog`, `LocalHistoryProvider.loadFor` / `loadAll` / `recentTaskIds`, and a write of a failed key or a late upload error. It asks a connection once, and again after that connection keeps hits. `vx why` and `vx last --log` ask for a task's newest run through `newestRow`. `tests/kept-hits.test.ts` fails a source file that reads those rows without it.
 
-What does not write them out: a run of only hits (it reads no history), and a plan. `resourcesFor` and `durationsFor`, which `@vzn/vx-history` asks before every run that executes, read the producers of kept hits from `hit_keys` where they lie (`json_each`). A reader pays for the runs it reads: about 60 ms per 8,000 hits.
+What does not write them out: a run of only hits (it reads no history), and a plan. `resourcesFor` and `durationsFor`, which `@vzn/vx-history` asks before every run that executes, read the producers of kept hits from `hit_keys` where they lie (`json_each`), newest list first until each task asked for has one. Nor does `vx info`: `keptHitsSince` counts them. A reader pays for the runs it reads: about 60 ms per 8,000 hits.
 
 `vx last --sql` sees the rows (the verb writes them out first). Another tool reading `cache.db` directly sees hits only up to the last reader.
 

@@ -397,6 +397,48 @@ describe('workspace config bytecode', () => {
     TIMEOUT,
   )
 
+  // Each answers another way in a bundle built as a browser's or an import's.
+  const LOOKS: Array<[string, Record<string, string>, string, string]> = [
+    ['process.browser', {}, "process.browser ? 'browser' : 'node'", 'node'],
+    [
+      'the `require` build of a package a CommonJS one loads',
+      {
+        'dual/package.json': JSON.stringify({
+          name: 'dual',
+          exports: { import: './esm.mjs', require: './cjs.cjs' },
+        }),
+        'dual/esm.mjs': "export default 'import'\n",
+        'dual/cjs.cjs': "module.exports = 'require'\n",
+        'user/package.json': JSON.stringify({ name: 'user', main: 'index.js' }),
+        'user/index.js': "const d = require('dual')\nmodule.exports = d.default ?? d\n",
+      },
+      'user',
+      'require',
+    ],
+    [
+      'a file loaded through a renamed `require`',
+      {
+        'user/package.json': JSON.stringify({ name: 'user', main: 'index.js' }),
+        'user/index.js':
+          "let v = 'none'\ntry { const load = require; v = load('./lang/' + 'fr.js') } catch {}\nmodule.exports = v\n",
+        'user/lang/fr.js': "module.exports = 'fr'\n",
+      },
+      'user',
+      'fr',
+    ],
+  ]
+  for (const [what, files, value, want] of LOOKS)
+    it(
+      `every run sees ${what}`,
+      async () => {
+        for (const [name, text] of Object.entries(files))
+          await Bun.write(path.join(root, 'node_modules', name), text)
+        await writeProbe(value, value === 'user' ? "import user from 'user'" : '')
+        expect([probe().value, probe().value, probe().value]).toEqual([want, want, want])
+      },
+      TIMEOUT,
+    )
+
   it(
     'a linked config retargeted at the same bytes loads the new target, not the old bundle',
     async () => {
@@ -441,6 +483,46 @@ describe('workspace config bytecode', () => {
       probe()
       expect(probe().bundled).toBe(false)
       expect(await compiled()).toEqual([])
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'runs strict code in the bundle too, and a package that is not strict as it was',
+    async () => {
+      // The bundle was loose code: a forgotten `let` failed one run and no other.
+      const loose = path.join(root, 'node_modules', 'vx-loose')
+      await mkdir(loose, { recursive: true })
+      await writeFile(path.join(loose, 'package.json'), JSON.stringify({ name: 'vx-loose' }))
+      await writeFile(
+        path.join(loose, 'index.js'),
+        'exports.set = () => { undeclaredByLoose = 5; return undeclaredByLoose }\n',
+      )
+      await writeProbe(
+        '`${undeclared()} ${loose.set()} ${(function (this: unknown) { return this === undefined })()}`',
+        "import loose from 'vx-loose'\n" +
+          'const undeclared = () => { try { forgotten = 1; return "set" } catch (e) { return (e as Error).name } }',
+      )
+      const said = 'ReferenceError 5 true'
+      expect(probe()).toMatchObject({ value: said, bundled: false })
+      expect(probe()).toMatchObject({ value: said, bundled: true })
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'loads a package that is not strict from source where a path names its file',
+    async () => {
+      const loose = path.join(root, 'node_modules', 'vx-loose')
+      await mkdir(loose, { recursive: true })
+      await writeFile(path.join(loose, 'package.json'), JSON.stringify({ name: 'vx-loose' }))
+      await writeFile(
+        path.join(loose, 'index.js'),
+        // Many comments: finding no directive after them took seconds.
+        `${'/* a */\n'.repeat(40)}exports.set = () => { undeclaredByLoose = 5; return undeclaredByLoose }\n`,
+      )
+      await writeProbe('String(loose.set())', "import loose from '../vx-loose/index.js'")
+      for (let i = 0; i < 3; i++) expect(probe()).toMatchObject({ value: '5', bundled: false })
     },
     TIMEOUT,
   )

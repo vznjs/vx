@@ -75,6 +75,7 @@ import {
   type TaskOutcome,
   undeclaredDepsError,
   unresolvedRequests,
+  foldReach,
 } from '../graph/index.js'
 import {
   applyKeyHooks,
@@ -105,7 +106,13 @@ import { orderDefaultBuilds } from './default-build-order.js'
 import { FingerprintWatch } from './fingerprint-watch.js'
 import type { VxPlugin } from './plugin.js'
 import { graphCounts, memoGraph, type GraphMemo } from './graph-memo.js'
-import { askIgnoredOutputs, gatedOutputs } from './stable-keys.js'
+import {
+  askIgnoredOutputs,
+  gatedOutputs,
+  readerLinks,
+  rootOutputLinks,
+  workspaceInputsReach,
+} from './stable-keys.js'
 import { cacheRefs, currentBranch, resolveCacheScope } from './run-context.js'
 import { unkeyedWriters } from './unkeyed-outputs.js'
 import { createHashCache, type HashCache, setUnkeyedWriters } from './task-hash.js'
@@ -274,6 +281,7 @@ export async function prepareRunLocked(
       store.claimedBytes,
       store.fingerprintsAt,
       store.keyedExtras,
+      discoveryOf(ws.projectMetas).hashes,
     )
     // What a run holds whether or not it has tasks: an empty run still
     // carries the cache and watch, so the caller closes them uniformly.
@@ -1028,8 +1036,9 @@ function excludes(options: CoreRunOptions): boolean {
 /** The tasks whose hit is proved file by file (`currentHit`), with where their files are. */
 function* warmable(nodes: Iterable<TaskNode>): Generator<readonly [string, string]> {
   for (const n of nodes) {
-    if (n.config.cache !== true || (n.config.outputs?.files?.length ?? 0) === 0) continue
-    if ((n.config.outputs?.workspaceFiles?.length ?? 0) > 0) continue
+    const { files, workspaceFiles } = n.config.outputs ?? {}
+    if (n.config.cache !== true || (files?.length ?? 0) + (workspaceFiles?.length ?? 0) === 0)
+      continue
     yield [n.id, n.projectDir]
   }
 }
@@ -1089,7 +1098,11 @@ async function enumerateGit(
     answered = true
   }
   enumerating.then(answer, answer)
-  const warming = localCache.memo.warmOutputs(warmable(nodes.values()), () => answered)
+  const warming = localCache.memo.warmOutputs(
+    warmable(nodes.values()),
+    () => answered,
+    workspaceRoot,
+  )
   warming.catch(() => {})
   const enumeration = await enumerating
   localCache.memo.holdBlobSizes()
@@ -1112,6 +1125,9 @@ async function enumerateGit(
       : graphCounts(nodes, hashCache.folds, hashCache.graph)
   await applied
   await settleIgnored(gitFilesCache, enumeration)
+  const loose = [...enumeration.edited, ...(enumeration.untracked ?? [])]
+  gitFilesCache.outputLinks = rootOutputLinks(nodes, workspaceRoot, enumeration.links, loose)
+  gitFilesCache.readerLinks = readerLinks(nodes, workspaceRoot, enumeration.links, loose)
   await warming
   mark('git enumeration')
   return { gitFilesCache, dependents, nestedDirsByProject: asked.nestedDirsByProject }
@@ -1225,13 +1241,12 @@ async function applyKeyStages(
         return live
       },
     )
+    const { hashes } = discoveryOf(projectMetas)
+    if (hashes !== undefined) hashes.folds = foldReach(nodes)
     await applyKeyHooks(
       plugins,
       nodes,
-      withExtraHashes(
-        { workspaceRoot, cacheDir, warn: warnOf(log), locked },
-        discoveryOf(projectMetas).hashes,
-      ),
+      withExtraHashes({ workspaceRoot, cacheDir, warn: warnOf(log), locked }, hashes),
     )
   }
   refuseFiltersThroughGroups(nodes)
@@ -1266,7 +1281,7 @@ async function applyKeyStages(
       })
     }
   }
-  orderDefaultBuilds(nodes, workspaceRoot)
+  orderDefaultBuilds(nodes, workspaceRoot, gitFilesCache.ignoredOutputs)
   return { keyOnly, excluded }
 }
 
@@ -1485,8 +1500,11 @@ function refuseCacheInOutputs(
   if (dir === undefined) return
   const under = (base: string) => dir === base || dir.startsWith(base + path.sep)
   const reaches = (globs: readonly string[], base: string, scope: 'project' | 'workspace') => {
-    const take = restorableOutput(globs, scope)
     const rel = relPosix(base, dir)
+    // By the globs' heads first: a matcher per task was 29 ms of a cached run
+    // of 1,000 packages that build into one root folder.
+    if (!workspaceInputsReach(globs, [rel])) return false
+    const take = restorableOutput(globs, scope)
     return ['cache.db', 'cache.lock'].some((f) => take(rel === '' ? f : `${rel}/${f}`))
   }
   const walls = outputWallsOf(nestedDirsByProject)

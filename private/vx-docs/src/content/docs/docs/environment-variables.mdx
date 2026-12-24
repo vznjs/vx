@@ -279,7 +279,7 @@ publish: {
 
 ### A setting for one run
 
-Every vx setting has a `VX_` variable. Set it for one command:
+Every vx setting but `outputs.clean` and `cache.upload.failures` has a `VX_` variable. Set it for one command:
 
 ```sh
 VX_RUN_CONCURRENCY=50% vx run test
@@ -375,7 +375,7 @@ Names the command gets and whose values go in the key. Default `[]`.
 
 - Unset, empty and `'x'` are three different keys.
 - A value that is not valid UTF-8 fails the run, naming the variable, never its value.
-- `vx why` names a changed variable. A masked one shows as hashes.
+- `vx why` names a changed variable and shows its value as a hash. A masked one shows its name alone.
 
 ### `pipelines.<name>.env`
 

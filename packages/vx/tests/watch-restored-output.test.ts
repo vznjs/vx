@@ -7,6 +7,7 @@
 // and started one more cycle: `changed solid-js h/dist/h.cjs`. `check` reads
 // `build`'s outputs only where git lists them, and git ignores them whole.
 
+import { existsSync } from 'node:fs'
 import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -141,6 +142,38 @@ it("a hit's restore is a writer of the run's command windows", async () => {
     'cache-hit',
     'app#build',
   ])
+})
+
+// A sandbox takes a moment to start: heard in it, the deletion of a committed
+// output had no writer, and `vx watch` ran the generator for ever.
+it('clearing the outputs before a command is inside a window of its own', async () => {
+  root = await makeWorkspace({ prefix: 'vx-clear-window-' })
+  const dir = await addProject(root, 'app', {
+    config: `export default { tasks: {
+      gen: { exec: { command: 'mkdir -p gen && cp src/a.txt gen/o' }, inputs: { files: ['src/**'] }, outputs: { files: ['gen/**'] }, cache: false },
+    } }\n`,
+    files: { 'src/a.txt': 'a1\n', 'gen/o': 'old\n' },
+  })
+  const windows = commandWindows()
+  const stood: boolean[] = []
+  const watched: typeof windows = {
+    ...windows,
+    open: (...a) => {
+      stood.push(existsSync(path.join(dir, 'gen', 'o')))
+      return windows.open(...a)
+    },
+  }
+  const silent: Logger = { status() {}, taskStdout() {}, taskStderr() {}, taskComplete() {} }
+  const r = await run({
+    cwd: root,
+    tasks: ['app#gen'],
+    log: silent,
+    handleSignals: false,
+    handoff: { commandWindows: watched },
+  })
+  expect(r.ok).toBe(true)
+  // The clear's, then the command's.
+  expect(stood).toEqual([true, false])
 })
 
 // A command's write to its own `outputs.workspaceFiles` lands outside its

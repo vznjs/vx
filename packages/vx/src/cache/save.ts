@@ -47,7 +47,7 @@ import {
 } from './zstd.js'
 import { isIndexLocked } from '../index-db/index.js'
 import { WalCheckpointer } from './checkpointer.js'
-import { markUnswept } from './unswept.js'
+import { sweepMark } from './unswept.js'
 import { declaredName, treePlan, usageOfEntry } from './restore.js'
 import {
   BUSY_TIMEOUT_MS,
@@ -233,6 +233,14 @@ export async function save(ix: StoreIndex, args: SaveArgs): Promise<void> {
   // Local writes off (`local:,remote:rw`): no artifact and no row here; the
   // LayeredCache packs the bytes itself for the upload.
   if (!ix.write) return
+  if (args.held === true) {
+    recordInputs(ix, args.hash, args.inputComponents ?? [])
+    ix.savedBytes.set(
+      args.hash,
+      ix.outputs.rowsOf(args.hash).reduce((n, r) => n + r.size, 0),
+    )
+    return
+  }
   // The constructor makes the cache directory; doing it again per save cost two
   // round trips.
   const endPack = span('save: pack')
@@ -259,6 +267,7 @@ export async function save(ix: StoreIndex, args: SaveArgs): Promise<void> {
         ...(args.inputComponents !== undefined ? { inputComponents: args.inputComponents } : {}),
       },
       'tar' in packed ? packed.tar : undefined,
+      true,
     ),
   )
   ix.savedBytes.set(args.hash, bytes)
@@ -700,6 +709,8 @@ export async function writeArtifactAndIndex(
    * scanned as is rather than decoded back out of the bytes just encoded.
    */
   tar?: Uint8Array,
+  /** Built here, by this run: a remote's entry has nothing under it to look at again. */
+  own = false,
 ): Promise<number> {
   // Validate BEFORE anything touches the final path: network bytes that went
   // live first would leave a corrupt artifact for every later reader. The parse
@@ -915,6 +926,7 @@ export async function writeArtifactAndIndex(
       scanned.exec?.cpuMs ?? null,
       scanned.exec?.peakRssBytes ?? null,
       ix.runId ?? null,
+      own ? sweepMark(ix, hash) : null,
     )
     if (stdoutBlob === null) deleteStdout.run(hash)
     else upsertStdout.run(hash, stdoutBlob)
@@ -973,7 +985,6 @@ export function flushIndex(ix: StoreIndex): void {
   try {
     ix.db
       .transaction(() => {
-        markUnswept(ix)
         for (let i = 0; i < batch.length; i++) {
           // An error that rolls the whole transaction back (a full disk, a busy
           // lock) leaves nothing to go on in: the rest fail with it.
@@ -1011,7 +1022,6 @@ export function flushIndex(ix: StoreIndex): void {
     ix.lockStuck = false
     ix.db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
   }
-  if (ix.sweeps !== undefined) ix.sweeps.marked = true
   if (ix.checkpoints === 'armed') startCheckpointer(ix)
   for (let i = 0; i < batch.length; i++) batch[i]!.settle(failed.get(i))
 }

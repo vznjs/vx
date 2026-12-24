@@ -31,9 +31,11 @@ import {
   keychainToken,
   MAX_TIMER_MS,
   OutageBreaker,
+  Reach,
   refusal,
   remoteLabel,
   uploadDeadlineMs,
+  UploadGate,
   withRetry,
 } from '../remote-http.js'
 
@@ -103,6 +105,12 @@ export function resolveNxCacheConfig(
 export class NxRemoteCache implements RemoteCacheLayer {
   private disabled = false
   private readonly breaker = new OutageBreaker()
+  private readonly uploads = new UploadGate()
+  private readonly reach: Reach
+  /** Core's `answerMs`: how long a download may take to start (`Reach`). */
+  get answerMs(): number | undefined {
+    return this.disabled ? undefined : this.reach.answerMs
+  }
   /**
    * A `403` on a write is the spec's read-only token (a CI's pull-request
    * token): uploads stop, reads go on. Read as a refused token, it turned
@@ -125,6 +133,7 @@ export class NxRemoteCache implements RemoteCacheLayer {
     private readonly fetchImpl: typeof fetch = fetch,
     private readonly wait: (ms: number) => Promise<void> = Bun.sleep,
   ) {
+    this.reach = new Reach(config.url, config.timeoutMs)
     this.endpoint = `${config.url}/v1/cache`
     this.token = config.token
     this.keychainRemote = {
@@ -174,12 +183,14 @@ export class NxRemoteCache implements RemoteCacheLayer {
         () =>
           withRetry(
             () =>
-              this.fetchImpl(url, {
-                method,
-                headers,
-                ...(body === undefined ? {} : { body }),
-                signal: (limit = new Deadline(ms)).signal,
-              }),
+              this.reach.hear(() =>
+                this.fetchImpl(url, {
+                  method,
+                  headers,
+                  ...(body === undefined ? {} : { body }),
+                  signal: (limit = new Deadline(ms)).signal,
+                }),
+              ),
             this.config.retries,
             this.wait,
             this.cooldown,
@@ -256,7 +267,7 @@ export class NxRemoteCache implements RemoteCacheLayer {
   async put(hash: string, body: Blob, meta?: { replace?: true }): Promise<void | false> {
     // Nothing sent, so no upload is counted.
     if (this.disabled || this.writesRefused) return false
-    const res = await this.request('PUT', hash, body)
+    const res = await this.uploads.through(body.size, () => this.request('PUT', hash, body))
     if (res === undefined) return false
     // The spec answers 200; a store behind it may say 201 or 204.
     if (res.ok) return

@@ -58,3 +58,20 @@ export function standingFor(standIns: StandIns, ids: Iterable<string>): Set<stri
       }
   return found
 }
+
+const TWIN_OF = Symbol('vx.twinOf')
+
+/** Mark `node` as a second node of the task `id`, run at another moment (`orderDefaultBuilds`). */
+export function setTwinOf(node: TaskNode, id: string): void {
+  ;(node as { [TWIN_OF]?: string })[TWIN_OF] = id
+}
+
+/** Whether `node` is a second node of a task: a key and a report name the task once. */
+export function isTwin(node: TaskNode): boolean {
+  return TWIN_OF in node
+}
+
+/** The task `node` is: its id, or a twin's task. What a key folds and a row names. */
+export function idOfTask(node: TaskNode): string {
+  return (node as { [TWIN_OF]?: string })[TWIN_OF] ?? node.id
+}

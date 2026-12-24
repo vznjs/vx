@@ -333,6 +333,7 @@ export function stdoutToStderr(): () => void // JS routes to stdout → stderr u
 export async function loadProjectConfigs(
   configPaths: readonly string[],
   root?: string,
+  width?: number, // 1: strictly in order
 ): Promise<ProjectConfig[]>
 
 // The batch throws util's ConfigsRefused when more than one config refuses.
@@ -506,7 +507,9 @@ readers that reach it here.
   so `vx run --all` read it and a `--filter` of the reader alone did not
   (D-122). `globalThis` is watched with the built-ins above: put back,
   refused naming `globalThis.<key>`; a constant configs share goes in a
-  module each one imports. Cost: +3 ms on a cold 300-config load, none warm.
+  module each one imports. A key an installed package adds as it loads (its
+  own registry, for a second copy of itself) stays, when no workspace file
+  the configs reach names it. Cost: +3 ms on a cold 300-config load, none warm.
 - Nor change a module another config imports: first loads share the
   module registry, so a config's `reg.push('a')` on a shared module reached
   every config evaluated after it, and the lock recorded b's `echo a,b` beside
@@ -516,8 +519,17 @@ readers that reach it here.
   module that two or more of them reach by static import, in the order the
   configs reach them, and notes what its exports hold: every value reached
   through own properties and `Map` / `Set` entries, compared by identity,
-  getters not called (`module-state.ts`). Once every config has loaded, a
-  change is refused, naming the export and the module; a throwaway worker
+  getters not called (`module-state.ts`). What an object of a package's class holds
+  is noted apart: a validator fills its own cache as it is used, a flag
+  builder takes a flag, and they look alike. When only that changed, the
+  importers are evaluated once more, one after another in one worker, with
+  the shared modules' objects put back in between (`undoTo`), and the change
+  is refused only if a config's value then differs. A class with private
+  fields cannot be put back: its importers get a worker each. Nor can a
+  closure, unseen: the look goes last importer first, and a difference is
+  checked in a fresh worker. That costs
+  about 1 ms an importer, and nothing when no such object changed. Once every config has
+  loaded, any other change is refused, naming the export and the module; a throwaway worker
   evaluates each importer alone to name the config that made it, as
   D-119 does. Importing first evaluates nothing a config would not, and
   what could make a shared module evaluate differently by order is a
@@ -640,7 +652,9 @@ that throws on require or exports no default object (its bytes lost to a power c
 The bundle is built from the bytes the manifest records, transpiled
 with `import.meta`, `__dirname` and `__filename` replaced by the
 source file's own location, and `process.env.NODE_ENV` left to read at
-run time (Bun inlines it by default, and the name folds no env). A graph the bundle could run differently
+run time (Bun inlines it by default, and the name folds no env). It is strict
+code, as the ES modules it was built from are; a package with a CommonJS file
+that does not ask for that stays in `node_modules`. A graph the bundle could run differently
 gets a `skip` manifest and loads from source while its inputs stay the
 same: an `import.meta` field other than `dir dirname path filename file
 url main`, a computed `require`/`import()` or `require.resolve`, a
@@ -1295,6 +1309,8 @@ export interface AffectedArgs {
   /** The tracked symlinks, from the run's enumeration; null or absent
    *  spawns `git ls-files -s` here. */
   links?: () => Promise<readonly string[] | null>
+  /** Links git ignores that an input names without a wildcard; asked only when something changed. */
+  ignoredLinks?: () => Promise<readonly string[]>
 }
 
 export function affectedProjects(args: AffectedArgs): Promise<Set<string>>
@@ -1309,6 +1325,7 @@ export interface AffectedChanges {
   wide?: boolean // wholeBy's file reached every project, not only those a claim named
   nested?: readonly string[] // changed nested repositories, workspace-relative: each stands for its files
   dirLinks?: ReadonlySet<string> // changed paths that are (or were) a link to a directory, and the nested repositories, workspace-relative
+  links?: readonly string[] // every link git tracks, and the ignored ones a task's inputs name, workspace-relative
   dirLinksIn?: ReadonlyMap<string, ReadonlySet<string>> // project → its dirLinks and nested repositories, project-relative
   untrackedIn?: ReadonlyMap<string, ReadonlySet<string>> // project → its untracked changed paths, project-relative
   untracked?: ReadonlySet<string> // the changed paths git tracks neither now nor at the base, workspace-relative
@@ -1737,7 +1754,9 @@ an import: `<file> imports '<name>', which no node_modules above it
 provides`, looked up from that file. Builtins, `@vzn/vx`
 (the core alias), relative or absolute specifiers, and package.json
 subpath imports (`#tasks`: Bun maps them inside the package and never asks
-the registry, D-28) are never listed. Nor is a self-reference: a
+the registry, D-28) are never listed. Nor, where a `node_modules` stands
+above the file, is one it can do without: used only as a type, or behind an
+`import()` or a `require()`, which may catch it missing. Nor is a self-reference: a
 specifier naming the package the config sits in, whose nearest
 `package.json` has `exports`, resolves inside it (D-29).
 Nor is a specifier the nearest `tsconfig.json` (else `jsconfig.json`) maps,
@@ -2244,13 +2263,14 @@ directory edited, no install) leaves the digests now unlike the record,
 so the file is held instead to its digests under the recorded extras'
 hashes (`asOf`): a lockfile changed beside the edit refuses still.
 Such a claimant's file names its extras, so another set of them refuses
-too. A claimant that cannot answer so (not `lockfileClaim`) is not held.
+too. A claimant that cannot answer so (not `lockfileClaim`) is held to its
+digests now, so an edit to one of its extra files refuses as well.
 `--affected`'s check of the record (`claimedOwners`) and `vx lock
 --check` (`sameRecord`) hold the file the same way.
 
 The files the digests read besides the lockfile (`extras`) are handed
 to the claimant with their recorded hashes; when one moved, the digests
-are not compared: a `link:` or `file:` directory is source edited with
+now are not compared: a `link:` or `file:` directory is source edited with
 no install, and refusing each edit until `vx lock` failed eight
 conformance cases (`inputs/link-dir-dependency-edit-reruns` and its
 kin). `lockfileClaim` re-hashes them and digests anew (through the memo)

@@ -93,7 +93,7 @@ describe('a full index', () => {
         "INSERT INTO output_files(entry_hash, path, size_bytes, mode, mtime_ms) VALUES ('h1', ?, 0, 0, 0)",
       )
       fill(cache, (i, pad) => junk.run(`junk/${i}/${pad}`))
-      cache.memo.recordOutputStamps('h1', proj, root)
+      void cache.memo.recordOutputStamps('h1', proj, root)
       const paths =
         cache.memo
           .loadOutputFilesBatch(['h1'])

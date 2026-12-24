@@ -28,8 +28,9 @@ import {
   readLockfileMemo,
   writeLockfileMemo,
 } from '../memo/index.js'
-import { relPosix, UserError, xxh3, xxh3hex } from '../util/index.js'
-import { BASE_SIDE, externalSelects } from '../workspace/index.js'
+import { outputMatcher, relPosix, UserError, xxh3, xxh3hex } from '../util/index.js'
+import { BASE_SIDE, externalSelects, REVIEW_FILE } from '../workspace/index.js'
+import type { ProjectConfig } from '../config.js'
 import type { TaskNode } from '../graph/index.js'
 import type {
   ExternalMoved,
@@ -56,7 +57,8 @@ export interface LockfileClaimOptions<L = unknown> {
    * of). Their content hashes ('' when absent; unreadable refuses) reach
    * `digest` as `files` and join the memo's identity, so an edited patch
    * moves the key. A directory (a local path dependency) hashes every file
-   * under it but `node_modules` and `.git`. Called only when the memo misses.
+   * under it but `node_modules`, `.git` and what a task declares as its
+   * outputs (`dependsOn` keys those). Called only when the memo misses.
    */
   readonly extraFiles?: (text: string) => readonly string[]
   /** Folded into the memo's identity: bump when `digest` folds differently. */
@@ -115,6 +117,9 @@ export type ExternalDigests = ReadonlyMap<
   { readonly install: string; readonly names: ReadonlyMap<string, string> }
 >
 
+/** Whether a project (by member path), with a task's `inputs.external`, folds one extra file. */
+type Reach = (member: string, external: readonly string[] | undefined) => Promise<boolean>
+
 /** What a lockfile plugin spreads into `definePlugin` (`fingerprint`, `key`), and `links` for its own stages. */
 export interface LockfileClaimHooks<L = unknown> {
   readonly fingerprint: FingerprintClaim
@@ -162,12 +167,12 @@ export function hashExtra(
 ): Promise<string> {
   const abs = path.resolve(workspaceRoot, rel)
   if (hashes === undefined) return hashOf(abs, rel)
-  let held = hashes.get(abs)
+  let held = hashes.held.get(abs)
   if (held === undefined) {
-    held = hashOf(abs, rel)
-    hashes.set(abs, held)
+    held = hashOf(abs, rel, hashes)
+    hashes.held.set(abs, held)
     // A refusal is the read's, never the memo's: the next ask reads again.
-    held.catch(() => hashes.delete(abs))
+    held.catch(() => hashes.held.delete(abs))
   }
   return held
 }
@@ -178,7 +183,102 @@ export function hashExtra(
  * and each would walk and read all of it.
  * A run hashes before any task starts, so no task's write falls between.
  */
-export type ExtraHashes = Map<string, Promise<string>>
+export interface ExtraHashes {
+  readonly held: Map<string, Promise<string>>
+  /** The workspace's declared outputs, asked only for a directory. */
+  readonly declared?: () => Promise<OutputWriters>
+  /** What each directory's hash left out, by its absolute path; filled with `held`. */
+  readonly built?: Map<string, BuiltFiles>
+  /** Whether `task`'s key folds `dep`'s, however deep. Set once the run has its graph. */
+  folds?: (task: string, dep: string) => boolean
+  /** Each claimant's answer for a task, asked again at the run's end. */
+  readonly parts?: BuiltPart[]
+}
+
+/** The tasks that declare a file, by its real absolute path, as an output; none for any other. */
+export type OutputWriters = (abs: string) => readonly string[]
+
+/** The files of one directory tasks declare as outputs: who declares them, and their hash. */
+export type BuiltFiles = readonly { readonly by: readonly string[]; hash: string }[]
+
+/** What a task's key takes of the files `hashes` left out: undefined when nothing. */
+type BuiltPart = (
+  task: Pick<TaskNode, 'id' | 'projectDir' | 'config'>,
+  hashes: ExtraHashes,
+) => Promise<string | undefined>
+
+/** The tasks whose key took files a task builds that are others now, of `tasks`. */
+export async function builtMoved(
+  tasks: Iterable<TaskNode>,
+  then: ExtraHashes,
+  now: ExtraHashes,
+): Promise<string[]> {
+  const out: string[] = []
+  for (const task of tasks)
+    for (const part of then.parts ?? [])
+      if ((await part(task, then)) !== (await part(task, now))) {
+        out.push(task.id)
+        break
+      }
+  return out
+}
+
+/**
+ * What the tasks of `projects` (every one of the workspace, by absolute
+ * directory, never a run's alone: a key must not depend on what runs beside
+ * it) declare as outputs.
+ */
+export async function declaredOutputs(
+  workspaceRoot: string,
+  projects: Iterable<readonly [dir: string, name: string, config: ProjectConfig | undefined]>,
+): Promise<OutputWriters> {
+  type Matcher = { readonly by: string; readonly matches: (rel: string) => boolean }
+  const root = await realpath(workspaceRoot)
+  const own = new Map<string, Matcher[] | (() => Matcher[])>()
+  const anywhere = new Map<string, { by: string[]; matches: (rel: string) => boolean }>()
+  for (const [dir, name, config] of projects) {
+    const tasks = Object.entries(config?.tasks ?? {})
+    // Matchers are made for the few projects a directory stands in.
+    own.set(path.join(root, path.relative(workspaceRoot, dir)), () =>
+      tasks.flatMap(([task, { outputs }]) =>
+        (outputs?.files?.length ?? 0) > 0
+          ? [{ by: `${name}#${task}`, matches: outputMatcher(outputs!.files!) }]
+          : [],
+      ),
+    )
+    for (const [task, { outputs }] of tasks) {
+      const globs = outputs?.workspaceFiles ?? []
+      if (globs.length === 0) continue
+      const same = anywhere.get(globs.join('\0'))
+      if (same !== undefined) same.by.push(`${name}#${task}`)
+      else
+        anywhere.set(globs.join('\0'), { by: [`${name}#${task}`], matches: outputMatcher(globs) })
+    }
+  }
+  const matchersAt = (dir: string): Matcher[] => {
+    const at = own.get(dir)!
+    if (Array.isArray(at)) return at
+    const made = at()
+    own.set(dir, made)
+    return made
+  }
+  return (abs) => {
+    const by: string[] = []
+    if (abs.startsWith(root + path.sep)) {
+      const rel = relPosix(root, abs)
+      for (const m of anywhere.values()) if (m.matches(rel)) by.push(...m.by)
+    }
+    // The nearest project above holds the file: another's `files` stop there.
+    for (let dir = path.dirname(abs); ; dir = path.dirname(dir)) {
+      if (own.has(dir)) {
+        const rel = relPosix(dir, abs)
+        for (const m of matchersAt(dir)) if (m.matches(rel)) by.push(m.by)
+        return by
+      }
+      if (dir === path.dirname(dir)) return by
+    }
+  }
+}
 
 const RUN_HASHES = Symbol('vx.extraHashes')
 
@@ -212,12 +312,16 @@ export function answeredAsRecorded(answer: unknown): boolean {
   return (answer as { [AS_RECORDED]?: true } | undefined)?.[AS_RECORDED] === true
 }
 
-async function hashOf(abs: string, rel: string): Promise<string> {
+async function hashOf(abs: string, rel: string, hashes?: ExtraHashes): Promise<string> {
   try {
     return xxh3hex(await Bun.file(abs).bytes())
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code
-    if (code === 'EISDIR') return hashDir(abs)
+    if (code === 'EISDIR') {
+      const { hash, built } = await hashDir(abs, await hashes?.declared?.())
+      hashes?.built?.set(abs, built)
+      return hash
+    }
     if (code === 'ENOENT' || code === 'ENOTDIR') return ''
     throw unreadable(rel, err)
   }
@@ -229,8 +333,13 @@ function unreadable(rel: string, err: unknown): UserError {
   )
 }
 
-/** Names `hashDir` never reads: an install, git's own files, `vx watch`'s probe. */
-export const UNHASHED: ReadonlySet<string> = new Set(['node_modules', '.git', '.vx-watch-probe'])
+/** Names `hashDir` never reads: an install, git's own files, `vx watch`'s probe, the copy `vx lock` writes. */
+export const UNHASHED: ReadonlySet<string> = new Set([
+  'node_modules',
+  '.git',
+  '.vx-watch-probe',
+  REVIEW_FILE,
+])
 
 /**
  * Every file under `dir` but its `node_modules` and `.git`, as `rel\0hash`
@@ -239,9 +348,26 @@ export const UNHASHED: ReadonlySet<string> = new Set(['node_modules', '.git', '.
  * The walk never enters `node_modules` or `.git`: a glob of `**` that
  * dropped them after would list every file under them. A linked directory
  * that is one of its own ancestors is not entered again.
+ * Nor is a file a task declares as its output read, by its real place (Yarn 1
+ * names `node_modules/lib`, a link to the package): the run writes it, so read
+ * here it moved every key the run had taken. Nothing else there is `''`, the
+ * folder before its build. `built` is what was left out, for a task that
+ * does not key on the one that writes it.
  */
-async function hashDir(dir: string): Promise<string> {
+async function hashDir(
+  dir: string,
+  declared?: OutputWriters,
+): Promise<{ hash: string; built: BuiltFiles }> {
   const rels: string[] = []
+  const left = new Map<string, { by: readonly string[]; rels: string[] }>()
+  const add = (rel: string, real: string): void => {
+    const by = declared?.(real) ?? []
+    if (by.length === 0) return void rels.push(rel)
+    const key = by.join('\0')
+    const group = left.get(key)
+    if (group === undefined) left.set(key, { by, rels: [rel] })
+    else group.rels.push(rel)
+  }
   const walk = async (rel: string, real: string, ancestors: readonly string[]): Promise<void> => {
     const entries = await readdir(path.join(dir, rel), { withFileTypes: true })
     await Promise.all(
@@ -251,14 +377,16 @@ async function hashDir(dir: string): Promise<string> {
         // mid-walk it keyed a passing file or failed `vx lock` with ENOENT.
         if (UNHASHED.has(e.name)) return
         const child = rel === '' ? e.name : `${rel}/${e.name}`
-        if (e.isFile()) return void rels.push(child)
+        if (e.isFile()) return add(child, path.join(real, e.name))
         if (e.isDirectory()) return walk(child, path.join(real, e.name), [...ancestors, real])
         // A link, or an entry the filesystem gave no type: what it names decides.
         const abs = path.join(dir, child)
         const st = await stat(abs).catch(() => undefined)
-        if (st?.isFile()) rels.push(child)
-        else if (st?.isDirectory()) {
-          const target = await realpath(abs)
+        if (st === undefined) return
+        const target = await realpath(abs)
+        if (st.isFile()) {
+          add(child, target)
+        } else if (st.isDirectory()) {
           if (target !== real && !ancestors.includes(target))
             await walk(child, target, [...ancestors, real])
         }
@@ -266,11 +394,17 @@ async function hashDir(dir: string): Promise<string> {
     )
   }
   await walk('', await realpath(dir), [])
-  rels.sort()
-  const lines = await Promise.all(
-    rels.map(async (rel) => `${rel}\0${xxh3hex(await Bun.file(path.join(dir, rel)).bytes())}`),
+  const hashed = async (some: string[]): Promise<string> => {
+    some.sort()
+    const lines = await Promise.all(
+      some.map(async (rel) => `${rel}\0${xxh3hex(await Bun.file(path.join(dir, rel)).bytes())}`),
+    )
+    return `dir\0${xxh3hex(lines.join('\n'))}`
+  }
+  const built = await Promise.all(
+    [...left.values()].map(async (g) => ({ by: g.by, hash: await hashed(g.rels) })),
   )
-  return `dir\0${xxh3hex(lines.join('\n'))}`
+  return { hash: declared !== undefined && rels.length === 0 ? '' : await hashed(rels), built }
 }
 
 /**
@@ -392,6 +526,8 @@ export function lockfileClaim<L = unknown>(
   // Its own memo row: the digests by name live beside, not in, the
   // claimant's row, which a run reads without them.
   const externalClaimant = xxh3hex(`${claimant}\0external`)
+  const extrasPerRun = new WeakMap<object, Promise<readonly string[]>>()
+  const builtPerRun = new WeakMap<object, BuiltPart>()
   const lockedPerRun = new WeakMap<
     object,
     Promise<((dir: string) => string | undefined) | undefined>
@@ -664,6 +800,106 @@ export function lockfileClaim<L = unknown>(
     }
     return p
   }
+  /** The extra files of this run's lockfile, each hashed. */
+  const extrasOnce = (ctx: KeyHookContext): Promise<readonly string[]> => {
+    let p = extrasPerRun.get(ctx)
+    if (p === undefined) {
+      p = (async () => {
+        // The lock records no digest of a whole file.
+        const rec = scope === 'project' ? await ctx.locked(file) : undefined
+        const rels = rec === undefined ? (await loadOnce(ctx)).extras : Object.keys(rec.extras)
+        const run = extraHashesOf(ctx)
+        await Promise.all(rels.map((rel) => hashExtra(ctx.workspaceRoot, rel, run)))
+        return rels
+      })()
+      extrasPerRun.set(ctx, p)
+    }
+    return p
+  }
+  /**
+   * Whether the extra file `rel` is in what a project folds: its digests with
+   * that file changed beside those without, the claimant's own answer. The memo
+   * keeps which members moved.
+   */
+  const reachOf = async (ctx: KeyHookContext, rel: string): Promise<Reach> => {
+    const at = await loadOnce(ctx)
+    const run = extraHashesOf(ctx)
+    const files = new Map(
+      await Promise.all(
+        at.extras.map(async (r) => [r, await hashExtra(ctx.workspaceRoot, r, run)] as const),
+      ),
+    )
+    const other = new Map(files).set(rel, xxh3hex(`${files.get(rel) ?? ''}\0changed`))
+    const text = async (): Promise<string> =>
+      decode(await Bun.file(path.join(ctx.workspaceRoot, file)).bytes())
+    const row = xxh3hex(`${claimant}\0reach\0${rel}`)
+    let memo = readLockfileMemo(ctx.cacheDir, file, row)
+    if (memo?.version !== version || memo.lock !== at.lock) {
+      const lockfile = await text()
+      const [then, now] = [digest(lockfile, files), digest(lockfile, other)]
+      memo = {
+        version,
+        lock: at.lock,
+        extras: {},
+        importers: Object.fromEntries(
+          [...then].map(([m, d]) => [m, d === now.get(m) ? 'same' : 'moved']),
+        ),
+        edges: {},
+      }
+      writeLockfileMemo(ctx.cacheDir, file, row, memo)
+    }
+    const members = new Map(Object.entries(memo.importers!))
+    let named: Promise<[ExternalDigests | undefined, ExternalDigests | undefined]> | undefined
+    return async (member, patterns) => {
+      const ext = options.external
+      if (patterns !== undefined && ext !== undefined) {
+        named ??= text().then((t) => [ext(t, files), ext(t, other)])
+        const [then, now] = await named
+        if (then !== undefined && now !== undefined)
+          return !Bun.deepEquals(
+            externalParts(then, member, patterns),
+            externalParts(now, member, patterns),
+          )
+      }
+      return members.get(nearestMember(members, member)) === 'moved' || members.get('.') === 'moved'
+    }
+  }
+  /**
+   * What a key takes of the files a folder's hash leaves out, for a task that
+   * folds none of the tasks declaring them: a build it does not name, or a
+   * formatter whose outputs are the folder's sources.
+   */
+  const builtPartOf = (ctx: KeyHookContext): BuiltPart => {
+    const reaches = new Map<string, Promise<Reach>>()
+    const dirsOf = new WeakMap<ExtraHashes, (readonly [string, BuiltFiles])[]>()
+    return async (task, hashes) => {
+      const rels = await extrasOnce(ctx)
+      let dirs = dirsOf.get(hashes)
+      if (dirs === undefined) {
+        dirs = rels.flatMap((rel) => {
+          const files = hashes.built?.get(path.resolve(ctx.workspaceRoot, rel)) ?? []
+          return files.length === 0 ? [] : [[rel, files] as const]
+        })
+        dirsOf.set(hashes, dirs)
+      }
+      const folds = extraHashesOf(ctx)?.folds
+      const lines: string[] = []
+      for (const [rel, files] of dirs) {
+        const left = files.filter(
+          ({ by }) => !by.some((id) => id === task.id || folds?.(task.id, id) === true),
+        )
+        if (left.length === 0) continue
+        if (scope === 'project') {
+          let reach = reaches.get(rel)
+          if (reach === undefined) reaches.set(rel, (reach = reachOf(ctx, rel)))
+          const member = memberOf(ctx.workspaceRoot, task.projectDir)
+          if (!(await (await reach)(member, task.config.inputs?.external))) continue
+        }
+        for (const { by, hash } of left) lines.push([rel, ...by, hash].join('\0'))
+      }
+      return lines.length === 0 ? undefined : xxh3hex(lines.sort().join('\n'))
+    }
+  }
   const loadOnce = (ctx: KeyHookContext): Promise<Digests<L>> => {
     let p = perRun.get(ctx)
     if (p === undefined) {
@@ -671,6 +907,31 @@ export function lockfileClaim<L = unknown>(
       perRun.set(ctx, p)
     }
     return p
+  }
+
+  /** A task's digest, or by name what its `inputs.external` lists. */
+  const ownParts = async (
+    task: TaskNode,
+    ctx: KeyHookContext,
+  ): Promise<Readonly<Record<string, string>> | undefined> => {
+    if (scope === 'project') {
+      // A key asked of a bare node (a test, a plugin probing) has no config.
+      const patterns = (task.config as TaskNode['config'] | undefined)?.inputs?.external
+      if (patterns !== undefined && options.external !== undefined) {
+        const ext = await externalOnce(ctx)
+        if (ext !== undefined) {
+          const parts = externalParts(ext, memberOf(ctx.workspaceRoot, task.projectDir), patterns)
+          return Object.fromEntries(
+            Object.entries(parts).map(([n, v]) => [n === '' ? part : `${part}:${n}`, v]),
+          )
+        }
+      }
+      const digestOf = await lockedOnce(ctx)
+      const own = digestOf?.(task.projectDir)
+      return own === undefined ? undefined : { [part]: own }
+    }
+    const digests = await loadOnce(ctx)
+    return digests.lock === '' ? undefined : { [part]: digests.lock }
   }
 
   return {
@@ -716,7 +977,7 @@ export function lockfileClaim<L = unknown>(
         const extAfter = extBefore === undefined ? undefined : externalOn(change.after, 'after')
         // `before` is read under the working tree's settings (a catalog the
         // lockfile names): where that is not what the base recorded, the
-        // names cannot say what moved.
+        // names cannot say what moved, and only the record can say whether.
         const { recorded } = change
         const asLocked =
           recorded === undefined || extAfter === undefined
@@ -724,12 +985,17 @@ export function lockfileClaim<L = unknown>(
             : Object.keys(recorded.extras).length === 0
               ? before
               : digest(decode(change.before), new Map(Object.entries(recorded.extras)))
+        let asNow: ReadonlyMap<string, string> | undefined
         const names: Array<string | ExternalMoved> = []
         for (const p of ctx.projects) {
           const member = memberOf(ctx.workspaceRoot, p.dir)
           const was = asLocked === undefined ? undefined : recorded!.of(p.name)
           if (was !== undefined && was !== digestFor(asLocked!, member)) {
-            names.push(p.name)
+            asNow ??= digest(
+              decode(change.after),
+              new Map([...Object.entries(recorded!.extras), ...extrasOf('after')]),
+            )
+            if (was !== digestFor(asNow, member)) names.push(p.name)
             continue
           }
           const whole = digestFor(before, member) !== digestFor(after, member)
@@ -796,24 +1062,16 @@ export function lockfileClaim<L = unknown>(
         : {}),
     },
     async key(task, ctx) {
-      if (scope === 'project') {
-        // A key asked of a bare node (a test, a plugin probing) has no config.
-        const patterns = (task.config as TaskNode['config'] | undefined)?.inputs?.external
-        if (patterns !== undefined && options.external !== undefined) {
-          const ext = await externalOnce(ctx)
-          if (ext !== undefined) {
-            const parts = externalParts(ext, memberOf(ctx.workspaceRoot, task.projectDir), patterns)
-            return Object.fromEntries(
-              Object.entries(parts).map(([n, v]) => [n === '' ? part : `${part}:${n}`, v]),
-            )
-          }
-        }
-        const digestOf = await lockedOnce(ctx)
-        const digest = digestOf?.(task.projectDir)
-        return digest === undefined ? undefined : { [part]: digest }
+      const parts = await ownParts(task, ctx)
+      const hashes = extraHashesOf(ctx)
+      if (hashes?.built === undefined) return parts
+      let of = builtPerRun.get(ctx)
+      if (of === undefined) {
+        builtPerRun.set(ctx, (of = builtPartOf(ctx)))
+        hashes.parts?.push(of)
       }
-      const digests = await loadOnce(ctx)
-      return digests.lock === '' ? undefined : { [part]: digests.lock }
+      const built = await of(task, hashes)
+      return built === undefined ? parts : { ...parts, [`${part}:built`]: built }
     },
     async links(ctx) {
       const digests = await load(ctx.workspaceRoot, ctx.cacheDir, false, extraHashesOf(ctx))
@@ -837,16 +1095,22 @@ export function lockfileClaim<L = unknown>(
  * folds a constant, whose spelling is key material.
  */
 function digestFor(members: ReadonlyMap<string, string>, member: string): string {
-  let dir = member
-  while (dir !== '.' && !members.has(dir)) {
-    const slash = dir.lastIndexOf('/')
-    dir = slash === -1 ? '.' : dir.slice(0, slash)
-  }
+  const dir = nearestMember(members, member)
   const own = members.get(dir)
   const root = members.get('.')
   if (own === undefined) return root ?? 'no-importer'
   if (root === undefined || dir === '.') return own
   return xxh3hex(`${own}\0${root}`)
+}
+
+/** The nearest listed member at or above `member`; the root when none is. */
+function nearestMember(members: ReadonlyMap<string, unknown>, member: string): string {
+  let dir = member
+  while (dir !== '.' && !members.has(dir)) {
+    const slash = dir.lastIndexOf('/')
+    dir = slash === -1 ? '.' : dir.slice(0, slash)
+  }
+  return dir
 }
 
 /**
@@ -862,11 +1126,7 @@ function externalParts(
   member: string,
   patterns: readonly string[] | undefined,
 ): Record<string, string> {
-  let dir = member
-  while (dir !== '.' && !ext.has(dir)) {
-    const slash = dir.lastIndexOf('/')
-    dir = slash === -1 ? '.' : dir.slice(0, slash)
-  }
+  const dir = nearestMember(ext, member)
   const own = ext.get(dir)
   const out: Record<string, string> = {}
   if (own === undefined) {

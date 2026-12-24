@@ -294,7 +294,8 @@ async function openVerbRemotes(
  */
 function lazyArtifacts(open: () => Promise<TaskArtifacts>): Required<TaskArtifacts> {
   let opened: Promise<TaskArtifacts> | undefined
-  const artifacts = (): Promise<TaskArtifacts> => (opened ??= open())
+  let ready: TaskArtifacts | undefined
+  const artifacts = (): Promise<TaskArtifacts> => (opened ??= open().then((a) => (ready = a)))
   return {
     save: async (key, task, run) => (await artifacts()).save(key, task, run),
     restore: async (key, task) => (await artifacts()).restore(key, task),
@@ -303,8 +304,17 @@ function lazyArtifacts(open: () => Promise<TaskArtifacts>): Required<TaskArtifac
     shareAs: async (key, as) => (await artifacts()).shareAs?.(key, as) ?? false,
     copyOf: async (key) => (await artifacts()).copyOf?.(key),
     refused: async (key) => (await artifacts()).refused?.(key),
+    // Its verbs save no entry another machine did: nothing to note before the cache is open.
+    savedElsewhere: (key) =>
+      void opened?.then(
+        (a) => a.savedElsewhere?.(key),
+        // quiet: a cache that would not open fails the call that asked it.
+        () => undefined,
+      ),
     resend: async (key) => (await artifacts()).resend(key),
     uploaded: async (key) => (await artifacts()).uploaded?.(key),
+    // Never opened, it laid nothing.
+    laid: (task, file) => ready?.laid?.(task, file),
   }
 }
 

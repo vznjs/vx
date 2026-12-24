@@ -534,6 +534,34 @@ export default [
   }),
 
   defineCase({
+    id: 'affected/edit-behind-ignored-link',
+    category: 'affected',
+    kind: 'correctness',
+    title: 'An edit behind an input link git ignores selects its project',
+    why: 'A setup script may put a link in a package, and git ignores the link. The task names it as an input, so its result depends on the file behind it. git lists no such link, but the file it points at is tracked and changed. Judging by git’s list alone skips the project after an edit that changes its result.',
+    from: ['affected-linked-inputs'],
+    needs: ['affected'],
+    workspace: {
+      projects: {
+        a: {
+          tasks: { test: { command: 'cat src/a.txt', inputs: ['src/**'], outputs: [] } },
+          files: { 'src/a.txt': 'a\n' },
+        },
+        b: {
+          tasks: { test: { command: 'cat conf.txt', inputs: ['conf.txt'], outputs: [] } },
+          files: { '.gitignore': 'conf.txt\n' },
+        },
+      },
+      files: { 'shared/conf.txt': 'S1\n' },
+    },
+    steps: [
+      { link: { 'packages/b/conf.txt': '../../shared/conf.txt' } },
+      { write: { 'shared/conf.txt': 'S2\n' } },
+      { affected: 'test', base: 'HEAD', expect: { exit: 0, ran: ['b#test'], notRan: ['a#test'] } },
+    ],
+  }),
+
+  defineCase({
     id: 'affected/unchanged-link-target',
     category: 'affected',
     kind: 'efficiency',
@@ -683,6 +711,28 @@ export default [
     workspace: withSubmodule(),
     steps: [
       { sh: submodule('sub') },
+      { write: { 'packages/sub/src/new.txt': 'n\n' } },
+      {
+        affected: 'test',
+        base: 'HEAD',
+        expect: { exit: 0, ran: ['sub#test'], notRan: ['a#test'] },
+      },
+    ],
+  }),
+
+  defineCase({
+    id: 'affected/untracked-in-submodule-hidden-by-git',
+    category: 'affected',
+    kind: 'correctness',
+    title: 'A new file in a submodule project selects it though git is set to hide untracked files',
+    why: 'Some users set `status.showUntrackedFiles=no` to quiet `git status` in a large repository. The new file is still an input of the project’s tasks. git then reports the submodule as clean, and a tool that takes its word skips the project, so the new file goes untested.',
+    from: ['affected-submodule'],
+    needs: ['affected'],
+    workspace: withSubmodule(),
+    steps: [
+      { sh: submodule('sub') },
+      { sh: 'git config status.showUntrackedFiles no' },
+      { sh: 'git -C packages/sub config status.showUntrackedFiles no' },
       { write: { 'packages/sub/src/new.txt': 'n\n' } },
       {
         affected: 'test',

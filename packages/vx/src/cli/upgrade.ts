@@ -653,8 +653,13 @@ export function projectManager(dir: string, execPath: string): GlobalInstall['ma
     if (existsSync(path.join(d, 'pnpm-workspace.yaml'))) return 'pnpm'
     if (path.dirname(d) === d) break
   }
-  return execPath.includes(`${path.sep}node_modules${path.sep}.pnpm${path.sep}`) ? 'pnpm' : 'npm'
+  if (execPath.includes(`${path.sep}node_modules${path.sep}.pnpm${path.sep}`)) return 'pnpm'
+  // The repo names none: one that is on this machine.
+  const PATH = process.env['PATH'] ?? ''
+  return MANAGERS.find((m) => Bun.which(m, { PATH }) !== null) ?? 'npm'
 }
+
+const MANAGERS = ['npm', 'pnpm', 'bun', 'yarn'] as const
 
 /** How to ask for the latest vx with the runner whose cache `p` (a POSIX path) is in. */
 function cacheRunner(p: string): string {
@@ -692,7 +697,7 @@ export function globalManager(
   // The manager that started vx, or installed it, is there.
   if (asked !== undefined && !(asked === 'yarn' && dir !== null && isYarnBerry(dir))) return asked
   const own = dir === null ? undefined : projectManager(dir, execPath)
-  const fit = [own, 'npm', 'pnpm', 'bun', 'yarn'].filter(
+  const fit = [own, ...MANAGERS].filter(
     (m): m is GlobalInstall['manager'] =>
       m !== undefined && !(m === 'yarn' && dir !== null && isYarnBerry(dir)),
   )

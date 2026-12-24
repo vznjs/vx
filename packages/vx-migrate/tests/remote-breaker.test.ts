@@ -2,7 +2,7 @@
 // asked three times, then left alone for 30 s, then probed once.
 
 import { afterAll, describe, expect, it } from 'bun:test'
-import { OutageBreaker, uploadDeadlineMs } from '../src/remote-http.js'
+import { OutageBreaker, uploadDeadlineMs, UploadGate } from '../src/remote-http.js'
 import { NxRemoteCache, resolveNxCacheConfig } from '../src/nx-cache/index.js'
 import { resolveTurboCacheConfig, TurboRemoteCache } from '../src/turbo-cache/index.js'
 
@@ -285,4 +285,83 @@ describe('a GET body read no further is cancelled', () => {
       true,
     )
   })
+})
+
+// 64 uploads of 3 MB at once on a 40 Mbit/s line each took 38 s of their 30:
+// CI saved 1 build of 96.
+it('uploads take turns on the line, before their time starts; a big one goes alone', async () => {
+  const gate = new UploadGate()
+  const MB = 1024 * 1024
+  const sent: number[] = []
+  const ends: (() => void)[] = []
+  const all = [10, 20, 10, 40, 1].map((mb, i) =>
+    gate.through(mb * MB, async () => {
+      sent.push(i)
+      await new Promise<void>((end) => (ends[i] = end))
+      if (i === 1) throw new Error('refused')
+    }),
+  )
+  const done = Promise.allSettled(all)
+  await Bun.sleep(1)
+  expect(sent).toEqual([0, 1])
+  ends[1]!()
+  await Bun.sleep(1)
+  expect(sent).toEqual([0, 1, 2])
+  ends[0]!()
+  await Bun.sleep(1)
+  expect(sent).toEqual([0, 1, 2])
+  ends[2]!()
+  await Bun.sleep(1)
+  expect(sent).toEqual([0, 1, 2, 3])
+  ends[3]!()
+  await Bun.sleep(1)
+  expect(sent).toEqual([0, 1, 2, 3, 4])
+  ends[4]!()
+  await done
+})
+
+it.each([
+  ['nxCache()', NxRemoteCache, resolveNxCacheConfig],
+  ['turboCache()', TurboRemoteCache, resolveTurboCacheConfig],
+] as const)('%s keeps at most 32 MiB of uploads on the line', async (_name, Layer, resolve) => {
+  let line = 0
+  let most = 0
+  const put = (async (_url: string, init: RequestInit) => {
+    if (init.method !== 'PUT') return new Response(null, { status: 404 })
+    most = Math.max(most, ++line)
+    await Bun.sleep(5)
+    line--
+    return new Response(null, { status: 200 })
+  }) as unknown as typeof fetch
+  const layer = new Layer(resolve({ token: 't', url: 'http://x.test' } as never, {})! as never, put)
+  const body = new Blob([new Uint8Array(12 * 1024 * 1024)])
+  await Promise.all(
+    ['aa', 'bb', 'cc', 'dd', 'ee'].map((h) => layer.put(h, body, { durationMs: 1 } as never)),
+  )
+  expect(most).toBe(2)
+})
+
+// 5 builds of 17 MB to a server that takes uploads and never answers: 390 s, where all at once took 130 s.
+it('an upload left unanswered ends the wait of the rest, while none was answered', async () => {
+  const MB = 1024 * 1024
+  const run = async (first: string) => {
+    const gate = new UploadGate()
+    const sent: number[] = []
+    const all = [40, 40, 40].map((mb, i) =>
+      gate.through(mb * MB, async () => {
+        sent.push(i)
+        await Bun.sleep(1)
+        if (i === 0) throw new Error(first)
+      }),
+    )
+    return [(await Promise.allSettled(all)).map((r) => r.status), sent]
+  }
+  expect(await run('no answer within 60000 ms')).toEqual([
+    ['rejected', 'rejected', 'rejected'],
+    [0],
+  ])
+  expect(await run('ECONNRESET')).toEqual([
+    ['rejected', 'fulfilled', 'fulfilled'],
+    [0, 1, 2],
+  ])
 })

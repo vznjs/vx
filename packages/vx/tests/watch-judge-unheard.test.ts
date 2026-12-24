@@ -8,6 +8,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
 import { ChangeJudge } from '../src/cli/watch-judge.js'
 import { fsClockNow } from '../src/memo/index.js'
+import { commandWindows } from '../src/orchestrator/index.js'
 
 let root = ''
 beforeEach(async () => {
@@ -44,6 +45,49 @@ it('an edit written before the cycle, heard in it and put back is a change', asy
   judge.sawEvent(a)
   await writeFile(a, 'v0')
   expect(judge.judge()).toBe('a.txt')
+})
+
+it('a new file deleted while its cycle runs and put back is a change; a write probe is none', async () => {
+  const [n, probe] = [path.join(root, 'n.txt'), path.join(root, '4913')]
+  const judge = judgeOf([])
+  await writeFile(n, 'new')
+  judge.pending.set(n, 'n.txt')
+  expect(judge.judge()).toBe('n.txt')
+  // The run reads the tree without it, as `git stash -u` leaves it.
+  await rm(n)
+  for (const abs of [n, probe]) {
+    judge.pending.set(abs, path.basename(abs))
+    judge.sawEvent(abs)
+  }
+  await writeFile(n, 'new')
+  expect(judge.judge()).toBe('n.txt')
+  expect(judge.changed).toEqual([n])
+})
+
+it('a file one command deletes and a later one writes again is no change, its deletion heard between', async () => {
+  const [edit, made] = [path.join(root, 'src.txt'), path.join(root, 'gen.txt')]
+  await writeFile(edit, '1')
+  await writeFile(made, 'same')
+  const judge = judgeOf([edit, made])
+  judge.seed(edit)
+  judge.seed(made)
+  await writeFile(edit, '2')
+  judge.pending.set(edit, 'src.txt')
+  expect(judge.judge()).toBe('src.txt')
+  const windows = commandWindows()
+  judge.cycle = { from: fsClockNow(root), to: Infinity, windows }
+  const cleaned = windows.open('clean', root, 'project')
+  await rm(made)
+  cleaned()
+  // Past the span a command's last write is stamped in.
+  await Bun.sleep(100)
+  judge.pending.set(made, 'gen.txt')
+  judge.sawEvent(made)
+  const written = windows.open('gen', root, 'project')
+  await writeFile(made, 'same')
+  judge.sawEvent(made)
+  written()
+  expect(judge.judge()).toBeUndefined()
 })
 
 it('a file deleted from a folder that came in whole is a change; a write probe is none', async () => {

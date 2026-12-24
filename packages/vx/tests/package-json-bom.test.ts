@@ -42,6 +42,24 @@ describe('a package.json with a byte-order mark', () => {
     expect(projectManager(root, '/usr/local/bin/vx')).toBe('pnpm')
   })
 
+  // A new project on a machine with Bun alone was told to install npm.
+  it('a project that names no manager takes one on PATH, npm first', () => {
+    const root = tmp()
+    writeFileSync(path.join(root, 'package.json'), '{"name":"r"}\n')
+    const was = process.env['PATH']
+    const on = (...bins: string[]): string => {
+      const dir = tmp()
+      for (const b of bins) writeFileSync(path.join(dir, b), '#!/bin/sh\n', { mode: 0o755 })
+      process.env['PATH'] = dir
+      return projectManager(root, '/usr/local/bin/vx')
+    }
+    try {
+      expect([on('bun'), on('bun', 'npm'), on()]).toEqual(['bun', 'npm', 'npm'])
+    } finally {
+      process.env['PATH'] = was
+    }
+  })
+
   it("vx init's next names vx-migrate for its scripts", async () => {
     const root = tmp()
     expect(Bun.spawnSync({ cmd: ['git', 'init', '-q'], cwd: root }).exitCode).toBe(0)

@@ -128,7 +128,7 @@ export interface Expect {
 
 /** A stop sent to a run in flight. */
 export interface Stop {
-  signal: 'SIGINT' | 'SIGTERM' | 'SIGHUP' | 'SIGQUIT'
+  signal: 'SIGINT' | 'SIGTERM' | 'SIGHUP' | 'SIGQUIT' | 'SIGKILL'
   /** Workspace-relative file a task creates; the signal is sent once it exists (or after 30 s). */
   when: string
   /** The runner was started with this signal ignored, as `nohup` starts it. */

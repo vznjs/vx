@@ -59,9 +59,13 @@ alone decides what it reads and where it writes, by the server's
   (`refs/heads/gh-readonly-queue/<base>/pr-<n>-<sha>`, that exact form)
   its base branch (`refs/heads/<base>`), which its code is about to
   become, else its `ref`; on GitLab its `ref_path`.
-- A `pull_request_target`, `issue_comment` or `workflow_run` run writes
-  nothing (a write is `403`): its `ref` is the base while it may run a
-  pull request's code. Nor does a GitLab run whose `source_project_path`
+- A GitHub run of any event but `push`, `pull_request`,
+  `pull_request_review`, `pull_request_review_comment`, `merge_group`,
+  `schedule`, `workflow_dispatch`, `release`, `create`, `deployment` and
+  `deployment_status` writes nothing (a write is
+  `403`): its `ref` is the default branch while it may run a pull
+  request's code (`pull_request_target`, `issue_comment`, `workflow_run`,
+  `check_run`, `repository_dispatch`). Nor does a GitLab run whose `source_project_path`
   or `job_project_path` names another project, whatever its
   `pipeline_source`: a fork's merge request, and a child pipeline of one,
   runs in the parent project with the fork's branch as its `ref_path`. A

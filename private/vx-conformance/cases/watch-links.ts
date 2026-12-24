@@ -254,6 +254,121 @@ export default [
     ],
   }),
   defineCase({
+    id: 'watch/edit-undone-during-the-first-run-reruns',
+    category: 'watch',
+    kind: 'correctness',
+    title: 'A task that failed on an edit undone while the first run went on runs again',
+    why: 'The first run of a watch is often the longest, and people keep typing under it. The check failed on a version that was undone before it ended. No file differs from the commit any more, so the watch must remember the edit itself, or it shows a failure for code nobody has until the next save.',
+    from: ['watch-missed-edits'],
+    workspace: {
+      projects: {
+        a: {
+          tasks: {
+            check: {
+              command: `if [ ! -e began.txt ]; then echo 1 > began.txt; ${waitFor('../../.home/there')}; grep -q good src/a.txt; s=$?; touch ../../.home/read; ${waitFor('../../.home/back')}; exit $s; fi; cat src/a.txt > seen.txt`,
+              inputs: ['src/**'],
+              outputs: ['seen.txt'],
+            },
+          },
+          files: { 'src/a.txt': 'good\n', '.gitignore': 'began.txt\nseen.txt\n' },
+        },
+      },
+    },
+    steps: [
+      {
+        watch: 'check',
+        phases: [
+          { expect: { files: { 'packages/a/began.txt': '1\n' }, inFlight: true } },
+          {
+            sh: `echo bad > packages/a/src/a.txt; touch .home/there; ${waitFor('.home/read')}; echo good > packages/a/src/a.txt; touch .home/back`,
+            expect: { files: { 'packages/a/seen.txt': 'good\n' } },
+          },
+        ],
+      },
+    ],
+  }),
+  defineCase({
+    id: 'watch/link-through-node-modules-back-reruns',
+    category: 'watch',
+    kind: 'correctness',
+    title: 'Edits behind a link into node_modules are heard once its folder is back',
+    why: 'A source folder can link to files of a package, and the package in node_modules is itself a link. A branch switch or an install takes the folder away for a moment. When it is back the build reads it again, so its return and each later save in it are edits.',
+    from: ['watch-missed-edits'],
+    workspace: reads('src/l/x.txt', {
+      'shared/in/x.txt': 'v1\n',
+      '.gitignore': 'node_modules\n.home\ndist\n',
+    }),
+    steps: [
+      {
+        link: {
+          'packages/app/node_modules/shared': '../../../shared',
+          'packages/app/src/l': '../node_modules/shared/in',
+        },
+      },
+      { commit: 'link' },
+      {
+        watch: 'build',
+        phases: [
+          { expect: { files: { [OUT]: 'v1\n' } } },
+          then('mv shared .home/away', 'none'),
+          { sh: 'mv .home/away shared', expect: { files: { [OUT]: 'v1\n' } } },
+          then('echo v2 > shared/in/x.txt', 'v2'),
+        ],
+      },
+    ],
+  }),
+  defineCase({
+    id: 'watch/output-carved-from-a-shared-folder-does-not-loop',
+    category: 'watch',
+    kind: 'efficiency',
+    title: 'Two tasks that share a build folder rerun nothing on their own output',
+    why: 'One task writes the types into `build/types`, another writes the rest of `build` and leaves the types out. Git does not ignore the folder. What either task writes is its declared output, never an edit. A watch that takes it for one builds twice after each save, or without end.',
+    from: ['watch-rules'],
+    workspace: {
+      projects: {
+        app: {
+          tasks: {
+            types: {
+              command: 'mkdir -p build/types && cat src/a.txt > build/types/a.txt',
+              inputs: ['src/**'],
+              outputs: ['build/types/**'],
+            },
+            build: {
+              command: 'mkdir -p build && cat src/a.txt > build/a.txt',
+              inputs: ['src/**'],
+              outputs: ['build/**', '!build/types/**'],
+              dependsOn: ['types', 'test'],
+            },
+            test: {
+              command: 'cat src/a.txt > ../../.home/tested',
+              inputs: ['src/**'],
+              cache: false,
+            },
+          },
+          files: { 'src/a.txt': 'a1\n' },
+        },
+      },
+    },
+    steps: [
+      {
+        watch: 'build',
+        phases: [
+          { expect: { files: { 'packages/app/build/types/a.txt': 'a1\n' } } },
+          {
+            write: { 'packages/app/src/a.txt': 'a2\n' },
+            expect: {
+              ran: ['app#build', 'app#types', 'app#test'],
+              files: {
+                'packages/app/build/a.txt': 'a2\n',
+                'packages/app/build/types/a.txt': 'a2\n',
+              },
+            },
+          },
+        ],
+      },
+    ],
+  }),
+  defineCase({
     id: 'watch/root-uncached-task-not-rerun-by-a-package-edit',
     category: 'watch',
     kind: 'efficiency',

@@ -22,12 +22,12 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { mkdir, unlink } from 'node:fs/promises'
-import { dropReadViews } from './binds.js'
 import { applySeccompPath, observePath } from './seccomp-helper.js'
 import { canScopeDenyScan } from './deny-scan.js'
 import { dependencyReason, socketPathRefusal, trySandboxedTrue, applyPolicyHere } from './probe.js'
 import {
   argsProfileFile,
+  dropViews,
   liveTempFiles,
   liveTaskTmpdirs,
   removeTaskTmpdir,
@@ -35,6 +35,7 @@ import {
   taskTmpdir,
 } from './tmp.js'
 import { hostBridges, closeTaskNet } from './bridges.js'
+import { machineProxy, sayUnusableProxy } from './machine-proxy.js'
 import { followLog, stopLog } from './mac-log.js'
 import { forgetTraceProbes, takeLogRecord } from './trace.js'
 import { sandboxHost } from '@vzn/vx'
@@ -640,7 +641,7 @@ export function hostHasIpv6(): boolean {
 /**
  * Refuse a network entry SRT's own schema refuses, naming it. vx handed
  * the union over unchecked, and SRT's proxy matched as it could: a URL
- * (`https://example.com`), a dotless host or a port past 65535 matched
+ * (`https://example.com`) or a port past 65535 matched
  * nothing, so the grant silently reached no host, and `'*'`, which the
  * schema refuses as too broad, opened every host to every sandboxed task
  * of the run, the allowlist being the run's (2026-10-02).
@@ -654,6 +655,16 @@ function assertDomains(
   if (bad.length > 0) throw new UserError(`sandbox: ${domainsRefusal(bad)}`)
 }
 
+/**
+ * A one-word host (`api:3000` in Docker Compose, `nexus` in an office),
+ * which the runtime's proxy matches and its schema refuses. A number, in
+ * any base, spells an address.
+ */
+function oneWord(entry: string): boolean {
+  const m = /^([a-z\d_](?:[a-z\d_-]*[a-z\d_])?)(?::([1-9]\d{0,4}))?$/i.exec(entry)
+  return m !== null && !/^(?:\d+|0x[\da-f]*)$/i.test(m[1]!) && Number(m[2] ?? 1) <= 65535
+}
+
 function badDomains(
   schema: SrtModule['NetworkConfigSchema'],
   allowed: readonly string[],
@@ -661,17 +672,17 @@ function badDomains(
 ): string[] {
   return [
     ...allowed
-      .filter((d) => !schema.shape.allowedDomains.safeParse([d]).success)
+      .filter((d) => !oneWord(d) && !schema.shape.allowedDomains.safeParse([d]).success)
       .map((d) => `allow.network "${d}"`),
     ...denied
-      .filter((d) => !schema.shape.deniedDomains.safeParse([d]).success)
+      .filter((d) => !oneWord(d) && !schema.shape.deniedDomains.safeParse([d]).success)
       .map((d) => `deny.network "${d}"`),
   ]
 }
 
 function domainsRefusal(bad: readonly string[]): string {
   return (
-    `${bad.join(', ')} is not a host pattern: name a host ("example.com"), a ` +
+    `${bad.join(', ')} is not a host pattern: name a host ("example.com", "[2001:db8::1]"), a ` +
     `subdomain wildcard ("*.example.com") or either with a port ("example.com:443"); no ` +
     `scheme or path, and "*" or "*.com" is refused as too broad (a bare "*" only in deny)`
   )
@@ -837,6 +848,8 @@ export async function initSandbox(own?: SessionNeeds): Promise<void> {
   assertDomains(NetworkConfigSchema, opts.allowedDomains ?? [], opts.deniedDomains ?? [])
   scopedDenyScan = process.platform === 'linux' && canScopeDenyScan(process.cwd())
   const applyPath = await applySeccompPath()
+  const parentProxy = machineProxy()
+  if ((opts.allowedDomains ?? []).length > 0) sayUnusableProxy()
   const config: Parameters<typeof SandboxManager.initialize>[0] = {
     network: {
       allowedDomains: [...(opts.allowedDomains ?? [])],
@@ -844,6 +857,7 @@ export async function initSandbox(own?: SessionNeeds): Promise<void> {
       // refusing the union denied one task's host to every task.
       deniedDomains: [],
       ...(opts.allowAllUnixSockets === true ? { allowAllUnixSockets: true } : {}),
+      ...(parentProxy === undefined ? {} : { parentProxy }),
     },
     filesystem: { denyRead: [], allowWrite: [], denyWrite: [] },
     ...linuxToolPaths(),
@@ -1123,7 +1137,7 @@ export function releaseBridges(tag: string): void {
   const tmp = taskTmpdir(tag)
   // One that will not go stays tracked, for the exit hook.
   if (liveTaskTmpdirs.has(tmp) && removeTaskTmpdir(tmp)) liveTaskTmpdirs.delete(tmp)
-  dropReadViews(tag)
+  dropViews(tag)
   closeTaskNet(tag)
   const args = argsProfileFile(tag)
   if (liveTempFiles.has(args)) {

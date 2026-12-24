@@ -540,6 +540,7 @@ export class LocalHistoryProvider implements LocalHistory {
       def?: string | null
       rss: number | null
       cpu: number | null
+      passed: number
     }
     const executed = this.db
       .query(
@@ -547,7 +548,8 @@ export class LocalHistoryProvider implements LocalHistory {
         // memory kept no reservation, and was killed beside the same tasks again.
         `SELECT r.project, r.task${this.byDef}, MAX(r.peak_rss_bytes) AS rss,
            AVG(CASE WHEN r.status = 'success' AND r.cpu_ms IS NOT NULL AND r.duration_ms > 0
-                    THEN ${NEED_SQL} END) AS cpu
+                    THEN ${NEED_SQL} END) AS cpu,
+           MAX(r.status = 'success') AS passed
          FROM main.runs r
          WHERE r.id >= ? AND r.status IN ('success', 'failed') AND (r.cache_hit IS NULL OR r.cache_hit = 0)
          GROUP BY r.project, r.task${this.byDef}`,
@@ -555,16 +557,18 @@ export class LocalHistoryProvider implements LocalHistory {
       .all(floor) as Executed[]
     const p50s = this.forecasts(wanted)
     const slows = this.slows
+    const unread = new Set(wanted)
     for (const row of executed) {
       const key = `${row.project}#${row.task}`
       if (!wanted.has(key) || !this.current(key, row.def)) continue
+      if (row.passed === 1 && row.cpu !== null) unread.delete(key)
       out.set(key, {
         p50DurationMs: p50s.get(key),
         ...(row.rss !== null ? { maxPeakRssBytes: row.rss } : {}),
         ...(row.cpu !== null ? { maxCpuParallelism: row.cpu } : {}),
       })
     }
-    const hits = this.producerRows(floor)
+    const hits = this.producerRows(floor, unread)
     // A hit's CPU is its producer's use, not need (the entry keeps no share),
     // so a crowded producer's reads low. Only a task with no need from a run
     // here or the import takes it.
@@ -599,6 +603,7 @@ export class LocalHistoryProvider implements LocalHistory {
          FROM (SELECT r.project, r.task${this.byDef}, r.placement_cores AS cores,
                  AVG(${NEED_SQL} / r.placement_cores) AS fill,
                  MAX(CASE WHEN r.peak_rss_bytes >= ${SATURATED} * r.placement_memory
+                            OR (r.exit_code = 137 AND r.timed_out IS NOT 1 AND r.peak_rss_bytes >= 0.5 * r.placement_memory)
                           THEN r.placement_memory END) AS memory
                FROM main.runs r
                WHERE r.id >= ? AND r.placement_cores IS NOT NULL AND r.duration_ms > 0
@@ -647,7 +652,8 @@ export class LocalHistoryProvider implements LocalHistory {
     if (out.size === wanted.size) return out
     // As `resourcesFor` sets it: the last row of a task wins, a row of no time unsetting it.
     const produced = new Map<string, number | null>()
-    for (const row of this.producerRows(this.floor())) {
+    const unread = new Set([...wanted].filter((id) => !out.has(id)))
+    for (const row of this.producerRows(this.floor(), unread)) {
       const key = `${row.project}#${row.task}`
       if (wanted.has(key) && !out.has(key) && this.produced(key, row)) produced.set(key, row.ms)
     }
@@ -656,27 +662,65 @@ export class LocalHistoryProvider implements LocalHistory {
   }
 
   /**
-   * The window's restored tasks, by what their entries' producers used:
-   * each distinct hit key joined to its entry once.
+   * The window's restored tasks, by what their entries' producers used. A
+   * run's hits lie packed as one list (`run_hits`), read where they lie: a
+   * run that plans (vx-history asks each one) writes none out. Lists are read
+   * newest first until each task of `unread` has a row: a run after an edit
+   * has a list of its own, so a day of edits was as many lists of the same
+   * keys, 12 ms each at 8,000 tasks.
    */
-  private producerRows(floor: number): ProducerRow[] {
-    return this.db
-      .query(
+  private producerRows(floor: number, unread: Set<string>): ProducerRow[] {
+    const from = (hits: string) =>
+      this.db.query(
         `SELECT r.project, r.task${this.byDef}, MAX(e.peak_rss_bytes) AS rss,
            MAX(CASE WHEN e.cpu_ms IS NOT NULL AND e.duration_ms > 0
                     THEN e.cpu_ms * 1.0 / e.duration_ms END) AS cpu,
            MAX(CASE WHEN e.duration_ms > 0 THEN e.duration_ms END) AS ms
-         FROM (SELECT DISTINCT project, task, hash, def FROM main.runs WHERE id >= ? AND cache_hit = 1
-               -- Hits their runs kept packed (\`run_hits\`), read where they
-               -- lie: a run that plans (vx-history asks each one) writes none out.
-               UNION
-               SELECT j.value ->> 0, j.value ->> 1, j.value ->> 2, j.value ->> 3
-               FROM main.hit_keys k, json_each(k.keys) j
-               WHERE k.id IN (SELECT keys FROM main.run_hits WHERE first_id >= ?)) r
+         FROM (${hits}) r
          JOIN entries e ON e.hash = r.hash
          GROUP BY r.project, r.task${this.byDef}`,
       )
-      .all(floor, floor) as ProducerRow[]
+    const out = new Map<string, ProducerRow>()
+    const most = (a: number | null, b: number | null) =>
+      a === null || b === null ? (a ?? b) : Math.max(a, b)
+    const add = (rows: ProducerRow[]): void => {
+      for (const row of rows) {
+        const key = `${row.project}#${row.task}`
+        const had = out.get(`${key}\0${row.def}`)
+        out.set(
+          `${key}\0${row.def}`,
+          had === undefined
+            ? row
+            : {
+                ...row,
+                rss: most(had.rss, row.rss),
+                cpu: most(had.cpu, row.cpu),
+                ms: most(had.ms, row.ms),
+              },
+        )
+        if (this.produced(key, row)) unread.delete(key)
+      }
+    }
+    add(
+      from(
+        'SELECT DISTINCT project, task, hash, def FROM main.runs WHERE id >= ? AND cache_hit = 1',
+      ).all(floor) as ProducerRow[],
+    )
+    const lists = this.db
+      .query(
+        'SELECT MAX(first_id) AS at FROM main.run_hits WHERE first_id >= ? GROUP BY keys ORDER BY at DESC',
+      )
+      .all(floor) as { at: number }[]
+    const packed = from(
+      `SELECT DISTINCT j.value ->> 0 AS project, j.value ->> 1 AS task, j.value ->> 2 AS hash, j.value ->> 3 AS def
+       FROM main.hit_keys k, json_each(k.keys) j WHERE k.id = (SELECT keys FROM main.run_hits WHERE first_id = ?)
+         AND (j.value ->> 0) || '#' || (j.value ->> 1) IN (SELECT value FROM json_each(?))`,
+    )
+    for (const { at } of lists) {
+      if (unread.size === 0) break
+      add(packed.all(at, JSON.stringify([...unread])) as ProducerRow[])
+    }
+    return [...out.values()]
   }
 
   /** Whether a producer row is of the task as it is now and measured anything. */

@@ -12,20 +12,28 @@ import {
   signalExitCode,
   withForwardArgs,
 } from '../exec/index.js'
-import type { OutcomeTiming, SucceededOutcome, TaskOutcome } from '../graph/index.js'
-import { isPlaceholder, maskedStreams, secretMask, testTimerMs } from '../util/index.js'
+import {
+  markStarting,
+  type OutcomeTiming,
+  type SucceededOutcome,
+  type TaskOutcome,
+} from '../graph/index.js'
+import { maskedStreams, secretMask, testTimerMs } from '../util/index.js'
 import { type Logger, warnOf } from '../report/index.js'
 import { hashArgsOf } from './execute-args.js'
 import type { ExecuteArgs } from './execute-task.js'
-import { commandWriteReach, mayWriteFingerprint, undeclaredWriteReach } from '../sandbox/index.js'
+import { commandWriteReach, mayWriteFingerprint } from '../sandbox/index.js'
 import { encodeOutputLog, failedOutputHead, failedOutputTail } from './output-log.js'
-import { type Boot, explainServerExit, livedOf, starting, timeServer } from './persistent.js'
+import { awaited, type Boot, explainServerExit, starting, timeServer } from './persistent.js'
 import { CYCLE_KEEP_STARTING } from './run-stop.js'
 import { shellVerdict } from './shell-verdict.js'
 import { forwardedSignal, terminateChildren } from './signals.js'
 import { computeTaskHash, describeTaskInputs, keyOf } from './task-hash.js'
+import type { TaskInputComponent } from '../cache/index.js'
+import { markSecretRows } from './miss-inputs.js'
 import { keylessOf } from './task-policy.js'
 import {
+  forgetReach,
   forgetUndeclaredWrites,
   isAborted,
   taskBinDirs,
@@ -166,9 +174,10 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
     kept.push(t, true)
     say.err(t)
   }
+  const soFar = (): string => encodeOutputLog(kept.chunks())
   const keptNow = (): string => {
     keptMasked?.end()
-    return encodeOutputLog(kept.chunks())
+    return soFar()
   }
   const both = (live: (t: string) => void, keep: (t: string) => void) => (t: string) => {
     keep(t)
@@ -215,23 +224,30 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
 
   // Its inputs as it starts, for the saves above it: they judge a write to
   // one by the server's own `inputs.stability`.
+  // And its new key's rows, as an uncached task's (cached-task.ts), so `vx why`
+  // of a test behind the server follows its key down to the edited file.
   const { keyedTasks } = args.run
+  const underSave = keyedTasks?.isUnderSave(node.id) === true
   if (
     hash !== undefined &&
     node.config.inputs !== undefined &&
-    keyedTasks?.isUnderSave(node.id) === true
+    (underSave || args.run.keyRowsKept?.(hash) === false)
   ) {
+    const keyRows: TaskInputComponent[] = []
     const facts = await describeTaskInputs({
       ...hashArgsOf(args),
       probesAfterWrites: args.run.probesAfterWrites,
+      captureInto: keyRows,
     }).then(
-      (d) =>
-        d.hash === hash
-          ? { facts: d.facts, added: (quick?: boolean) => d.added(isPlaceholder, quick) }
-          : undefined,
+      (d) => {
+        if (d.hash !== hash) return undefined
+        markSecretRows(keyRows, step.env?.secret, { mask: serverSecrets })
+        if (args.run.keyRowsKept?.(hash) === false) args.run.keepKeyRows?.(hash, keyRows)
+        return { facts: d.facts, added: d.added }
+      },
       () => undefined,
     )
-    keyedTasks.ran(args, facts)
+    if (underSave) keyedTasks!.ran(args, facts)
   }
   // A stop that landed during the awaits above (the key) leaves nothing to
   // kill yet: spawned now, the
@@ -244,7 +260,12 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
   // (execute-task.ts): a dev server whose tool sits in a sibling's bin said
   // only "exit 127". Before ready or after it: `persistent: {}` is ready at its
   // spawn, so its "not found" came after.
+  const notReady = (err: unknown): string =>
+    `[vx] ${node.id}: not ready: ${err instanceof Error ? err.message : String(err)}${err instanceof PersistentReadyError && err.reason === 'timeout' ? timeoutOwner(taskTimeoutMs(step) !== undefined) : ''}`
   const exitNotes = (code: number | undefined, signal: string | number | undefined): string[] => {
+    // vx's own kill: the shell's verdict named something outside vx.
+    const gaveUp = spawn.gaveUp()
+    if (gaveUp !== undefined) return [notReady(gaveUp)]
     const lines: string[] = []
     const verdict =
       code === undefined
@@ -276,7 +297,7 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
         () => {
           // A server that traps SIGTERM runs out the kill grace after the
           // timeout gave up; the wait is over, and its failure says so.
-          if (stopped() || spawn.gaveUp()) return
+          if (stopped() || spawn.gaveUp() !== undefined) return
           said = true
           const after = noticeMs < 1000 ? `${noticeMs} ms` : `${noticeMs / 1000} s`
           const unbounded = effectiveTimeout === undefined ? ', with no exec.timeout' : ''
@@ -288,6 +309,37 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
       )
       const quiet = (): void => clearTimeout(timer)
       void spawn.ready.then(quiet, quiet)
+    },
+    failed: async (err) => {
+      // The task's OWN stream, not the process's: the frame is where a
+      // reader looks for why a task failed, and a run with a custom logger
+      // (an embedder) never saw a bare stderr write at all. What waited on
+      // an open line goes first.
+      serverMasked?.end()
+      ends.end()
+      const paint = args.run.colors ?? { enabled: false }
+      note(ends.own(`${tagged('warn', notReady(err), paint)}\n`))
+      const ready = err instanceof PersistentReadyError ? err : undefined
+      if (ready?.reason === 'exited')
+        for (const line of exitNotes(ready.exitCode, spawn.child?.signalCode ?? undefined))
+          note(`${tagged('warn', line, paint)}\n`)
+      // The reason rides the outcome (every label reads it), and a child that
+      // exited before ready keeps its own exit code rather than a made-up 1. One
+      // the readiness timeout is killing reports the signal's, as an ordinary
+      // timeout does. A readiness timeout rejects once the group is gone
+      // (runner.ts), so a server that ignored the TERM holds no port into the
+      // next `vx watch` cycle, and a second signal here would cut a one-shot
+      // handler short.
+      return {
+        // A server that traps the TERM and exits 0 still timed out, as a one-shot
+        // task that does so reports 143.
+        exitCode:
+          ready?.reason === 'timeout' && spawn.child !== undefined
+            ? (await spawn.child.exited) || signalExitCode('SIGTERM')
+            : (ready?.exitCode ?? 1),
+        ...(ready !== undefined ? { notReady: ready.reason } : {}),
+        failedOutput: keptNow(),
+      }
     },
   }
   boot.notice(warnOf(log), () => isAborted(args.run.stopSignal))
@@ -322,52 +374,22 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
     if (isAborted(args.run.stopSignal)) {
       return aborted(err instanceof PersistentReadyError ? (err.exitCode ?? 1) : 1, spawn.readyMs())
     }
-    const message = err instanceof Error ? err.message : String(err)
-    // The task's OWN stream, not the process's: the frame is where a
-    // reader looks for why a task failed, and a run with a custom logger
-    // (an embedder) never saw a bare stderr write at all. What waited on
-    // an open line goes first.
-    ends.end()
-    const paint = args.run.colors ?? { enabled: false }
-    note(
-      ends.own(
-        `${tagged('warn', `[vx] ${node.id}: not ready: ${message}${err instanceof PersistentReadyError && err.reason === 'timeout' ? timeoutOwner(taskTimeoutMs(step) !== undefined) : ''}`, paint)}\n`,
-      ),
-    )
-    if (err instanceof PersistentReadyError && err.reason === 'exited')
-      for (const line of exitNotes(err.exitCode, spawn.child?.signalCode ?? undefined))
-        note(`${tagged('warn', line, paint)}\n`)
-    // The reason rides the outcome (every label reads it), and a child that
-    // exited before ready keeps its own exit code rather than a made-up 1. One
-    // the readiness timeout is killing reports the signal's, as an ordinary
-    // timeout does. A readiness timeout rejects once the group is gone
-    // (runner.ts), so a server that ignored the TERM holds no port into the
-    // next `vx watch` cycle, and a second signal here would cut a one-shot
-    // handler short.
-    const ready = err instanceof PersistentReadyError ? err : undefined
     return {
       node,
       status: 'failed',
-      // A server that traps the TERM and exits 0 still timed out, as a one-shot
-      // task that does so reports 143.
-      exitCode:
-        ready?.reason === 'timeout' && spawn.child !== undefined
-          ? (await spawn.child.exited) || signalExitCode('SIGTERM')
-          : (ready?.exitCode ?? 1),
       durationMs: spawn.readyMs(),
-      ...(ready !== undefined ? { notReady: ready.reason } : {}),
+      ...(await boot.failed(err)),
       // Its key, as a failed one-shot keeps its own: hash-only and `vx last` read it.
       ...(hash !== undefined ? { hash } : {}),
-      failedOutput: keptNow(),
       timing: timing(),
     }
   }
 
   if (handed) {
     explainServerExit(booting!, (code) => exitNotes(code, booting!.signalCode ?? undefined))
-    timeServer(booting!, spawn.liveMs, keptNow)
+    timeServer(booting!, { liveMs: spawn.liveMs, output: keptNow, soFar })
     args.run.persistentRegistry?.set(node.id, booting!)
-    return aborted(0, spawn.readyMs())
+    return markStarting(aborted(0, spawn.readyMs()))
   }
   // Ready only once the stop had landed: a trap that prints the marker on the
   // way down, or a race with the signal. The stop is killing it (it is in
@@ -379,12 +401,12 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
   // Ready, so it spawned: only a failed spawn has no child.
   const child = spawn.child!
   explainServerExit(child, (code) => exitNotes(code, child.signalCode ?? undefined))
-  timeServer(child, spawn.liveMs, keptNow)
+  timeServer(child, { liveMs: spawn.liveMs, output: keptNow, soFar })
   args.run.persistentRegistry?.set(node.id, child)
   forgetUndeclaredWrites(
     args.node,
     args.run.gitFilesCache,
-    undeclaredWriteReach(node, args.run.workspaceRoot, args.nestedProjectDirs),
+    forgetReach(node, args.run.workspaceRoot, args.nestedProjectDirs),
   )
   if (mayWriteFingerprint(node, args.run.workspaceRoot, args.run.fingerprintWatch?.names ?? [])) {
     args.run.fingerprintWatch?.wrote()
@@ -438,27 +460,30 @@ export async function awaitStarted(
 ): Promise<TaskOutcome> {
   let failure: unknown
   boot.notice(warnOf(run.log), () => stop.aborted)
+  awaited.add(child)
   const stopped = await readyOrStopped(boot.ready, stop).catch((err: unknown) => {
     failure = err
     return false
   })
+  if (failure === undefined) awaited.delete(child)
   const timing = { ...up.timing, endNs: process.hrtime.bigint() - run.startNs }
   const durationMs = Number(timing.endNs - (timing.startNs ?? timing.endNs)) / 1e6
-  if (stopped || (failure !== undefined && stop.aborted))
-    return { ...up, status: 'aborted', exitCode: 0, durationMs, timing }
-  if (failure === undefined) return { ...up, durationMs, timing }
+  if (stopped || (failure !== undefined && stop.aborted)) {
+    const aborted = { ...up, status: 'aborted' as const, exitCode: 0, durationMs, timing }
+    return stopped && stop.reason === CYCLE_KEEP_STARTING ? markStarting(aborted) : aborted
+  }
+  if (failure === undefined) {
+    // Ready by its clean exit (a setup step): nothing is running any more.
+    const exited = child.exitCode
+    return { ...up, durationMs, timing, ...(exited === null ? {} : { serverExit: exited }) }
+  }
   await terminateChildren(() => [child])
-  const err = failure instanceof PersistentReadyError ? failure : undefined
-  run.log.taskStderr(up.node, `[vx] ${up.node.id}: not ready: ${(failure as Error).message}\n`)
-  const output = livedOf(child)?.output()
   return {
     node: up.node,
     ...(up.hash === undefined ? {} : { hash: up.hash }),
     status: 'failed',
-    exitCode: err?.exitCode ?? child.exitCode ?? 1,
     durationMs,
     timing,
-    ...(err === undefined ? {} : { notReady: err.reason }),
-    ...(output === undefined ? {} : { failedOutput: output }),
+    ...(await boot.failed(failure)),
   }
 }

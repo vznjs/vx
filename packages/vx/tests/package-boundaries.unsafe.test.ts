@@ -174,6 +174,7 @@ describe('package boundaries', () => {
       'VERSION',
       'applyMigration',
       'branchCacheScope',
+      'clearsDir',
       'criticalPath',
       'currentBranch',
       'definePlugin',
@@ -272,6 +273,9 @@ describe('package boundaries', () => {
       // Widened 2026-12-22: a worker starts from the committed outputs the
       // key folds (`ExecuteRequest.committedOutputs`).
       'writeIndexBlobs',
+      // Widened 2026-12-23: a worker asks what a retry may keep by core's own
+      // answer to when a file's content was written, as `clearsDir` above.
+      'writtenMs',
     ]
     expect(actual).toEqual(expected)
   })
@@ -444,4 +448,16 @@ describe('the programmatic surface names every type it returns', () => {
     for (const fn of ['run', 'planRun', 'prepareRun']) expect(checked).toContain(fn)
     expect(missing).toEqual([])
   })
+})
+
+// Core passes every task the machine's own homes; vx-dte must leave each to
+// the worker, or a tool looks there for a folder of the job's machine.
+it("vx-dte leaves a worker each of core's machine paths", async () => {
+  const { ESSENTIAL_ENV } = await import('../src/util/index.js')
+  const { HOST_ENV } = (await import(path.join(PACKAGES_DIR, 'vx-dte', 'src', 'messages.ts'))) as {
+    HOST_ENV: string[]
+  }
+  const settings = ['PATH', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TERM', 'COLORTERM', 'FORCE_COLOR']
+  const said = [...settings, 'NO_COLOR', 'CI', 'NODE_OPTIONS']
+  expect(ESSENTIAL_ENV.filter((n) => !said.includes(n)).sort()).toEqual([...HOST_ENV].sort())
 })

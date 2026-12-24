@@ -43,7 +43,7 @@ function fmtMs(ms: number): string {
 function statusLabel(t: TaskTelemetry): string {
   // A carried server ran inside each dependant, on its worker: its time is
   // theirs, and a `ran 0ms` row read as a run that did nothing.
-  if (t.carried === true) return '🔗 served'
+  if (t.carried === true && t.status !== 'failed') return '🔗 served'
   // A hit that found its outputs in place restored nothing: up to date,
   // as vx's own summary says it (a remote hit always restored).
   if (isCacheHit(t.status) && t.restored !== true) return '✔️ up-to-date'

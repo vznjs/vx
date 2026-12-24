@@ -10,7 +10,7 @@
 // as its own.
 
 import { realpathSync } from 'node:fs'
-import { realpath } from 'node:fs/promises'
+import { chmod, lstat, mkdir, readFile, readlink, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import {
   hostPlatform,
@@ -26,12 +26,14 @@ import {
   type SandboxConfig,
   type TaskArtifacts,
   type TaskNode,
+  writtenMs,
 } from '@vzn/vx'
 import {
   SETTINGS,
   bytesOf,
   CHANGED_NAMED,
   HOST_ENV,
+  type KeyedFiles,
   PART_LISTS,
   type PartList,
   type WorkerInfo,
@@ -39,12 +41,14 @@ import {
   type RunOrder,
   type RuntimeOrder,
   type SentOrder,
+  type StartFile,
   type WiredDep,
   type ToWorker,
   type Load,
   type ToOrchestrator,
   type WiredResult,
 } from './messages.js'
+import { ANY, filesOf, grouped, outright, mayRead, type TaskFiles } from './declared.js'
 import { Usage } from './usage.js'
 import {
   FEWEST_CORES,
@@ -61,7 +65,9 @@ import {
   leftUnder,
   names,
   outputFiles,
+  pastLinks,
   pruneDirs,
+  removeGone,
   removeLeft,
   trackedPastLinks,
 } from './outputs.js'
@@ -84,6 +90,14 @@ interface Job {
   queuedAt?: number
   /** When core handed it over (`execute`): until its standing send, it waited for a worker. */
   calledAt?: number
+  /** The same on the clock files are dated by: a file under its outputs written since is a person's. */
+  takenAt?: number
+  /** What lay under its kept outputs (`outputs.clean: false`) as core handed it over, by path (`heldAs`). */
+  readonly kept?: Promise<ReadonlyMap<string, string>>
+  /** What its command starts from that the commit does not hold (`ExecuteRequest.editedOutputs`). */
+  starts?: readonly StartFile[]
+  /** A file its key names that no worker has (`older`): it read a folder without it. */
+  lacks?: string
   /** The cores its worker booked for it. */
   booked?: number
   /** The workers that failed it after beginning it, with why: two faults, or `LOST_LIMIT` losses, fail it. */
@@ -125,6 +139,13 @@ interface Kept {
   readonly ms: number
   /** The workers whose copy failed, and why: none is made there again. */
   readonly failed: Map<string, string>
+  /** How often a copy failed on each worker: made there as often as the task may be tried. */
+  readonly tries: Map<string, number>
+  /** The workers a copy it had begun was lost with or faulted on, as a task's `faults`. */
+  faults?: string[]
+  losses?: number
+  /** Why no further copy is made: as many workers let one down as fail a task. */
+  dead?: string
   /** Dependency keys a copy ran again for (`Job.reread`). */
   reread?: Set<string>
 }
@@ -137,6 +158,8 @@ type DepPlace = Pick<DepOrder, 'project' | 'outputs' | 'nested'>
 const STALL_MS = 60_000
 /** As core's lock wait: a wait shorter than this says nothing. */
 const SAY_WAIT_MS = 1_000
+/** How long a failed task's retry may take to come (`retrying`): core only clears its outputs first. */
+const RETRY_GAP_MS = 2_000
 
 interface Worker extends RecordedWorker {
   readonly id: string
@@ -178,12 +201,18 @@ export interface OrchestratorOptions {
   readonly root: string
   /** The tree of the run's tracked files (`tree.ts`). */
   readonly tree: string
+  /** The tracked files a sparse checkout left off this disk. */
+  readonly absent?: readonly string[]
   readonly nodes: () => ReadonlyMap<string, TaskNode> | undefined
   readonly need: (taskId: string) => Need
   /** Each server's base, cores, as workers fit them: updated in place. */
   readonly bases?: Map<string, number>
   /** Each server's start, ms, as workers measure it: updated in place. */
   readonly starts?: Map<string, number>
+  /** The most memory each server held on a worker, bytes: updated in place. */
+  readonly memories?: Map<string, number>
+  /** The memory a worker running server `id` books for it, bytes; absent, none. */
+  readonly serverMemory?: (id: string) => number
   /** A size's warm-up as the plan expects it before any of it joins: an earlier run's, else the default. */
   readonly warmUp?: (size: string) => number | undefined
   /** The run's cache, by key: what workers save to and this machine restores from. */
@@ -220,6 +249,8 @@ export interface OrchestratorOptions {
   readonly cancel?: (ids: readonly string[]) => void
   /** The platform a task naming none runs on (`homeOf`). */
   readonly home?: string | undefined
+  /** The place a task's workers are of, as their sizes' `platform` names it: absent, the task's platform or `home`. */
+  readonly placeOf?: (node: TaskNode) => string | undefined
   /** A joined worker's place, by its size and the platform it reported: absent, the platform. */
   readonly joinedPlace?: (
     size: string | undefined,
@@ -307,6 +338,50 @@ function chunks<T>(items: readonly T[], max: number): T[][] {
   return out
 }
 
+/** The files a person wrote in a task's output folder while a worker ran it, by absolute path. */
+type Typed = Map<string, { bytes: Buffer; mode: number }>
+
+/** Past this a kept output is told by its size alone: nobody types there. */
+const KEPT_BYTES = 1024 * 1024
+
+const heldAs = (bytes: Buffer): string =>
+  bytes.length > KEPT_BYTES ? `size ${bytes.length}` : `hash ${Bun.hash(bytes)}`
+
+/** git's name for a file of `bytes`, in the object format its names of `length` are. */
+const blobId = (bytes: Buffer, length: number): string =>
+  new Bun.CryptoHasher(length === 64 ? 'sha256' : 'sha1')
+    .update(`blob ${bytes.length}\0`)
+    .update(bytes)
+    .digest('hex')
+
+/** The most of a file one `start` message carries, before base64. */
+const START_BYTES = 256 * 1024
+
+/** `files` (absolute) as this disk holds them, for the worker whose command starts from them. */
+async function startFiles(root: string, files: readonly string[]): Promise<StartFile[]> {
+  const out: StartFile[] = []
+  for (const abs of files) {
+    const file = path.relative(root, abs)
+    const st = await lstat(abs).catch((err: NodeJS.ErrnoException) => {
+      if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return undefined
+      throw err
+    })
+    if (st?.isSymbolicLink() === true) {
+      out.push({ file, as: 'link', bytes: Buffer.from(await readlink(abs)).toString('base64') })
+      continue
+    }
+    if (st?.isFile() !== true) {
+      out.push({ file, as: 'gone' })
+      continue
+    }
+    const as = (st.mode & 0o100) === 0 ? 'file' : 'exec'
+    const bytes = await readFile(abs)
+    for (let at = 0; at === 0 || at < bytes.length; at += START_BYTES)
+      out.push({ file, as, bytes: bytes.subarray(at, at + START_BYTES).toString('base64') })
+  }
+  return out
+}
+
 /** A task's end when its run stopped it before it began anywhere. */
 const stopped = (): ExecuteResult => result({ exitCode: 130, signal: 'SIGTERM', durationMs: 0 }, [])
 
@@ -387,12 +462,29 @@ export class Orchestrator extends RunReport<Worker> {
   private relend: ReturnType<typeof setTimeout> | undefined
   /** The plugins any of the run's lends lent a token. */
   private readonly lenders = new Set<string>()
+  private past?: (file: string) => string | undefined
+  /** Each task with a dependency --exclude-dependencies left out that makes files, and that one. */
+  private leftOut?: {
+    readonly nodes: ReadonlyMap<string, TaskNode>
+    readonly by: readonly (readonly [string, string])[]
+  }
+  /** What each task's run removed under its outputs, for the workers that lay its entry. */
+  private readonly removedBy = new Map<string, string[]>()
   /** Each graph's upstreams as orders name them (`dep`). */
   private readonly deps = new WeakMap<ReadonlyMap<string, TaskNode>, Map<string, DepPlace | null>>()
   /** `made`'s answers, once per graph. */
   private readonly outs = new WeakMap<ReadonlyMap<string, TaskNode>, Map<string, DepFiles | null>>()
-  /** Each graph's projects as `keyedUnder` names them, null for one whose key may fold any file. */
-  private readonly dirs = new WeakMap<ReadonlyMap<string, TaskNode>, Map<string, string | null>>()
+  /** What each uncached task left, a digest by worker (`WiredResult.laid`). */
+  private readonly laid = new Map<string, Map<string, string>>()
+  private readonly readFiles = new WeakMap<
+    ReadonlyMap<string, TaskNode>,
+    Map<string, KeyedFiles[]>
+  >()
+  /** What each graph's tasks declare (`declared`). */
+  private readonly declares = new WeakMap<
+    ReadonlyMap<string, TaskNode>,
+    Map<string, TaskFiles | null>
+  >()
   /** Each graph's dependants of each task, walked once (`skipped`). */
   private readonly dependants = new WeakMap<ReadonlyMap<string, TaskNode>, Map<string, string[]>>()
   /** Each graph's tasks' uncached upstreams, whose files lie on one worker only (`pinUp`). */
@@ -419,6 +511,8 @@ export class Orchestrator extends RunReport<Worker> {
   async execute(req: ExecuteRequest): Promise<ExecuteResult> {
     if (this.lost !== undefined) throw new Error(this.lost)
     this.handed.add(req.taskId)
+    clearTimeout(this.retrying.get(req.taskId))
+    this.retrying.delete(req.taskId)
     // Asked before a worker joins: a run with no remote says so while no task ran.
     // quiet: a worker that joins asks again, and says what failed
     this.cache().catch(() => {})
@@ -429,8 +523,11 @@ export class Orchestrator extends RunReport<Worker> {
     }
   }
 
-  private async take(req: ExecuteRequest): Promise<ExecuteResult> {
+  private async take(asked: ExecuteRequest): Promise<ExecuteResult> {
     const calledAt = performance.now()
+    // Past this millisecond: core's own writes before it are dated within it.
+    const takenAt = Date.now() + 1
+    let req = asked
     // Walked once here, for every later read: walked again on the way in,
     // sharing, placing and sending, a run of 8000 tasks spent 17 s of this
     // machine's CPU on it (2026-11-05).
@@ -455,10 +552,33 @@ export class Orchestrator extends RunReport<Worker> {
           `${req.taskId} runs in ${dir}, in submodule ${link}, whose files workers do not check out, so no worker has it`,
         )
     }
+    // Listed once for the run: asked of each task's closure, it was walked twice.
+    if (nodes !== undefined && nodes !== this.leftOut?.nodes)
+      this.leftOut = {
+        nodes,
+        by: [...nodes.values()].flatMap((n) => {
+          const left = n.excludedMakers?.[0]
+          return left === undefined ? [] : [[n.id, left] as const]
+        }),
+      }
+    for (const [t, left] of this.leftOut?.by ?? []) {
+      if (t === req.taskId || up.has(t))
+        throw new UserError(
+          `${t} depends on ${left}, which --exclude-dependencies left out, so no worker has its files: run it without the flag, or without dte`,
+        )
+    }
+    // An uncached task's inputs are in its dependants' keys: one no worker has
+    // gave a result built without it, saved under them.
+    if (req.inputs === undefined && req.describeInputs !== undefined)
+      req = { ...req, inputs: await req.describeInputs() }
+    let lacks: string | undefined
+    const starts =
+      req.editedOutputs === undefined ? [] : await startFiles(this.o.root, req.editedOutputs)
     // A worker runs the run's tree: a file its key includes that the tree
     // lacks (untracked) is not there, and the output it saved under that
     // key was a stale hit for the next run (2026-10-24).
-    if (req.inputs !== undefined && req.inputs.files.length > 0) {
+    const { inputs } = req
+    if (inputs !== undefined && inputs.files.length > 0) {
       this.inTree ??= listTree(this.o.root, this.o.tree)
       const tree = await this.inTree
       // A dependency's output is there before the task runs: a cached one's
@@ -479,10 +599,30 @@ export class Orchestrator extends RunReport<Worker> {
                 }),
               ]
         })).some((m) => m(file))
+      // One named through a linked folder: git lists it where it lies.
+      this.past ??= pastLinks(this.o.root)
+      const past = this.past
+      const oidOf = (file: string): string | undefined => {
+        const has = tree?.files.get(file)
+        if (has !== undefined) return has
+        const real = past(file)
+        return real === undefined ? undefined : tree?.files.get(real)
+      }
+      const comes = (file: string): boolean => {
+        if (made(file)) return true
+        const real = past(file)
+        return real !== undefined && made(real)
+      }
       const stray =
         tree === undefined
           ? undefined
-          : req.inputs.files.find((f) => !tree.files.has(f.path) && !made(f.path))
+          : inputs.files.find(
+              (f) =>
+                oidOf(f.path) === undefined &&
+                !comes(f.path) &&
+                // Gone from this disk: each worker lays it from git's blob.
+                req.committedOutputs?.has(path.join(this.o.root, f.path)) !== true,
+            )
       if (stray !== undefined) {
         // A committed submodule's files are not the tree's: its gitlink is.
         const link = tree?.links.find((l) => stray.path.startsWith(`${l}/`))
@@ -492,6 +632,10 @@ export class Orchestrator extends RunReport<Worker> {
             : `${req.taskId} keys ${stray.path}, in submodule ${link}, whose files workers do not check out: leave it out of the task's inputs`,
         )
       }
+      // An older run's file in a folder its task keeps (`outputs.clean: false`):
+      // no worker has it, so what this one reads there is not what its key names.
+      lacks = tree === undefined ? undefined : this.older(inputs.files, tree, up)
+      if (lacks !== undefined) req = { ...req, unsaved: true }
       // A worker runs the commit's bytes and modes (`unfilter`): a file on
       // disk otherwise (CRLF a git filter wrote, an expanded ident, an LFS
       // file's content) is not what it builds on, and the output saved
@@ -517,7 +661,7 @@ export class Orchestrator extends RunReport<Worker> {
       // A file its key read through a link is held to the commit's too. One outside the workspace or
       // installed is the machine's, as the tools are.
       if (tree !== undefined)
-        for (const link of req.inputs.files)
+        for (const link of inputs.files)
           for (const f of link.behind ?? []) {
             if (f.path.startsWith('../') || /(^|\/)node_modules\//.test(f.path)) continue
             const has = tree.files.get(f.path)
@@ -532,9 +676,9 @@ export class Orchestrator extends RunReport<Worker> {
       const off =
         tree === undefined
           ? undefined
-          : req.inputs.files.find((f) => {
-              const has = tree.files.get(f.path)
-              return has !== undefined && has !== f.digest && !made(f.path) && !own(f.path)
+          : inputs.files.find((f) => {
+              const has = oidOf(f.path)
+              return has !== undefined && has !== f.digest && !comes(f.path) && !own(f.path)
             })
       if (off !== undefined)
         throw new UserError(
@@ -554,13 +698,18 @@ export class Orchestrator extends RunReport<Worker> {
         need: { ...need, platform: req.platform ?? this.o.home },
         queuedAt: performance.now(),
         calledAt,
+        takenAt,
+        ...(starts.length === 0 ? {} : { starts }),
+        ...(req.keepOutputs === true ? { kept: this.keptAs(req, nodes, takenAt) } : {}),
+        ...(lacks === undefined ? {} : { lacks }),
         // Failed or stopped, it hands over none of its dependants: the plan
         // asked a worker for them, idle on arrival.
         resolve: (r) => {
-          if (r.exitCode !== 0 || r.outputsMissing !== undefined) this.skipped(req.taskId)
+          if (r.exitCode !== 0 || r.outputsMissing !== undefined) this.over(req.taskId)
           resolve(r)
         },
         reject: (err) => {
+          this.retrying.delete(req.taskId)
           this.skipped(req.taskId)
           reject(err)
         },
@@ -570,11 +719,61 @@ export class Orchestrator extends RunReport<Worker> {
       if (last !== undefined) job.avoid = last
       this.handed.delete(req.taskId)
       // A signal aborted already fires no `abort`.
-      if (req.signal?.aborted === true) return job.resolve(stopped())
+      if (req.signal?.aborted === true) {
+        // A retry kept in the plan until now.
+        this.bound?.drop(req.taskId, this.clock())
+        return job.resolve(stopped())
+      }
       req.signal?.addEventListener('abort', () => this.abort(job), { once: true })
       this.enqueue([job])
       this.pumpSoon()
     })
+  }
+
+  /** The first of `files` that lies here from an earlier run: git does not track it, and what this run's tasks laid lacks it. */
+  private older(
+    files: readonly { readonly path: string }[],
+    tree: Tree,
+    up: ReadonlySet<string>,
+  ): string | undefined {
+    const { artifacts, root } = this.o
+    if (artifacts.laid === undefined) return undefined
+    const nodes = this.o.nodes()
+    let makers: { n: TaskNode; theirs: (file: string) => boolean }[] | undefined
+    return files.find(({ path: file }) => {
+      if (tree.files.has(file)) return false
+      makers ??= [...up].flatMap((id) => {
+        const n = nodes?.get(id)
+        const outs = n?.config.outputs
+        if (n === undefined || outs === undefined) return []
+        const { files: own, workspaceFiles = [] } = outs
+        const at = path.relative(root, n.projectDir)
+        return [{ n, theirs: names(at, { files: own, workspaceFiles }) }]
+      })
+      const by = makers.filter((m) => m.theirs(file))
+      return by.length > 0 && by.every((m) => artifacts.laid!(m.n, path.join(root, file)) === false)
+    })?.path
+  }
+
+  /** The failed tasks core may hand over again, each with the timer that gives up on it. */
+  private readonly retrying = new Map<string, ReturnType<typeof setTimeout> | undefined>()
+
+  /**
+   * `id` failed and core has its result: its retry comes at once or not at
+   * all. Until then it stays in the plan with its dependants: its worker,
+   * idle for that moment, was sent home and the retry waited for another.
+   */
+  private over(id: string): void {
+    if (!this.retrying.has(id)) return this.skipped(id)
+    const timer = setTimeout(() => {
+      this.retrying.delete(id)
+      if (this.ended) return
+      this.bound?.drop(id, this.clock())
+      this.skipped(id)
+      this.pumpSoon()
+    }, RETRY_GAP_MS)
+    timer.unref()
+    this.retrying.set(id, timer)
   }
 
   /**
@@ -933,6 +1132,8 @@ export class Orchestrator extends RunReport<Worker> {
     // last one ended. One started by hand is nobody's to replace.
     for (const a of [...this.workers.values()])
       if (a.faulty && a.busy.size === 0 && this.spawnedAt.has(a.label)) this.letGo(a)
+    this.lacking.clear()
+    this.cheapest.clear()
     const byId = this.waiting
     const nodes = this.o.nodes()
     const now = performance.now()
@@ -961,37 +1162,65 @@ export class Orchestrator extends RunReport<Worker> {
     for (const a of this.workers.values()) byLabel.set(a.label, a)
     // A task that filled its worker goes only to a bigger one, while its platform has or may ask one.
     const roomier = (need: Need, cores: number, memory: number): boolean =>
-      need.above === undefined || cores > need.above.cores || memory > need.above.memory
+      need.above === undefined ||
+      (memory >= (need.above.least ?? 0) &&
+        (cores > need.above.cores || memory > need.above.memory))
+    // A size by what its workers of this run really have: declared 4 GB, they had 2 KB less, so a task
+    // that filled one was planned on that size again, each worker of it asked and let go without end.
+    const roomierSize = (need: Need, name: string, cores: number, memory: number): boolean => {
+      const has = this.sizeHas.get(name)
+      return roomier(need, has?.cores ?? cores, has?.memory ?? memory)
+    }
     const biggers = new Map<string, boolean>()
-    const bigger = (need: Need): boolean => {
-      const key = `${need.platform}\0${need.above!.cores}\0${need.above!.memory}`
+    const online = new Map<string, number>()
+    for (const { declared } of this.workers.values())
+      if (declared !== undefined) online.set(declared.size, (online.get(declared.size) ?? 0) + 1)
+    const bigger = (job: Job): boolean => {
+      const { need } = job
+      const reads = (job.reads ?? []).map((d) => this.kept.get(d)!)
+      // A copy it needs is made on no worker more: none to come can take it.
+      const dead = reads.some((k) => k.dead !== undefined)
+      const own = dead || reads.some((k) => k.failed.size > 0) ? job.req.taskId : ''
+      const key = `${own}\0${need.platform}\0${need.above!.cores}\0${need.above!.memory}\0${need.above!.least}`
       let b = biggers.get(key)
       if (b !== undefined) return b
       const mine = (platform: string | undefined): boolean =>
         need.platform === undefined || platform === need.platform
       b =
-        p.sizes.some((z) => {
-          const has = this.sizeHas.get(z.name)
-          return (
-            z.max > 0 &&
-            mine(z.platform) &&
-            roomier(need, has?.cores ?? z.cores, has?.memory ?? z.memory)
-          )
-        }) ||
+        (!dead &&
+          p.sizes.some((z) => {
+            const has = this.sizeHas.get(z.name)
+            return (
+              // One more of it may come: those online count below.
+              z.max > (online.get(z.name) ?? 0) &&
+              mine(z.platform) &&
+              // None more is asked for its place (`spent`): a task that waited for it waited for good.
+              !(z.platform !== undefined && this.spent.has(z.platform)) &&
+              roomier(need, has?.cores ?? z.cores, has?.memory ?? z.memory)
+            )
+          })) ||
         [...this.workers.values()].some(
-          (a) => !a.faulty && mine(a.platform) && roomier(need, a.cores, a.memory),
+          (a) =>
+            !a.faulty &&
+            this.copyMs(job, a) < Infinity &&
+            mine(a.platform) &&
+            roomier(need, a.cores, a.memory),
         ) ||
-        [...this.spawnedAt].some(
-          ([id, { declared }]) =>
-            !this.cancelled.has(id) &&
-            !this.unstarted.has(id) &&
-            mine(declared.place ?? declared.platform) &&
-            roomier(
-              need,
-              this.sizeHas.get(declared.size)?.cores ?? declared.cpu,
-              this.sizeHas.get(declared.size)?.memory ?? declared.memory,
-            ),
-        )
+        (!dead &&
+          [...this.spawnedAt].some(
+            ([id, { declared }]) =>
+              // one lost since it joined comes no more
+              !byLabel.has(id) &&
+              !this.gone.some((a) => a.label === id) &&
+              !this.cancelled.has(id) &&
+              !this.unstarted.has(id) &&
+              mine(declared.place ?? declared.platform) &&
+              roomier(
+                need,
+                this.sizeHas.get(declared.size)?.cores ?? declared.cpu,
+                this.sizeHas.get(declared.size)?.memory ?? declared.memory,
+              ),
+          ))
       biggers.set(key, b)
       return b
     }
@@ -999,7 +1228,8 @@ export class Orchestrator extends RunReport<Worker> {
     const may = (job: Job, a: Worker): boolean =>
       takes(a, job) &&
       avoids.get(job.req.taskId) !== a.id &&
-      (roomier(job.need, a.cores, a.memory) || !bigger(job.need))
+      // as declared: measured below that (its machine busy besides), no new one of its size has more
+      (roomier(job.need, Math.max(a.cores, a.given), a.memory) || !bigger(job))
     const sizeOf = (name: string): PlannerSize | undefined => p.sizes.find((z) => z.name === name)
     /** When a task that waits for its files' worker has waited long enough for a copy elsewhere. */
     let due = Infinity
@@ -1016,13 +1246,15 @@ export class Orchestrator extends RunReport<Worker> {
           return a === undefined ? !at && !this.pinnedAhead(nodes, task) : !a.faulty
         // Not joined yet: it may wait for it, unless the files it reads are sooner had online.
         if (a === undefined) {
+          // Its start failed and none is asked in its place: it never joins.
+          if (this.unstarted.has(worker)) return false
           const declared = this.spawnedAt.get(worker)?.declared
           if (at || (declared !== undefined && !this.worthNew(job, sizeOf(declared.size), may)))
             return false
           return (
             declared === undefined ||
-            roomier(job.need, declared.cpu, declared.memory) ||
-            !bigger(job.need)
+            roomierSize(job.need, declared.size, declared.cpu, declared.memory) ||
+            !bigger(job)
           )
         }
         if (!may(job, a)) return false
@@ -1031,6 +1263,8 @@ export class Orchestrator extends RunReport<Worker> {
         // be taken as this one's.
         const held = a.busy.get(task)
         if (held !== undefined && held !== job) return false
+        // A copy it needs failed there: it never runs there.
+        if (this.copyMs(job, a) === Infinity) return false
         if (!at) return true
         const wait = this.copyWait(job, a, now, may)
         if (wait > 0) {
@@ -1041,16 +1275,17 @@ export class Orchestrator extends RunReport<Worker> {
         // is no task's. Held to all its memory, a task that filled its worker (booked a whole one)
         // never fit an idle one, and a failed-jobs rerun waited 25 min beside it on
         // @vzn/vx-migrate#test.bun.live (2026-12-08). `admit` keeps a pass to one such.
-        if (a.busy.size === 0 && a.serving.size === 0 && a.usedMemory === 0) return true
-        return a.memory - this.used(a).memory >= Math.min(job.need.memory, a.memory)
+        if (a.busy.size === 0 && a.usedMemory === 0) return true
+        return a.memory - this.used(a).memory >= Math.min(this.memoryOn(a, job.need), a.memory)
       },
       // A worker the CI has not started blocks no ask: no worker is promised, so each the plan needs is asked (2026-11-19).
       size: (task, size) => {
+        if (this.spentSizes.has(size.name)) return false
         const job = byId.get(task)
         if (job === undefined) return !this.pinnedAhead(nodes, task)
         if (!this.worthNew(job, size, may)) return false
         const { need } = job
-        return roomier(need, size.cores, size.memory) || !bigger(need)
+        return roomierSize(need, size.name, size.cores, size.memory) || !bigger(job)
       },
       // A server base a start brings is booked once on its worker: a worker it fills takes no more this pass.
       admit: (task, worker) => {
@@ -1060,13 +1295,14 @@ export class Orchestrator extends RunReport<Worker> {
         let p = pending.get(a)
         if (p === undefined) pending.set(a, (p = { cores: 0, memory: 0, servers: new Set() }))
         // Started this pass beside one already started there: their memory fits together.
-        const m = Math.min(job.need.memory, a.memory)
+        const m = Math.min(this.memoryOn(a, job.need, p.servers), a.memory)
         if (p.memory > 0 && p.memory + m > a.memory - this.used(a).memory) return false
         let base = 0
         for (const sv of job.need.servers ?? [])
           if (!a.serving.has(sv.id) && !p.servers.has(sv.id)) base += sv.cores
         const c = Math.min(this.booking(job.need).cores, a.cores) + base
-        if (base > 0 || p.servers.size > 0) {
+        // One running no task takes its first whatever its servers use: they stay up, so waiting frees nothing.
+        if ((base > 0 || p.servers.size > 0) && (a.busy.size > 0 || p.cores > 0)) {
           const load = this.used(a).cores + p.cores
           if (!(load < a.cores - 1e-9 && load + Math.min(c, a.cores) < a.cores + 1 - 1e-9))
             return false
@@ -1201,7 +1437,20 @@ export class Orchestrator extends RunReport<Worker> {
   /** The worker a retry of `job` goes elsewhere than, while another can take it. */
   private avoiding(job: Job): string | undefined {
     if (job.avoid === undefined) return undefined
-    for (const w of this.workers.values()) if (w.id !== job.avoid && takes(w, job)) return job.avoid
+    const from = this.workers.get(job.avoid)
+    const { need } = job
+    // Another as big, or big enough as measured, that can have the files it reads: one that never
+    // takes it left the retry nowhere to go.
+    for (const w of this.workers.values())
+      if (
+        w.id !== job.avoid &&
+        takes(w, job) &&
+        this.copyMs(job, w) < Infinity &&
+        (from === undefined ||
+          (w.given >= from.given && w.memory >= from.memory) ||
+          (need.ask === undefined && w.cores >= need.cores && w.memory >= need.memory))
+      )
+        return job.avoid
     return undefined
   }
 
@@ -1214,9 +1463,21 @@ export class Orchestrator extends RunReport<Worker> {
     return undefined
   }
 
+  /** `lacks`, as this pump found it: nothing it reads changes within one. */
+  private readonly lacking = new Map<Job, Map<string, string[]>>()
+
+  /** The least time the copies `job` needs take (ms), on a worker with room for it and on any, as this pump found it. */
+  private readonly cheapest = new Map<Job, { free: number; any: number }>()
+
   /** The uncached upstreams `job` reads whose files `a` lacks. */
   private lacks(job: Job, a: Worker): string[] {
-    return (job.reads ?? []).filter((d) => !this.kept.get(d)!.workers.has(a.id))
+    if (job.reads === undefined || job.reads.length === 0) return []
+    let by = this.lacking.get(job)
+    if (by === undefined) this.lacking.set(job, (by = new Map()))
+    let had = by.get(a.id)
+    if (had === undefined)
+      by.set(a.id, (had = job.reads.filter((d) => !this.kept.get(d)!.workers.has(a.id))))
+    return had
   }
 
   /** What the copies `job` needs on `a` take (ms); Infinity where one failed. */
@@ -1224,7 +1485,7 @@ export class Orchestrator extends RunReport<Worker> {
     let ms = 0
     for (const d of this.lacks(job, a)) {
       const k = this.kept.get(d)!
-      ms += k.failed.has(a.id) ? Infinity : k.ms
+      ms += k.dead !== undefined || k.failed.has(a.id) ? Infinity : k.ms
     }
     return ms
   }
@@ -1247,20 +1508,30 @@ export class Orchestrator extends RunReport<Worker> {
     if (lacks.some((d) => a.busy.has(d))) return Infinity
     const mine = this.copyMs(job, a)
     if (mine === Infinity) return Infinity
-    let least = mine
-    for (const w of this.workers.values()) {
-      if (w === a || !may(job, w)) continue
-      const ms = this.copyMs(job, w)
-      if (ms >= mine) continue
-      const used = this.used(w)
-      if (
-        used.cores + Math.min(this.booking(job.need).cores, w.cores) <= w.cores &&
-        used.memory + Math.min(job.need.memory, w.memory) <= w.memory
-      )
-        return Infinity
-      least = Math.min(least, ms)
+    let best = this.cheapest.get(job)
+    if (best === undefined) {
+      best = { free: Infinity, any: Infinity }
+      let widest = 0
+      for (const w of this.workers.values()) if (may(job, w)) widest = Math.max(widest, w.cores)
+      const wants = Math.min(this.bound?.coresOf(job.req.taskId) ?? job.need.cores, widest)
+      for (const w of this.workers.values()) {
+        if (!may(job, w)) continue
+        // the plan never starts it on a narrower one while one this wide is online: waiting for it has no end
+        if (w.cores < wants - 1e-9) continue
+        const ms = this.copyMs(job, w)
+        if (ms >= best.free) continue
+        best.any = Math.min(best.any, ms)
+        const used = this.used(w)
+        if (
+          used.cores + Math.min(this.booking(job.need).cores, w.cores) <= w.cores &&
+          used.memory + Math.min(this.memoryOn(w, job.need), w.memory) <= w.memory
+        )
+          best.free = ms
+      }
+      this.cheapest.set(job, best)
     }
-    return Math.max(0, mine - least - (now - (job.queuedAt ?? now)))
+    if (best.free < mine) return Infinity
+    return Math.max(0, mine - Math.min(mine, best.any) - (now - (job.queuedAt ?? now)))
   }
 
   /**
@@ -1274,10 +1545,20 @@ export class Orchestrator extends RunReport<Worker> {
     may: (job: Job, a: Worker) => boolean,
   ): boolean {
     if (job.reads === undefined || job.reads.length === 0) return true
+    // It could never have those files: asked, it left at once, and another was asked, without end.
+    if (job.reads.some((d) => this.kept.get(d)!.dead !== undefined)) return false
+    // One online makes its copies now: it takes the task as they end.
+    for (const a of this.workers.values()) {
+      if (!may(job, a)) continue
+      const lacks = this.lacks(job, a)
+      if (lacks.length > 0 && lacks.every((d) => a.busy.has(d))) return false
+    }
     let ms = 0
     for (const d of job.reads) {
       const k = this.kept.get(d)!
-      if (this.holder(k, (a) => may(job, a)) === undefined) return true
+      // Held by one where another copy failed, it is no help: neither took the task, and none was asked.
+      if (this.holder(k, (a) => may(job, a) && this.copyMs(job, a) < Infinity) === undefined)
+        return true
       ms += k.ms
     }
     return ms <= (size?.warmUpMs ?? 0)
@@ -1286,6 +1567,10 @@ export class Orchestrator extends RunReport<Worker> {
   /** Why `job` can run nowhere: a copy of what it reads failed on each worker that could make it. */
   private uncopied(job: Job): string | undefined {
     let why: string | undefined
+    for (const d of job.reads ?? []) {
+      const k = this.kept.get(d)!
+      if (k.dead !== undefined && this.holder(k, (a) => takes(a, job)) === undefined) return k.dead
+    }
     for (const w of this.workers.values()) {
       if (!takes(w, job)) continue
       if (this.copyMs(job, w) < Infinity) return undefined
@@ -1301,7 +1586,10 @@ export class Orchestrator extends RunReport<Worker> {
     k: Pick<Kept, 'req' | 'need' | 'reread'>,
     batches: Map<Worker, Job[]>,
   ): boolean {
-    if (a.busy.has(id) || this.kept.get(id)?.workers.has(a.id) === true) return false
+    const known = this.kept.get(id)
+    if (a.busy.has(id) || known?.workers.has(a.id) === true) return false
+    // Failed there while the first run goes on: made again at once, it ran ten times a second.
+    if (known !== undefined && (known.dead !== undefined || known.failed.has(a.id))) return false
     const up = upstream(this.o.nodes(), id)
     for (const d of up) if (this.kept.get(d)?.workers.has(a.id) === false) return false
     this.place(
@@ -1402,11 +1690,26 @@ export class Orchestrator extends RunReport<Worker> {
       })
       memo.set(id, ups)
     }
-    for (const d of ups) {
+    const node = nodes.get(id)
+    const place =
+      node === undefined || this.o.placeOf === undefined
+        ? (node?.platform ?? this.o.home)
+        : this.o.placeOf(node)
+    // A worker of another place never takes it: its files there pin nothing.
+    const mine = (a: Worker): boolean => place === undefined || a.platform === place
+    return ups.some((d) => {
       const k = this.kept.get(d)
-      if (k !== undefined && this.holder(k) !== undefined) return true
-    }
-    return false
+      return k !== undefined && this.holder(k, mine) !== undefined
+    })
+  }
+
+  /** What `need` adds to `a`: its memory, and that of each server it starts there. */
+  private memoryOn(a: Worker, need: Need, started?: ReadonlySet<string>): number {
+    let m = need.memory
+    if (this.o.serverMemory !== undefined)
+      for (const sv of need.servers ?? [])
+        if (!a.serving.has(sv.id) && started?.has(sv.id) !== true) m += this.o.serverMemory(sv.id)
+    return m
   }
 
   /**
@@ -1416,7 +1719,10 @@ export class Orchestrator extends RunReport<Worker> {
    * shards on 4 cores at once, 28 failed (main bf77a58, 2026-10-23).
    */
   private used(a: Worker): { cores: number; memory: number } {
-    const booked = { cores: a.usedCores, memory: a.usedMemory }
+    let served = 0
+    if (this.o.serverMemory !== undefined)
+      for (const id of a.serving.keys()) served += this.o.serverMemory(id)
+    const booked = { cores: a.usedCores, memory: a.usedMemory + served }
     const l = a.load
     if (l === undefined) return booked
     // Its tasks' own use where it says it: what its machine spends besides is
@@ -1504,6 +1810,10 @@ export class Orchestrator extends RunReport<Worker> {
       for (const [id, cores] of Object.entries(load.servers))
         if (typeof cores === 'number' && Number.isFinite(cores) && cores >= 0 && cores <= a.cores)
           this.o.bases?.set(id, cores)
+    if (this.o.memories !== undefined && typeof load.held === 'object' && load.held !== null)
+      for (const [id, bytes] of Object.entries(load.held))
+        if (typeof bytes === 'number' && bytes > (this.o.memories.get(id) ?? 0) && bytes < Infinity)
+          this.o.memories.set(id, bytes)
     if (typeof load.starts === 'object' && load.starts !== null)
       for (const [id, ms] of Object.entries(load.starts))
         if (typeof ms === 'number' && Number.isFinite(ms) && ms >= 0) this.o.starts?.set(id, ms)
@@ -1662,31 +1972,81 @@ export class Orchestrator extends RunReport<Worker> {
   }
 
   /**
-   * The projects whose files the key of `id` may fold, workspace-relative: its
-   * own and its upstreams'. None said where one names workspace files.
+   * What the key of `id` may fold: its declared files and its upstreams',
+   * each declaration once with the projects that make it.
    */
-  private keyedUnder(
+  private keyedBy(
     nodes: ReadonlyMap<string, TaskNode> | undefined,
     id: string,
     up: ReadonlySet<string> | undefined,
-  ): { keyedUnder?: string[] } {
+  ): Pick<RunOrder, 'keyedBy'> {
     if (nodes === undefined) return {}
-    let of = this.dirs.get(nodes)
-    if (of === undefined) this.dirs.set(nodes, (of = new Map()))
-    const out = new Set<string>()
+    const all: TaskFiles[] = []
     for (const t of [id, ...(up ?? upstream(nodes, id))]) {
-      let dir = of.get(t)
-      if (dir === undefined) {
-        const n = nodes.get(t)
-        const { inputs, outputs } = n?.config ?? {}
-        const wide = (inputs?.workspaceFiles?.length ?? 0) + (outputs?.workspaceFiles?.length ?? 0)
-        dir = n === undefined || wide > 0 ? null : path.relative(this.o.root, n.projectDir)
-        of.set(t, dir)
-      }
-      if (dir === null) return {}
-      out.add(dir)
+      const of = this.declared(nodes, t)
+      if (of === undefined) return {}
+      if (of !== null) all.push(of)
     }
-    return { keyedUnder: [...out] }
+    const keyedBy = grouped(all)
+    return keyedBy === undefined ? {} : { keyedBy }
+  }
+
+  /** Of `made`, those whose files on worker `a` are other than the ones the run took. */
+  private differs(a: Worker, made: readonly string[]): { differs?: string[] } {
+    const differs = made.filter((id) => {
+      const laid = this.laid.get(id)
+      const by = this.ranOn.get(id)
+      return laid !== undefined && by !== undefined && laid.get(a.id) !== laid.get(by)
+    })
+    return differs.length === 0 ? {} : { differs }
+  }
+
+  /** What the tasks after uncached `id` declare that its outputs may be, once per graph. */
+  private readBy(
+    nodes: ReadonlyMap<string, TaskNode> | undefined,
+    id: string,
+  ): Pick<RunOrder, 'readBy'> {
+    const node = nodes?.get(id)
+    if (nodes === undefined || node === undefined || node.config.cache === true) return {}
+    const { files, workspaceFiles } = filesOf(node.config.outputs ?? {})
+    if (files.length + workspaceFiles.length === 0) return {}
+    let of = this.readFiles.get(nodes)
+    if (of === undefined) this.readFiles.set(nodes, (of = new Map()))
+    let by = of.get(id)
+    if (by === undefined) {
+      const project = path.relative(this.o.root, node.projectDir)
+      const down = this.down(nodes)
+      const all: TaskFiles[] = []
+      const seen = new Set<string>([id])
+      for (const t of seen) {
+        for (const d of down.get(t) ?? []) seen.add(d)
+        const d = t === id ? null : this.declared(nodes, t)
+        if (d != null && mayRead(d, project, { files, workspaceFiles })) all.push(d)
+      }
+      of.set(id, (by = grouped(all) ?? ANY))
+    }
+    return by.length === 0 ? {} : { readBy: by }
+  }
+
+  /** What task `id` declares, once per graph; null for one with no `inputs`, whose files are in no key. */
+  private declared(nodes: ReadonlyMap<string, TaskNode>, id: string): TaskFiles | null | undefined {
+    let of = this.declares.get(nodes)
+    if (of === undefined) this.declares.set(nodes, (of = new Map()))
+    const had = of.get(id)
+    if (had !== undefined) return had
+    const n = nodes.get(id)
+    if (n === undefined) return undefined
+    const { inputs, outputs } = n.config
+    let d: TaskFiles | null = null
+    if (inputs !== undefined) {
+      const files = {
+        inputs: filesOf(inputs),
+        ...(outputs === undefined ? {} : { outputs: filesOf(outputs) }),
+      }
+      d = { project: path.relative(this.o.root, n.projectDir), as: JSON.stringify(files), files }
+    }
+    of.set(id, d)
+    return d
   }
 
   /**
@@ -1748,6 +2108,7 @@ export class Orchestrator extends RunReport<Worker> {
           project: d.project,
           outputs: d.outputs,
           nested: d.nested,
+          ...(this.removedBy.has(id) ? { removed: this.removedBy.get(id)! } : {}),
         })
       }
       // A task sent here leaves its outputs here for its dependants.
@@ -1776,15 +2137,20 @@ export class Orchestrator extends RunReport<Worker> {
         ...(req.refresh !== true && this.missed.has(req.taskId) ? { absent: true as const } : {}),
         deps,
         ...(made.length === 0 ? {} : { made }),
-        ...direct(nodes, req.taskId),
         ...(req.rewrites === undefined ? {} : { rewrites: req.rewrites }),
-        ...this.keyedUnder(nodes, req.taskId, job.up),
+        ...this.keyedBy(nodes, req.taskId, job.up),
+        ...outright(node),
+        ...this.differs(a, made),
+        ...this.readBy(nodes, req.taskId),
         nested: node === undefined ? [] : wallsOf(node, this.o.root),
         command: withForwardArgs(req.command, req.forwardArgs),
         cwd: path.relative(this.o.root, req.cwd),
         project: node === undefined ? '' : path.relative(this.o.root, node.projectDir),
         env,
         ...(unset.length === 0 ? {} : { unset }),
+        ...(req.sandbox === undefined || Object.keys(req.envDefine).length === 0
+          ? {}
+          : { defined: Object.keys(req.envDefine) }),
         ...('PATH' in req.envDefine || req.inputs?.env.some((e) => e.name === 'PATH') === true
           ? { path: true as const }
           : {}),
@@ -1794,12 +2160,14 @@ export class Orchestrator extends RunReport<Worker> {
         ...(req.timeoutMs === undefined ? {} : { timeoutMs: req.timeoutMs }),
         ...(req.download === 'trailing' ? { trail: true as const } : {}),
         ...((req.remoteOnly === true || req.download === 'deferred') &&
-        !this.hasReader(req.taskId, nodes)
+        // An uncached one's files go to no other worker: each makes its own.
+        (node?.config.cache !== true || !this.hasReader(req.taskId, nodes))
           ? { spare: true as const }
           : {}),
         outputs: {
           files: [...req.outputs.files],
           workspaceFiles: [...req.outputs.workspaceFiles],
+          ...(req.outputs.shared === true ? { shared: true as const } : {}),
         },
         cores: job.held?.cores ?? 1,
         memory: job.held?.memory ?? 0,
@@ -1837,6 +2205,7 @@ export class Orchestrator extends RunReport<Worker> {
                   command: s.command,
                   cwd: path.relative(this.o.root, s.cwd),
                   env: defined(s.env, define),
+                  ...(s.secret === undefined ? {} : { secret: s.secret }),
                   ...('PATH' in define ? { path: true as const } : {}),
                   ...(s.readyWhen === undefined ? {} : { readyWhen: s.readyWhen }),
                   ...(s.timeoutMs === undefined ? {} : { timeoutMs: s.timeoutMs }),
@@ -1869,6 +2238,13 @@ export class Orchestrator extends RunReport<Worker> {
           // Measured once: a giant repo's were measured three times each (2026-11-05).
           return { job, order: sent, intro, bytes: bytesOf(sent) }
         })
+        for (const { req, starts } of jobs)
+          for (const files of chunks(starts ?? [], BATCH_BYTES)) {
+            const from = { type: 'start', task: req.taskId, files } satisfies ToWorker
+            await this.o.me.send(a.id, from)
+            a.usage.messagesIn++
+            a.usage.bytesIn += bytesOf(from)
+          }
         for (const [i, part] of parts(wired, BATCH_BYTES).entries()) {
           // An order too long for a frame (a task of thousands of
           // dependencies was refused, 413) sends its deps ahead.
@@ -1965,7 +2341,17 @@ export class Orchestrator extends RunReport<Worker> {
     const begun = a.started.delete(job.req.taskId)
     // Nobody's result: made again there or elsewhere if a dependant still needs one.
     if (job.copy === true) {
-      if (begun) a.faulty = true
+      const k = this.kept.get(job.req.taskId)
+      if (begun) {
+        a.faulty = true
+        if (k !== undefined) {
+          k.faults = [...(k.faults ?? []), `${a.label} ${why}`]
+          if (why === 'lost') k.losses = (k.losses ?? 0) + 1
+          const losses = k.losses ?? 0
+          if (k.faults.length - losses >= 2 || losses >= LOST_LIMIT)
+            k.dead = `${job.req.taskId} ran again for it and failed on ${k.faults.length} workers: ${k.faults.join(', ')}`
+        }
+      }
       return undefined
     }
     // Stopped, it runs nowhere again; the cancel sent its worker has no one to answer it.
@@ -2089,20 +2475,38 @@ export class Orchestrator extends RunReport<Worker> {
         (k = {
           workers: new Set(),
           failed: new Map(),
+          tries: new Map(),
           req: job.req,
           need: job.need,
           ms: Math.max(0, head.durationMs),
         }),
       )
-    if (head.exitCode === 0) k.workers.add(a.id)
+    const refused = head.violations?.filter((v) => v.hint !== true).length ?? 0
+    const why =
+      head.exitCode !== 0
+        ? `exit ${head.exitCode}`
+        : head.timedOut === true
+          ? 'timed out'
+          : head.outputsMissing !== undefined
+            ? `no file matched ${head.outputsMissing.join(', ')}`
+            : refused > 0
+              ? `${refused} sandbox violation${refused === 1 ? '' : 's'}`
+              : undefined
+    if (why === undefined) k.workers.add(a.id)
     else {
       a.has.delete(task)
+      // Tried again there as often as the task's own run would be.
+      const tries = (k.tries.get(a.id) ?? 0) + 1
+      k.tries.set(a.id, tries)
+      if (tries < (job.req.attempts ?? 1)) return this.pumpSoon()
       // A failure's log comes along for the reason it gives its dependant:
       // its own row is over, and v0.0.666's publish failed again unseen.
       // quiet: unread, the reason still says it failed, and the cache warns its own faults.
       const log = await this.o.artifacts.output(key).catch(() => null)
       const text = (log ?? []).map((c) => c.text).join('')
-      k.failed.set(a.id, `${task} ran again for it and failed (exit ${head.exitCode})${said(text)}`)
+      k.failed.set(a.id, `${task} ran again for it and failed (${why})${said(text)}`)
+      // Failed on two workers, it would on the next: each was let go and another asked, without end.
+      if (k.failed.size >= 2) k.dead ??= k.failed.get(a.id)!
     }
     this.pumpSoon()
   }
@@ -2144,6 +2548,16 @@ export class Orchestrator extends RunReport<Worker> {
     a.busy.delete(task)
     const room = job.held?.cores ?? 1
     this.unhold(a, job)
+    if (head.laid !== undefined) {
+      const by = this.laid.get(task)
+      if (by === undefined) this.laid.set(task, new Map([[a.id, head.laid]]))
+      else by.set(a.id, head.laid)
+    }
+    // Its failed run there changed what they left: each makes its files again.
+    for (const id of head.spoiled ?? []) {
+      this.kept.get(id)?.workers.delete(a.id)
+      a.has.delete(id)
+    }
     if (job.copy === true) return this.copied(a, job, key, head, endAt)
     if (typeof head.copy === 'string') this.copies.set(key, head.copy)
     // its command's own time, what its `ran` could not say (`Engine.finished`); a failure's says nothing of the run's speed
@@ -2152,6 +2566,14 @@ export class Orchestrator extends RunReport<Worker> {
       endAt - this.startedAt,
       head.exitCode === 0 ? head.durationMs : undefined,
     )
+    if (
+      job.req.mayRetry === true &&
+      job.req.signal?.aborted !== true &&
+      (head.exitCode !== 0 || head.outputsMissing !== undefined)
+    ) {
+      this.retrying.set(task, undefined)
+      this.bound?.again(task, job.need.platform)
+    }
     a.started.delete(task)
     a.ran++
     a.done.push(task)
@@ -2162,7 +2584,12 @@ export class Orchestrator extends RunReport<Worker> {
     if (job.req.signal?.aborted === true) {
       this.pumpSoon()
       // Begun here: its row names this worker, not the machine that ran vx.
-      return job.resolve({ ...result(head, sentLog ?? []), where: a.label })
+      // Its last lines came in its entry: a run stopped on a timeout or a
+      // Ctrl-C showed nothing of what it had printed.
+      // quiet: unread, the task still ends as stopped
+      const log = sentLog ?? (await this.o.artifacts.output(key).catch(() => null)) ?? []
+      for (const c of log) (c.err ? job.req.onStderr : job.req.onStdout)(c.text)
+      return job.resolve({ ...result(head, log), where: a.label })
     }
     const share = shareOf(head.cpuShare)
     // At least as long as it ran: begun here once its batch's send resolved,
@@ -2176,7 +2603,9 @@ export class Orchestrator extends RunReport<Worker> {
     )
     const sent = job.sentAt ?? endAt
     const queued = Math.min(job.queuedAt ?? sent, sent)
+    const last = this.timeline.get(task)
     this.timeline.set(task, {
+      before: last === undefined ? [] : [...last.before, last],
       first: Math.min(this.firstAt.get(task) ?? queued, queued),
       queued,
       sent,
@@ -2209,11 +2638,14 @@ export class Orchestrator extends RunReport<Worker> {
       this.usedMs += Math.min(head.cpuMs / share, a.cores * ms)
       this.needMs += Math.min(job.need.cores, a.cores) * ms
     }
-    if (head.unsent !== undefined)
+    // An uncached one's go nowhere by design: each worker makes its own.
+    if (head.unsent !== undefined && this.o.nodes()?.get(task)?.config.cache === true)
       this.warn(
         `${task}: its files reached no cache: ${head.unsent}. Nothing in this run needs them, so the result stands, but is not saved`,
       )
     this.savedAs.set(task, key)
+    if (head.removed === undefined) this.removedBy.delete(task)
+    else this.removedBy.set(task, head.removed)
     this.ranOn.set(task, a.id)
     // Eager only: a trailing one's dependants took their keys up front, from
     // the checkout's bytes.
@@ -2225,40 +2657,65 @@ export class Orchestrator extends RunReport<Worker> {
       this.homes.add(task)
     else this.homes.delete(task)
     const node = this.o.nodes()?.get(task)
-    if (head.exitCode === 0 && node !== undefined && leaves(node))
+    if (head.exitCode === 0 && node !== undefined && leaves(node)) {
+      const dead = this.kept.get(task)?.dead
       this.kept.set(task, {
         // Beside the copies made while it ran.
         workers: new Set([a.id, ...(this.kept.get(task)?.workers ?? [])]),
         failed: this.kept.get(task)?.failed ?? new Map(),
+        tries: this.kept.get(task)?.tries ?? new Map(),
+        ...(dead === undefined ? {} : { dead }),
         req: job.req,
         need: job.need,
         ms: Math.max(0, head.durationMs),
       })
+    }
     this.pumpSoon()
-    const restore = () =>
+    const restore = (before?: () => Promise<void>) =>
       this.o.artifacts.restore(key, {
         id: task,
         projectDir: node?.projectDir ?? job.req.cwd,
         command: job.req.command,
         outputs: job.req.outputs,
         env: job.req.env,
+        ...(before === undefined ? {} : { before }),
         ...(job.req.keepOutputs === true ? { keep: true } : {}),
         ...(node?.config.exec?.env?.secret === undefined
           ? {}
           : { secret: node.config.exec.env.secret }),
       })
+    // An upstream's files still on their way land first: laid after this
+    // task's, they would lie over what it wrote on them.
+    const upstream = (): Promise<unknown> =>
+      Promise.all((node?.deps ?? []).map((d) => this.homing.get(d)))
+    /** Its files laid here as it left them there, but for what a person wrote here meanwhile. */
+    const lay = async () => {
+      const above = upstream()
+      let typed: Typed | undefined
+      try {
+        // Once its entry is here: a download takes seconds, and text saved during it is a person's too.
+        // Downloaded at once and laid in its turn: one after another, a chain of
+        // quick builds came home for as long as all its downloads add up to.
+        return await restore(async () => {
+          await above
+          typed = await this.typed(job, node)
+          await this.clear(job, node)
+          // Before its files are laid: a committed folder the task made a file stood in its way.
+          await this.unlay(task, head, job, node)
+        })
+      } finally {
+        for (const [file, was] of typed ?? []) await this.putTyped(file, was, job)
+      }
+    }
     // A remote-only task's files stay off this disk: an install's
     // node_modules laid over this machine's own (schema: `'only'`). A
     // deferred one's land only if a task here needs them: under
     // `--cache-download=none` every file of the run came home (2026-10-24).
     const deferred = job.req.remoteOnly !== true && job.req.download === 'deferred'
     const eager = job.req.remoteOnly !== true && !deferred
-    // An upstream's files still on their way land first: laid after this
-    // task's, they would lie over what it wrote on them.
-    const upstream = (): Promise<unknown> =>
-      Promise.all((node?.deps ?? []).map((d) => this.homing.get(d)))
     const where = {
       where: a.label,
+      ...(job.lacks === undefined ? {} : { lacked: job.lacks }),
       // Waiting for a worker to join or have room is its queue time: its
       // span read 1.7 s for a 0.4 s task behind a warm-up, queued 1 ms.
       ...(job.calledAt === undefined
@@ -2276,9 +2733,7 @@ export class Orchestrator extends RunReport<Worker> {
     // (main f04866b).
     if (eager && job.req.download === 'trailing' && head.exitCode === 0 && sentLog !== undefined) {
       const landed = (async () => {
-        await upstream()
-        await this.clear(job, node)
-        const got = await restore()
+        const got = await lay()
         this.trace.slice({
           track: ORCHESTRATOR,
           name: task,
@@ -2287,7 +2742,6 @@ export class Orchestrator extends RunReport<Worker> {
           to: performance.now(),
         })
         if (got === null) throw new Error(`no cache this machine reads gave its entry ${key}`)
-        await this.unlay(task, head, job, node)
       })()
       const settled: Promise<void> = landed
         .catch(() => {
@@ -2314,18 +2768,17 @@ export class Orchestrator extends RunReport<Worker> {
       (job.req.outputs.workspaceFiles ?? []).length === 0
     ) {
       for (const c of sentLog) (c.err ? job.req.onStderr : job.req.onStdout)(c.text)
+      // Never read here, it went up a second time as this machine's own.
+      if (key === job.req.cacheKey && head.sent === true) this.o.artifacts.savedElsewhere?.(key)
       job.resolve({ ...result(head, sentLog), ...where })
       return
     }
-    const read = () => (eager ? restore() : this.o.artifacts.output(key))
     // Asked once: the cache's `getSaved` asks again past a stalled download
     // and a first "none", within a budget of its own.
-    const log = await (eager ? upstream().then(() => this.clear(job, node)) : Promise.resolve())
-      .then(read)
-      .catch((err: unknown) => {
-        job.reject(err)
-        return undefined
-      })
+    const log = await (eager ? lay() : this.o.artifacts.output(key)).catch((err: unknown) => {
+      job.reject(err)
+      return undefined
+    })
     this.trace.slice({
       track: ORCHESTRATOR,
       name: task,
@@ -2342,7 +2795,6 @@ export class Orchestrator extends RunReport<Worker> {
       )
       return
     }
-    if (eager) await this.unlay(task, head, job, node)
     // In the order the task wrote it: replayed a stream at a time, an error
     // line came after the stdout that followed it (2026-10-25).
     for (const c of log) (c.err ? job.req.onStderr : job.req.onStdout)(c.text)
@@ -2353,6 +2805,9 @@ export class Orchestrator extends RunReport<Worker> {
             outputs: {
               kind: 'deferred' as const,
               materialize: async () => {
+                // Its entry holds the log alone.
+                if (head.unsent !== undefined)
+                  throw new Error(`${task}: its files reached no cache: ${head.unsent}`)
                 if ((await restore()) === null)
                   throw new Error(`${task}'s entry ${key} is in no cache this machine reads`)
               },
@@ -2363,8 +2818,109 @@ export class Orchestrator extends RunReport<Worker> {
     })
   }
 
+  /** What the outputs of `job`'s dependencies name. */
+  private heldBy(job: Job): ((file: string) => boolean)[] {
+    const nodes = this.o.nodes()
+    return [...(job.up ?? upstream(nodes, job.req.taskId))].flatMap((id) => {
+      const d = this.made(nodes, id)
+      return d === undefined ? [] : [names(d.project, d.outputs)]
+    })
+  }
+
   /**
-   * Removes here what `task` removed where it ran, once its files are laid.
+   * The files under `job`'s outputs written here since core handed it over, by
+   * no dependency's landing: a page typed beside a generated client while a
+   * worker made it was cleared, and the commit's laid over it.
+   */
+  private async typed(job: Job, node: TaskNode | undefined): Promise<Typed> {
+    const typed: Typed = new Map()
+    const { outputs, cwd } = job.req
+    const since = job.takenAt
+    if (since === undefined || outputs.files.length + outputs.workspaceFiles.length === 0)
+      return typed
+    const held = this.heldBy(job)
+    const at = path.relative(this.o.root, node?.projectDir ?? cwd)
+    for (const f of await outputFiles(this.o.root, at, outputs)) {
+      if (held.some((h) => h(f))) continue
+      const abs = path.join(this.o.root, f)
+      // quiet: gone since the walk, there is nothing to keep.
+      const st = await lstat(abs).catch(() => undefined)
+      if (st?.isFile() !== true || writtenMs(abs, st) <= since) continue
+      // quiet: the same.
+      const bytes = await readFile(abs).catch(() => undefined)
+      if (bytes === undefined) continue
+      // Touched, linked or saved as it was, it is the last build's still.
+      if (await this.untouched(job, f, bytes)) continue
+      typed.set(abs, { bytes, mode: st.mode })
+    }
+    return typed
+  }
+
+  /** Whether `file` holds what it held as core handed `job` over. */
+  private async untouched(job: Job, file: string, bytes: Buffer): Promise<boolean> {
+    const start = job.starts?.filter((s) => s.file === file)
+    if (start !== undefined && start.length > 0)
+      return (
+        start.every((s) => s.as === 'file' || s.as === 'exec') &&
+        Buffer.concat(start.map((s) => Buffer.from(s.bytes ?? '', 'base64'))).equals(bytes)
+      )
+    this.inTree ??= listTree(this.o.root, this.o.tree)
+    const oid = (await this.inTree)?.files.get(file)
+    if (oid !== undefined && oid === blobId(bytes, oid.length)) return true
+    const was = (await job.kept)?.get(file)
+    return was !== undefined && was === heldAs(bytes)
+  }
+
+  /**
+   * Read while the worker builds, so the task waits for none of it. A file
+   * written before it was read is left out: what it held is not known.
+   */
+  private async keptAs(
+    req: ExecuteRequest,
+    nodes: ReadonlyMap<string, TaskNode> | undefined,
+    since: number,
+  ): Promise<ReadonlyMap<string, string>> {
+    const was = new Map<string, string>()
+    const at = path.relative(this.o.root, nodes?.get(req.taskId)?.projectDir ?? req.cwd)
+    // quiet: unread, each file written meanwhile is kept as typed.
+    for (const f of await outputFiles(this.o.root, at, req.outputs).catch(() => [])) {
+      const abs = path.join(this.o.root, f)
+      try {
+        const st = await lstat(abs)
+        if (!st.isFile()) continue
+        const held = st.size > KEPT_BYTES ? `size ${st.size}` : heldAs(await readFile(abs))
+        if (writtenMs(abs, await lstat(abs)) <= since) was.set(f, held)
+      } catch {
+        // quiet: the same.
+      }
+    }
+    return was
+  }
+
+  private async putTyped(
+    file: string,
+    was: { bytes: Buffer; mode: number },
+    job: Job,
+  ): Promise<void> {
+    // quiet: not laid, it is put back.
+    const now = await readFile(file).catch(() => undefined)
+    if (now?.equals(was.bytes) === true) return
+    try {
+      await mkdir(path.dirname(file), { recursive: true })
+      // Laid read-only or as a link, it takes no write.
+      await rm(file, { force: true })
+      await writeFile(file, was.bytes)
+      await chmod(file, was.mode)
+    } catch (err) {
+      return this.warn(
+        `dte: ${job.req.taskId}: ${path.relative(this.o.root, file)}, written here while a worker ran it, could not be put back: ${err instanceof Error ? err.message : String(err)}`,
+      )
+    }
+    job.req.onKeptEdit?.(file)
+  }
+
+  /**
+   * Removes here what `task` removed where it ran, before its files are laid.
    */
   private async unlay(
     task: string,
@@ -2376,30 +2932,11 @@ export class Orchestrator extends RunReport<Worker> {
     // lays files, never removes one, and this disk is what core saves from.
     if (head.removed === undefined) return
     const ours = names(path.relative(this.o.root, node?.projectDir ?? job.req.cwd), job.req.outputs)
-    // A link on the path (`dist/in -> ../../other`) would lead the rm
-    // into another project or off the workspace: the path is removed only
-    // where it is, as a restore lays a file only there (archive.ts).
-    const real = new Map<string, Promise<string | undefined>>()
-    for (const f of head.removed) {
-      if (typeof f !== 'string' || f.split('/').includes('..') || !ours(f)) continue
-      const dir = path.dirname(f)
-      let at = real.get(dir)
-      if (at === undefined)
-        real.set(
-          dir,
-          (at = realpath(path.join(this.o.root, dir)).catch(
-            // quiet: a dir that is gone holds nothing to remove
-            () => undefined,
-          )),
-        )
-      const where = await at
-      if (where === undefined) continue
-      if (where === path.join(this.realRoot, dir)) await removeLeft(path.join(this.o.root, f))
-      else
-        this.warn(
-          `dte: ${task}: kept ${f}, which the worker removed: a link on its path leads elsewhere`,
-        )
-    }
+    await removeGone(this.o.root, head.removed, ours, (f) =>
+      this.warn(
+        `dte: ${task}: kept ${f}, which the worker removed: a link on its path leads elsewhere`,
+      ),
+    )
   }
 
   /**
@@ -2417,11 +2954,7 @@ export class Orchestrator extends RunReport<Worker> {
     const tree = await this.inTree
     // No list of the committed files: none is told from the rest.
     if (tree === undefined) return
-    const nodes = this.o.nodes()
-    const held = [...(job.up ?? upstream(nodes, job.req.taskId))].flatMap((id) => {
-      const d = this.made(nodes, id)
-      return d === undefined ? [] : [names(d.project, d.outputs)]
-    })
+    const held = this.heldBy(job)
     const project = path.relative(this.o.root, node?.projectDir ?? job.req.cwd)
     const nested = node === undefined ? [] : wallsOf(node, this.o.root)
     const empty: string[] = []
@@ -2611,6 +3144,10 @@ export class Orchestrator extends RunReport<Worker> {
               ...settingsGiven(),
             } satisfies ToWorker),
           )
+          .then(async () => {
+            for (const files of chunks(this.o.absent ?? [], BATCH_BYTES))
+              await this.o.me.send(id, { type: 'absent', files } satisfies ToWorker)
+          })
           .catch(this.unsent('welcome', label)),
         sandboxes: false,
         faulty: false,
@@ -2993,8 +3530,15 @@ export class Orchestrator extends RunReport<Worker> {
       this.pump()
     } else {
       const declared = this.spawnedAt.get(id)?.declared
-      if (declared !== undefined)
+      if (declared !== undefined) {
         this.spent.set(placeOf(declared), `no worker could start: ${id} ${reason}`)
+        this.spentSizes.add(declared.size)
+      }
+      // The plan had it starting for good, and held a wide task for it.
+      this.bound?.lost(id, this.clock())
+      // A task that waited for a bigger worker may take one it has now, or a new one of a size
+      // that does start: asked before `stranded` counts who is left.
+      this.pump()
     }
     this.stranded(`no worker could start: ${id} ${reason}`)
   }
@@ -3002,14 +3546,19 @@ export class Orchestrator extends RunReport<Worker> {
   /** Places (a platform or worker type) no further worker is asked for, and why. */
   private readonly spent = new Map<string, string>()
 
+  /** The sizes whose worker was the failed start past `RESTARTS`: none more of one is asked for. */
+  private readonly spentSizes = new Set<string>()
+
   /** Why no worker can take a task of `place` any more; undefined while one can or may. */
   private unserved(place: string | undefined): string | undefined {
-    const why = place === undefined ? undefined : this.spent.get(place)
+    // No place: any worker takes it, and every size is of one platform (`homeOf`).
+    const mine = (p: string | undefined): boolean => place === undefined || p === place
+    const why = place === undefined ? [...this.spent.values()][0] : this.spent.get(place)
     if (why === undefined) return undefined
-    if ([...this.workers.values()].some((a) => !a.faulty && a.platform === place)) return undefined
+    if ([...this.workers.values()].some((a) => !a.faulty && mine(a.platform))) return undefined
     const joined = this.joinedLabels()
     for (const [id, { declared }] of this.spawnedAt)
-      if (placeOf(declared) === place && this.starting(id, joined)) return undefined
+      if (mine(placeOf(declared)) && this.starting(id, joined)) return undefined
     return why
   }
 
@@ -3017,7 +3566,7 @@ export class Orchestrator extends RunReport<Worker> {
   private stranded(reason: string): void {
     const joined = this.joinedLabels()
     const starting = [...this.spawnedAt.keys()].some((s) => this.starting(s, joined))
-    const working = [...this.workers.values()].some((a) => !a.faulty)
+    const working = [...this.workers.values()].some((a) => !a.faulty || a.busy.size > 0)
     if (!working && !starting) this.fail(reason)
     else this.dropUnserved()
   }
@@ -3263,25 +3812,6 @@ function upstream(nodes: ReadonlyMap<string, TaskNode> | undefined, id: string):
   }
   walk(id)
   return out
-}
-
-/** The tasks `id` depends on itself, a group's in its place. */
-function direct(
-  nodes: ReadonlyMap<string, TaskNode> | undefined,
-  id: string,
-): { direct?: string[] } {
-  const out = new Set<string>()
-  const seen = new Set<string>()
-  const add = (t: string): void => {
-    for (const d of nodes?.get(t)?.deps ?? []) {
-      if (seen.has(d)) continue
-      seen.add(d)
-      if (nodes!.get(d)?.config.exec === undefined) add(d)
-      else out.add(d)
-    }
-  }
-  add(id)
-  return out.size === 0 ? {} : { direct: [...out] }
 }
 
 /** Whether worker `a` takes tasks of `need`'s platform. */

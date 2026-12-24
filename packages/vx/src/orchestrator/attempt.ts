@@ -13,7 +13,6 @@ import {
   isExecutorFallback,
   type OutputsMissingFacts,
   maskCaptured,
-  runTime,
   type SandboxViolation,
   signalExitCode,
 } from '../exec/index.js'
@@ -32,11 +31,13 @@ import {
   braceAlternatives,
   normalizeGlob,
   printable,
+  relPosix,
   span,
   splitNegations,
   staticPrefix,
   taskEnvSource,
   UserError,
+  runTime,
 } from '../util/index.js'
 import { warnOf } from '../report/index.js'
 import { tagged } from '../ui/index.js'
@@ -52,7 +53,7 @@ import {
 import { buildRequest } from './attempt-request.js'
 import { backdateUnsaved } from './input-recheck.js'
 import { bracketLiteralHint, reachedFolders, unicodeFormHint, wholeTreeOf } from './miss-save.js'
-import type { MissRun, PriorAttempt } from './miss-run.js'
+import { type MissRun, type PriorAttempt, TaskSecrets } from './miss-run.js'
 import {
   executorFailedOn,
   executorLabel,
@@ -63,18 +64,18 @@ import { lockedDirGone } from './projects.js'
 import {
   commandWriteReach,
   reachedWithheld,
-  sweepPlaceholders,
-  untouchedPlaceholderLine,
+  namedTaskOutputs,
+  sweepMadeFolders,
   withheldLinkLine,
 } from '../sandbox/index.js'
 import { sandboxFix } from '../sandbox/index.js'
 import { programMissing, shellVerdict, unpassedEnv } from './shell-verdict.js'
-import { forgetUndeclaredWrites, taskBinDirs, timeoutOwner } from './task-process.js'
+import { forgetReach, forgetUndeclaredWrites, taskBinDirs, timeoutOwner } from './task-process.js'
 import { failServer } from './persistent.js'
 import type { OutcomeTiming, TaskOutcome } from '../graph/index.js'
-import { failedOutputLog } from './output-log.js'
+import { encodeOutputLog, failedOutputLog } from './output-log.js'
 import { expandGroupUpstream } from './upstream.js'
-import { mayWriteFingerprint, undeclaredWriteReach } from '../sandbox/index.js'
+import { mayWriteFingerprint } from '../sandbox/index.js'
 
 export interface FailedAttempt {
   endedAt: number
@@ -156,7 +157,7 @@ export async function runAttempts(
   const writeReach =
     args.executor.capabilities?.remote === true
       ? 'none'
-      : undeclaredWriteReach(node, args.run.workspaceRoot, args.nestedProjectDirs)
+      : forgetReach(node, args.run.workspaceRoot, args.nestedProjectDirs)
   const writesFingerprint =
     args.executor.capabilities?.remote !== true &&
     mayWriteFingerprint(node, args.run.workspaceRoot, args.run.fingerprintWatch?.names ?? [])
@@ -217,12 +218,12 @@ export async function runAttempts(
       args.run.carriedRan?.(args.servers!.map((s) => s.id))
     if (served.deadServers !== undefined && (a.withdrawn !== true || a.unserved !== undefined)) {
       for (const d of served.deadServers) {
-        failCarried(args.upstream, d)
+        const output = failCarried(args.upstream, d)
         args.run.carriedDied?.(d.taskId)
         // A pass shows no frame: said as a server here says it.
         if (d.began)
           warnOf(log)(
-            `[vx] ${d.taskId}, which ${node.id} depends on, exited with code ${d.exitCode} while it ran`,
+            `[vx] ${d.taskId}, which ${node.id} depends on, exited with code ${d.exitCode} while it ran${output === '' ? '' : `; its output:\n${output}`}`,
           )
       }
       const first = served.deadServers.find((d) => !d.began)
@@ -331,6 +332,14 @@ export async function runAttempts(
       args.run.failFast?.aborted === true
     )
       break
+    const pulled = await m.guard.pulled()
+    if (pulled !== undefined) {
+      log.taskStderr(
+        node,
+        `${stream.nl()}vx: ${node.id} is not retried: git changed ${relPosix(args.run.workspaceRoot, pulled)}, one of its outputs, while it ran\n`,
+      )
+      break
+    }
     failedAttempts.push({
       endedAt: Date.now(),
       exitCode: a.exitCode,
@@ -401,7 +410,23 @@ async function runAttempt(
   await outputsStep('clean', m.attempt > 1 ? prior!.exitCode : 1, spentMs, async () => {
     if (described === undefined && m.attempt === 1)
       m.heldUnkeyed = await heldOutputsUnkeyed(hashArgsOf(args))
-    await m.guard.prepare(m.attempt, described?.held ?? m.heldUnkeyed)
+    // It clears the outputs and lays git's versions, as a command would write
+    // them: with no window of its own, `vx watch` took a committed output gone
+    // while the sandbox started for the user's deletion, and ran for ever.
+    const writes = policy.outputs.length > 0 || policy.wsOutputs.length > 0
+    const closeWindow = writes
+      ? args.run.commandWindows?.open(
+          node.id,
+          node.projectDir,
+          policy.outputs.length > 0 ? 'project' : 'none',
+          rootOutputDirs(args.run.workspaceRoot, cfg.outputs?.workspaceFiles),
+        )
+      : undefined
+    try {
+      await m.guard.prepare(m.attempt, described?.held ?? m.heldUnkeyed)
+    } finally {
+      closeWindow?.()
+    }
   })
   // What the attempt before this one left, put back if this one is
   // withdrawn: it stands, with its output and its refusals.
@@ -421,7 +446,7 @@ async function runAttempt(
   if (m.attempt > 1 && args.run.failFast?.aborted === true) {
     const back = withdrawn()
     signal.settle()
-    await sweepPlaceholders(sandbox.placeholders)
+    sweepMade(m)
     return back
   }
   // An executor that THROWS produces no captured output. Rethrown: the
@@ -527,7 +552,7 @@ async function runAttempt(
           warnOf(log)(
             `[vx] ${node.id}: ${executorLabel(args.executor)} gave it back: ${why} — running it here`,
           )
-          await sweepPlaceholders(sandbox.placeholders)
+          sweepMade(m)
           throw new GivenBack(m)
         }
       } else if (isExecutorFallback(raw)) {
@@ -545,7 +570,7 @@ async function runAttempt(
         for (const e of [err, err instanceof Error ? err.cause : undefined])
           if (e instanceof Error) e.message = secrets.mask.mask(e.message)
       }
-      await sweepPlaceholders(sandbox.placeholders)
+      sweepMade(m)
       throw err
     })
     .finally(() => {
@@ -565,7 +590,7 @@ async function runAttempt(
   // A locked directory moved away after `vx lock`: the spawn's "working
   // directory does not exist" named no way out. Asked only here.
   if (res.spawnFailed === true && !existsSync(node.projectDir)) {
-    await sweepPlaceholders(sandbox.placeholders)
+    sweepMade(m)
     throw new UserError(
       lockedDirGone(args.run.workspaceRoot, node.projectName, node.projectDir),
       'VX_E_LOCK',
@@ -574,7 +599,7 @@ async function runAttempt(
   // A retry the run's stop withdrew is a stopped task, as any attempt the
   // stop ends: aborted, not the failure before it.
   if (signal.unbegun && (m.attempt === 1 || signal.unbegunBy === 'failFast')) {
-    await sweepPlaceholders(sandbox.placeholders)
+    sweepMade(m)
     if (m.attempt === 1)
       return { result: res, exitCode: res.exitCode, unbegun: signal.unbegunBy ?? 'failFast' }
     // A retry withdrawn: the attempt before it stands, as above.
@@ -583,7 +608,7 @@ async function runAttempt(
   // So does a retry whose server was dead before it began: read as skipped,
   // a failed test lost its output and its exit, and the run said it never ran.
   if (m.attempt > 1 && res.deadServers?.some((d) => !d.began) === true) {
-    await sweepPlaceholders(sandbox.placeholders)
+    sweepMade(m)
     return { ...withdrawn(), unserved: res }
   }
   if (secrets.mask !== null)
@@ -598,6 +623,15 @@ async function runAttempt(
   // request carries no timer, so the runner alone decides there.
   if (signal.timeoutFired && res.timedOut !== true) res = { ...res, timedOut: true }
   return { result: res, exitCode: await classifyExit(m, res, req.sandbox) }
+}
+
+/** Takes back the folders made for the attempt's grants that its named outputs left untouched. */
+function sweepMade(m: MissRun): void {
+  const { node } = m.args
+  sweepMadeFolders(
+    m.sandbox.made,
+    namedTaskOutputs(node.projectDir, m.args.run.workspaceRoot, node.config.outputs),
+  )
 }
 
 /**
@@ -632,25 +666,9 @@ async function classifyExit(
       line: withheldLinkLine(node.id, w, project, at?.keying, cut, node.config.dependsOn),
     })
   }
-  // A placeholder the task never wrote is not its output: take it back
-  // before the outputs are collected. On a failure it is also the one clue
-  // to a grant that meant a directory: say so beside the failure, and
-  // beside any violation too (Bun's refused `bunfig.toml` read held it back)
-  // when the name reads as a directory's: beside a refused or hidden read,
-  // `out.txt` never written is the read's failure, not a grant meant as
-  // `out.txt/`.
-  const untouched = await sweepPlaceholders(m.sandbox.placeholders)
-  if (res.exitCode !== 0) {
-    const said = violations.length > 0
-    for (const p of untouched) {
-      if (said && path.extname(p) !== '') continue
-      violations.push({
-        timestamp: new Date(),
-        hint: true,
-        line: untouchedPlaceholderLine(node.projectDir, p),
-      })
-    }
-  }
+  // A folder vx made and the task never touched is not its output.
+  // An executor elsewhere put its outputs here itself, an empty folder too.
+  if (isLocalExecutor(args.executor) || res.exitCode !== 0) sweepMade(m)
   let code = res.exitCode
   // ANY violation fails a sandboxed task, on both platforms. A sandboxed
   // task declares what it touches; a denial means it touched something
@@ -866,13 +884,21 @@ function outputsMissing(m: MissRun, res: ExecuteResult): string[] | undefined {
       const abs = path.resolve(node.projectDir, g.replace(/(?:\/?\*\*?)?\/*$/, '') || '.')
       return abs === node.projectDir || node.projectDir.startsWith(`${abs}${path.sep}`)
     })
+  // What something else put there is no output of this task.
+  const theirs = res.foreignOutputs ?? []
   let missing: string[]
   if (elsewhere) missing = [...(res.outputsMissing ?? [])]
-  else
+  else {
     missing = missingOutputs([
-      { base: node.projectDir, globs: policy.outputs, nestedDirs: nested },
-      { base: args.run.workspaceRoot, globs: policy.wsOutputs, nestedDirs: [], scope: 'workspace' },
+      { base: node.projectDir, globs: policy.outputs, nestedDirs: [...nested, ...theirs] },
+      {
+        base: args.run.workspaceRoot,
+        globs: policy.wsOutputs,
+        nestedDirs: theirs,
+        scope: 'workspace',
+      },
     ])
+  }
   if (missing.length === 0) return undefined
   // Read where the files are: an executor that ran the command elsewhere
   // says what its disk showed, as this one lacks what the command wrote.
@@ -944,13 +970,16 @@ function outputsMissing(m: MissRun, res: ExecuteResult): string[] | undefined {
           // A coarse filesystem clock stamps a write up to a second early.
           Date.now() - res.durationMs - 2000,
         )
+  const wroteFiles = wrote.files.filter(
+    (f) => !theirs.some((t) => atOrUnder(path.resolve(node.projectDir, f), t)),
+  )
   const line =
     `[vx] ${node.id}: outputs matched no files (${missing.join(', ')}) — the command exited 0 ` +
     `but never wrote ${missing.length === 1 ? 'it' : 'them'}, so the task fails${policy.cacheable ? ' and nothing is cached' : ''}: ` +
     `write ${missing.length === 1 ? 'it' : 'them'}, or fix the pattern` +
-    (wrote.files.length > 0
-      ? ` — it wrote ${wrote.files.slice(0, 3).map(printable).join(', ')}` +
-        `${wrote.files.length > 3 || wrote.more ? ' and more' : ''} under its write grants: ` +
+    (wroteFiles.length > 0
+      ? ` — it wrote ${wroteFiles.slice(0, 3).map(printable).join(', ')}` +
+        `${wroteFiles.length > 3 || wrote.more ? ' and more' : ''} under its write grants: ` +
         `if that is its output, declare it in outputs`
       : '') +
     (unlisted
@@ -1062,12 +1091,19 @@ export function outputsMissingFacts(
 function failCarried(
   upstream: readonly TaskOutcome[],
   dead: NonNullable<ExecuteResult['deadServers']>[number],
-): void {
+): string {
+  let said = ''
   for (const o of expandGroupUpstream(upstream))
     if (o.node.id === dead.taskId) {
       failServer(new Map([[dead.taskId, o]]), dead.taskId, dead.exitCode)
       if (dead.notReady !== undefined) Object.assign(o, { notReady: dead.notReady })
+      // Kept once: each dependant it had there tells of it.
+      if (dead.output === undefined || o.failedOutput !== undefined) continue
+      const text = new TaskSecrets(process.env, o.node.config.exec!).text(dead.output)
+      o.failedOutput = encodeOutputLog([{ text, err: false }])
+      said = text.trimEnd()
     }
+  return said
 }
 
 /**

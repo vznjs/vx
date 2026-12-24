@@ -21,15 +21,7 @@ export {
   BoundedCapture,
   type CapturedChunk,
 } from './runner.js'
-export {
-  holdGroups,
-  killTree,
-  sweepDeadShell,
-  markStopped,
-  pauseTree,
-  runTime,
-  untilGroupsGone,
-} from './kill-tree.js'
+export { holdGroups, killTree, sweepDeadShell, pauseTree, untilGroupsGone } from './kill-tree.js'
 export { sampleTrees, type TreeUsage } from './proc-sample.js'
 export {
   assertExecuteResult,

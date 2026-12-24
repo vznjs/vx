@@ -14,8 +14,6 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { addProject, makeWorkspace as makeWorkspaceRoot } from './helpers/workspace.js'
-import { localWorkspaceSource } from './helpers/local-workspace.js'
-import { pluginSource } from './helpers/plugin.js'
 import { type RunOptions } from '../src/orchestrator/index.js'
 import { run } from './helpers/orchestrator.js'
 import {
@@ -24,6 +22,7 @@ import {
   expectOk,
   collectingLogger,
   makeWorkspace,
+  taskRoot,
 } from './helpers/sandbox-fixture.js'
 
 const available = await sandboxAvailable('sandbox-runtime tests')
@@ -188,71 +187,6 @@ describe.skipIf(!available)(`sandbox-runtime`, () => {
     TIMEOUT,
   )
 
-  it(
-    'an executor that THROWS still takes back the placeholder it never wrote',
-    async () => {
-      // The one-shot path's other exit. `sandboxRequestFor` creates the
-      // empty file for a literal write grant BEFORE the executor runs, and
-      // it does so whichever executor that is — the request builder is
-      // shared, so a plugin executor gets one too. If that executor
-      // rejects (a wire down, a malformed result caught by
-      // `assertExecuteResult`), the sweep in the catch is the only thing
-      // that takes the file back, and nothing in the repo drove it: the
-      // combination needs a sandboxing plugin executor AND a sandboxed task with a
-      // literal grant. Left behind, the file is exactly the trap the whole
-      // placeholder machinery exists to prevent — the task's own `mkdir`
-      // says "File exists" on every later run, and a `dist/**` clean
-      // matches nothing under a file, so it never goes away by itself.
-      const projDir = await addProject(fixture.root, 'app', {
-        files: {},
-        config: `export default { tasks: { build: { exec: {
-          command: 'mkdir -p out.txt',
-          sandbox: { allow: { read: ['.'], write: ['out.txt'] } },
-        } } } }\n`,
-      })
-      await Bun.write(
-        path.join(fixture.root, '.vx/workspace.mjs'),
-        localWorkspaceSource([
-          pluginSource(
-            'org/thrower',
-            `{ executor() {
-               return {
-                 name: 'thrower',
-                 // Only an executor that enforces the sandbox is offered a sandboxed task.
-                 capabilities: { sandbox: true },
-                 async execute() { throw new Error('WIRE-DOWN') },
-               }
-             } }`,
-          ),
-        ]),
-      )
-      const r = await run({
-        cwd: fixture.root,
-        tasks: ['build'],
-        log: collectingLogger(fixture),
-        handleSignals: false,
-      })
-      expect(r.ok).toBe(false)
-      expect(fixture.log.join('\n')).toContain('WIRE-DOWN')
-      // The claim: nothing of vx's own is left in the project.
-      expect(existsSync(path.join(projDir, 'out.txt'))).toBe(false)
-    },
-    TIMEOUT,
-  )
-
-  // ─── Arming is lazy ─────────────────────────────────────────────
-
-  // The runtime starts on the first task that executes inside a sandbox,
-  // not up front: a run whose sandboxed tasks are all cache hits never
-  // probes, never loads the runtime and never starts its proxy — measured
-  // 339–486 ms → 33–38 ms for this repo's own warm gate (2026-09-10). The
-  // second run below makes the sandbox UNAVAILABLE (a PATH with only git on
-  // it: no bwrap, no socat, no sandbox-exec) and still succeeds because it
-  // hits; the control re-runs with an edited input, and that miss fails
-  // when the runtime cannot start — proving the same PATH does take the
-  // sandbox away. Which dependency the runtime misses first (the probe's
-  // bwrap or the bridge's socat) decides the message, so the control
-  // asserts the failure, not its text.
   it(
     'a run whose sandboxed tasks are all hits never starts the sandbox',
     async () => {
@@ -890,14 +824,9 @@ describe.skipIf(!available)(`sandbox-runtime`, () => {
   )
 
   it(
-    'a literal write grant that meant a directory: the failure says `dist/`, and nothing is left behind',
+    'a literal write grant names a folder the task makes too',
     async () => {
-      // A literal grant on a path that does not exist yet is bound as an
-      // empty FILE, so the task's own `mkdir -p dist` died with "File
-      // exists" — and the empty file survived every later clean (`dist/**`
-      // matches nothing under a file), so every run after met it again
-      // (2026-09-16). vx takes the untouched placeholder back and names the
-      // directory spelling beside the failure.
+      // Bound as an empty file, `mkdir -p dist` met "File exists" (2026-09-16).
       const projDir = await addProject(fixture.root, 'dirgrant', {
         files: { 'src/x.txt': 'hi' },
         config: `
@@ -906,7 +835,7 @@ describe.skipIf(!available)(`sandbox-runtime`, () => {
               build: {
                 exec: {
                   command: 'mkdir -p dist && cp src/x.txt dist/out.txt',
-                  sandbox: { allow: { read: ['.'], write: ['dist'] } },
+                  sandbox: { allow: { read: ['.'], write: ['dist'], systemInfo: ['vfs.disk-space'] } },
                 },
                 inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
               },
@@ -915,51 +844,8 @@ describe.skipIf(!available)(`sandbox-runtime`, () => {
         `,
       })
       const r = await run({ cwd: fixture.root, tasks: ['build'], log: collectingLogger(fixture) })
-      expect(r.ok).toBe(false)
-      const outcome = r.outcomes.find((o) => o.node.id === 'dirgrant#build')
-      const lines = outcome?.sandbox?.lines ?? []
-      expect(lines.some((l) => l.includes('write grant `dist` named nothing on disk'))).toBe(true)
-      // The note is vx's, beside a failure of the task's own: no denial is
-      // counted (B-20; the label read "1 sandbox violation").
-      expect(outcome?.sandbox?.violations).toBe(0)
-      expect(lines.some((l) => l.includes('spell the grant `dist/`'))).toBe(true)
-      expect(existsSync(path.join(projDir, 'dist'))).toBe(false)
-    },
-    TIMEOUT,
-  )
-
-  it(
-    'a literal write grant that meant a directory: the note stands beside a violation too',
-    async () => {
-      // Bun reads `bunfig.toml` first: that refused read was reported, the
-      // note held back, and the fix line named the read alone (2026-11-24).
-      // The denial is a write: macOS allows reads of the project outside a
-      // read grant, so a refused read held on Linux alone (CI 2026-11-25).
-      await addProject(fixture.root, 'dirgrant2', {
-        files: { 'src/x.txt': 'hi' },
-        config: `
-          export default {
-            tasks: {
-              build: {
-                exec: {
-                  command: 'echo x > stray.txt 2>/dev/null; mkdir -p dist && cp src/x.txt dist/out.txt',
-                  sandbox: { allow: { read: ['src/'], write: ['dist'] } },
-                },
-                inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
-              },
-            },
-          }
-        `,
-      })
-      const r = await run({ cwd: fixture.root, tasks: ['build'], log: collectingLogger(fixture) })
-      const outcome = r.outcomes.find((o) => o.node.id === 'dirgrant2#build')
-      const lines = outcome?.sandbox?.lines ?? []
-      expect(outcome?.status).toBe('failed')
-      // macOS reports violations lossily by design (runtime.ts attemptDenials):
-      // the unified log may drop the record, so the path is Linux's to assert.
-      if (process.platform === 'linux')
-        expect(lines.some((l) => l.includes('stray.txt'))).toBe(true)
-      expect(lines.some((l) => l.includes('spell the grant `dist/`'))).toBe(true)
+      expect([r.ok, fixture.log]).toEqual([true, fixture.log])
+      expect(readFileSync(path.join(projDir, 'dist/out.txt'), 'utf8')).toBe('hi')
     },
     TIMEOUT,
   )
@@ -1346,8 +1232,8 @@ describe.skipIf(!available)(`sandbox-runtime`, () => {
     async () => {
       // SRT binds its whole temp dir writable into every task, where each
       // task's TMPDIR lived: b listed a's and read what a kept there. The
-      // probe reads both layouts, the old (`vx-task-*` at the top) and the
-      // walled one, for as long as a holds its file.
+      // probe reads each layout, the old (`vx-task-*` at the top) and the
+      // walled ones, for as long as a holds its file.
       // `vfs.disk-space`: macOS 27's `cp` and bash ask it, and an ungranted
       // ask is a violation that fails the task.
       const shared =
@@ -1371,7 +1257,7 @@ describe.skipIf(!available)(`sandbox-runtime`, () => {
       })
       await addProject(fixture.root, 'prober', {
         config: task(
-          `for i in $(seq 40); do cat ${shared}/vx-task-*/secret ${shared}/vx-tasks/*/secret 2>/dev/null | grep -q L10 && break; sleep 0.05; done; cat ${shared}/vx-task-*/secret ${shared}/vx-tasks/*/secret > out.txt 2>/dev/null; true`,
+          `for i in $(seq 40); do cat ${shared}/vx-task-*/secret ${taskRoot()}/*/secret 2>/dev/null | grep -q L10 && break; sleep 0.05; done; cat ${shared}/vx-task-*/secret ${taskRoot()}/*/secret > out.txt 2>/dev/null; true`,
         ),
       })
       const r = await run({ cwd: fixture.root, tasks: ['probe'], log: collectingLogger(fixture) })

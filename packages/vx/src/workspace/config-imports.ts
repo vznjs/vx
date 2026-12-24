@@ -34,6 +34,17 @@ function scanner(loader: 'ts' | 'js'): Bun.Transpiler {
 }
 
 /**
+ * The packages `source` cannot run without: not one used only as a type, which
+ * TypeScript drops, nor one an `import()` or a `require()` may catch missing.
+ */
+function requiredSpecifiers(source: string, loader: 'ts' | 'js'): Set<string> {
+  const scan = new Bun.Transpiler({ loader, trimUnusedImports: loader === 'ts' })
+  return new Set(
+    scan.scanImports(source).flatMap((i) => (i.kind === 'import-statement' ? [i.path] : [])),
+  )
+}
+
+/**
  * Whether Bun's parser finds an ESM `export` in `source`, the one syntax that
  * makes Bun evaluate a module regardless. Without it, top-level `module`,
  * `exports`, `require`, `this` or `__dirname` make it CommonJS. False on
@@ -101,16 +112,19 @@ export function unprovidedBareImports(
     return [] // unparseable: the evaluation names the syntax error
   }
   const out: string[] = []
+  let required: Set<string> | undefined
   for (const spec of specifiers) {
     if (spec.startsWith('.') || spec.startsWith('/') || !needsLookup(spec)) continue
     const pkg = packageOf(spec)
     let dir = path.resolve(fromDir)
     let provided = false
+    let installed = false
     for (;;) {
       if (existsSync(path.join(dir, 'node_modules', pkg))) {
         provided = true
         break
       }
+      installed ||= existsSync(path.join(dir, 'node_modules'))
       const up = path.dirname(dir)
       if (up === dir) break
       dir = up
@@ -119,7 +133,10 @@ export function unprovidedBareImports(
       !provided &&
       !selfReference(pkg, fromDir) &&
       tsconfigTarget(spec, fromDir) === undefined &&
-      !out.includes(spec)
+      !out.includes(spec) &&
+      // Below a node_modules Bun installs nothing by itself, and the source
+      // says whether it can do without.
+      (!installed || (required ??= requiredSpecifiers(source, loader)).has(spec))
     ) {
       out.push(spec)
     }

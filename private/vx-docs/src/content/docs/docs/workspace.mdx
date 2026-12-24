@@ -286,7 +286,7 @@ export default defineWorkspace({
 })
 ```
 
-The same setting has a variable and a flag, named from its path. `run.timeout` is `VX_RUN_TIMEOUT` and `vx run --timeout`:
+Every setting but `outputs.clean` and `cache.upload.failures` has a variable named from its path, and most have a flag. `run.timeout` is `VX_RUN_TIMEOUT` and `vx run --timeout`:
 
 <Tabs>
 <TabItem label="File">
@@ -528,7 +528,7 @@ Each field, its default, and what it does. "Also" lists its variable and flag.
 
 ### Every pipeline key
 
-Each key but `tasks` and `env` is a `vx run` flag in camelCase: `cachePolicy` is `--cache-policy`. A flag typed with `vx pipeline` beats its key, but no typed flag turns off a saved `true`: see [Who wins](../ci/#pipeline-keys).
+Each key but `tasks` and `env` is a `vx run` flag in camelCase: `cachePolicy` is `--cache-policy`. A flag typed with `vx pipeline` beats its key. What turns off a saved `true`: see [Who wins](../ci/#pipeline-keys).
 
 ```ts title=".vx/workspace.ts"
 import { defineWorkspace } from '@vzn/vx/config'
@@ -643,7 +643,7 @@ Look at the line under it: the old command, then the new one. Run `vx lock` to t
 - **`… locks …, but its directory is gone`.** A project folder was deleted or moved: run `vx lock`.
 - **`… holds a line … never writes`.** A merge left a conflict in the lock: see [Fix a merge conflict in the lock](../ci/#fix-a-merge-conflict-in-the-lock).
 - **`… evaluates differently from the lock here`.** A config changed without `vx lock`, or a new plugin or vx reads it differently. Run `vx lock` and commit the lock.
-- **`… evaluates differently each time it is evaluated`.** The config reads the clock or a random number, so no lock holds it. Build it from its files and environment alone.
+- **`… evaluates differently each time it is evaluated`.** The config reads the clock, a random number or a counter that configs share, so no lock holds it. Build it from its files and environment alone.
 - **`vx requires git — … is not inside a git work tree`.** vx needs git: run `git init` at the workspace root.
 - **`vx requires git — failed to spawn 'git'`.** Install git.
 

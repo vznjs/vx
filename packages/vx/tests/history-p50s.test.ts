@@ -397,3 +397,28 @@ it('a peak seen here in a killed run outlives a smaller one from the server', as
     store.close()
   }
 })
+
+// Killed at half its machine's memory it had not filled it, by the sample
+// before the kill; a timeout's kill says nothing of memory.
+it('a task killed with half its machine full filled it, a timed out one did not', async () => {
+  const killed = (task: string, over: Partial<RunRecord>): RunRecord => ({
+    ...run(0, 'oom', task),
+    status: 'failed',
+    exitCode: 137,
+    cacheHit: false,
+    durationMs: 1_000,
+    placement: 'small#1',
+    placementCores: 2,
+    placementMemoryBytes: 8e9,
+    cpuMs: 100,
+    peakRssBytes: 4.4e9,
+    ...over,
+  })
+  runHistory(cache).recordRunBundle({
+    runs: [killed('oom', {}), killed('slow', { timedOut: true })],
+    invocation: invocation('oom', 2_000),
+  })
+  const got = await new LocalHistoryProvider(indexDb(cache)).resourcesFor(['p#oom', 'p#slow'])
+  expect(got.get('p#oom')?.saturatedMemoryBytes).toBe(8e9)
+  expect(got.get('p#slow')?.saturatedMemoryBytes).toBeUndefined()
+})

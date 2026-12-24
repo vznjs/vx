@@ -1,7 +1,7 @@
 // Whether a miss is saved, decided in one place (`saveVerdict`), and what
 // each verdict does to the cache and the run's facts (`applySave`).
 
-import { span } from '../util/index.js'
+import { printable, span } from '../util/index.js'
 import { warnOf } from '../report/index.js'
 import type { Attempts } from './attempt.js'
 import { missingOutputs, outputsStep, type OwnOutputs } from './attempt-outputs.js'
@@ -53,13 +53,15 @@ export async function saveVerdict(
   ran: Attempts,
   check: KeyCheck,
 ): Promise<SaveVerdict> {
-  const { args, policy } = m
+  const { args, policy, hash } = m
   const passed = ran.exitCode === 0
   if (passed && policy.save && (policy.deferred || ran.result.outputs?.kind === 'deferred')) {
+    const ended = nothingLeftRunning(m, ran) && nothingLacked(m, ran)
     const materialize =
       ran.result.outputs?.kind === 'deferred' ? ran.result.outputs.materialize : undefined
     if (materialize === undefined) return { kind: 'defer', keyed: false }
     const keyed =
+      ended &&
       (await keyStillTrue(m, ran.result, check)) &&
       (await upstreamOutputsHeld(m, ran.result, check)) &&
       (await upstreamInputsHeld(m, check)) &&
@@ -73,13 +75,16 @@ export async function saveVerdict(
     passed &&
     policy.save &&
     nothingLeftRunning(m, ran) &&
+    nothingLacked(m, ran) &&
     (await keyStillTrue(m, ran.result, check)) &&
     (await upstreamOutputsHeld(m, ran.result, check)) &&
     (await upstreamInputsHeld(m, check)) &&
     (await noServerDied(m))
   ) {
-    const own = await m.guard.own()
+    const own = await m.guard.own(hash)
     if (own !== undefined) return { kind: 'save', own }
+    // What a dependant reads on disk is not what this pass built from.
+    if (m.guard.editedMeanwhile) check.unkeyed = true
   }
   // An input edited while it ran (its own, or a dependency's input it was
   // built over) is older than what it kept, so a tool judging by mtime
@@ -131,6 +136,7 @@ export async function applySave(
         })
       return { saved: false }
     case 'save': {
+      const theirs = result.foreignOutputs ?? []
       const { landed, gone } = await outputsStep('save', ran.exitCode, ran.spentMs, () =>
         saveMiss({
           ...verdict.own,
@@ -143,6 +149,8 @@ export async function applySave(
           gitFilesCache: args.run.gitFilesCache,
           outputs,
           wsOutputs,
+          writtenOver: () => m.guard.writtenOver(),
+          ...(result.foreignOutputs === undefined ? {} : { foreignOutputs: result.foreignOutputs }),
           captured: m.inputs.captured,
           command: m.storedCommand,
           durationMs: result.durationMs,
@@ -151,6 +159,7 @@ export async function applySave(
           ...(result.peakRssBytes !== undefined ? { peakRssBytes: result.peakRssBytes } : {}),
           outputDirSnapshots: args.run.outputDirSnapshots,
           deferSave: args.run.deferSave,
+          ...(args.executor.capabilities?.remote === true ? { ranElsewhere: true } : {}),
           // A sink listens: say what the save cost.
           measure: args.run.explainMiss !== undefined,
           // Only where the attempt checked this disk: an executor that ran it
@@ -162,11 +171,15 @@ export async function applySave(
             : {
                 outputsMissing: () =>
                   missingOutputs([
-                    { base: node.projectDir, globs: outputs, nestedDirs: nestedProjectDirs },
+                    {
+                      base: node.projectDir,
+                      globs: outputs,
+                      nestedDirs: [...nestedProjectDirs, ...theirs],
+                    },
                     {
                       base: args.run.workspaceRoot,
                       globs: wsOutputs,
-                      nestedDirs: [],
+                      nestedDirs: theirs,
                       scope: 'workspace',
                     },
                   ]).length > 0,
@@ -218,7 +231,7 @@ export async function applySave(
         forgetUndeclaredWrites(
           args.node,
           args.run.gitFilesCache,
-          wsOutputs.length > 0 ? 'workspace' : 'project',
+          wsOutputs.length > 0 ? 'outputs' : 'project',
         )
         return { saved: false }
       }
@@ -243,7 +256,7 @@ export async function applySave(
         forgetUndeclaredWrites(
           args.node,
           args.run.gitFilesCache,
-          wsOutputs.length > 0 ? 'workspace' : 'project',
+          wsOutputs.length > 0 ? 'outputs' : 'project',
         )
         return { saved: false }
       }
@@ -278,7 +291,7 @@ export async function applySave(
           forgetUndeclaredWrites(
             args.node,
             args.run.gitFilesCache,
-            wsOutputs.length > 0 ? 'workspace' : 'project',
+            wsOutputs.length > 0 ? 'outputs' : 'project',
           )
         }
       }
@@ -341,6 +354,17 @@ function nothingLeftRunning(m: MissRun, ran: Attempts): boolean {
   warnOf(m.args.log)(
     `[vx] ${m.args.node.id}: a process it left running may still write its outputs — ` +
       `the result stands, but is not saved; wait for it in the command (\`wait\`)`,
+  )
+  return false
+}
+
+/** A result built without a file its key names is not that key's (`ExecuteResult.lacked`). */
+function nothingLacked(m: MissRun, ran: Attempts): boolean {
+  const { lacked } = ran.result
+  if (lacked === undefined) return true
+  warnOf(m.args.log)(
+    `[vx] ${m.args.node.id}: ${printable(lacked)} was left here by an earlier run, and where it ran it was not — ` +
+      `the result stands, but is not saved; delete the file, or let its task clear its outputs`,
   )
   return false
 }

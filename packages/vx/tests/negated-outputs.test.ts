@@ -296,7 +296,7 @@ describe('vx watch and a negated output', () => {
     const dir = path.join(fx.root, 'packages', 'app')
     const ignore = makeWatchIgnore(
       path.join(fx.root, '.vx'),
-      new Map([[dir, ['dist/**', '!dist/keep.txt']]]),
+      new Map([[dir, [['dist/**', '!dist/keep.txt']]]]),
     )
     expect([
       ignore(dir, 'dist/keep.txt'),

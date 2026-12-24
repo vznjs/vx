@@ -22,8 +22,10 @@ import {
   readFileSync,
   readSync,
   realpathSync,
+  lutimesSync,
   renameSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
   type Stats,
@@ -34,17 +36,23 @@ import {
   executablePath,
   gitCaseArgs,
   gitEnv,
+  LOCAL_REPO_ENV,
+  outsideRepoEnv,
   gitFailure,
   gitSpawnRefusal,
   ignoreCaseLies,
   ignoreProbes,
+  gitignoreRuleOf,
   isInstalledPath,
   lstatOrAbsent,
+  mayWriteIn,
   notAWorkTree,
   parseCheckAttrOutput,
+  LAID_DATE_S,
   peekUmask,
   relPosix,
   sameDir,
+  staticPrefix,
   UserError,
   xxh3hex,
 } from '../util/index.js'
@@ -64,13 +72,46 @@ export function newFilesIgnoredIn(root: string, dirs: readonly string[]): Set<st
   return new Set(dirs.filter((_, i) => hit?.has(probes[i]!) === true))
 }
 
-/** The state of each `.gitignore` that can ignore `abs`, up to its repository's root. */
-function ruleFilesStamp(abs: string): string {
-  let out = ''
+/**
+ * The rule files that can ignore `abs`, nearest first up to its
+ * repository's root, each with its state: `''` where there is none.
+ */
+function ruleFilesOver(abs: string): { file: string; mark: string }[] {
+  const out: { file: string; mark: string }[] = []
   for (let dir = path.dirname(abs); ; dir = path.dirname(dir)) {
-    out += `${markOf(path.join(dir, '.gitignore'))}\0`
-    if (dir === path.dirname(dir) || lstatOrAbsent(path.join(dir, '.git')) !== undefined)
-      return out + markOf(path.join(dir, '.git/info/exclude'))
+    const file = path.join(dir, '.gitignore')
+    out.push({ file, mark: markOf(file) })
+    if (dir === path.dirname(dir) || lstatOrAbsent(path.join(dir, '.git')) !== undefined) {
+      const exclude = path.join(dir, '.git/info/exclude')
+      return [...out, { file: exclude, mark: markOf(exclude) }]
+    }
+  }
+}
+
+/** The state of each rule file that can ignore `abs`. */
+const ruleFilesStamp = (abs: string): string =>
+  ruleFilesOver(abs)
+    .map((r) => r.mark)
+    .join('\0')
+
+/** `abs`'s name, kind and the rule files there over it: equal for `a/coverage` and `b/coverage`. */
+const byNameKey = (abs: string, isDir: boolean): string =>
+  [
+    path.basename(abs),
+    isDir,
+    ...ruleFilesOver(abs)
+      .filter((r) => r.mark !== '')
+      .map((r) => `${r.file} ${r.mark}`),
+  ].join('\0')
+
+/** Whether no rule file over `abs` takes a path back (`!`): a rule with no `/` then holds at any depth. */
+function rulesOnlyIgnore(abs: string): boolean {
+  try {
+    return ruleFilesOver(abs).every(
+      (r) => r.mark === '' || !/^!/m.test(readFileSync(r.file, 'utf8')),
+    )
+  } catch {
+    return false
   }
 }
 
@@ -78,6 +119,143 @@ function ruleFilesStamp(abs: string): string {
 function markOf(p: string): string {
   const st = lstatOrAbsent(p)
   return st === undefined ? '' : `${st.ctimeMs} ${st.ino}`
+}
+
+/** A file's size, -1 when there is none. */
+function sizeOf(p: string): number {
+  return lstatOrAbsent(p)?.size ?? -1
+}
+
+/** The user's own git files: their config, and what they have git ignore everywhere. */
+function globalGitFiles(): string[] {
+  const { HOME: home, XDG_CONFIG_HOME: xdg, GIT_CONFIG_GLOBAL: own } = process.env
+  const config = xdg !== undefined && xdg !== '' ? xdg : home && path.join(home, '.config')
+  const files = config ? [path.join(config, 'git', 'ignore')] : []
+  if (own !== undefined) return own === '' ? files : [...files, own]
+  if (config) files.push(path.join(config, 'git', 'config'))
+  if (home) files.push(path.join(home, '.gitconfig'))
+  return files
+}
+
+/** The file `core.excludesFile` names for the repository at `root`, `''` for none. */
+function excludesFile(root: string): string {
+  const proc = Bun.spawnSync({
+    cmd: [executablePath('git'), 'config', '--type=path', '--get', 'core.excludesFile'],
+    env: gitEnv(),
+    cwd: root,
+    stdout: 'pipe',
+    stderr: 'ignore',
+  })
+  const said = proc.stdout.toString().trim()
+  return said === '' ? '' : path.resolve(root, said)
+}
+
+/** What moves when git switches the tree of `root`, as it stood at the enumeration. */
+interface GitMarks {
+  root: string
+  /** `HEAD`'s log and its size; -1 where no such file is kept. */
+  log: string
+  size: number
+  paths: readonly string[]
+  were: readonly string[]
+  /** `paths` are ref tables: they move at a commit and a fetch too. */
+  tables: boolean
+  /** `movesLogged` then, where `tables`. */
+  logged?: number | undefined
+  /** The files outside the tree that name what git ignores, or where that is named, and their state. */
+  rules: readonly string[]
+  rulesWere: readonly string[]
+  /** `excludesFile`, once asked. */
+  excludes?: string
+}
+
+/** One move of `HEAD`, as its log says it. */
+interface HeadMove {
+  before: string
+  after: string
+  said: string
+}
+
+/** The moves in the lines of `HEAD`'s log past `from`. */
+function movesPast(log: string, from: number): HeadMove[] {
+  const moves: HeadMove[] = []
+  for (const line of readFileSync(log).subarray(from).toString().split('\n')) {
+    if (line === '') continue
+    const [before, after] = line.split(' ', 2)
+    moves.push({ before: before!, after: after!, said: line.slice(line.indexOf('\t') + 1) })
+  }
+  return moves
+}
+
+const tablesLog = (root: string): { cmd: string[]; env: Record<string, string>; cwd: string } => ({
+  cmd: [
+    executablePath('git'),
+    'log',
+    '-g',
+    '--no-show-signature',
+    '--format=%H%x09%gs',
+    'HEAD',
+    '--',
+  ],
+  env: gitEnv(),
+  cwd: root,
+})
+
+/** How many moves `HEAD`'s log in the ref tables holds; undefined where none is kept. */
+async function movesLogged(root: string): Promise<number | undefined> {
+  const proc = Bun.spawn({ ...tablesLog(root), stdin: 'ignore', stdout: 'pipe', stderr: 'ignore' })
+  const said = await new Response(proc.stdout).text()
+  return (await proc.exited) === 0 && said !== '' ? said.split('\n').length - 1 : undefined
+}
+
+/**
+ * The moves past the first `known`, where the log is in the ref tables;
+ * undefined where it cannot say. Counted, not dated: `GIT_COMMITTER_DATE`
+ * dates a move too.
+ */
+function movesInTables(root: string, known: number | undefined): HeadMove[] | undefined {
+  if (known === undefined) return undefined
+  const proc = Bun.spawnSync({ ...tablesLog(root), stdout: 'pipe', stderr: 'ignore' })
+  const lines = proc.stdout.toString().split('\n').slice(0, -1)
+  if (proc.exitCode !== 0 || lines.length < known) return undefined
+  // The newest first: each line's commit is where the one before it left from.
+  return lines.slice(0, lines.length - known).map((line, i) => {
+    const [after, said] = line.split('\t', 2)
+    return { before: (lines[i + 1] ?? line).split('\t', 1)[0]!, after: after!, said: said ?? '' }
+  })
+}
+
+/** The files (relative to `root`) that differ between the commits `HEAD` moved through. */
+function movedBetween(root: string, moves: readonly HeadMove[]): 'all' | readonly string[] {
+  const files = new Set<string>()
+  for (const { before, after, said } of moves) {
+    // A commit records what lies there; an amend and a merge's too.
+    if (/^commit( \((amend|merge|cherry-pick|initial)\))?:/.test(said)) continue
+    if (before === after) {
+      // `git stash` and `git reset --hard` put files back and leave HEAD.
+      if (said.startsWith('reset:')) return 'all'
+      continue
+    }
+    const proc = Bun.spawnSync({
+      cmd: [
+        executablePath('git'),
+        'diff',
+        '--name-only',
+        '--no-renames',
+        '--relative',
+        '-z',
+        before,
+        after,
+      ],
+      env: gitEnv(),
+      cwd: root,
+      stdout: 'pipe',
+      stderr: 'ignore',
+    })
+    if (proc.exitCode !== 0) return 'all'
+    for (const f of proc.stdout.toString().split('\0')) if (f !== '') files.add(f)
+  }
+  return [...files]
 }
 
 /** The path `newFilesIgnored` asks git about for `dir` (root-relative): a new file directly in it. */
@@ -408,7 +586,10 @@ interface IgnoredListing {
  * tracked ones) is searched through a sorted copy, made once: walked whole,
  * it cost vueuse's no-op 8 ms with its configs untracked.
  */
-function underHeads(snapshot: readonly string[], heads: readonly string[]): readonly string[] {
+export function underHeads(
+  snapshot: readonly string[],
+  heads: readonly string[],
+): readonly string[] {
   let ordered = sortedMemo.get(snapshot)
   if (ordered === undefined) {
     let sorted = true
@@ -444,6 +625,15 @@ const sortedMemo = new WeakMap<readonly string[], readonly string[]>()
 
 /** Past this many, a directory is asked alone, when it is: one git each, so the bound is only for memory. */
 const BATCHED_DIRS = 100_000
+
+/** Folders git lists one by one, once its index moved, before the whole repository is listed. */
+const TRACKED_ONE_BY_ONE = 8
+
+interface TrackedNow {
+  stamp?: string | undefined
+  lookedMs: number
+  byDir: Map<string, ReadonlySet<string>>
+}
 
 /**
  * The directories `newFilesIgnored` can be asked of and has not been: each
@@ -509,6 +699,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    * no-op, so unused-feature behavior stays byte-identical.
    */
   private wsRoot: string | null = null
+  /** The workspace's root, listed as one or not. */
+  top: string | null = null
   /**
    * Whether the worktree had any uncommitted changes at populate time,
    * derived from the SAME `git status --porcelain` spawn that prunes
@@ -614,14 +806,23 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     let found = this.trackedFound.get(key)
     if (found !== undefined) return found
     const tops = (heads ?? ['']).map((h) => path.join(root, h))
-    const covered = (top: string): boolean =>
-      this.trackedScopes.some((s) => top === s || top.startsWith(s + path.sep))
-    if (!tops.every(covered)) this.noteTracked([root], listTracked(root))
+    if (!tops.every((top) => this.covers(top))) this.listRepo(root, [root])
+    for (const top of tops) {
+      const repo = nestedRepoOf(top, root)
+      if (repo !== undefined) this.listNested(repo)
+    }
+    // One found on the way is visited too: a submodule holds submodules.
+    for (const link of this.gitlinks)
+      if (tops.some((top) => link.startsWith(top)) && existsSync(path.join(link, '.git')))
+        this.listNested(link)
     const rels = this.trackedRels(root)
     const out = new Set<string>()
     for (const h of heads ?? [''])
       for (let i = lowerBoundOf(rels, h); rels[i]?.startsWith(h) === true; i++)
-        if (takes(rels[i]!)) out.add(path.join(root, rels[i]!))
+        if (takes(rels[i]!)) {
+          const abs = path.join(root, rels[i]!)
+          if (!this.gitlinks.has(abs)) out.add(abs)
+        }
     found = [...out].sort()
     this.trackedFound.set(key, found)
     return found
@@ -682,6 +883,32 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     return out
   }
 
+  /** The gitlinks git listed, absolute: each holds a repository of its own. */
+  private readonly gitlinks = new Set<string>()
+  private readonly nestedListed = new Set<string>()
+
+  noteGitlinks(workspaceRoot: string, gitlinks: Iterable<string>): void {
+    this.top = workspaceRoot
+    for (const link of gitlinks) this.gitlinks.add(link)
+  }
+
+  private covers(dir: string): boolean {
+    return this.trackedScopes.some((s) => dir === s || dir.startsWith(s + path.sep))
+  }
+
+  private listRepo(dir: string, scopes: readonly string[], env = gitEnv()): void {
+    const { files, gitlinks } = listTracked(dir, env)
+    this.noteTracked(scopes, files)
+    for (const link of gitlinks) this.gitlinks.add(link)
+  }
+
+  /** What the repository at `repo`, nested in the workspace's, tracks: its own git says, once. */
+  private listNested(repo: string): void {
+    if (this.nestedListed.has(repo)) return
+    this.nestedListed.add(repo)
+    this.listRepo(repo, [], outsideRepoEnv())
+  }
+
   /**
    * Whether git tracks a file under `dir`: committed (or `git add`ed)
    * files are the user's, never cleaned (2026-10-14: "never
@@ -696,34 +923,21 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    * lstat is fresh per clean (a task may replace the link) and only for
    * a tracked ancestor.
    */
-  private nestedListed = new Set<string>()
-
-  /** Whether `dir` lies in a nested repository (a `.git` at or above it, below a scope) not yet listed. */
-  private inNestedRepo(dir: string): boolean {
-    if (this.nestedListed.has(dir)) return false
-    const scope = this.trackedScopes.find((s) => dir === s || dir.startsWith(s + path.sep))
-    if (scope === undefined) return false
-    for (let d = dir; d.length > scope.length; d = path.dirname(d))
-      if (existsSync(path.join(d, '.git'))) return true
-    return false
-  }
-
   committedIn(dir: string): (abs: string) => boolean {
     let listed = false
     const gitlinks = new Map<string, boolean>()
+    const since = this.trackedSince(dir)
     return (abs) => {
       if (!listed) {
         listed = true
-        const covered = this.trackedScopes.some((s) => dir === s || dir.startsWith(s + path.sep))
-        if (!covered) this.noteTracked([dir], listTracked(dir))
-        else if (this.inNestedRepo(dir)) {
-          // A project at or in a checked-out submodule: the outer index holds
-          // its gitlink alone, at or above `dir`, so no file under `dir` read
-          // as committed and the clean deleted the submodule's committed
-          // outputs. Its own git lists them.
-          this.nestedListed.add(dir)
-          this.noteTracked([], listTracked(dir))
-        }
+        // A project at or in a checked-out submodule: the outer index holds
+        // its gitlink alone, at or above `dir`, so no file under `dir` read
+        // as committed and the clean deleted the submodule's committed
+        // outputs. Its own git lists them. Looked for up to the workspace
+        // root: a run of that one project lists no more than its folder.
+        const repo = this.top === null ? undefined : nestedRepoOf(dir, this.top)
+        if (repo !== undefined) this.listNested(repo)
+        else if (!this.covers(dir)) this.listRepo(dir, [dir])
       }
       for (let p = abs; p.length > dir.length; p = path.dirname(p)) {
         if (!this.isTracked(p)) continue
@@ -739,9 +953,51 @@ export class GitFilesCache extends Map<string, readonly string[]> {
         }
         if (gitlink) return true
       }
-      return false
+      return since(abs)
     }
   }
+
+  /** Whether git tracks `abs` only since the listing: no key of this run names it. */
+  broughtSince(abs: string): boolean {
+    if (!this.indexMoved()) return false
+    for (let p = abs; p !== path.dirname(p); p = path.dirname(p))
+      if (this.isTracked(p)) return false
+    return true
+  }
+
+  /**
+   * Whether git's index names a file under `dir` that the listing does not: a
+   * `git pull` during a run brings one, and the clean before a task still
+   * waiting its turn deleted it. Git is asked once each time its index moved.
+   */
+  private trackedSince(dir: string): (abs: string) => boolean {
+    return (abs) => {
+      const { listedIndex, trackedNow: now } = this
+      if (listedIndex === undefined) return false
+      // Asked of each file of a clean: one stat answers a burst.
+      const ms = performance.now()
+      if (ms - now.lookedMs > 5) {
+        now.lookedMs = ms
+        const stamp = indexStampOf(listedIndex.file)
+        if (stamp !== now.stamp) this.trackedNow = { stamp, lookedMs: ms, byDir: new Map() }
+      }
+      const { stamp, byDir } = this.trackedNow
+      if (stamp === undefined || stamp === listedIndex.stamp) return false
+      const { top } = this
+      let files = byDir.get(dir)
+      if (files === undefined) {
+        // One listing of all once many folders ask: a spawn each held up a big run.
+        const whole = byDir.size >= TRACKED_ONE_BY_ONE && top !== null
+        const at = whole && nestedRepoOf(dir, top) === undefined ? top : dir
+        files = byDir.get(at) ?? new Set(listTracked(at, listingEnv(at, top ?? at)).files)
+        byDir.set(at, files).set(dir, files)
+      }
+      return files.has(abs)
+    }
+  }
+
+  /** What `trackedSince` last asked, by folder, and the index it asked. */
+  private trackedNow: TrackedNow = { lookedMs: -Infinity, byDir: new Map() }
 
   /**
    * When the enumeration that vouched for `oids` started (ms since the
@@ -750,33 +1006,76 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    * a cache no enumeration filled; its OIDs are then re-checked by content.
    */
   enumeratedAtMs: number | undefined
-  private marks: { paths: readonly string[]; were: readonly string[] } | undefined
+  private marks: GitMarks | undefined
+  /** What the moves of `HEAD` up to a state of its log touched (root-relative), or `all`. */
+  private touched: { at: number | string; files: 'all' | readonly string[] } | undefined
 
-  /** Remember what `git switch` and `git stash` move in the repository `root` is in. */
-  noteGitMarks(root: string): void {
+  /** Remember where `HEAD`'s log ends, and without one what `git switch` and `git stash` move. */
+  noteGitMarks(root: string): Promise<void> | undefined {
     const facts = repoFacts(root)
-    if (facts === null) return
-    // A commit, a fetch and an add leave both alone.
-    const paths = [
-      path.join(facts.gitDir, 'HEAD'),
-      path.join(path.resolve(root, facts.commonDir), 'refs'),
+    if (facts === null) return undefined
+    const log = path.join(facts.gitDir, 'logs', 'HEAD')
+    const common = path.resolve(root, facts.commonDir)
+    // Reftable writes neither `HEAD` nor `refs/` nor a log file: its table lists alone move.
+    const lists = [...new Set([facts.gitDir, common])].map((d) =>
+      path.join(d, 'reftable', 'tables.list'),
+    )
+    const tables = existsSync(lists.at(-1)!)
+    const paths = tables ? lists : [path.join(facts.gitDir, 'HEAD'), path.join(common, 'refs')]
+    const size = tables ? -1 : sizeOf(log)
+    const rules = [
+      path.join(common, 'config'),
+      path.join(common, 'info', 'exclude'),
+      ...globalGitFiles(),
     ]
-    this.marks = { paths, were: paths.map(markOf) }
+    const marks: GitMarks = {
+      root,
+      log,
+      size,
+      paths,
+      were: paths.map(markOf),
+      tables,
+      rules,
+      rulesWere: rules.map(markOf),
+    }
+    this.marks = marks
+    if (!tables) return undefined
+    // One made while they are counted may be in the count.
+    return movesLogged(root).then((n) => {
+      if (paths.every((p, i) => markOf(p) === marks.were[i])) marks.logged = n
+    })
   }
 
   /**
-   * Whether git switched branches or stashed since the enumeration, at or
-   * after `sinceMs`: a file of the other branch came and went without a trace
-   * but its folder's ctime.
+   * Whether git may have written files below `dir` since the enumeration: a
+   * file of the other branch came and went without a trace but its folder's
+   * ctime. `HEAD`'s log has a line for every move; a commit's writes no file.
    */
-  switchedSince(sinceMs: number): boolean {
+  switchedSince(sinceMs: number, dir: string): boolean {
     const { marks } = this
     if (marks === undefined) return false
-    return marks.paths.some((p, i) => {
-      const now = markOf(p)
-      const at = Number(now.split(' ')[0])
-      return now !== marks.were[i] && at >= sinceMs - racyWindowMs(at, FILE_HASH_RACY_MS)
-    })
+    const size = marks.tables ? -1 : sizeOf(marks.log)
+    let at: number | string = size
+    if (marks.size < 0 || size < marks.size) {
+      const now = marks.paths.map(markOf)
+      const moved = now.some((mark, i) => {
+        const ms = Number(mark.split(' ')[0])
+        return mark !== marks.were[i] && ms >= sinceMs - racyWindowMs(ms, FILE_HASH_RACY_MS)
+      })
+      if (!moved || !marks.tables) return moved
+      at = now.join('\0')
+    }
+    if (size === marks.size && !marks.tables) return false
+    if (this.touched?.at !== at) {
+      const moves = marks.tables
+        ? movesInTables(marks.root, marks.logged)
+        : movesPast(marks.log, marks.size)
+      this.touched = { at, files: moves === undefined ? 'all' : movedBetween(marks.root, moves) }
+    }
+    const { files } = this.touched
+    if (files === 'all') return true
+    const rel = relPosix(marks.root, dir)
+    return files.some((f) => rel === '' || f.startsWith(`${rel}/`))
   }
   /**
    * The declared outputs (root-relative globs) git ignores whole, asked
@@ -784,9 +1083,29 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    * beside their producer keys up front (`dependsOnSiblingOutputs`).
    */
   ignoredOutputs: ReadonlySet<string> = new Set()
+  /**
+   * Where a link may lead a reader into a root output (`rootOutputLinks`):
+   * each such link and what it names, workspace-relative.
+   */
+  outputLinks: readonly string[] = []
+  /** Each link a reader may meet a dependency's outputs through, and what it names (`readerLinks`). */
+  readerLinks: ReadonlyMap<string, string> = new Map()
   private ignoredHeads: { of: ReadonlySet<string>; heads: ReadonlySet<string> } | undefined
   /** A task wrote a `.gitignore`: what git ignored at the start may be listed now. */
   private rulesWritten = false
+
+  /** Per path asked about: a file git named as new there, and the rule files it did so under. */
+  private readonly named = new Map<string, { file: string; stamp: string }>()
+  noteNew(asked: string, file: string): void {
+    this.named.set(asked, { file, stamp: ruleFilesStamp(file) })
+  }
+  /** The file git named as new at or below `asked`, by rule files that still stand. */
+  knownNew(asked: string): string | undefined {
+    const known = this.named.get(asked)
+    return known?.stamp === undefined || known.stamp !== ruleFilesStamp(known.file)
+      ? undefined
+      : known.file
+  }
 
   /**
    * Whether `rel` (root-relative) is, or lies under, a path `ignoredOutputs`
@@ -823,7 +1142,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
       const st = lstatOrAbsent(file)
       if (
         st === undefined
-          ? this.isTracked(file)
+          ? this.isTracked(file) || this.namedIgnored(file)
           : st.ctimeMs >= since - racyWindowMs(st.ctimeMs, FILE_HASH_RACY_MS)
       )
         this.rulesWritten = true
@@ -835,30 +1154,76 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   /** Per folder asked about (absolute): the rule files it was asked under, and git's answer. */
   private readonly askedIgnored = new Map<string, { stamp: string; ignored: boolean }>()
 
-  /** Whether `noteIgnored` found the folder `abs` ignored, by rule files that still stand. */
+  private ignoredSet: { of: readonly string[]; set: ReadonlySet<string> } | undefined
+  /**
+   * Whether the run's one `git status` named `abs` itself ignored, by rule
+   * files that still stand: a `.env.local` in each package had git asked
+   * once per task, before its save.
+   */
+  private listedIgnored(abs: string): boolean {
+    return (
+      !this.rulesWritten &&
+      (this.namedIgnored(abs) || this.namedIgnored(`${abs}/`)) &&
+      this.rulesStand(abs.slice(this.ignored!.base!.length))
+    )
+  }
+
+  /** Whether the run's `git status` named `abs` itself ignored: it was there then. */
+  namedIgnored(abs: string): boolean {
+    const ig = this.ignored
+    if (ig?.base === undefined || !abs.startsWith(ig.base)) return false
+    if (this.ignoredSet?.of !== ig.paths) this.ignoredSet = { of: ig.paths, set: new Set(ig.paths) }
+    return this.ignoredSet.set.has(abs.slice(ig.base.length))
+  }
+
+  /** Whether git said, in this run, that it ignores `abs`, by rule files that still stand. */
   knownIgnored(abs: string): boolean {
+    if (this.listedIgnored(abs)) return true
     const known = this.askedIgnored.get(abs)
-    return known?.ignored === true && known.stamp === ruleFilesStamp(abs)
+    if (known !== undefined) return known.ignored && known.stamp === ruleFilesStamp(abs)
+    if (this.ignoredNames.size === 0) return false
+    const isDir = lstatOrAbsent(abs)?.isDirectory() === true
+    return (
+      this.ignoredNames.has(byNameKey(abs, isDir)) &&
+      (!isDir || lstatOrAbsent(path.join(abs, '.git')) === undefined)
+    )
   }
 
   /**
-   * Ask git, once each, whether it ignores `rels`, folders of `root` it named
-   * no file in: a build's undeclared `.cache/` had each task after it list
-   * the project.
+   * The `byNameKey` of each path a rule on names alone (`coverage/`,
+   * `*.tsbuildinfo`) ignored: asked per package, 1,000 `coverage` folders
+   * took 27 s instead of 10 s.
+   */
+  private readonly ignoredNames = new Set<string>()
+
+  /**
+   * Remember that git ignores `rels`, paths of `root` it was just asked for
+   * and did not name. It is asked once more, for the rule and because a
+   * folder may only be empty: a build's undeclared `.cache/` had each
+   * task after it list the project.
    */
   noteIgnored(root: string, rels: readonly string[]): void {
-    const asks = rels
-      .map((rel) => ({ rel, abs: path.join(root, rel), stamp: '' }))
-      .filter((a) => {
-        a.stamp = ruleFilesStamp(a.abs)
-        return this.askedIgnored.get(a.abs)?.stamp !== a.stamp
-      })
+    const asks: { at: string; abs: string; stamp: string; isDir: boolean }[] = []
+    for (const rel of rels) {
+      const abs = path.join(root, rel)
+      const stamp = ruleFilesStamp(abs)
+      const st = lstatOrAbsent(abs)
+      if (st === undefined || this.askedIgnored.get(abs)?.stamp === stamp) continue
+      const isDir = st.isDirectory()
+      asks.push({ at: isDir ? `${rel}/` : rel, abs, stamp, isDir })
+    }
+    if (asks.length === 0) return
     const hit = checkIgnoreSync(
       root,
-      asks.map((a) => `${a.rel}/`),
+      asks.map((a) => a.at),
     )
-    for (const { rel, abs, stamp } of asks)
-      this.askedIgnored.set(abs, { stamp, ignored: hit?.has(`${rel}/`) === true })
+    for (const { at, abs, stamp, isDir } of asks) {
+      const byRule = hit?.has(at) === true
+      this.askedIgnored.set(abs, { stamp, ignored: byRule || !isDir })
+      const rule = byRule ? gitignoreRuleOf(hit!, at) : undefined
+      if (rule?.replace(/\/$/, '').includes('/') === false && rulesOnlyIgnore(abs))
+        this.ignoredNames.add(byNameKey(abs, isDir))
+    }
   }
 
   /** What `git status --ignored=matching` named, root-relative and sorted, and the root. */
@@ -1014,6 +1379,9 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    */
   markWorkspaceOutputsChanged(workspaceRoot: string, relPaths: readonly string[]): void {
     if (relPaths.length === 0) return
+    // An uncached task's end dropped every partition: no `recordChanged` below
+    // notes these writes, and a key taken since reads them all the same.
+    this.forgetFacts({ dir: workspaceRoot, rels: relPaths })
     if (this.has(workspaceRoot)) this.recordChanged(workspaceRoot, relPaths)
     // Up from each path, never over every partition: a root output per
     // package made that packages squared.
@@ -1033,14 +1401,121 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   }
 
   /**
-   * Drop the workspace-wide partition (if one exists). Called after a
-   * cache-miss save — an executed task may have written undeclared
-   * files anywhere in its project dir, and the workspace partition
-   * spans that subtree; only a fresh enumeration can see them. No-op
-   * when the feature is unused.
+   * Drop what the workspace-wide partition (if one exists) says of `dir`, a
+   * project whose command may have written undeclared files there: only a
+   * fresh enumeration can see them. The names it lists elsewhere still stand
+   * for a declaration that reaches no such folder (`rootStands`); dropped
+   * whole, builds sharing one root file had git list the repository 400 times
+   * in a run of 800 packages. Every file's index OID goes: each is named by its
+   * own stat. No-op when the feature is unused.
    */
-  invalidateWorkspacePartition(): void {
-    if (this.wsRoot !== null) this.delete(this.wsRoot)
+  invalidateWorkspacePartition(dir?: string): void {
+    const root = this.wsRoot
+    if (root === null) return
+    const listed = this.get(root)
+    const rel = dir === undefined ? '' : relPosix(root, dir)
+    if (listed === undefined || rel === '' || rel.startsWith('..')) {
+      this.delete(root)
+      return
+    }
+    const pending = this.changed.get(root)
+    const atMs = this.rootListedAtMs
+    const written = [...this.rootWritten, rel]
+    this.delete(root)
+    // A list of its own: what is remembered by the old one names old bytes.
+    const names = [...listed]
+    if (sortedMemo.get(listed) === listed) sortedMemo.set(names, names)
+    this.set(root, names)
+    if (pending !== undefined) this.changed.set(root, pending)
+    this.rootListedAtMs = atMs
+    for (const w of written) this.rootWritten.add(w)
+  }
+
+  /** Projects (root-relative) a command may have added files to since the workspace partition was listed. */
+  private readonly rootWritten = new Set<string>()
+  /** When that listing began (ms epoch); undefined: not known, so it never outlives such a command. */
+  private rootListedAtMs: number | undefined
+  /** `rootStands`' answer for each head, until the next such command. */
+  private readonly standingHeads = new Map<string, boolean>()
+
+  /**
+   * Drop every listing over `file`, last changed at `changedMs`. The workspace
+   * partition stays where its git began later: each build behind one new shared
+   * file listed the whole repository again.
+   */
+  forgetListingsOf(file: string, changedMs: number): void {
+    for (const dir of [...this.keys()]) {
+      if (file !== dir && !file.startsWith(dir + path.sep)) continue
+      if (
+        dir === this.wsRoot &&
+        this.rootListedAtMs !== undefined &&
+        this.rootListedAtMs > changedMs
+      )
+        continue
+      this.delete(dir)
+    }
+  }
+
+  /** The workspace partition was listed by a git that began at `atMs`. */
+  noteRootListed(atMs: number | undefined): void {
+    this.rootListedAtMs = atMs
+  }
+
+  /** Whether the workspace partition still names every file at or under `heads` (`WsPlan.heads`). */
+  private rootStands(root: string, heads: readonly string[] | undefined): boolean {
+    if (this.rootWritten.size === 0) return true
+    if (heads === undefined) return false
+    return heads.every((head) => {
+      let stands = this.standingHeads.get(head)
+      if (stands === undefined) this.standingHeads.set(head, (stands = this.headStands(root, head)))
+      return stands
+    })
+  }
+
+  private headStands(root: string, head: string): boolean {
+    const within = (a: string, b: string): boolean => a === b || a.startsWith(`${b}/`)
+    for (const w of this.rootWritten) if (within(head, w) || within(w, head)) return false
+    const probe = [`${head}/x`]
+    if (this.rootListedAtMs === undefined || realNames(root, probe) !== probe) return false
+    // A file system's clock may lag this one by a tick.
+    const before = this.rootListedAtMs - 50
+    const queue = [path.join(root, head)]
+    // A listing costs about as much as this many folders.
+    for (let n = 0; n < queue.length; n++) {
+      if (n === 256) return false
+      const st = lstatOrAbsent(queue[n]!)
+      if (st === undefined) continue
+      if (!st.isDirectory())
+        return st.ctimeMs < before || underHeads(this.get(root)!, [head]).includes(head)
+      // A name added or taken away since moves its folder's ctime.
+      if (st.ctimeMs >= before) return false
+      for (const e of readdirSync(queue[n]!, { withFileTypes: true }))
+        if (e.isDirectory()) queue.push(path.join(queue[n]!, e.name))
+    }
+    return true
+  }
+
+  /**
+   * Drop the partition of each project that root outputs of `globs` may lie
+   * in, listed or on its way.
+   */
+  deleteReached(globs: readonly string[]): void {
+    const root = this.top
+    const outs = globs.filter((g) => !g.startsWith('!'))
+    const at = outs.map((g) => path.posix.join(staticPrefix(g), 'x'))
+    // Behind a link the paths do not name the project they write in.
+    if (root === null || realNames(root, at) !== at) {
+      this.clear()
+      return
+    }
+    const heads = at.map((p) => path.join(root, p).slice(0, -1))
+    for (const dir of new Set([...this.keys(), ...this.relisting.keys()])) {
+      // The folders alone tell most apart: every task asks of every project.
+      const near = heads.some(
+        (h) => h.startsWith(`${dir}/`) || dir.startsWith(h) || `${dir}/` === h,
+      )
+      if (near && outs.some((g) => mayWriteIn(g, relPosix(root, dir)))) this.delete(dir)
+    }
   }
 
   private recordChanged(partitionDir: string, written: readonly string[]): void {
@@ -1275,26 +1750,94 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   /**
    * Every `stagedOid` answer, by absolute path. A task's write the run did
    * not mark (`clear`, `delete`) may have been a `git add`: the index's stamp
-   * is then asked once, and an index that moved answers for none.
+   * is then asked once, and an index that moved is asked for each path again.
+   * An editor's `git status` rewrites it too, with every blob as it was.
    */
   get stagedOids(): ReadonlyMap<string, string> {
     if (!this.stagedChecked) {
       this.stagedChecked = true
-      if (this.staged.size > 0 && indexStampOf(this.stagedIndex?.file) !== this.stagedIndex?.stamp)
-        this.staged = new Map()
+      const index = this.stagedIndex
+      const stamp = indexStampOf(index?.file)
+      if (this.staged.size > 0 && stamp !== index?.stamp) {
+        this.staged = stillStaged(this.staged)
+        if (index !== undefined && stamp !== undefined) this.stagedIndex = { ...index, stamp }
+      }
     }
     return this.staged
   }
 
-  setStaged(staged: Map<string, string>, index: { file: string; stamp: string } | undefined): void {
+  setStaged(
+    staged: Map<string, string>,
+    index: { file: string; stamp: string } | undefined,
+    filtered: ReadonlySet<string> = new Set(),
+    indexMoved = false,
+  ): void {
     this.staged = staged
     this.stagedIndex = index
-    this.stagedChecked = true
+    this.listedIndex = index
+    // One `git add` beside the listing: what it moved is asked, or every
+    // committed output already built was keyed by its bytes and built again.
+    this.stagedChecked = !indexMoved
+    this.filtered = filtered
   }
 
+  /**
+   * Whether a checkout writes other bytes for a changed file than its blob
+   * holds (Git LFS, `core.autocrlf true`): no key folds its index OID.
+   */
+  isFiltered(abs: string): boolean {
+    return this.filtered.has(abs)
+  }
+
+  private filtered: ReadonlySet<string> = new Set()
   private staged = new Map<string, string>()
   private stagedIndex: { file: string; stamp: string } | undefined
   private stagedChecked = true
+  private listedIndex: { file: string; stamp: string } | undefined
+
+  /** Whether git wrote its index since the listing, with nothing learned from it (`stagedOids` learns). */
+  indexMoved(): boolean {
+    const { listedIndex } = this
+    return listedIndex !== undefined && indexStampOf(listedIndex.file) !== listedIndex.stamp
+  }
+
+  /**
+   * Whether git began to write its index after `st`'s file was last written:
+   * a `git add` does, a checkout writes the file under the index's lock.
+   */
+  indexBegunAfter(st: Stats): boolean {
+    const index = this.listedIndex === undefined ? undefined : lstatOrAbsent(this.listedIndex.file)
+    // Zero where the disk keeps no such time.
+    return index !== undefined && index.birthtimeMs > st.ctimeMs
+  }
+
+  /**
+   * The index's own time (ms) while no git command holds its lock, else
+   * undefined. A checkout writes its files under that lock and dates the index
+   * after them: a file written after this time and before the look is not git's.
+   */
+  indexAtRest(): number | undefined {
+    if (this.listedIndex === undefined) return undefined
+    const { file } = this.listedIndex
+    // The lock first: a checkout that ends between the two looks shows its new time.
+    if (lstatOrAbsent(`${file}.lock`) !== undefined) return undefined
+    return lstatOrAbsent(file)?.mtimeMs
+  }
+
+  /**
+   * What git's index holds for `abs`, where the file held those very bytes at
+   * the listing: no status named it changed and no filter or line-end rule
+   * reaches it.
+   */
+  cleanAtListing(abs: string): string | undefined {
+    return this.clean(abs)
+  }
+
+  noteClean(clean: (abs: string) => string | undefined): void {
+    this.clean = clean
+  }
+
+  private clean: (abs: string) => string | undefined = () => undefined
 
   /** Trusted index OIDs for a project (abs path → oid), if any survive. */
   oidsFor(projectDir: string): ReadonlyMap<string, string> | undefined {
@@ -1366,9 +1909,12 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     inputGlobs: readonly Bun.Glob[],
     /** What the declaration takes back (`!dist/**`), one function per declaration. */
     excluded: (rel: string) => boolean = takesNothingBack,
+    /** Of a `workspaceFiles` declaration, `WsPlan.heads`. */
+    heads?: readonly string[],
   ): readonly string[] | undefined {
     const snap = this.get(projectDir)
     if (snap === undefined) return undefined
+    if (projectDir === this.wsRoot && !this.rootStands(projectDir, heads)) return undefined
     const pending = this.changed.get(projectDir)
     if (pending !== undefined && this.pendingMatch(projectDir, pending, inputGlobs, excluded))
       return undefined
@@ -1414,15 +1960,94 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     return false
   }
 
+  /** Per partition listed again: when that listing began (ms epoch). */
+  private readonly listedAt = new Map<string, number>()
+  /** Per dropped partition: its last listing. */
+  private readonly dropped = new Map<string, { files: readonly string[]; atMs: number }>()
+
+  /** The partition of `dir`, just set, is from a listing begun at `atMs`. */
+  noteListedAt(dir: string, atMs: number): void {
+    this.listedAt.set(dir, atMs)
+  }
+
+  /** What `dir` held when it was last listed, and when: names a write may have moved since. */
+  lastListed(dir: string): { files: readonly string[]; atMs: number } | undefined {
+    return this.dropped.get(dir)
+  }
+
+  private keepLast(dir: string, files: readonly string[]): void {
+    // Unset only under `super()`, which deletes nothing.
+    const atMs = this.listedAt.get(dir) ?? this.enumeratedAtMs
+    if (atMs !== undefined) this.dropped.set(dir, { files, atMs })
+  }
+
+  /**
+   * Whether git still judges the names under `dir` as it did at `atMs`: no
+   * rule file at or above it moved, up to the repository's top, nor the
+   * index. False in a repository below the workspace's: its index is another.
+   */
+  judgesAsAt(dir: string, atMs: number): boolean {
+    const root = this.top
+    const facts = root === null ? null : repoFacts(root)
+    if (facts === null || facts.indexFile === '') return false
+    const moved = (st: Stats | undefined): boolean =>
+      st !== undefined && st.ctimeMs >= atMs - racyWindowMs(st.ctimeMs, FILE_HASH_RACY_MS)
+    if (moved(lstatOrAbsent(path.resolve(root!, facts.indexFile)))) return false
+    const { marks } = this
+    if (marks === undefined || marks.rules.some((p, i) => markOf(p) !== marks.rulesWere[i]))
+      return false
+    const excludes = (marks.excludes ??= excludesFile(root!))
+    if (excludes !== '') {
+      const st = lstatOrAbsent(excludes)
+      if (st === undefined || moved(st)) return false
+    }
+    for (let at = dir; ; at = path.dirname(at)) {
+      const file = path.join(at, '.gitignore')
+      const st = lstatOrAbsent(file)
+      if (moved(st)) return false
+      if (st === undefined) {
+        if (this.isTracked(file) || this.namedIgnored(file)) return false
+        // One git did not track may be gone: that moved its folder.
+        if (at !== dir && moved(lstatOrAbsent(at))) return false
+      }
+      if (lstatOrAbsent(path.join(at, '.git')) !== undefined)
+        return at === root || root!.startsWith(at === path.sep ? at : at + path.sep)
+      if (at === path.dirname(at)) return false
+    }
+  }
+
   override set(key: string, value: readonly string[]): this {
     this.forgetFacts('listed')
+    if (key === this.wsRoot) this.forgetRoot()
+    this.listedAt?.delete(key)
+    this.dropped?.delete(key)
     this.changed.delete(key)
     this.oids.delete(key)
     this.digests.delete(key)
     return super.set(key, value)
   }
 
+  private forgetRoot(): void {
+    this.rootWritten.clear()
+    this.standingHeads.clear()
+    this.rootListedAtMs = undefined
+  }
+
+  private readonly droppedAt = new Map<string, number>()
+  private allDroppedAt = 0
+
+  /**
+   * When the listing of the project `dir` was last dropped (`delete`), or 0: a
+   * key taken since listed its files anew and hashed them by content.
+   */
+  droppedAtMs(dir: string): number {
+    return Math.max(this.droppedAt.get(dir) ?? 0, this.allDroppedAt)
+  }
+
   override delete(key: string): boolean {
+    const files = this.get(key)
+    if (files !== undefined) this.keepLast(key, files)
+    this.droppedAt.set(key, Date.now())
     this.noteMove(key)
     this.drops++
     this.forgetFacts()
@@ -1434,6 +2059,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   }
 
   override clear(): void {
+    for (const [dir, files] of this) this.keepLast(dir, files)
+    this.allDroppedAt = Date.now()
     this.noteMove('')
     this.drops++
     this.forgetFacts()
@@ -1717,24 +2344,27 @@ function lsFilesResult(
   return parsed
 }
 
-function inOrder(files: string[]): string[] {
+export function inOrder(files: string[]): string[] {
   for (let i = 1; i < files.length; i++) if (files[i - 1]! > files[i]!) return files.toSorted()
   return files
 }
 
 /**
- * The files git tracks under `dir`, absolute: one `ls-files` of the index,
- * no worktree walk. Outside a work tree (an embedder's temp dir) nothing
+ * The files git tracks under `dir`, absolute, and those that are gitlinks:
+ * one `ls-files` of the index, no worktree walk. Outside a work tree (an embedder's temp dir) nothing
  * is tracked. A git that fails otherwise refuses: read as "nothing
  * tracked", every committed file under `dir` was the output clean's to
  * delete (2026-10-28).
  */
-function listTracked(dir: string): string[] {
+function listTracked(
+  dir: string,
+  env: Record<string, string>,
+): { files: string[]; gitlinks: string[] } {
   let proc
   try {
     proc = Bun.spawnSync({
-      cmd: [executablePath('git'), 'ls-files', '-z', '--', '.'],
-      env: gitEnv(),
+      cmd: [executablePath('git'), 'ls-files', '-s', '-z', '--', '.'],
+      env,
       cwd: dir,
       stdout: 'pipe',
       stderr: 'pipe',
@@ -1744,17 +2374,22 @@ function listTracked(dir: string): string[] {
   }
   if (proc.exitCode !== 0) {
     const stderr = new TextDecoder().decode(proc.stderr).trim()
-    if (/not a git repository/i.test(stderr)) return []
+    if (/not a git repository/i.test(stderr)) return { files: [], gitlinks: [] }
     throw new UserError(
       `git ls-files failed (exit ${proc.exitCode}) in ${dir}: ${stderr || 'no output'}. Run it there to see why.`,
       'VX_E_GIT',
     )
   }
-  const { text } = decodeGitZ(proc.stdout)
-  return text
-    .split('\0')
-    .filter((rel) => rel.length > 0)
-    .map((rel) => path.join(dir, rel))
+  const files: string[] = []
+  const gitlinks: string[] = []
+  // `<mode> <oid> <stage>\t<path>`; a conflicted file has a line per stage.
+  for (const line of decodeGitZ(proc.stdout).text.split('\0')) {
+    if (line.length === 0) continue
+    const abs = path.join(dir, line.slice(line.indexOf('\t') + 1))
+    if (files.at(-1) !== abs) files.push(abs)
+    if (line.startsWith('160000 ')) gitlinks.push(abs)
+  }
+  return { files, gitlinks }
 }
 
 /**
@@ -1798,7 +2433,7 @@ function expandNestedRepos(
     }
     let inner
     try {
-      inner = runGitLsFiles(abs, nestedRepoEnv())
+      inner = runGitLsFiles(abs, outsideRepoEnv())
     } catch {
       // A `.git` git cannot open (a submodule's file naming a lost
       // `.git/modules` entry) answers as no `.git` does: by a walk. It
@@ -1812,49 +2447,22 @@ function expandNestedRepos(
   return { files: out ?? files, undecodable }
 }
 
-/**
- * Variables that name the repository git works on (git's `local_repo_env`),
- * which a nested repository's git must not inherit. A pre-commit hook runs
- * vx with `GIT_INDEX_FILE` or `GIT_DIR` naming the OUTER repository, and
- * the nested listing read the outer index: a file the nested repository
- * tracks under an ignore rule fell out of the inputs, a stale hit. git
- * clears the same list for a submodule's commands; config variables stay.
- */
-const LOCAL_REPO_ENV = new Set([
-  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
-  'GIT_COMMON_DIR',
-  'GIT_DIR',
-  'GIT_GRAFT_FILE',
-  'GIT_IMPLICIT_WORK_TREE',
-  'GIT_INDEX_FILE',
-  'GIT_INTERNAL_SUPER_PREFIX',
-  'GIT_NO_REPLACE_OBJECTS',
-  'GIT_OBJECT_DIRECTORY',
-  'GIT_PREFIX',
-  'GIT_REPLACE_REF_BASE',
-  'GIT_SHALLOW_FILE',
-  'GIT_WORK_TREE',
-])
-
-function nestedRepoEnv(): Record<string, string> {
-  const env = gitEnv()
-  for (const name of LOCAL_REPO_ENV) delete env[name]
-  return env
+/** The repository nested below `workspaceRoot` that `dir` (absent or not) is or lies in: the nearest `.git`. */
+function nestedRepoOf(dir: string, workspaceRoot: string): string | undefined {
+  for (let at = dir; at.startsWith(workspaceRoot + path.sep); at = path.dirname(at))
+    if (existsSync(path.join(at, '.git'))) return at
+  return undefined
 }
 
 /**
- * The environment a listing of `dir` runs in: `nestedRepoEnv` when a
+ * The environment a listing of `dir` runs in: `outsideRepoEnv` when a
  * location variable is set and `dir` sits in a repository nested below
  * `workspaceRoot` (a `.git` at it or between), whose git must not read the
  * workspace repository's index; git's own environment otherwise.
  */
 export function listingEnv(dir: string, workspaceRoot: string): Record<string, string> {
   if (![...LOCAL_REPO_ENV].some((name) => process.env[name] !== undefined)) return gitEnv()
-  for (let at = dir; at !== workspaceRoot && at.startsWith(workspaceRoot); at = path.dirname(at)) {
-    if (existsSync(path.join(at, '.git'))) return nestedRepoEnv()
-    if (path.dirname(at) === at) break
-  }
-  return gitEnv()
+  return nestedRepoOf(dir, workspaceRoot) === undefined ? gitEnv() : outsideRepoEnv()
 }
 
 /** Every file and symlink under `dir`, relative and `/`-separated; a `.git` is skipped, a link not followed. */
@@ -2282,14 +2890,20 @@ async function dropFilteredOids(
      */
     early?: Promise<GitRun | null> | undefined
   },
-  /** The changed files' index OIDs (`staged`), dropped by the same rule: no clean checkout keys by them either. */
-  staged?: Map<string, string>,
+  /** The changed files' index OIDs; `filtered` takes the ones a checkout writes other bytes for. */
+  staged: ReadonlyMap<string, string> = new Map(),
+  filtered: Set<string> = new Set(),
 ): Promise<void> {
-  if (trusted.size === 0 && (staged?.size ?? 0) === 0) return
+  if (trusted.size === 0 && staged.size === 0) return
   if (autocrlfConverts(args.gitVars)) {
     trusted.clear()
-    staged?.clear()
-    return
+    // `input` converts nothing on the way out: what git holds is what a clean
+    // checkout has on disk, and so what it is keyed by.
+    if (gitVarList(args.gitVars).get('core.autocrlf')?.trim().toLowerCase() !== 'input') {
+      for (const rel of staged.keys()) filtered.add(rel)
+      return
+    }
+    if (staged.size === 0) return
   }
   // Cheap checks first, and nothing is materialized until one of them fires —
   // on a 15k-file repo with no attributes this whole function is a size check,
@@ -2347,12 +2961,12 @@ async function dropFilteredOids(
   // size the index recorded (a moved size is `M` before git reads a byte).
   // Dropped here, vueuse's `* text=auto eol=lf` had vx stat all 1,124 of
   // its inputs itself: ~8 ms of every run (2026-11-12).
-  const asked = staged === undefined ? [...trusted.keys()] : [...trusted.keys(), ...staged.keys()]
+  const asked = [...trusted.keys(), ...staged.keys()]
   const res = await (args.early ?? args.spawnGit(CHECK_ATTR, asked.join('\0')))
   if (res === null || res.exitCode !== 0) return
   for (const rel of parseCheckAttrOutput(res.stdout, false)) {
     trusted.delete(rel)
-    staged?.delete(rel)
+    if (staged.has(rel)) filtered.add(rel)
   }
 }
 
@@ -2703,6 +3317,8 @@ export interface GitEnumeration {
   all: string[]
   /** The paths the index lists (a submodule as its gitlink), workspace-relative: what git tracks. */
   tracked: readonly string[]
+  /** Those of `tracked` that are gitlinks. */
+  gitlinks: ReadonlySet<string>
   /** The directories `tracked` covers, workspace-relative (`.` for the whole tree). */
   scopes: readonly string[]
   /** Workspace-relative path → index OID, for files whose worktree state matched the index. */
@@ -2715,12 +3331,16 @@ export interface GitEnumeration {
   links: readonly string[]
   /**
    * Workspace-relative path → index OID of each tracked file `git status`
-   * named changed (no link): what git holds, not the bytes on disk. Keys a
+   * named changed: what git holds, not the bytes on disk. Keys a
    * committed output no input glob names (`GitFilesCache.stagedOid`).
    */
   staged: Map<string, string>
+  /** Those of `staged` a checkout writes other bytes for than the blob's (`GitFilesCache.isFiltered`). */
+  filtered: ReadonlySet<string>
   /** The index `staged` was read from and its stamp then; absent when none was. */
   stagedIndex?: { file: string; stamp: string }
+  /** Whether git wrote its index while it was listed. */
+  indexMoved: boolean
   /** Tracked paths git does not look at on disk (assume-unchanged, skip-worktree), workspace-relative. */
   flagged: readonly string[]
   /** Whether the worktree had uncommitted changes; null when `git status` failed. */
@@ -2936,6 +3556,17 @@ function racyIndex(
   )
 }
 
+/** The first 8 KiB of an index: its header and first entry. */
+function headOf(file: string): Uint8Array {
+  const fd = openSync(file, 'r')
+  try {
+    const buf = new Uint8Array(8192)
+    return buf.subarray(0, readSync(fd, buf, 0, buf.length, 0))
+  } finally {
+    closeSync(fd)
+  }
+}
+
 /**
  * The index `status` reads when the real one holds a racily clean entry: a
  * copy refreshed once and kept beside it, named by the real index's bytes.
@@ -2948,6 +3579,8 @@ function racyIndex(
 async function refreshedIndex(
   indexFile: string,
   read: { bytes: Uint8Array; hash: string; st: Stats },
+  workspaceRoot: string,
+  objectFormat: 'sha1' | 'sha256',
   spawnGit: (
     args: string[],
     stdin?: string,
@@ -2958,7 +3591,9 @@ async function refreshedIndex(
   const dir = path.dirname(indexFile)
   const name = `vx-index-${hash}`
   const copy = path.join(dir, name)
-  if (existsSync(copy)) return copy
+  // One that came with a copied checkout describes the files it was made beside.
+  if (existsSync(copy) && !movedIndex(headOf(copy), indexFile, workspaceRoot, objectFormat))
+    return copy
   // Its own for each call: two runs of one process shared it, the first's
   // rename took it from the second, and git wrote an index of no file there,
   // under which `status` names every tracked file untracked: each was listed
@@ -3206,10 +3841,12 @@ export async function startGitEnumeration(
     (!racyIndex(read, facts!.objectFormat) &&
       !movedIndex(read.bytes, indexFile, workspaceRoot, facts!.objectFormat))
       ? spawnStatus(undefined)
-      : refreshedIndex(indexFile, read, spawnGit).then((copy) => {
-          statusCopy = copy
-          return spawnStatus(copy)
-        })
+      : refreshedIndex(indexFile, read, workspaceRoot, facts!.objectFormat, spawnGit).then(
+          (copy) => {
+            statusCopy = copy
+            return spawnStatus(copy)
+          },
+        )
   const running = Promise.all([listing, statusRun, varsRun])
   const gitPrefix = facts?.prefix ?? ''
   const gitDir = facts?.commonDir ?? ''
@@ -3329,11 +3966,13 @@ export async function startGitEnumeration(
   const worktreeDirty = dirty === null ? null : dirty.size > 0
   const trusted = dirty === null || indexMoved ? new Map<string, string>() : oids
   const staged = new Map<string, string>()
+  const filtered = new Set<string>()
   if (dirty !== null) {
     for (const rel of dirty) {
-      const oid = trusted.get(rel)
+      // The listing's, an index that moved since too: `stagedOids` asks it again.
+      const oid = oids.get(rel)
       if (oid === undefined) continue
-      if (!oid.startsWith('120000:')) staged.set(rel, oid)
+      staged.set(rel, oid)
       trusted.delete(rel)
     }
   }
@@ -3379,6 +4018,7 @@ export async function startGitEnumeration(
       early,
     },
     staged,
+    filtered,
   )
   if (
     vars !== null &&
@@ -3395,13 +4035,16 @@ export async function startGitEnumeration(
   return {
     all,
     tracked: gitlinks.size === 0 ? tracked : tracked.concat([...gitlinks]),
+    gitlinks,
     scopes: pathspecs,
     trusted,
     links,
     staged,
-    ...(staged.size > 0 && indexFile !== undefined && stampBefore !== undefined
+    filtered,
+    ...(indexFile !== undefined && stampBefore !== undefined
       ? { stagedIndex: { file: indexFile, stamp: stampBefore } }
       : {}),
+    indexMoved,
     flagged: [...flagged],
     dirty: worktreeDirty,
     vars: vars !== null && vars.exitCode === 0 ? vars.stdout : null,
@@ -3582,6 +4225,68 @@ function statRecord(
   return `${rel.slice(prefixLength)}\0stat:${mode}:${st.size}:${Math.floor(st.mtimeMs)}:${Math.floor(st.ctimeMs)}:${Number(st.ino)}`
 }
 
+/** Those of `staged` git's index still names with the same blob; none when git cannot say. */
+function stillStaged(staged: ReadonlyMap<string, string>): Map<string, string> {
+  const kept = new Map<string, string>()
+  const repos = new Map<string, { dir: string; asked: [abs: string, at: string][] }>()
+  for (const abs of staged.keys()) {
+    const dir = path.dirname(abs)
+    const facts = /[\n\r]/.test(abs) || !existsSync(dir) ? null : repoFacts(dir)
+    if (facts === null) continue
+    let repo = repos.get(facts.gitDir)
+    if (repo === undefined) repos.set(facts.gitDir, (repo = { dir, asked: [] }))
+    repo.asked.push([abs, `${facts.prefix}${path.basename(abs)}`])
+  }
+  for (const { dir, asked } of repos.values()) {
+    const proc = Bun.spawnSync({
+      cmd: [executablePath('git'), 'cat-file', '--batch-check=%(objectname)'],
+      env: gitEnv(),
+      cwd: dir,
+      stdin: Buffer.from(asked.map(([, at]) => `:${at}\n`).join('')),
+      stdout: 'pipe',
+      stderr: 'pipe',
+    })
+    if (proc.exitCode !== 0) continue
+    const oids = proc.stdout.toString().split('\n')
+    for (const [i, [abs]] of asked.entries()) {
+      const held = staged.get(abs)!
+      if (held.slice(held.indexOf(':') + 1) === oids[i]) kept.set(abs, held)
+    }
+  }
+  return kept
+}
+
+/** The blob OID `git add` would give each of `files` (absolute, no links), through its filters; one git cannot say is left out. */
+export function storedOids(files: readonly string[]): Map<string, string> {
+  const out = new Map<string, string>()
+  const repos = new Map<string, { top: string; asked: [abs: string, at: string][] }>()
+  for (const abs of files) {
+    const dir = path.dirname(abs)
+    const facts = /[\n\r]/.test(abs) ? null : repoFacts(dir)
+    if (facts === null) continue
+    let repo = repos.get(facts.gitDir)
+    if (repo === undefined) {
+      const top = path.resolve(dir, facts.prefix.replace(/[^/]+/g, '..'))
+      repos.set(facts.gitDir, (repo = { top, asked: [] }))
+    }
+    repo.asked.push([abs, `${facts.prefix}${path.basename(abs)}`])
+  }
+  for (const { top, asked } of repos.values()) {
+    const proc = Bun.spawnSync({
+      cmd: [executablePath('git'), 'hash-object', '--stdin-paths'],
+      env: gitEnv(),
+      cwd: top,
+      stdin: Buffer.from(asked.map(([, at]) => `${at}\n`).join('')),
+      stdout: 'pipe',
+      stderr: 'ignore',
+    })
+    if (proc.exitCode !== 0) continue
+    const oids = proc.stdout.toString().split('\n')
+    for (const [i, [abs]] of asked.entries()) out.set(abs, oids[i]!)
+  }
+  return out
+}
+
 /** `ino:ctime:size` of a git index, which git replaces by rename on each write; undefined when absent. */
 function indexStampOf(file: string | undefined): string | undefined {
   if (file === undefined) return undefined
@@ -3594,7 +4299,31 @@ function indexStampOf(file: string | undefined): string | undefined {
  * `stagedOid` answers), through the checkout's filters, in place: the bytes a
  * key that folded that OID promises. Throws when git cannot give them.
  */
-export function writeIndexBlobs(files: ReadonlyMap<string, string>): void {
+export function writeIndexBlobs(
+  files: ReadonlyMap<string, string>,
+  /** Asked right before each write, once git has given its bytes: false leaves the file. */
+  mayWrite: (abs: string) => boolean = () => true,
+): void {
+  eachBlob(files, (b, bytes) => {
+    if (mayWrite(b.abs)) writeIndexBlob(b, bytes)
+  })
+}
+
+/**
+ * As `writeIndexBlobs`, of any version git has, each into the file `to` names
+ * for it. Throws, and may have written some, when git cannot give one.
+ */
+export function writeBlobsTo(
+  files: ReadonlyMap<string, string>,
+  to: (abs: string) => string,
+): void {
+  eachBlob(files, (b, bytes) => writeIndexBlob({ ...b, abs: to(b.abs) }, bytes))
+}
+
+function eachBlob(
+  files: ReadonlyMap<string, string>,
+  take: (b: IndexBlob, bytes: Uint8Array) => void,
+): void {
   // One git per repository: one per file cost 1.7 ms each on the main thread,
   // 2 s before a task with 1,000 committed outputs.
   const repos = new Map<string, { dir: string; blobs: IndexBlob[] }>()
@@ -3618,10 +4347,210 @@ export function writeIndexBlobs(files: ReadonlyMap<string, string>): void {
     const batched = lines.length > 1 ? lines : []
     if (batched.length > 0) {
       const bytes = filteredBlobs(dir, batched)
-      for (const [i, b] of batched.entries()) writeIndexBlob(b, bytes[i]!)
+      for (const [i, b] of batched.entries()) take(b, bytes[i]!)
     }
-    for (const b of blobs) if (!batched.includes(b)) writeIndexBlob(b, filteredBlob(dir, b))
+    for (const b of blobs) {
+      if (batched.includes(b)) continue
+      take(b, filteredBlob(dir, b))
+    }
   }
+}
+
+/**
+ * What git's index says of `files` (absolute): the version, and the ctime and
+ * inode of the file on disk as git last wrote it, or found it to hold that
+ * version (`git status`, `git add`).
+ */
+export async function recordedByGit(
+  workspaceRoot: string,
+  files: Iterable<string>,
+): Promise<Map<string, { oid: string; written: string; ctimeMs: number }>> {
+  const held = new Map<string, { oid: string; written: string; ctimeMs: number }>()
+  for (const [dir, group] of byRepo(workspaceRoot, files)) {
+    let out: string
+    try {
+      const proc = Bun.spawn({
+        cmd: gitOf(dir, group, 'ls-files', '-s', '-z', '--debug'),
+        env: listingEnv(dir, workspaceRoot),
+        cwd: dir,
+        stdout: 'pipe',
+        stderr: 'ignore',
+      })
+      out = decodeGitZ(await new Response(proc.stdout).bytes()).text
+      if ((await proc.exited) !== 0) continue
+    } catch {
+      // The folder went, or git did: nothing says git wrote them.
+      continue
+    }
+    const asked = new Map(group.map((f) => [relPosix(dir, f), f]))
+    // `<mode> <oid> 0\t<path>\0  ctime: <s>:<ns>\n  mtime: …\n  dev: <n>\tino: <n>\n …`
+    const entry =
+      /(\d{6}) ([0-9a-f]+) 0\t([^\0]+)\0 +ctime: (\d+):(\d+)\n[^\n]*\n +dev: \d+\tino: (\d+)\n/g
+    for (const [, mode, oid, rel, s, ns, ino] of out.matchAll(entry)) {
+      const abs = asked.get(rel!)
+      if (abs === undefined) continue
+      held.set(abs, {
+        oid: fileIdentity(mode!, oid!),
+        written: `${s}:${ns}:${ino}`,
+        ctimeMs: Number(s) * 1000 + Number(ns) / 1e6,
+      })
+    }
+  }
+  return held
+}
+
+/** Whether `abs` lies as git's index records it (`recordedByGit`'s `written`). */
+export function liesAsRecorded(abs: string, written: string): boolean {
+  try {
+    const st = lstatSync(abs, { bigint: true })
+    // The index keeps 32 bits of an inode.
+    return (
+      written ===
+      `${st.ctimeNs / 1_000_000_000n}:${st.ctimeNs % 1_000_000_000n}:${st.ino & 0xffffffffn}`
+    )
+  } catch {
+    // Gone, or its folder is a file now: git's write is not what lies there.
+    return false
+  }
+}
+
+/**
+ * The first of `files` (absolute path → the index OIDs it had, undefined for any) git itself put
+ * on disk: its index records the inode and ctime of each file it writes, and
+ * a file another program wrote since has others. One it only looked at
+ * (`git status`, `git add`) is recorded the same, so an OID that moved is an
+ * `add` of new bytes, not a checkout.
+ */
+export async function writtenByGit(
+  workspaceRoot: string,
+  files: ReadonlyMap<string, readonly string[] | undefined>,
+): Promise<string | undefined> {
+  const held = await recordedByGit(workspaceRoot, files.keys())
+  for (const [abs, was] of files) {
+    const at = held.get(abs)
+    if (at === undefined || was?.includes(at.oid) === false) continue
+    if (liesAsRecorded(abs, at.written)) return abs
+  }
+  return undefined
+}
+
+/**
+ * The ones of `was` and `found` a commit that came in (a pull, a checkout of a
+ * branch) changed, added or removed since the listing, or left in conflict.
+ * `was`: absolute path → the OID it had; `found`: the ones on disk now. What
+ * is staged and in no commit is an `add`, maybe the command's own. A file of
+ * a submodule is not judged. `moved`: whether `HEAD` went to other files: a
+ * commit of what lies there brings none.
+ */
+export function broughtByGit(
+  workspaceRoot: string,
+  was: ReadonlyMap<string, string>,
+  found: readonly string[],
+  moved: () => boolean,
+): string[] {
+  const ask = (...args: string[]): string | undefined => {
+    const proc = Bun.spawnSync({
+      cmd: [executablePath('git'), ...args, '--', '.'],
+      env: listingEnv(workspaceRoot, workspaceRoot),
+      cwd: workspaceRoot,
+      stdout: 'pipe',
+      stderr: 'ignore',
+    })
+    return proc.exitCode === 0 ? decodeGitZ(proc.stdout).text : undefined
+  }
+  const listed = ask('ls-files', '-s', '-z')
+  const changes = ask('diff-index', '--cached', '--name-status', '--relative', '-z', 'HEAD')
+  if (listed === undefined || changes === undefined) return []
+  const { oids, gitlinks } = parseLsFilesOutput(listed, new Set())
+  // `<status>\0<path>\0`
+  const staged = new Map<string, string>()
+  const fields = changes.split('\0')
+  for (let i = 0; i + 1 < fields.length; i += 2) staged.set(fields[i + 1]!, fields[i]!)
+  return [...was.keys(), ...found].filter((abs) => {
+    const rel = relPosix(workspaceRoot, abs)
+    if (staged.has(rel)) return staged.get(rel) === 'U'
+    if (oids.get(rel) === was.get(abs) || !moved()) return false
+    return ![...gitlinks].some((g) => rel.startsWith(`${g}/`))
+  })
+}
+
+/** The ones of `files` (absolute) whose version in git's index is in no commit checked out: a `git add` put it there. */
+export function stagedOnly(workspaceRoot: string, files: Iterable<string>): Set<string> {
+  const out = new Set<string>()
+  for (const [dir, group] of byRepo(workspaceRoot, files)) {
+    const proc = Bun.spawnSync({
+      cmd: gitOf(dir, group, 'diff-index', '--cached', '--name-only', '--relative', '-z', 'HEAD'),
+      env: listingEnv(dir, workspaceRoot),
+      cwd: dir,
+      stdout: 'pipe',
+      stderr: 'ignore',
+    })
+    if (proc.exitCode !== 0) continue
+    const names = new Set(decodeGitZ(proc.stdout).text.split('\0'))
+    for (const f of group) if (names.has(relPosix(dir, f))) out.add(f)
+  }
+  return out
+}
+
+/** Past this many files git is asked for their whole folder: it compares each path with each name. */
+const NAMED_FILES = 100
+
+/** `git <args>` in `dir` for `files` (absolute) by name: a task that writes at both ends of a big repository had all of it listed. */
+function gitOf(dir: string, files: readonly string[], ...args: string[]): string[] {
+  const git = executablePath('git')
+  if (files.length > NAMED_FILES) return [git, ...args, '--', '.']
+  return [git, '--literal-pathspecs', ...args, '--', ...files.map((f) => relPosix(dir, f))]
+}
+
+/**
+ * `files` (absolute) by the repository that holds them, each with the nearest
+ * folder that holds them all: one git answers for a repository, where one per
+ * folder held a task with 1,000 committed folders for seconds.
+ */
+function byRepo(workspaceRoot: string, files: Iterable<string>): Map<string, string[]> {
+  const repos = new Map<string, string[]>()
+  const repoOf = new Map<string, string>()
+  for (const f of files) {
+    const dir = path.dirname(f)
+    let repo = repoOf.get(dir)
+    if (repo === undefined)
+      repoOf.set(dir, (repo = nestedRepoOf(dir, workspaceRoot) ?? workspaceRoot))
+    const group = repos.get(repo)
+    if (group === undefined) repos.set(repo, [f])
+    else group.push(f)
+  }
+  const out = new Map<string, string[]>()
+  for (const group of repos.values()) {
+    let dir = path.dirname(group[0]!)
+    for (const f of group)
+      while (dir !== path.dirname(dir) && !f.startsWith(`${dir}/`)) dir = path.dirname(dir)
+    // Its folders may be gone; git needs one to start in.
+    while (lstatOrAbsent(dir)?.isDirectory() !== true && dir !== path.dirname(dir))
+      dir = path.dirname(dir)
+    out.set(dir, [...(out.get(dir) ?? []), ...group])
+  }
+  return out
+}
+
+/** What git's index holds for each of `files` (absolute), in the form of `stagedOid`; one it cannot say is left out. */
+export function indexOids(workspaceRoot: string, files: readonly string[]): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const [dir, group] of byRepo(workspaceRoot, files)) {
+    const proc = Bun.spawnSync({
+      cmd: gitOf(dir, group, 'ls-files', '-s', '-z'),
+      env: listingEnv(dir, workspaceRoot),
+      cwd: dir,
+      stdout: 'pipe',
+      stderr: 'ignore',
+    })
+    if (proc.exitCode !== 0) continue
+    const oids = parseLsFilesOutput(decodeGitZ(proc.stdout).text, new Set()).oids
+    for (const f of group) {
+      const oid = oids.get(relPosix(dir, f))
+      if (oid !== undefined) out.set(f, oid)
+    }
+  }
+  return out
 }
 
 interface IndexBlob {
@@ -3685,8 +4614,15 @@ function writeIndexBlob(b: IndexBlob, bytes: Uint8Array): void {
   const want = (b.held.startsWith('100755:') ? 0o777 : 0o666) & ~peekUmask()
   const temp = `${b.abs}.vx-${process.pid}-${Date.now().toString(36)}`
   try {
-    writeFileSync(temp, bytes)
-    chmodSync(temp, want)
+    // A link's blob is its target.
+    if (b.held.startsWith('120000:')) symlinkSync(new TextDecoder().decode(bytes), temp)
+    else {
+      writeFileSync(temp, bytes)
+      chmodSync(temp, want)
+    }
+    // Older than any source: dated now, make or `[ out -nt in ]` took git's
+    // bytes for the build of an input edited before the run, and they were saved.
+    lutimesSync(temp, LAID_DATE_S, LAID_DATE_S)
     renameSync(temp, b.abs)
   } catch (err) {
     rmSync(temp, { force: true })
@@ -3703,6 +4639,7 @@ export async function applyGitEnumeration(
   workspaceWide = false,
   memo?: BlobSizeMemo,
 ): Promise<void> {
+  cache.top = workspaceRoot
   // The partition runs while the blob-size check's cat-file does (~140 ms
   // over a fresh clone's loose objects): after it, a cold 8,002-task run's
   // first task waited the partition's ~22 ms more. The check only drops
@@ -3726,7 +4663,7 @@ export async function applyGitEnumeration(
   cache.setGitVars(enumeration.vars)
   cache.setIgnored(workspaceRoot, enumeration.ignored)
   cache.enumeratedAtMs = enumeration.startedAtMs
-  cache.noteGitMarks(workspaceRoot)
+  const marked = cache.noteGitMarks(workspaceRoot)
   cache.markUndecodable(enumeration.undecodable.map((rel) => path.join(workspaceRoot, rel)))
   cache.setPresent(
     workspaceRoot,
@@ -3769,10 +4706,17 @@ export async function applyGitEnumeration(
   const scopes = enumeration.scopes.map((rel) => path.join(workspaceRoot, rel))
   if (base === undefined) cache.noteTrackedLater(scopes, () => enumeration.tracked.map(abs))
   else cache.noteTrackedSorted(scopes, base, enumeration.tracked)
+  cache.noteGitlinks(workspaceRoot, [...enumeration.gitlinks].map(abs))
   const lowerBound = (key: string): number => lowerBoundOf(sorted, key)
   const staged = new Map<string, string>()
   for (const [rel, oid] of enumeration.staged) staged.set(abs(rel), oid)
-  cache.setStaged(staged, enumeration.stagedIndex)
+  cache.setStaged(
+    staged,
+    enumeration.stagedIndex,
+    new Set([...enumeration.filtered].map(abs)),
+    enumeration.indexMoved,
+  )
+  cache.noteClean((file) => trusted.get(relPosix(workspaceRoot, file)))
   const rootOids = (): Map<string, string> => {
     const oids = new Map<string, string>()
     for (const [rel, oid] of trusted) oids.set(abs(rel), oid)
@@ -3878,12 +4822,14 @@ export async function applyGitEnumeration(
       cache.set(workspaceRoot, all)
       cache.setLazyOids(workspaceRoot, rootOids)
       cache.setWorkspaceRoot(workspaceRoot)
+      cache.noteRootListed(enumeration.startedAtMs)
     }
   }
   const before = trusted.size
   partition()
   await check
   if (trusted.size !== before) partition()
+  if (marked !== undefined) await marked
 }
 
 /** The whole of a file held only by `fd`, from its start. */

@@ -30,7 +30,8 @@ import {
   isLiteralPattern,
   literalPath,
   normalizeGlob,
-  outputDirPrefixes,
+  outputTreePrefixes,
+  restorableOutput,
   outputExcluded,
   printable,
   lstatOrAbsent,
@@ -39,16 +40,20 @@ import {
   splitNegations,
   staticPrefix,
   statOrAbsent,
+  stripTrailingSlash,
   taskGlob,
 } from '../util/index.js'
 import { type Logger, warnOf } from '../report/index.js'
+import { atOrUnder } from '../sandbox/index.js'
 import type { OutputSet } from './attempt-outputs.js'
+import { laidRows } from './laid-rows.js'
 
 /** A snapshot request for `recordOutputDirs`, taken at run end. */
 export interface OutputDirSnapshot {
   hash: string
   projectDir: string
   prefixes: readonly string[]
+  workspaceRoot: string
   /** Whether the files the run-end walk saw are the entry's rows (`recordOutputDirs`). */
   holds: (files: readonly string[], rows: ReadonlyArray<{ path: string }>) => boolean
   /**
@@ -60,7 +65,7 @@ export interface OutputDirSnapshot {
 
 /**
  * The `holds` of a run-end snapshot: the files under the prefixes are the
- * entry's project rows, by the rule the next hit's walk applies. An
+ * entry's rows, by the rule the next hit's walk applies. An
  * additive task's rows need only be present (the upstream's files sit
  * beside them); an upstream's tree may also hold what a dependant's glob
  * adds. A stray a later task or another process wrote there before run
@@ -69,21 +74,27 @@ export interface OutputDirSnapshot {
  */
 export function entryHolds(
   node: TaskNode,
-  takes: (rel: string) => boolean,
+  outputs: readonly string[],
+  nestedProjectDirs: string[],
 ): (files: readonly string[], rows: ReadonlyArray<{ path: string }>) => boolean {
+  const takesOwn = outputWalkTakes(node.projectDir, outputs, nestedProjectDirs)
+  const takesWs = restorableOutput(node.config.outputs?.workspaceFiles ?? [], 'workspace')
+  const ws = WORKSPACE_OUTPUT_PREFIX
+  const takes = (p: string): boolean =>
+    p.startsWith(ws) ? takesWs(p.slice(ws.length)) : takesOwn(p)
   return (walked, rows) => {
     // A root-anchored glob's snapshot walks the whole project: only what
     // the glob takes is the entry's.
     const files = walked.filter(takes)
-    const expected = new Set(
-      rows
-        .map((r) => r.path)
-        .filter((p) => !p.startsWith(WORKSPACE_OUTPUT_PREFIX) && !p.endsWith('/')),
-    )
+    const expected = new Set(rows.map((r) => r.path).filter((p) => !p.endsWith('/')))
     const seen = new Set(files)
     if ((node.addsToOutputsOf?.length ?? 0) > 0) return [...expected].every((p) => seen.has(p))
     const added = (node.outputsAddedToBy ?? []).flatMap((g) => asTrees([g])).map(taskGlob)
-    const kept = files.filter((f) => expected.has(f) || !added.some((g) => g.match(f)))
+    const isAdded = (f: string): boolean => {
+      const rel = f.startsWith(ws) ? f.slice(ws.length) : f
+      return added.some((g) => g.match(rel))
+    }
+    const kept = files.filter((f) => expected.has(f) || !isAdded(f))
     return kept.length === expected.size && kept.every((f) => expected.has(f))
   }
 }
@@ -125,8 +136,12 @@ export async function recordOutputDirSnapshots(
       ready
         .slice(i, i + 32)
         .map((s) =>
-          cache.memo.recordOutputDirs?.(s.hash, s.projectDir, s.prefixes, (files) =>
-            s.holds(files, rowsOf.get(s.hash) ?? []),
+          cache.memo.recordOutputDirs?.(
+            s.hash,
+            s.projectDir,
+            s.prefixes,
+            (files) => s.holds(files, rowsOf.get(s.hash) ?? []),
+            s.workspaceRoot,
           ),
         ),
     )
@@ -199,6 +214,8 @@ export interface SaveMissArgs {
   ownOutputFiles?: string[] | undefined
   /** `ownOutputFiles` for `outputs.workspaceFiles` (A-43). */
   ownWsOutputFiles?: string[] | undefined
+  /** `ExecuteResult.foreignOutputs`: not the task's, so not its entry's. */
+  foreignOutputs?: readonly string[] | undefined
   /** The Tier-3 input fingerprint rows captured by the pre-exec describe. */
   captured: readonly TaskInputComponent[]
   command: string
@@ -216,10 +233,14 @@ export interface SaveMissArgs {
    * index go to the run's save lane (save-lane.ts).
    */
   deferSave?: ((save: () => Promise<void>, taskId: string) => Promise<boolean>) | undefined
+  /** Another machine ran it: its files here may be the ones the cache's own entry laid. */
+  ranElsewhere?: boolean | undefined
   /** Time the save and size its artifact, for a telemetry sink: one stat. */
   measure?: boolean | undefined
   /** The attempt's outputs check, asked again (`missingOutputs`): whether it would refuse the disk now. */
   outputsMissing?: (() => boolean) | undefined
+  /** A committed output written over since the save was decided (absolute). */
+  writtenOver?: (() => string | undefined) | undefined
 }
 
 /** What a measured save cost, on the outcome once it lands. */
@@ -275,6 +296,30 @@ export function withSaveFacts(o: TaskOutcome, f: SaveFacts): TaskOutcome {
 }
 
 /**
+ * `tree` without what lies at or under `foreign`. With `folders`, one the task
+ * made and only others filled is an empty one of its own.
+ */
+export function without<T extends { files: string[]; emptyDirs: string[]; special?: string[] }>(
+  foreign: readonly string[] | undefined,
+  tree: T,
+  folders: boolean,
+): T {
+  if (foreign === undefined || foreign.length === 0) return tree
+  const theirs = (f: string): boolean => foreign.some((d) => atOrUnder(stripTrailingSlash(f), d))
+  const files = tree.files.filter((f) => !theirs(f))
+  const emptyDirs = new Set(tree.emptyDirs.filter((f) => !theirs(f)))
+  if (folders && files.length > 0)
+    for (const d of new Set(tree.files.filter(theirs).map(path.dirname)))
+      if (!theirs(d) && !files.some((f) => atOrUnder(f, d))) emptyDirs.add(d)
+  return {
+    ...tree,
+    files,
+    emptyDirs: [...emptyDirs].sort(),
+    ...(tree.special === undefined ? {} : { special: tree.special.filter((f) => !theirs(f)) }),
+  }
+}
+
+/**
  * `landed` settles when the entry is in the cache — at once without a lane —
  * with what it cost when `measure` asked.
  */
@@ -284,34 +329,45 @@ export async function saveMiss(
   const { node, cache, log } = a
   const endResolve = span('miss: resolve outputs')
   // An additive task owns only the files it wrote (item 588), no directory.
-  const tree =
-    a.ownOutputFiles !== undefined
-      ? { files: a.ownOutputFiles, emptyDirs: [], special: [] }
-      : await resolveOutputTree({
-          projectDir: node.projectDir,
-          outputs: a.outputs,
-          nestedProjectDirs: a.nestedProjectDirs,
-          inputs: {
+  const own = laidOnly(a)
+  const tree = own.project(
+    without(
+      a.foreignOutputs,
+      a.ownOutputFiles !== undefined
+        ? { files: a.ownOutputFiles, emptyDirs: [], special: [] }
+        : await resolveOutputTree({
             projectDir: node.projectDir,
-            workspaceRoot: a.workspaceRoot,
-            declared: node.config.inputs,
-          },
-          special: true,
-        })
+            outputs: a.outputs,
+            nestedProjectDirs: a.nestedProjectDirs,
+            inputs: {
+              projectDir: node.projectDir,
+              workspaceRoot: a.workspaceRoot,
+              declared: node.config.inputs,
+            },
+            special: true,
+          }),
+      a.ownOutputFiles === undefined,
+    ),
+  )
   const outputFiles = tree.files
-  const wsTree =
-    a.ownWsOutputFiles !== undefined
-      ? { files: a.ownWsOutputFiles, emptyDirs: [], special: [] }
-      : await resolveWorkspaceOutputTree({
-          workspaceRoot: a.workspaceRoot,
-          outputs: a.wsOutputs,
-          inputs: {
-            projectDir: node.projectDir,
+  const wsTree = own.workspace(
+    without(
+      a.foreignOutputs,
+      a.ownWsOutputFiles !== undefined
+        ? { files: a.ownWsOutputFiles, emptyDirs: [], special: [] }
+        : await resolveWorkspaceOutputTree({
             workspaceRoot: a.workspaceRoot,
-            declared: node.config.inputs,
-          },
-          special: true,
-        })
+            outputs: a.wsOutputs,
+            inputs: {
+              projectDir: node.projectDir,
+              workspaceRoot: a.workspaceRoot,
+              declared: node.config.inputs,
+            },
+            special: true,
+          }),
+      a.ownWsOutputFiles === undefined,
+    ),
+  )
   const wsOutputFiles = wsTree.files
   endResolve()
   // A FIFO, socket or device holds no bytes to store (opening a FIFO waits
@@ -459,12 +515,25 @@ export async function saveMiss(
         )
     }
   }
+  const over = a.writtenOver?.()
+  if (over !== undefined) {
+    warnOf(log)(
+      `[vx] ${node.id}: ${relPosix(a.workspaceRoot, over)} was changed as the task ended — the result stands, but is not saved`,
+    )
+    markWritten(a, outputFiles, wsOutputFiles)
+    return { landed: Promise.resolve({ unkeyed: true }), gone: true }
+  }
   const facts: SaveFacts = {}
   // Local writes off: the files' stats now, before the outcome lets a
   // dependant start; the save stamps only a file still as it was.
   const unstored = cache.localWritesEnabled === false
   const taken = unstored ? statsOf(outputFiles, true) : undefined
   const wsTaken = unstored ? statsOf(wsOutputFiles, true) : undefined
+  // Taken before the outcome lets a dependant start, as the stats above.
+  const held =
+    a.ranElsewhere === true &&
+    !unstored &&
+    laidFromEntry(a, [...outputFiles, ...tree.emptyDirs], [...wsOutputFiles, ...wsTree.emptyDirs])
   const save = async (): Promise<void> => {
     const saveStart = a.measure === true ? performance.now() : 0
     const endSave = span('miss: save')
@@ -478,6 +547,7 @@ export async function saveMiss(
       ...(tree.emptyDirs.length > 0 ? { outputDirs: tree.emptyDirs } : {}),
       // The root an output symlink's target must stay inside, outputs.workspaceFiles or not.
       workspaceRoot: a.workspaceRoot,
+      ...(held ? { held } : {}),
       ...(wsOutputFiles.length > 0 ? { workspaceOutputFiles: wsOutputFiles } : {}),
       ...(wsTree.emptyDirs.length > 0 ? { workspaceOutputDirs: wsTree.emptyDirs } : {}),
       inputComponents: a.captured.map((c) => ({ entryHash: a.hash, ...c })),
@@ -516,10 +586,18 @@ export async function saveMiss(
     // so the next hit can tell them from another entry's with the same
     // size and mtime (item 886).
     if (!kept) {
-      cache.memo.stampUnstored?.(a.hash, node.projectDir, a.workspaceRoot, taken!, wsTaken!)
+      const stamped = cache.memo.stampUnstored?.(
+        a.hash,
+        node.projectDir,
+        a.workspaceRoot,
+        taken!,
+        wsTaken!,
+      )
+      if (stamped !== undefined) await stamped
       return
     }
-    cache.memo.recordOutputStamps?.(a.hash, node.projectDir, a.workspaceRoot)
+    const stamped = cache.memo.recordOutputStamps?.(a.hash, node.projectDir, a.workspaceRoot)
+    if (stamped !== undefined) await stamped
     const compared = cache.memo.settleResaved?.(a.hash, node.projectDir, a.workspaceRoot)
     if (compared !== undefined) await compared
     // The directory snapshot behind the next hit's skip-restore, taken at
@@ -531,13 +609,18 @@ export async function saveMiss(
     // list gets no snapshot: recording here was that same refusal (item
     // 637 deleted the fallback and nothing reddened), and the next hit
     // walks, as it did.
-    const savedDirPrefixes = outputDirPrefixes(splitNegations(a.outputs).positive)
+    const savedDirPrefixes = outputTreePrefixes(
+      splitNegations(a.outputs).positive,
+      splitNegations(a.wsOutputs).positive,
+      WORKSPACE_OUTPUT_PREFIX,
+    )
     if (savedDirPrefixes !== null && a.outputDirSnapshots !== undefined) {
       a.outputDirSnapshots.push({
         hash: a.hash,
         projectDir: node.projectDir,
         prefixes: savedDirPrefixes,
-        holds: entryHolds(node, outputWalkTakes(node.projectDir, a.outputs, a.nestedProjectDirs)),
+        workspaceRoot: a.workspaceRoot,
+        holds: entryHolds(node, a.outputs, a.nestedProjectDirs),
         ...((node.outputsAddedToBy?.length ?? 0) > 0 ? { atEnd: true } : {}),
       })
     }
@@ -555,6 +638,61 @@ export async function saveMiss(
   }
   await save()
   return { landed: Promise.resolve({ ...facts, saved: true }) }
+}
+
+type Tree = { files: string[]; emptyDirs: string[]; special: string[] }
+
+/**
+ * What of the output folders a save of `a` takes. A task that keeps its
+ * outputs (`clean: false`) and ran elsewhere landed beside what lay here:
+ * its entry is what that machine made, so one key holds one content.
+ */
+function laidOnly(a: SaveMissArgs): {
+  project: (tree: Tree) => Tree
+  workspace: (tree: Tree) => Tree
+} {
+  const rows =
+    a.ranElsewhere === true && a.node.config.outputs?.clean === false
+      ? laidRows(a.cache, a.node.id)
+      : undefined
+  if (rows === undefined) return { project: (t) => t, workspace: (t) => t }
+  const names = new Set(rows.map((r) => r.path.replace(/\/$/, '')))
+  const only = (base: string, prefix: string) => (tree: Tree) => {
+    const laid = (abs: string): boolean => names.has(prefix + relPosix(base, abs))
+    return { ...tree, files: tree.files.filter(laid), emptyDirs: tree.emptyDirs.filter(laid) }
+  }
+  return {
+    project: only(a.node.projectDir, ''),
+    workspace: only(a.workspaceRoot, WORKSPACE_OUTPUT_PREFIX),
+  }
+}
+
+/** Whether `files` and `wsFiles` are what the store's entry under this key laid, each as it laid it. */
+function laidFromEntry(
+  a: SaveMissArgs,
+  files: readonly string[],
+  wsFiles: readonly string[],
+): boolean {
+  const { memo } = a.cache
+  const rows = memo.loadOutputFilesBatch([a.hash]).get(a.hash) ?? []
+  if (rows.length === 0 || rows.length !== files.length + wsFiles.length) return false
+  const names = new Set([
+    ...files.map((f) => relPosix(a.node.projectDir, f)),
+    ...wsFiles.map((f) => WORKSPACE_OUTPUT_PREFIX + relPosix(a.workspaceRoot, f)),
+  ])
+  // An empty directory's row ends in a slash.
+  if (!rows.every((r) => names.has(r.path.replace(/\/$/, '')))) return false
+  const ws = rows.filter((r) => r.path.startsWith(WORKSPACE_OUTPUT_PREFIX))
+  return (
+    memo.isOutputsCurrent(
+      a.node.projectDir,
+      ws.length === 0 ? rows : rows.filter((r) => !r.path.startsWith(WORKSPACE_OUTPUT_PREFIX)),
+    ) &&
+    memo.isOutputsCurrent(
+      a.workspaceRoot,
+      ws.map((r) => ({ ...r, path: r.path.slice(WORKSPACE_OUTPUT_PREFIX.length) })),
+    )
+  )
 }
 
 /** What `markUnsaved` reads of a miss: where its declared outputs are. */
@@ -608,7 +746,7 @@ export async function markWrittenOutputs(
 ): Promise<{ thin: boolean; files: string[] }> {
   const { outputFiles, wsOutputFiles } = await resolveUnsaved(a)
   markWritten(a, outputFiles, wsOutputFiles)
-  a.cache.memo.stampUnstored?.(
+  const stamped = a.cache.memo.stampUnstored?.(
     a.hash,
     a.node.projectDir,
     a.workspaceRoot,
@@ -616,6 +754,7 @@ export async function markWrittenOutputs(
     statsOf(wsOutputFiles),
     true,
   )
+  if (stamped !== undefined) await stamped
   return {
     thin: thinOutputs(a, outputFiles, wsOutputFiles),
     files: [...outputFiles, ...wsOutputFiles],

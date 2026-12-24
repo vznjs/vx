@@ -87,6 +87,25 @@ describe.skipIf(!available || process.platform !== 'linux')('allow.writeRoot', (
       )
   })
 
+  // Refused, and the command goes on: each passed and was saved (12-23).
+  it.if(process.platform === 'linux').each([
+    ['another project', 'echo x > packages/q/f || true', 'packages/q/f'],
+    ['the folder above one', 'echo x > packages/new || true', 'packages/new'],
+    ['.vx', 'echo x > .vx/f || true', '.vx/f'],
+  ])('a refused write in %s fails a command that goes on', async (_, command, rel) => {
+    const [status, lines] = await outcome(command)
+    expect([status, lines]).toEqual([
+      'failed',
+      [expect.stringContaining(`[${path.join(root, rel)}]`), expect.stringContaining(`\`${rel}\``)],
+    ])
+  })
+
+  it('but not one in .git, which `git status` tries, nor a folder that is there', async () => {
+    expect(
+      await outcome('echo x > .git/f || true; mkdir -p packages packages/q .vx || true'),
+    ).toEqual(['success', []])
+  })
+
   // An agent's `.mcp.json` planted in the root runs unsandboxed in the
   // next session. SRT masks a missing one, which bwrap made on the host.
   it('refuses a config file the task makes in the root, and removes it', async () => {
@@ -239,7 +258,12 @@ describe.skipIf(!available || process.platform !== 'linux')('allow.writeRoot', (
       command,
       "read: ['.', 'packages/p7/src/x'], writeRoot: true",
     )
-    expect([status, lines]).toEqual(['success', []])
+    // The refused write into p9, though the command went on (12-23).
+    expect([status, (lines as string[]).length, (lines as string[]).join('\n')]).toEqual([
+      'failed',
+      2,
+      expect.stringMatching(/a write no grant covers {2}\[\S+p9\/new\]\n.*`packages\/p9\/new`/),
+    ])
     // Its entries: the 150, q, shared and README.md.
     expect(await readFile(path.join(root, 'seen'), 'utf8')).toBe('153\nr\n7\nclosed\n')
     expect(existsSync(path.join(root, 'packages/shared/s'))).toBe(true)

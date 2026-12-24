@@ -14,7 +14,7 @@
 
 import { killGraceMs, teardownTimeoutMs } from '../util/index.js'
 import { type Logger, warnOf } from '../report/index.js'
-import { hasEnded, onServerExit, starting, takeExitNotes } from './persistent.js'
+import { awaited, hasEnded, onServerExit, starting, takeExitNotes } from './persistent.js'
 import {
   forwardedSignal,
   forwardSignals,
@@ -103,6 +103,8 @@ export function runStop(args: {
   teardowns: number
   /** Resolves once the renderer has written all it holds (a frame paced by a slow reader). */
   drained?: () => Promise<void>
+  /** The run asks for a server, which `npm run dev &` leaves up for a later step: its shell's end stops nothing. */
+  asksForServer: boolean
   /** Called first when the run is stopped, with why. */
   onStop: (reason: unknown) => void
 }): RunStop {
@@ -127,7 +129,8 @@ export function runStop(args: {
           graphDone ||
           endedBeforeStop !== undefined ||
           controller.signal.aborted ||
-          this.get(id) !== child
+          this.get(id) !== child ||
+          awaited.has(child)
         )
           return
         warnOf(log)(`vx: ${id} exited with code ${code} while the run went on`)
@@ -163,6 +166,7 @@ export function runStop(args: {
     ...(args.drained !== undefined ? { drained: args.drained } : {}),
     handsTerminal: args.handsTerminal,
     held: args.held,
+    withShell: !args.asksForServer,
     // The grace, then the finished tasks' uploads, one flush and each teardown
     // at their own bound, and slack for the summary and the cache close.
     boundMs:

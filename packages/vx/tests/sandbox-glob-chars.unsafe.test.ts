@@ -15,8 +15,9 @@ import { runSandboxed } from '@vzn/vx-sandbox/testing'
 import { bindableReads, bindableWrites } from '@vzn/vx-sandbox/testing'
 import { sandboxRequestFor } from '@vzn/vx-sandbox/testing'
 import type { TaskNode } from '../src/graph/index.js'
+import { makeBox } from './helpers/box.js'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
-import { addProject } from './helpers/workspace.js'
+import { addProject, makeWorkspace as workspaceIn } from './helpers/workspace.js'
 import { run } from './helpers/orchestrator.js'
 import {
   TIMEOUT,
@@ -63,7 +64,8 @@ describe.skipIf(!linux)('a grant holding * or ?', () => {
     }
   })
 
-  it('a write grant is left out of the binds and said once', () => {
+  // bwrap takes any name but one its own words cut at a backslash.
+  it('a write grant binds, but for a backslash, said once', () => {
     const said: string[] = []
     const spy = spyOn(process.stderr, 'write').mockImplementation((s: string | Uint8Array) => {
       said.push(String(s))
@@ -73,12 +75,9 @@ describe.skipIf(!linux)('a grant holding * or ?', () => {
       // `dist/` does not exist, so it binds as a file would: its directory.
       expect(bindableWrites(['/w/p/out*/', '/w/p/o\\ut/', '/w/p/dist/', '/w/d/**'])).toEqual([
         '/w/p',
-        '/w/d/**',
+        '/w/d',
       ])
       expect(said).toEqual([
-        `[vx] sandbox: the write grant /w/p/out*/ holds a *, and the Linux sandbox mounts no ` +
-          `write path that does, so a write under it is refused. Grant the directory above it ` +
-          `instead: /w/p/\n`,
         `[vx] sandbox: the write grant /w/p/o\\ut/ holds a backslash, and the Linux sandbox ` +
           `mounts no write path that does, so a write under it is refused. Grant the directory ` +
           `above it instead: /w/p/\n`,
@@ -301,5 +300,102 @@ describe.skipIf(!linux || !(await sandboxAvailable('bracketed project')))(
         TIMEOUT,
       )
     }
+  },
+)
+
+// `[client]/shop` beside `[client]/shared`: the file granted there was
+// "No such file", with the advice to grant the path that was granted.
+it.skipIf(!linux || !(await sandboxAvailable('bracketed checkout folder')))(
+  'a hermetic task reads what it is granted beside a checkout under [client]/',
+  async () => {
+    const above = await realpath(await mkdtemp(path.join(os.tmpdir(), 'vx-above-')))
+    try {
+      const beside = path.join(above, '[client]')
+      await mkdir(path.join(beside, 'shared'), { recursive: true })
+      for (const f of ['x.txt', 'y.txt']) await writeFile(path.join(beside, 'shared', f), f)
+      const root = await workspaceIn({ dir: beside })
+      const read = ['../../../shared/x.txt', '../../../shared/y*']
+      const command = 'read x < ../../../shared/x.txt; read y < ../../../shared/y.txt; echo $x $y'
+      const task = { exec: { command, sandbox: { hermetic: true, allow: { read } } } }
+      await addProject(root, 'app', `export default ${JSON.stringify({ tasks: { t: task } })}`)
+      const fx = { root, log: [] as string[], err: [] as string[] }
+      const r = await run({ cwd: root, tasks: ['t'], log: collectingLogger(fx) })
+      expectOk(r, fx)
+      expect(fx.log.join('')).toContain('x.txt y.txt')
+    } finally {
+      await rm(above, { recursive: true, force: true })
+    }
+  },
+  TIMEOUT,
+)
+
+// Each file a pattern grants is a name: `app/[id]/x.ts` read as a pattern
+// counted all of `app/` as granted, and what was granted as hidden.
+describe.skipIf(!linux || !(await sandboxAvailable('route folder grants')))(
+  'inputs in a route folder',
+  () => {
+    it.each(['plain', '[id]', '[...slug]'])('%s', async (name) => {
+      const at = `app/${name}`
+      const b = await makeBox({ [`${at}/page.tsx`]: 'a', [`${at}/x.ts`]: 'b' })
+      const task = {
+        inputs: { files: ['app/**'] },
+        outputs: { files: ['dist/**'] },
+        cache: true,
+      }
+      try {
+        const t = (read: string) =>
+          b.task('cp -r app/. dist/', { read: [read], write: ['dist/'] }, { task })
+        const part = await t('app/**/*.ts')
+        expect([part.status, part.lines.join()]).toEqual([
+          'failed',
+          expect.stringContaining(`${at}/page.tsx`),
+        ])
+        const all = await t('app/**/*.{ts,tsx}')
+        expect([all.status, all.lines, all.said.includes('hid')]).toEqual(['success', [], false])
+      } finally {
+        await rm(b.root, { recursive: true, force: true })
+      }
+    })
+  },
+)
+
+describe.skipIf(!linux || !(await sandboxAvailable('ignored route folder')))(
+  'sandbox.ignore and a folder named in brackets',
+  () => {
+    const more = (ignore: object) => ({ sandbox: { ignore } })
+
+    it('takes the folder by its escaped name, as a grant does, and no other', async () => {
+      const b = await makeBox({ 'app/[id]/x': 'x', 'app/i/x': 'x' })
+      const ignored = more({ write: ['app/\\[id\\]/'], read: ['app/\\[id\\]/'] })
+      const t = (command: string) => b.task(command, { write: ['dist/'] }, ignored)
+      try {
+        const own = await t('echo x 2>/dev/null > "app/[id]/n"; cat "app/[id]/x" 2>/dev/null; true')
+        expect([own.status, own.lines]).toEqual(['success', []])
+        const other = await t('echo x 2>/dev/null > app/i/n; true')
+        expect(other.status).toBe('failed')
+      } finally {
+        await rm(b.root, { recursive: true, force: true })
+      }
+    })
+
+    it('matches a pattern in a workspace that lies under one', async () => {
+      const above = await realpath(await mkdtemp(path.join(os.tmpdir(), 'vx-above-')))
+      try {
+        const beside = path.join(above, '[client]')
+        await mkdir(beside)
+        const root = await workspaceIn({ dir: beside })
+        const sandbox = { allow: {}, ignore: { write: ['app/**'] } }
+        const command = 'echo x 2>/dev/null > app/n; true'
+        const config = { tasks: { t: { exec: { command, sandbox } } } }
+        const dir = await addProject(root, 'app', `export default ${JSON.stringify(config)}`)
+        await mkdir(path.join(dir, 'app'))
+        await writeFile(path.join(dir, 'app/x'), 'x')
+        const fx = { root, log: [] as string[], err: [] as string[] }
+        const r = await run({ cwd: root, tasks: ['t'], log: collectingLogger(fx) })
+        expectOk(r, fx)
+      } finally {
+        await rm(above, { recursive: true, force: true })
+      }
+    })
   },
 )

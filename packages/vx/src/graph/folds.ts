@@ -11,7 +11,7 @@ import {
   parseDependencySpec,
   type DependencySpec,
 } from '../util/index.js'
-import { standingFor, standInsOf, type StandIns } from './stand-ins.js'
+import { idOfTask, standingFor, standInsOf, type StandIns } from './stand-ins.js'
 import type { TaskNode } from './task-graph.js'
 
 /**
@@ -224,9 +224,9 @@ export function selectFoldedDeps(
   if (standIns !== undefined) {
     const past = standingFor(
       standIns,
-      Array.from(selected, (d) => d.node.id),
+      Array.from(selected, (d) => idOfTask(d.node)),
     )
-    for (const d of deps) if (past.has(d.node.id)) selected.add(d)
+    for (const d of deps) if (past.has(idOfTask(d.node))) selected.add(d)
   }
   const byUnit = new Map<string, FoldCandidate>()
   for (const d of selected) if (!byUnit.has(d.unit)) byUnit.set(d.unit, d)
@@ -305,4 +305,39 @@ function foldUnit(node: TaskNode): string {
   if (!isGroupTask(node) || node.config.inputs !== undefined) return `task|${node.id}`
   const members = [...keyedDeps(node), ...(node.excludedUpstream ?? []).map((u) => u.node.id)]
   return `group|${JSON.stringify(keysSorted(node.config))}|${members.sort().join('|')}`
+}
+
+/**
+ * Whether one task's key folds another's, however deep. The edges are turned
+ * round once, and each task asked about is walked from once.
+ */
+export function foldReach(
+  nodes: ReadonlyMap<string, TaskNode>,
+): (task: string, dep: string) => boolean {
+  let above: Map<string, string[]> | undefined
+  const reached = new Map<string, ReadonlySet<string>>()
+  return (task, dep) => {
+    let set = reached.get(dep)
+    if (set === undefined) {
+      if (above === undefined) {
+        above = new Map()
+        for (const node of nodes.values())
+          for (const { node: d } of foldedDeps(node, (id) => nodes.get(id)!)) {
+            const list = above.get(d.id)
+            if (list === undefined) above.set(d.id, [node.id])
+            else list.push(node.id)
+          }
+      }
+      const found = new Set<string>()
+      const stack = [dep]
+      while (stack.length > 0)
+        for (const up of above.get(stack.pop()!) ?? [])
+          if (!found.has(up)) {
+            found.add(up)
+            stack.push(up)
+          }
+      reached.set(dep, (set = found))
+    }
+    return set.has(task)
+  }
 }

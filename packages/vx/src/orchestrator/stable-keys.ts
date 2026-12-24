@@ -8,6 +8,7 @@
 // until it runs). Unstable tasks fall back to lazy read-through in
 // execute-task. When unsure, unstable.
 
+import { readlinkSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 import {
   foldedDeps,
@@ -29,6 +30,7 @@ import {
   checkIgnore,
   ignoreProbes,
   isLiteralPattern,
+  lstatOrAbsent,
   normalizeGlob,
   relPosix,
   taskGlob,
@@ -71,6 +73,19 @@ export interface DeriveStableKeysArgs {
   groupKeys?: Map<string, UpfrontGroupKey>
   /** Filled with every key the walk makes, in the order it makes them (`RunDerivation`). */
   keys?: Map<string, string>
+  /**
+   * The tasks that get no key, `probesAfterWrites` unless given. With fewer, a
+   * probe is asked before what it may read is written: a key made this way may
+   * be trusted for a hit only (`earlyKeysLate`).
+   */
+  late?: ReadonlySet<string>
+  /**
+   * Keys to fetch under, not to restore ahead: a task that writes inside
+   * another's outputs counts too. Its key reads none of them.
+   */
+  fetchOnly?: boolean
+  /** Tasks whose probes are answered for each alone (`ComputeHashArgs.probesAfterWrites`). */
+  probesAfterWrites?: ReadonlySet<string>
 }
 
 export interface StableKey {
@@ -138,6 +153,197 @@ function projectDirs(
   return dirs
 }
 
+/** `a/b/c` → `a`, `a/b`. */
+export function foldersAbove(p: string): string[] {
+  const out: string[] = []
+  for (let at = p.indexOf('/'); at !== -1; at = p.indexOf('/', at + 1)) out.push(p.slice(0, at))
+  return out
+}
+
+/** The leading folder or file of each positive glob, per brace alternative. */
+const headsOf = (globs: readonly string[] | undefined): string[] =>
+  (globs ?? [])
+    .filter((g) => !g.startsWith('!'))
+    .flatMap((g) => braceAlternatives(g).map(literalPrefix))
+
+/** The heads of every task's root outputs, and how many tasks write at each. */
+function rootOutputHeadsOf(nodes: ReadonlyMap<string, TaskNode>): Map<string, number> {
+  const writers = new Map<string, number>()
+  for (const n of nodes.values())
+    for (const h of new Set(headsOf(n.config.outputs?.workspaceFiles)))
+      writers.set(h, (writers.get(h) ?? 0) + 1)
+  return writers
+}
+
+/**
+ * Beside root outputs, each link on the way to one, and each link a key may
+ * read through with what it names: `lnk -> dist` read by one task makes `dist`
+ * read. Those are the `tracked` ones, any of `loose` (the untracked and edited
+ * files), and one git ignores that a task's inputs name. Part of the token a
+ * remembered key stands on.
+ */
+export function rootOutputLinks(
+  nodes: ReadonlyMap<string, TaskNode>,
+  workspaceRoot: string,
+  tracked: readonly string[],
+  loose: readonly string[],
+): string[] {
+  const heads = rootOutputHeadsOf(nodes)
+  if (heads.size === 0) return []
+  const out = new Set<string>()
+  const folders = new Set<string>()
+  for (const h of heads.keys()) for (const f of [...foldersAbove(h), h]) folders.add(f)
+  const isLink = (rel: string): boolean =>
+    lstatOrAbsent(path.join(workspaceRoot, rel))?.isSymbolicLink() === true
+  for (const f of folders) if (isLink(f)) out.add(f)
+  const named = new Set(loose)
+  for (const n of nodes.values()) {
+    const { files, workspaceFiles } = n.config.inputs ?? {}
+    const project = relPosix(workspaceRoot, n.projectDir)
+    for (const h of headsOf(files))
+      for (const f of [...foldersAbove(h), h])
+        if (f !== '') named.add(project === '' ? f : `${project}/${f}`)
+    for (const h of headsOf(workspaceFiles))
+      for (const f of [...foldersAbove(h), h]) if (f !== '') named.add(f)
+  }
+  for (const l of tracked) named.delete(l)
+  let real: string | undefined
+  for (const l of [...tracked, ...[...named].filter(isLink)]) {
+    out.add(l)
+    const at = path.join(workspaceRoot, l)
+    let to: string
+    try {
+      to = readlinkSync(at)
+    } catch {
+      continue // Gone, or a file now: `git status` names it, and its bytes are keyed.
+    }
+    const abs = path.resolve(path.dirname(at), to)
+    out.add(relPosix(workspaceRoot, abs))
+    if (path.isAbsolute(to)) out.add(relPosix((real ??= realpathSync(workspaceRoot)), abs))
+  }
+  return [...out].sort()
+}
+
+/**
+ * The links a reader of a dependency its key leaves out may read through,
+ * with what each names, workspace-relative: `shared/**` over `shared ->
+ * packages/lib/gen` reads what `lib` generates, by a name no output has.
+ */
+export function readerLinks(
+  nodes: ReadonlyMap<string, TaskNode>,
+  workspaceRoot: string,
+  tracked: readonly string[],
+  loose: readonly string[],
+): Map<string, string> {
+  const out = new Map<string, string>()
+  const heads = new Set<string>()
+  for (const n of nodes.values())
+    if (n.config.inputs?.tasks !== undefined || n.orderOnly !== undefined) {
+      const at = relPosix(workspaceRoot, n.projectDir)
+      for (const h of headsOf(n.config.inputs?.workspaceFiles)) heads.add(h)
+      for (const h of headsOf(n.config.inputs?.files))
+        heads.add(h === '' ? at : path.posix.join(at, h))
+    }
+  if (heads.size === 0) return out
+  const at = new Set<string>()
+  for (const h of heads) for (const f of [...foldersAbove(h), h]) if (f !== '') at.add(f)
+  for (const l of [...tracked, ...loose])
+    if (heads.has('') || foldersAbove(l).some((f) => heads.has(f))) at.add(l)
+  for (const l of at) {
+    let to: string
+    try {
+      to = readlinkSync(path.join(workspaceRoot, l))
+    } catch {
+      continue
+    }
+    const base = path.isAbsolute(to) ? realpathSync(workspaceRoot) : workspaceRoot
+    const target = relPosix(base, path.resolve(base, path.dirname(l), to))
+    out.set(l, target)
+    // A link to a link, or through one.
+    if (!target.startsWith('..')) for (const f of [...foldersAbove(target), target]) at.add(f)
+  }
+  return out
+}
+
+/** Per `readerLinks`, the links below each folder. */
+const linksBelow = new WeakMap<ReadonlyMap<string, string>, Map<string, string[]>>()
+
+/** `globs`, and each folder a positive one reads through a link of `links`. */
+export function throughReaderLinks(
+  globs: readonly string[],
+  links: ReadonlyMap<string, string> | undefined,
+): readonly string[] {
+  if (links === undefined || links.size === 0 || globs.length === 0) return globs
+  let below = linksBelow.get(links)
+  if (below === undefined) {
+    linksBelow.set(links, (below = new Map()))
+    for (const l of links.keys())
+      for (const f of ['', ...foldersAbove(l)]) {
+        const list = below.get(f)
+        if (list === undefined) below.set(f, [l])
+        else list.push(l)
+      }
+  }
+  const reached = new Set<string>()
+  // A target that is or holds a link itself is followed too.
+  const heads = headsOf(globs)
+  const reach = (at: string): void => {
+    if (reached.has(at)) return
+    reached.add(at)
+    // Links in a circle name ever longer paths.
+    if (heads.length < 100) heads.push(at)
+  }
+  for (const h of heads) {
+    for (const f of [...foldersAbove(h), h]) {
+      const to = links.get(f)
+      if (to !== undefined) reach(path.posix.join(to, h.slice(f.length + 1)))
+    }
+    for (const l of below.get(h) ?? []) reach(links.get(l)!)
+  }
+  return reached.size === 0 ? globs : [...globs, ...reached]
+}
+
+/**
+ * Whether a task's root outputs may lie where any task of the graph reads or
+ * writes: at, above or below a project's folder, a root input, a file a plugin
+ * keys on, a link (`rootOutputLinks`) or another task's root output. Each
+ * package's own folder of one root `dist` is in no key, and a workspace of
+ * them keyed every dependant late, its entry read one by one. Where a key
+ * leaves a dependency out, every root output is taken as read: only a key
+ * that folds its producers misses when a link this does not see leads there.
+ */
+function rootOutputReach(
+  args: Pick<DeriveStableKeysArgs, 'nodes' | 'workspaceRoot' | 'claimedFiles' | 'gitFilesCache'>,
+): (outputs: readonly string[] | undefined) => boolean {
+  const { nodes, workspaceRoot } = args
+  const writers = rootOutputHeadsOf(nodes)
+  if (writers.size === 0) return () => false
+  const any = (outputs: readonly string[] | undefined): boolean => (outputs?.length ?? 0) > 0
+  if (anyTaskFilter(nodes)) return any
+  const read = new Set<string>([...args.claimedFiles, ...args.gitFilesCache.outputLinks])
+  for (const n of nodes.values()) {
+    if (n.orderOnly !== undefined) return any
+    read.add(relPosix(workspaceRoot, n.projectDir))
+    for (const h of headsOf(n.config.inputs?.workspaceFiles)) read.add(h)
+  }
+  if (read.has('') || read.has('.')) return any
+  const above = new Set<string>()
+  for (const p of [...read, ...writers.keys()]) for (const a of foldersAbove(p)) above.add(a)
+  const free = (head: string): boolean =>
+    head !== '' &&
+    writers.get(head) === 1 &&
+    !read.has(head) &&
+    !above.has(head) &&
+    !foldersAbove(head).some((a) => read.has(a) || writers.has(a))
+  const reached = new Map<string, boolean>()
+  return (outputs) =>
+    headsOf(outputs).some((h) => {
+      let is = reached.get(h)
+      if (is === undefined) reached.set(h, (is = !free(h)))
+      return is
+    })
+}
+
 /** What `computeTaskHash` reads for `node`. */
 function hashInputs(
   args: DeriveStableKeysArgs,
@@ -153,6 +359,7 @@ function hashInputs(
     nestedProjectDirs: args.nestedDirsByProject.get(node.projectName) ?? [],
     gitFilesCache: args.gitFilesCache,
     hashCache: args.hashCache,
+    ...(args.probesAfterWrites !== undefined ? { probesAfterWrites: args.probesAfterWrites } : {}),
   }
 }
 
@@ -166,7 +373,7 @@ function hashInputs(
  */
 export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<StableKey[]> {
   const order = topoOrder(args.nodes)
-  const late = probesAfterWrites(args.nodes, args.workspaceRoot)
+  const late = args.late ?? probesAfterWrites(args.nodes, args.workspaceRoot)
   askProbes(
     order.flatMap((id) => (late.has(id) ? [] : [args.nodes.get(id)!])),
     (n) => hashInputs(args, n, []),
@@ -179,7 +386,8 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
   // - outputProjects: projects of every upstream declaring `outputs.files`, or
   //   uncached and able to write its own project (`undeclaredWriteReach`). A
   //   bitset: a string Set per dep was 101 ms of a 513 ms warm run.
-  // - wsOutputUpstream: any upstream with `outputs.workspaceFiles`, an uncached
+  // - wsOutputUpstream: any upstream with an `outputs.workspaceFiles` that some
+  //   task may read or also write (`rootOutputReach`), an uncached
   //   one with a write grant elsewhere, or one that may rewrite a
   //   plugin-claimed root file (a root `pnpm install`).
   // - rewritersById / unfoldedById: projects of upstream cached tasks that may
@@ -215,6 +423,7 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
     { outputProjects: ProjectSet; wide: ProjectSet | undefined; wsOutputUpstream: boolean }
   >()
   const noProjects = projects.empty()
+  const rootOutputRead = rootOutputReach(args)
   const stableKeys: StableKey[] = []
   // Workspace-relative project dirs, for the reach test of a
   // `workspaceFiles` reader against its upstream producers.
@@ -244,7 +453,7 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
         if (wsOutputUpstreamById.get(dep) === true) wsOutputUpstream = true
         const depOut = depNode.config.outputs
         if ((depOut?.files?.length ?? 0) > 0) outputs.add(depNode.projectName)
-        if ((depOut?.workspaceFiles?.length ?? 0) > 0) wsOutputUpstream = true
+        if (rootOutputRead(depOut?.workspaceFiles)) wsOutputUpstream = true
         // An uncached producer declares no outputs, yet a same-project reader
         // after it (`tasks: []` decouples the key, not the order) read what it
         // wrote: the up-front key was the pre-producer one (turborepo#13788).
@@ -358,6 +567,8 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
                 unfolded === undefined ? wide : wide === undefined ? unfolded : wide.or(unfolded),
               outputsOf,
               readableOf,
+              fetchOnly: args.fetchOnly,
+              links: args.gitFilesCache.readerLinks,
             },
           ))
       )
@@ -365,7 +576,15 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
       continue
     }
 
-    const hash = await computeTaskHash(hashInputs(args, node, upstream))
+    let hash: string
+    try {
+      hash = await computeTaskHash(hashInputs(args, node, upstream))
+    } catch (err) {
+      // Asked before its writer ran, a probe may fail: it has no key yet.
+      if (args.late === undefined) throw err
+      unstableById.add(id)
+      continue
+    }
     keyById.set(id, hash)
 
     const unstable =
@@ -379,6 +598,8 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
           wide: unfolded === undefined ? wide : wide === undefined ? unfolded : wide.or(unfolded),
           outputsOf,
           readableOf,
+          fetchOnly: args.fetchOnly,
+          links: args.gitFilesCache.readerLinks,
         },
       )
     if (unstable) unstableById.add(id)
@@ -640,30 +861,64 @@ function readableOutputs(
 }
 
 const probesAfterWritesOf = new WeakMap<ReadonlyMap<string, TaskNode>, ReadonlySet<string>>()
+const uncoveredProbesOf = new WeakMap<ReadonlyMap<string, TaskNode>, ReadonlySet<string>>()
 
 /**
- * Cached tasks whose `inputs.runtime` / `workspaceRuntime` probes may read what
- * an upstream writes this run while the key folds nothing of it. A probe may
- * read anywhere, so an answer taken before the writer ran is the previous
- * run's. Such a task is never stable, and its probes are answered after its
- * upstream ran (`probesAfterWrites`).
+ * `DeriveStableKeysArgs.late` for keys asked before the graph's writers ran, or
+ * undefined where no probe waits. Where every writer below is cached and folded
+ * by the key, no entry stands under it with an answer the writers' outputs do
+ * not give: an answer taken early may be wrong and never hits wrongly.
+ */
+export function earlyKeysLate(
+  nodes: ReadonlyMap<string, TaskNode>,
+  workspaceRoot: string,
+): ReadonlySet<string> | undefined {
+  const late = probesAfterWrites(nodes, workspaceRoot)
+  if (late.size === 0) return undefined
+  const uncovered = probesAfterWrites(nodes, workspaceRoot, true)
+  return uncovered.size < late.size ? uncovered : undefined
+}
+
+/**
+ * `late` with the `missed` tasks and all above them: built on one that no store
+ * holds, a task is held by none either, and asking its commands early only
+ * asks them twice (a first build asked each `npm --version` again).
+ */
+export function lateAbove(
+  nodes: ReadonlyMap<string, TaskNode>,
+  late: ReadonlySet<string>,
+  missed: Iterable<string>,
+): ReadonlySet<string> {
+  const above = new Set(missed)
+  if (above.size === 0) return late
+  for (const id of topoOrder(nodes))
+    if (nodes.get(id)!.deps.some((d) => above.has(d))) above.add(id)
+  for (const id of late) above.add(id)
+  return above
+}
+
+/**
+ * Tasks whose `inputs.runtime` / `workspaceRuntime` probes may read what an
+ * upstream writes this run. A probe may read anywhere, so an answer taken
+ * before the writer ran is the previous run's. Such a task is never stable,
+ * and its probes are answered after its upstream ran.
  *
  * A writer is any upstream that may write (`commandWriteReach`) or declares
- * outputs. A key folding a cached writer's costs at worst a spurious miss,
- * never a stale hit, so its probe keeps the shared answer (one spawn per run).
- * Only a writer the key does not fold, transitively, or an uncached one makes
- * the probe wait.
+ * outputs; `early` leaves out those cached and folded, transitively
+ * (`earlyKeysLate`).
  *
  * Once per graph: every pass asks the same map.
  */
 export function probesAfterWrites(
   nodes: ReadonlyMap<string, TaskNode>,
   workspaceRoot: string,
+  early = false,
 ): ReadonlySet<string> {
-  const memo = probesAfterWritesOf.get(nodes)
+  const memos = early ? uncoveredProbesOf : probesAfterWritesOf
+  const memo = memos.get(nodes)
   if (memo !== undefined) return memo
   const late = new Set<string>()
-  probesAfterWritesOf.set(nodes, late)
+  memos.set(nodes, late)
   const probes = (n: TaskNode): boolean =>
     (n.config.inputs?.runtime?.length ?? 0) > 0 ||
     (n.config.inputs?.workspaceRuntime?.length ?? 0) > 0
@@ -706,12 +961,12 @@ export function probesAfterWrites(
       const folded =
         foldsAll || (folds ??= new Set(foldedDeps(node, nodeOf).map((c) => c.node.id))).has(dep)
       // An uncached writer's writes are not a function of its key.
-      const covers = folded && !writers.has(dep)
+      const covers = folded && (!writers.has(dep) || (early && nodeOf(dep).config.cache === true))
       unfolded = covers ? unfoldedBelow.has(dep) : true
     }
     if (writer) writerBelow.add(id)
     if (unfolded) unfoldedBelow.add(id)
-    if (unfolded && node.config.cache === true && probes(node)) late.add(id)
+    if (unfolded && probes(node)) late.add(id)
   }
   return late
 }
@@ -780,6 +1035,10 @@ export function dependsOnSiblingOutputs(
     outputsOf: ReadonlyMap<string, readonly string[]>
     /** The same less what git ignores whole: no key reads those. */
     readableOf?: ReadonlyMap<string, readonly string[]>
+    /** `DeriveStableKeysArgs.fetchOnly`. */
+    fetchOnly?: boolean | undefined
+    /** `readerLinks`. */
+    links?: ReadonlyMap<string, string> | undefined
   },
 ): boolean {
   const declared = node.config.inputs
@@ -805,7 +1064,7 @@ export function dependsOnSiblingOutputs(
     // docs/design/overlapping-outputs-2026-09.md). `outputsOf` holds this
     // task's own globs; set them aside once.
     const own = node.config.outputs?.files ?? []
-    if (own.length > 0) {
+    if (own.length > 0 && sameProject.fetchOnly !== true) {
       const others = [...outputs]
       for (const g of own) {
         const i = others.indexOf(g)
@@ -817,10 +1076,10 @@ export function dependsOnSiblingOutputs(
   // A root-anchored output ignores boundaries, so it can land in this task's
   // own dir, where a project-relative input reads it; neither other clause sees
   // that. That gap was a real stale hit (`pkgs/app/gen/**` written, `gen/**`
-  // read by app), so any workspace-output producer upstream makes the key
-  // preliminary.
+  // read by app), so a workspace-output producer upstream makes the key
+  // preliminary, but for one whose folder is no task's (`rootOutputReach`).
   if (hasWsOutputUpstream) return true
-  const wsInputs = declared.workspaceFiles ?? []
+  const wsInputs = throughReaderLinks(declared.workspaceFiles ?? [], sameProject?.links)
   if (wsInputs.length > 0 && upstreamOutputProjects.size > 0) {
     // Without dirs, a workspace reader over any producer is preliminary; with
     // them, only one whose globs reach a producer's directory. Turbo-mapped
@@ -965,7 +1224,7 @@ export function literalPrefix(glob: string): string {
   let prefix = literalPrefixes.get(glob)
   if (prefix !== undefined) return prefix
   const literal: string[] = []
-  for (const seg of normalizeGlob(glob).split('/')) {
+  for (const seg of normalizeGlob(glob).replace(/\/+$/, '').split('/')) {
     if (!isLiteralPattern(seg)) break
     literal.push(seg)
   }

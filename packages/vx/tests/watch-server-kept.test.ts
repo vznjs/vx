@@ -122,6 +122,30 @@ it('a server handed over still starting is named when it is slow to be ready', a
   await until(() => w.err().includes('web#dev not ready after 4 s'), 'the notice')
 }, 40_000)
 
+// Handed on by a cycle that ended before it was ready, it read `aborted`, and
+// the lines it wrote then were lost to the frame of its failure.
+it('a server handed over still starting is said to be starting, and its failure shows all it wrote', async () => {
+  const lib = await library('dev')
+  await addProject(
+    root,
+    'web',
+    gated('exec sleep 1000').replace(
+      /command: '.*',\n/,
+      `command: 'echo EARLY-LINE; while [ ! -f ${outside}/gate ]; do sleep 0.05; done; echo LATE-LINE; exit 3',\n`,
+    ),
+  )
+  watch = startWatch(root, ['--all'], {}, 'dev')
+  const w = watch
+  await until(() => w.out().includes('watching '), 'the watching marker')
+  await source(lib, 'two')
+  await until(async () => (await said('lib')).endsWith('two\n'), 'the edit built')
+  await until(() => /web#dev starting|starting .*web#dev/.test(w.out()), 'the word')
+  expect(w.out()).not.toMatch(/aborted .*web#dev/)
+  await writeFile(path.join(outside, 'gate'), '')
+  await until(() => /web#dev.*failed/.test(w.out()), 'its failure')
+  expect(w.out().match(/^(web#dev │ )?(EARLY|LATE)-LINE$/gm)).toHaveLength(2)
+}, 40_000)
+
 it('a kept server that crashes is a failed run of its own', async () => {
   const lib = await library('lint')
   await addProject(

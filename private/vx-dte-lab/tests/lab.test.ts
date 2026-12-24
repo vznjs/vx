@@ -9,7 +9,7 @@ import { solve } from '../src/solve.ts'
 import { solveApart } from '../src/solve-apart.ts'
 import { stress } from '../src/stress.ts'
 import { FORMAT, starter, type Scenario, type SimTask } from '../src/scenario.ts'
-import { cannotRun, metrics, place, settle, type Schedule } from '../src/schedule.ts'
+import { cannotRun, metrics, place, renamed, settle, type Schedule } from '../src/schedule.ts'
 
 const t = (id: string, deps: string[], s: number, cores = 1): SimTask => ({
   id,
@@ -35,6 +35,14 @@ it('measures a run against its line and its floor', () => {
   // 35 core·s of work fits one 2-core worker by the line: one startup of 2 cores.
   expect(m.floorCoreMs).toBe(35_000 + 10_000 * 2)
   expect(m.minWorkers).toBe(1)
+})
+
+it('keeps a renamed task on the worker it was put on', () => {
+  const run = play(two)
+  const at = run.slots.find((x) => x.id === 'a#test')!
+  const now = renamed(run, 'a#test', 'a#check')
+  expect(now.slots.find((x) => x.id === 'a#check')).toEqual({ ...at, id: 'a#check' })
+  expect(now.slots.map((x) => x.id)).not.toContain('a#test')
 })
 
 it('names empty workers, idle gaps, fake waits and an impossible start', () => {

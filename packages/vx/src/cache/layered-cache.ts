@@ -8,6 +8,7 @@
 // remote share the same `<hash>.tar.zst` bytes; metadata travels apart (`ctx`,
 // the remote's `durationMs`).
 
+import { rmSync } from 'node:fs'
 import { unlink } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import os from 'node:os'
@@ -34,7 +35,13 @@ import {
   type Uploaded,
 } from './layer.js'
 import { RemoteLane, Stalled, type ResolvedRemote } from './remote-lane.js'
-import { savedDownloadBudgetMs, teardownTimeoutMs, type PluginSecrets } from '../util/index.js'
+import {
+  savedDownloadBudgetMs,
+  teardownTimeoutMs,
+  type PluginSecrets,
+  afterRunTime,
+  runTime,
+} from '../util/index.js'
 
 const STOPPED: unique symbol = Symbol('stopped')
 
@@ -65,11 +72,11 @@ function endsOnStop(
     async pull(controller) {
       const timer =
         idleMs > 0
-          ? setTimeout(() => {
+          ? afterRunTime(idleMs, () => {
               idle = true
               // quiet: the flag says why; a reader already done has nothing to cancel
               void reader.cancel().catch(() => undefined)
-            }, idleMs)
+            })
           : undefined
       // A body that broke off (a reset, a plugin's pace floor) is the
       // remote's transfer, not its answer: asked again by `getSaved`, as a
@@ -81,7 +88,7 @@ function endsOnStop(
             ? err
             : new Stalled(err.message, { cause: err })
         })
-        .finally(() => clearTimeout(timer))
+        .finally(() => timer?.clear())
       if (stop) controller.error(new Error('the run was stopped'))
       else if (idle)
         controller.error(
@@ -257,6 +264,15 @@ export class LayeredCache implements CacheLayer {
    * a dead hash.
    */
   private readonly inflight = new Map<string, Promise<boolean>>()
+  /** The run's: a task gives its slot away while it waits for a download. */
+  lend?: (taskId: string, download: Promise<unknown>) => Promise<void>
+  /** Downloads tasks wait for, by task: one begun before its task had a slot lent none. */
+  private readonly downloading = new Map<string, Promise<unknown>>()
+  /** `taskId` has its slot now, and waits for the lookup begun before: it lends the slot too. */
+  async waitsWithSlot(taskId: string): Promise<void> {
+    const download = this.downloading.get(taskId)
+    if (download !== undefined) await this.lend?.(taskId, download)
+  }
 
   /**
    * Hashes whose local artifact came FROM a remote this run, mapped to how long
@@ -389,7 +405,17 @@ export class LayeredCache implements CacheLayer {
     // Await the shared pull: at most one remote walk per key. A lookup never
     // waits on the run's batch probe: a hit would pay two round trips before
     // its first byte.
-    const ingested = await this.awaitOrRun(hash, this.pullFromRemote(hash, ctx))
+    const pulled = this.awaitOrRun(hash, this.pullFromRemote(hash, ctx))
+    let ingested: boolean
+    if (ctx !== undefined && this.lend !== undefined) {
+      this.downloading.set(ctx.taskId, pulled)
+      try {
+        await this.lend(ctx.taskId, pulled)
+        ingested = await pulled
+      } finally {
+        this.downloading.delete(ctx.taskId)
+      }
+    } else ingested = await pulled
     if (!ingested) return null
 
     // Read past the local READ gate: the gate keeps PRE-EXISTING local entries
@@ -407,7 +433,23 @@ export class LayeredCache implements CacheLayer {
     return this.local.copyOf(hash)
   }
 
-  async getSaved(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null> {
+  savedElsewhere(hash: string): void {
+    const writable = this.lanes.filter((l) => l.write)
+    // One of several took it: each is asked before it is sent a copy.
+    if (writable.length === 1) writable[0]!.tookFromWorker(hash)
+    else for (const lane of writable) lane.savedByRun(hash)
+  }
+
+  getSaved(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null> {
+    return this.bringHome(hash, ctx, 'saved')
+  }
+
+  /** `getSaved`'s read, counted as what the entry is: this run's own save, or another run's result. */
+  private async bringHome(
+    hash: string,
+    ctx: CacheGetContext | undefined,
+    whose: 'saved' | 'cached',
+  ): Promise<CacheEntry | null> {
     const here = await this.local.getIngested(hash)
     if (here && (ctx?.copy === undefined || (await this.local.copyOf(hash)) === ctx.copy)) {
       for (const lane of this.lanes) if (lane.write) lane.savedByRun(hash)
@@ -435,8 +477,9 @@ export class LayeredCache implements CacheLayer {
         const got = await this.pullFrom(lane, hash, ctx, true)
         if (got === 'hit') {
           if (asking !== this.lanes) lane.landed(hash)
-          lane.savedByWorker(hash)
-          return this.local.getIngested(hash)
+          if (whose === 'saved') lane.savedByWorker(hash)
+          const entry = await this.local.getIngested(hash)
+          return entry !== null && whose === 'cached' ? this.asRemote(hash, entry) : entry
         }
         if (got === 'stalled' || (got === 'none' && !nonePast.has(lane))) again.push(lane)
         if (got === 'none') nonePast.add(lane)
@@ -448,11 +491,19 @@ export class LayeredCache implements CacheLayer {
     }
   }
 
+  /** Keys whose download `awaitOrRun` gave up: a remote holds them still. */
+  private readonly dropped = new Set<string>()
+  async getGivenUp(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null> {
+    return this.dropped.has(hash) ? this.bringHome(hash, ctx, 'cached') : null
+  }
+
   /**
    * A pull the task waits on is given up when the rest of its body would take
    * longer than running the task (its stored duration, doubled for the save).
    * Only a key the batch probe sized and timed is judged, from its own pace so
-   * far.
+   * far. And only while the machine has room to run it now: 32 downloads each
+   * have a 32nd of the line, so all looked slower than their 8 s builds at once
+   * and stood in line to be built, where the line had them all in 19 s.
    */
   private async awaitOrRun(hash: string, pull: Promise<boolean>): Promise<boolean> {
     if (this.infos.has(hash) && !judged(this.infos.get(hash)!)) return pull
@@ -465,19 +516,34 @@ export class LayeredCache implements CacheLayer {
       const budget = Math.max(info.durationMs * 2, LEAST_BUDGET_MS)
       const dl = this.downloads.get(hash)
       if (dl === undefined) continue
-      const elapsed = performance.now() - dl.start
+      const elapsed = runTime() - dl.start
       const left =
         dl.received === 0
           ? elapsed > budget
             ? Infinity
             : 0
           : ((info.size - dl.received) * elapsed) / dl.received
-      if (left > budget) {
+      if (left > budget && this.roomToRun(info.durationMs)) {
         dl.abandon()
+        this.dropped.add(hash)
         await pull
         return false
       }
     }
+  }
+
+  /** When each task run in place of its download is over, by its stored time. */
+  private readonly runsUntil: number[] = []
+  /** The run's `concurrency`. */
+  places = Number.POSITIVE_INFINITY
+  private roomToRun(durationMs: number): boolean {
+    const now = runTime()
+    const free = this.runsUntil.findIndex((until) => until <= now)
+    if (free !== -1) this.runsUntil[free] = now + durationMs
+    else if (this.runsUntil.length < Math.min(this.places, os.availableParallelism()))
+      this.runsUntil.push(now + durationMs)
+    else return false
+    return true
   }
 
   private asRemote(hash: string, entry: CacheEntry): CacheEntry {
@@ -567,7 +633,7 @@ export class LayeredCache implements CacheLayer {
     if (rows !== undefined) meta.inputComponents = rows
     let abandon = (): void => {}
     const abandoned = new Promise<typeof STOPPED>((resolve) => (abandon = () => resolve(STOPPED)))
-    const dl: Download = { start: performance.now(), received: 0, abandon }
+    const dl: Download = { start: runTime(), received: 0, abandon }
     if (!fresh) this.downloads.set(hash, dl)
     const ends = Promise.race([stopped, abandoned])
     try {
@@ -691,9 +757,11 @@ export class LayeredCache implements CacheLayer {
     kept: Uint8Array | undefined,
     spill: string | undefined,
   ): void {
+    if (spill !== undefined) this.spills.add(spill)
     // quiet: removing a local temp, no remote; a leftover is the OS temp's.
     const unspill = (): void => {
-      if (spill !== undefined) void unlink(spill).catch(() => undefined)
+      if (spill !== undefined && this.spills.delete(spill))
+        void unlink(spill).catch(() => undefined)
     }
     const body = (): Promise<{ body: Blob; release?: () => Promise<void> }> =>
       kept !== undefined
@@ -724,6 +792,9 @@ export class LayeredCache implements CacheLayer {
       settle(sent)
     })
   }
+
+  /** Packed artifacts waiting in the OS temp folder for their upload. */
+  private readonly spills = new Set<string>()
 
   /** Send the held upload of `hash` (`go`), or drop it. */
   private release(hash: string, go: boolean): void {
@@ -812,6 +883,10 @@ export class LayeredCache implements CacheLayer {
   stopUploads(): void {
     for (const hash of [...this.held.keys()]) this.release(hash, false)
     for (const lane of this.lanes) lane.stop()
+    // The process exits on this: an upload in flight never settles, and the
+    // OS temp is a folder nothing of vx's cleans.
+    for (const file of this.spills) rmSync(file, { force: true })
+    this.spills.clear()
   }
 
   async ingest(hash: string, body: Blob | Response, meta: IngestMeta): Promise<void> {

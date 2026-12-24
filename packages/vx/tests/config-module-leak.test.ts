@@ -9,13 +9,16 @@ import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { loadProjectConfigs } from '../src/workspace/project-loader.js'
 
-async function load(shared: string, sources: string[]): Promise<string> {
+async function load(shared: string, sources: string[], schemas = '', env = ''): Promise<string> {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'vx-modleak-'))
   try {
     await writeFile(path.join(dir, 's.mjs'), shared)
+    await writeFile(path.join(dir, 'env.mjs'), env)
     await writeFile(path.join(dir, 'data.json'), '{"reg":[]}')
     await writeFile(path.join(dir, 'package.json'), '{"name":"@acme/preset","main":"s.mjs"}')
     await mkdir(path.join(dir, 'node_modules/@acme'), { recursive: true })
+    await mkdir(path.join(dir, 'node_modules/schemas'))
+    await writeFile(path.join(dir, 'node_modules/schemas/index.js'), schemas)
     await symlink('../..', path.join(dir, 'node_modules/@acme/preset'))
     const files = await Promise.all(
       sources.map(async (src, i) => {
@@ -80,4 +83,151 @@ it('a shared module imported by package name, and shared data, are held to it to
   expect(await load(reg, [byName(reads), byName(reads), data(''), data('')])).toBe(
     'loaded echo  | echo  | echo  | echo ',
   )
+})
+
+it('an exported object of a package’s class may fill a cache of its own as configs use it', async () => {
+  // A schema that notes its keys on the first `parse` read as changed.
+  const schemas = `exports.Schema = class Schema {
+  keys = null
+  parse(o) { this.keys ??= Object.keys(o); return o.out }
+}
+`
+  const shared = `import { Schema } from 'schemas'\nexport const Options = new Schema()\n`
+  const uses = `import { Options } from '../s.mjs'\n${task("'echo ' + Options.parse({ out: 'dist' })")}`
+  expect(await load(shared, [uses, uses], schemas)).toBe('loaded echo dist | echo dist')
+})
+
+it("a change to an object of a package's class is refused when another config reads it", async () => {
+  // `b` was locked with the flag `a` had added.
+  const flags = `exports.Flags = class Flags {
+  list = ['base']
+  add(f) { this.list.push(f); return this }
+}
+`
+  const shared = `import { Flags } from 'schemas'\nexport const flags = new Flags()\n`
+  const uses = `import { flags } from '../s.mjs'\n`
+  const adds = `${uses}flags.add('a-only')\n${task("'echo ' + flags.list.join(' ')")}`
+  const readsIt = `${uses}${task("'echo ' + flags.list.join(' ')")}`
+  expect(await load(shared, [adds, readsIt], flags)).toBe(refused(0, 'export flags'))
+  // Between two that make the same change, whichever loads first.
+  const sets = `${uses}flags.jsx = 'jsx'\n${task("'echo jsx'")}`
+  const readsJsx = `${uses}${task("'echo ' + flags.jsx")}`
+  expect(await load(shared, [sets, readsJsx, sets], flags)).toBe(refused(0, 'export flags'))
+  // CONTROL: a change no other config reads leaves every value its own.
+  expect(await load(shared, [sets, `${uses}${task("'echo b'")}`], flags)).toBe(
+    'loaded echo jsx | echo b',
+  )
+})
+
+it('many configs that fill one schema are looked at again in one worker, not one each', async () => {
+  // 1,000 configs that share a zod schema locked in 28 s instead of 0.8.
+  const schemas = `exports.Schema = class Schema {
+  keys = null
+  seen = new Map()
+  parse(o) { this.keys ??= Object.keys(o); this.seen.set('out', this.keys); return o.out }
+}
+`
+  const shared = `import { Schema } from 'schemas'\nexport const Options = new Schema()\n`
+  const uses = `import { Options } from '../s.mjs'\n${task("'echo ' + Options.parse({ out: 'dist' })")}`
+  const Real = globalThis.Worker
+  let workers = 0
+  globalThis.Worker = class extends Real {
+    constructor(url: string | URL, options?: WorkerOptions) {
+      super(url, options)
+      workers++
+    }
+  }
+  try {
+    const said = await load(shared, Array<string>(12).fill(uses), schemas)
+    expect(said).toBe(`loaded ${Array<string>(12).fill('echo dist').join(' | ')}`)
+  } finally {
+    globalThis.Worker = Real
+  }
+  expect(workers).toBe(1)
+})
+
+it('a schema that keeps part of its cache out of reach still locks', async () => {
+  // Put back, `ready` would be false beside a filled `#keys`.
+  const schemas = `exports.Schema = class Schema {
+  ready = false
+  #keys
+  parse(o) {
+    if (!this.ready) { if (this.#keys) return 'twice'; this.#keys = Object.keys(o); this.ready = true }
+    return o.out
+  }
+}
+`
+  const shared = `import { Schema } from 'schemas'\nexport const Options = new Schema()\n`
+  const uses = `import { Options } from '../s.mjs'\n${task("'echo ' + Options.parse({ out: 'dist' })")}`
+  expect(await load(shared, [uses, uses, uses], schemas)).toBe(
+    'loaded echo dist | echo dist | echo dist',
+  )
+})
+
+it('a change kept in a private field, or behind a closure, is refused when another config reads it', async () => {
+  // `size` alone is put back: `b` found the flag of `a` as it had in the round.
+  const uses = `import { flags } from '../s.mjs'\n`
+  const shared = `import { Flags } from 'schemas'\nexport const flags = new Flags()\n`
+  const adds = `${uses}flags.add('a-only')\n${task("'echo ' + flags")}`
+  const readsIt = `${uses}${task("'echo ' + flags")}`
+  const hidden = `exports.Flags = class Flags {
+  size = 0
+  #set = new Set(['base'])
+  add(f) { this.size = this.#set.add(f).size }
+  toString() { return [...this.#set].join(' ') }
+}
+`
+  expect(await load(shared, [adds, readsIt], hidden)).toBe(refused(0, 'export flags'))
+  // Between two that add the same flag, whichever loads first.
+  expect(await load(shared, [adds, readsIt, adds], hidden)).toBe(refused(0, 'export flags'))
+  const closed = `const set = new Set(['base'])
+exports.Flags = class Flags {
+  size = 0
+  add(f) { this.size = set.add(f).size }
+  toString() { return [...set].join(' ') }
+}
+`
+  expect(await load(shared, [adds, readsIt], closed)).toBe(refused(0, 'export flags'))
+})
+
+it('a change to an exported object of a built-in class is refused', async () => {
+  for (const [made, change] of [
+    ['/a/g', "k.test('a')"],
+    ["new Error('x')", "k.message = 'y'"],
+  ]) {
+    const uses = `import { k } from '../s.mjs'\n`
+    const said = await load(`export const k = ${made}\n`, [
+      `${uses}${change}\n${task("'echo'")}`,
+      `${uses}${task("'echo'")}`,
+    ])
+    expect(said).toBe(refused(0, 'export k'))
+  }
+})
+
+it('a change to an object of a class a file exports with no name is refused', async () => {
+  for (const head of ['class', 'class extends Object']) {
+    const said = await load(
+      `import Env from './env.mjs'\nexport const env = new Env()\n`,
+      [
+        `import { env } from '../s.mjs'\nenv.flags += ' a-only'\n${task("'echo ' + env.flags")}`,
+        `import { env } from '../s.mjs'\n${task("'echo ' + env.flags")}`,
+      ],
+      '',
+      `export default ${head} { flags = 'base' }\n`,
+    )
+    expect(said).toBe(refused(0, 'export env'))
+  }
+})
+
+it("a change to an exported object of the workspace's own class is refused", async () => {
+  // `b` was locked with the flags `a` had added.
+  for (const env of ['class Env', 'const Env = class', 'let Env; Env = (class']) {
+    const shared = `${env} { flags = 'base' }${env.includes('(') ? ')' : ''}\nexport const env = new Env()\n`
+    const flags = `import { env } from '../s.mjs'\n`
+    const said = await load(shared, [
+      `${flags}env.flags += ' a-only'\n${task("'echo ' + env.flags")}`,
+      `${flags}${task("'echo ' + env.flags")}`,
+    ])
+    expect(said).toBe(refused(0, 'export env'))
+  }
 })

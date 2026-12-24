@@ -98,7 +98,9 @@ export function taskPolicy(args: ExecuteArgs): TaskPolicy {
   const remoteOnly = args.remoteOnly === true
   const { foldedTasks, keylessBy } = keylessOf(node, upstream)
   const keyless = keylessBy !== undefined
-  const reads = policy.localRead || policy.remoteRead
+  const reads =
+    (policy.localRead || policy.remoteRead) &&
+    args.run.keyedTasks?.keyedElsewhere(node, foldedTasks, args.run.workspaceRoot) !== true
   const willRead = !remoteOnly && cacheable && !keyless && reads
   const willWrite = !remoteOnly && cacheable && (policy.localWrite || policy.remoteWrite)
   // This key folds the key of an upstream that ran over moved inputs, while
@@ -144,8 +146,8 @@ export function taskPolicy(args: ExecuteArgs): TaskPolicy {
     additive,
     // `outputs.clean: false` leaves the outputs to the first attempt's
     // command and saves whatever they hold after it: the user opted out of
-    // the clean-tree guarantee. An additive task never cleans by glob anyway.
-    keepOutputs: !additive && (cfgOut?.clean ?? args.run.cleanOutputs ?? true) === false,
+    // the clean-tree guarantee.
+    keepOutputs: (cfgOut?.clean ?? args.run.cleanOutputs ?? true) === false,
     sandboxed: exec.sandbox !== undefined,
     retriesSet,
     maxAttempts,

@@ -51,12 +51,13 @@ it('a worker runs the tracked files as they are, uncommitted changes too', async
     `#!/bin/sh
 for a; do last=$a; done
 src=$(printf '%s\\n' "$@" | sed -n 's#^\\(.*\\):/src:ro$#\\1#p')
-printf '%s' "$last" | sed "s#/src#$src#g; s#\\(/tmp\\)\\{0,1\\}/work#${dir}/work#g; s#exec ./node_modules/.bin/vx dte worker#cat f > ${out}#" | sh
+printf '%s' "$last" | sed "s#/src#$src#g; s#\\(/tmp\\)\\{0,1\\}/work#${dir}/work#g; s#exec ./node_modules/.bin/vx dte worker#{ cat f; git rev-parse HEAD; git status --porcelain; } > ${out}#" | sh
 `,
   )
   await chmod(path.join(bin, 'docker'), 0o755)
   const saved = process.env['PATH']
   process.env['PATH'] = `${bin}:${saved}`
+  const head = Bun.spawnSync(['git', 'rev-parse', 'HEAD'], { cwd: root }).stdout.toString()
   try {
     const exited: string[] = []
     const adapter = docker({ image: 'x' })
@@ -70,16 +71,21 @@ printf '%s' "$last" | sed "s#/src#$src#g; s#\\(/tmp\\)\\{0,1\\}/work#${dir}/work
       run: 'r1',
       relay: 'http://127.0.0.1:1',
       workspaceRoot: root,
-      commit: (await snapshot(root)).commit,
+      ...(await snapshot(root)),
       env: {},
       exited: (why) => exited.push(why),
     } as WorkerSpawn)
     let got = ''
-    for (let i = 0; i < 100 && got === ''; i++) {
+    for (let i = 0; i < 100 && !got.endsWith(' f\n'); i++) {
       await Bun.sleep(50)
       got = await readFile(out, 'utf8').catch(() => '')
     }
-    expect([got, exited.filter((w) => w !== 'exited 0')]).toEqual(['uncommitted\n', []])
+    // The snapshot's commit is no one's: a build that baked in the commit id
+    // named one that exists nowhere (2026-12-23).
+    expect([got, exited.filter((w) => w !== 'exited 0')]).toEqual([
+      `uncommitted\n${head}M  f\n`,
+      [],
+    ])
   } finally {
     process.env['PATH'] = saved
   }

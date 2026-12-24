@@ -123,7 +123,14 @@ export function taintTracker(
         if (u !== undefined) deps.push(u)
       }
       const root = deps.find((u) => taintOf(u.node.id)) ?? node.excludedUpstream?.[0]
-      const c = root === undefined ? node.id : (causes.get(root.node.id) ?? root.node.id)
+      let at = root?.node.id
+      // A group settled in place never asked its own cause: look below it.
+      while (at !== undefined && !causes.has(at) && !seeds.has(at)) {
+        const below = nodes.get(at)?.deps.find((d) => outcomes.has(d) && taintOf(d))
+        if (below === undefined) break
+        at = below
+      }
+      const c = at === undefined ? node.id : (causes.get(at) ?? at)
       causes.set(node.id, c)
       return c
     },

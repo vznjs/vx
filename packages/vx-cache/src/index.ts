@@ -70,6 +70,10 @@ function expiryOf(jwt: string): number {
 
 /** A lent token ending sooner than this is asked again first, so a request never carries a spent one. */
 const LEND_MARGIN_MS = 5 * 60_000
+/** How long after GitHub gave no new token it is asked again, while the one held lasts. */
+const ASK_AGAIN_MS = 20_000
+/** How long a job that had a token goes on asking GitHub for the next one. */
+const RENEW_MS = 30_000
 /** A connection that dropped, not a server that answered: an upload is sent again. */
 const RESET = new Set(['ECONNRESET', 'EPIPE', 'ECONNREFUSED'])
 /**
@@ -86,6 +90,14 @@ const START_MS = 10_000
 
 /** How long a server that answered this run may be away before it counts as gone. */
 const RESTART_MS = 30_000
+
+/**
+ * Whether a proxy in front of the server answered while the server is away. The
+ * server's own 502 (its bucket refused the bytes) names its limits, as its every
+ * answer does: waited on, a full bucket held each CI job 30 s.
+ */
+const awayBehindProxy = (res: Response): boolean =>
+  (res.status === 502 || res.status === 503 || res.status === 504) && limitsNamed(res) === undefined
 
 const codeOf = (err: unknown): string | undefined => {
   const code = (err as { code?: unknown } | null)?.code
@@ -578,7 +590,12 @@ export class VxCacheLayer implements RemoteCacheLayer {
     const lent = this.lent?.()
     if (lent !== undefined) return lent
     if (!this.github) return this.env['VX_CACHE_TOKEN'] ?? ''
-    if (this.idToken !== undefined && Date.now() < this.idToken.exp - marginMs) {
+    const now = Date.now()
+    if (
+      this.idToken !== undefined &&
+      now < this.idToken.exp &&
+      (now < this.idToken.exp - marginMs || now < this.askAfter)
+    ) {
       return this.idToken.jwt
     }
     // One ask for the requests that need it at once: each asked its own, a
@@ -588,6 +605,8 @@ export class VxCacheLayer implements RemoteCacheLayer {
   }
 
   private asking: Promise<string> | undefined
+  /** GitHub gave no new token: the one held is used until then, not each request's tries first. */
+  private askAfter = 0
   /** A failed ask was said: the requests that shared it say nothing. */
   private tokenFailed = false
 
@@ -599,6 +618,7 @@ export class VxCacheLayer implements RemoteCacheLayer {
    */
   private async askOnce(ask: URL): Promise<Response> {
     this.sent.add(this.env['ACTIONS_ID_TOKEN_REQUEST_TOKEN']!)
+    const begun = Date.now()
     for (let attempt = 1; ; attempt++) {
       let res: Response | undefined
       let failure: unknown
@@ -611,12 +631,16 @@ export class VxCacheLayer implements RemoteCacheLayer {
         failure = err
       }
       if (res !== undefined && res.status !== 429 && res.status < 500) return res
-      if (attempt > this.config.retries) {
+      // A job that had a token asks again as its last tasks end, that one spent, for the uploads
+      // of the whole run: 5 s without an answer threw them all away.
+      const spent = this.idToken !== undefined && Date.now() >= this.idToken.exp
+      const patient = spent && Date.now() - begun < RENEW_MS
+      if (attempt > this.config.retries && !patient) {
         if (res === undefined) throw failure
         return res
       }
       await res?.body?.cancel()
-      await this.wait(1000 * attempt)
+      await this.wait(1000 * Math.min(attempt, 5))
     }
   }
 
@@ -630,6 +654,12 @@ export class VxCacheLayer implements RemoteCacheLayer {
       jwt = ((await jsonUpTo(res, SMALL_ANSWER_BYTES, 'it')) as { value?: unknown } | null)?.value
       if (typeof jwt !== 'string' || jwt === '') throw new Error('no token in its answer')
     } catch (err) {
+      // The token held still works: lent on, it is asked for minutes before
+      // it ends, and is asked for again until then.
+      if (this.idToken !== undefined && Date.now() < this.idToken.exp) {
+        this.askAfter = Date.now() + ASK_AGAIN_MS
+        return this.idToken.jwt
+      }
       this.disabled = true
       throw new Error(
         `GitHub's OIDC endpoint: ${err instanceof Error ? err.message : String(err)}; remote cache off for this run`,
@@ -796,7 +826,7 @@ export class VxCacheLayer implements RemoteCacheLayer {
       })
       .catch(noAnswer)
     if (res === undefined) return undefined
-    this.answeredAt = performance.now()
+    if (!awayBehindProxy(res)) this.answeredAt = performance.now()
     // An answer before the last byte (one the scope holds): its body is bounded as any answer's.
     sending?.stop()
     arm()
@@ -1032,6 +1062,7 @@ export class VxCacheLayer implements RemoteCacheLayer {
    */
   private async retried(path: string, init: RequestInit): Promise<Response | undefined> {
     const since = performance.now()
+    let refusedAt = Infinity
     for (let attempt = 1; ; attempt++) {
       // Another request found the server gone while this one waited to try again.
       if (attempt > 1 && this.disabled) return undefined
@@ -1042,7 +1073,14 @@ export class VxCacheLayer implements RemoteCacheLayer {
         const code = codeOf(err) ?? ''
         // Refused or reset: its host is there.
         if (RESET.has(code)) this.reached = true
-        if (RESET.has(code) && attempt <= this.config.retries) {
+        // A laptop's read refused by a server that answered nothing this run
+        // waits for none to start. A CI job's does: given up, all of the job
+        // had no cache.
+        const absent =
+          code === 'ECONNREFUSED' &&
+          this.answeredAt < 0 &&
+          !hasCiToken(this.env, this.lent?.() !== undefined)
+        if (RESET.has(code) && !absent && attempt <= this.config.retries) {
           await this.wait(1000 * attempt)
           continue
         }
@@ -1056,12 +1094,20 @@ export class VxCacheLayer implements RemoteCacheLayer {
         }
         return this.unreachable(err as Error & { code: string }, since)
       }
+      if (res === undefined || (res.status !== 429 && res.status < 500)) return res
+      // One the server answered another request since is up: the proxy refuses this upload, whose tries count.
       if (
-        res === undefined ||
-        (res.status !== 429 && res.status < 500) ||
-        attempt > this.config.retries
-      )
-        return res
+        init.write === true &&
+        awayBehindProxy(res) &&
+        this.answeredAt <= refusedAt &&
+        this.restarting()
+      ) {
+        refusedAt = performance.now()
+        await res.body?.cancel()
+        await this.wait(2000)
+        continue
+      }
+      if (attempt > this.config.retries) return res
       await res.body?.cancel()
       await this.wait(1000 * attempt)
     }
@@ -1069,7 +1115,11 @@ export class VxCacheLayer implements RemoteCacheLayer {
 
   /** Whether a server that answered this run has been away for less than `RESTART_MS`. */
   private restarting(): boolean {
-    if (this.answeredAt < 0) return false
+    // A worker's first request may meet the restart: the run that lent it a token had the server.
+    if (this.answeredAt < 0) {
+      if (this.lent?.() === undefined) return false
+      this.answeredAt = 0
+    }
     if (this.awaySince <= this.answeredAt) this.awaySince = performance.now()
     return performance.now() - this.awaySince < RESTART_MS
   }

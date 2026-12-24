@@ -29,7 +29,7 @@ it('reads CPU and memory where the tightest limit is set, v2', async () => {
   await put('pod/job/run/cpu.max', 'max 100000\n')
   await put('pod/memory.max', '1000\n')
   await put('pod/memory.current', '700\n')
-  await put('pod/memory.stat', 'anon 1\ninactive_file 200\n')
+  await put('pod/memory.stat', 'anon 1\ninactive_file 150\nactive_file 50\n')
   const c = await at('0::/pod/job/run\n')
   expect(c.cpuMs?.()).toBe(5000)
   expect(c.memory?.()).toBe(500)
@@ -41,7 +41,10 @@ it('reads them on v1, where CPU is counted in a hierarchy of its own', async () 
   await put('cpuacct/job/cpuacct.usage', '3000000000\n')
   await put('memory/job/memory.limit_in_bytes', '1000\n')
   await put('memory/job/memory.usage_in_bytes', '600\n')
-  await put('memory/job/memory.stat', 'total_inactive_file 100\n')
+  await put(
+    'memory/job/memory.stat',
+    'active_file 9\ntotal_inactive_file 60\ntotal_active_file 40\n',
+  )
   const c = await at('4:memory:/job\n1:cpu,cpuacct:/job\n')
   expect(c.cpuMs?.()).toBe(3000)
   expect(c.memory?.()).toBe(500)

@@ -3,10 +3,20 @@
 // task's own end never came.
 
 import path from 'node:path'
-import { chmodSync, lstatSync, mkdirSync, readdirSync, rmSync, statSync, unlinkSync } from 'node:fs'
+import {
+  accessSync,
+  chmodSync,
+  constants,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+} from 'node:fs'
 import { sandboxHost } from '@vzn/vx'
 
-const { UserError } = sandboxHost
+const { UserError, lstatOrAbsent, storesHome } = sandboxHost
 
 /**
  * The temp directory SRT hands every sandboxed task. It overrides `TMPDIR`
@@ -71,7 +81,9 @@ export function unlinkOnExit(file: string): void {
  * that names it outright still reaches it.
  */
 export function taskTmpdir(tag: string): string {
-  return path.join(taskTmpRoot(), `vx-task-${process.pid}-${tag}`)
+  // Short: Linux gives a socket's whole path 107 characters, and Go, pytest
+  // and Python put a test's name in the folders below.
+  return path.join(taskTmpRoot(), tag.slice(0, 8))
 }
 
 /**
@@ -89,7 +101,7 @@ export function argsProfileFile(tag: string): string {
  * whole temp dir writable into every task, so a task listed and read what
  * a concurrent one kept in its TMPDIR, or replaced its port bridge's
  * socket (L-10). With no variable naming a temp dir it is this user's own
- * `/tmp/vx-tasks-<uid>`: `/tmp/claude` is one directory for every user,
+ * `/tmp/vx-<uid>`: `/tmp/claude` is one directory for every user,
  * made 0755 by the first, and a second user's every sandboxed task was
  * refused on the first one's `vx-tasks`, which it could not remove.
  */
@@ -97,7 +109,7 @@ export function taskTmpRoot(): string {
   const named = process.env['CLAUDE_CODE_TMPDIR'] ?? process.env['CLAUDE_TMPDIR']
   if (named !== undefined && named !== '') return path.join(named, 'vx-tasks')
   const uid = process.getuid?.()
-  return uid === undefined ? '/tmp/vx-tasks' : `/tmp/vx-tasks-${uid}`
+  return uid === undefined ? '/tmp/vx-tasks' : `/tmp/vx-${uid}`
 }
 
 /**
@@ -136,6 +148,67 @@ export function ownTaskTmpRoot(): string {
 export function trackTaskTmpdir(dir: string): void {
   liveTaskTmpdirs.add(dir)
   hookExit()
+}
+
+/** Views a killed run left are removed once this old. Not by pid: a nested vx sees another namespace. */
+const STALE_VIEWS_MS = 24 * 60 * 60 * 1000
+const stages = new Map<string, string>()
+
+/**
+ * Where the folders a task is shown in place of its own are built
+ * (`readViews`, `wallViews`): outside the workspace, where a root's own
+ * vitest, jest or eslint found the copies and ran them as tests. Beside
+ * the stores, which no sandboxed task can read, on a disk that runs
+ * programs (`/tmp` may be mounted noexec); where that can't be written or
+ * lies in a workspace, beside the task's TMPDIR. Removed with the task's
+ * bridges.
+ */
+export function viewStage(tag: string): string {
+  const known = stages.get(tag)
+  if (known !== undefined) return known
+  const stage = path.join(viewsHome() ?? ownTaskTmpRoot(), `vx-view-${tag}`)
+  mkdirSync(stage, { mode: 0o700 })
+  trackTaskTmpdir(stage)
+  stages.set(tag, stage)
+  return stage
+}
+
+let swept: string | undefined
+
+function viewsHome(): string | undefined {
+  const stores = storesHome()
+  if (stores === undefined || vxRootAbove(stores)) return undefined
+  const home = path.join(stores, '.views')
+  try {
+    mkdirSync(home, { recursive: true, mode: 0o700 })
+    accessSync(home, constants.W_OK)
+    if (swept !== home) {
+      swept = home
+      for (const name of readdirSync(home)) {
+        const at = path.join(home, name)
+        const st = lstatOrAbsent(at)
+        if (st !== undefined && Date.now() - st.mtimeMs > STALE_VIEWS_MS) removeTaskTmpdir(at)
+      }
+    }
+    return home
+  } catch {
+    return undefined
+  }
+}
+
+/** A cache home inside a workspace (`XDG_CACHE_HOME=$PWD/.cache`). */
+function vxRootAbove(dir: string): boolean {
+  for (let d = dir; d !== path.dirname(d); d = path.dirname(d))
+    if (lstatOrAbsent(path.join(d, '.vx', 'workspace.ts')) !== undefined) return true
+  return false
+}
+
+export function dropViews(tag: string): void {
+  const stage = stages.get(tag)
+  if (stage === undefined) return
+  stages.delete(tag)
+  // One that will not go stays tracked, for the exit hook.
+  if (removeTaskTmpdir(stage)) liveTaskTmpdirs.delete(stage)
 }
 
 /**

@@ -10,7 +10,11 @@ import { pluginSource } from './helpers/plugin.js'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
 
 /** Runs of `app#after` over a `servers` executor that answers each request as `dead` says. */
-async function runOver(dead: string, runs = 1): Promise<{ code: number; out: string }[]> {
+async function runOver(
+  dead: string,
+  runs = 1,
+  then?: string[],
+): Promise<{ code: number; out: string; after?: string }[]> {
   const root = await makeWorkspace({ prefix: 'vx-carried-srv-' })
   try {
     const far = `{ executor() { return {
@@ -34,22 +38,20 @@ async function runOver(dead: string, runs = 1): Promise<{ code: number; out: str
   after: { dependsOn: ['use'], exec: { command: 'true' }, inputs: { files: ['vx.config.mjs'] }, outputs: { files: [] }, cache: true },
 } }`,
     })
-    const out: { code: number; out: string }[] = []
-    for (let i = 0; i < runs; i++) {
-      const p = Bun.spawnSync({
-        cmd: [
-          process.execPath,
-          path.resolve(import.meta.dir, 'helpers', 'vx-locked.ts'),
-          'run',
-          'app#after',
-        ],
+    const vx = (args: string[]) =>
+      Bun.spawnSync({
+        cmd: [process.execPath, path.resolve(import.meta.dir, 'helpers', 'vx-locked.ts'), ...args],
         cwd: root,
         stdout: 'pipe',
         stderr: 'pipe',
         env: { ...process.env, NO_COLOR: '1', CI: '' },
       })
+    const out: { code: number; out: string; after?: string }[] = []
+    for (let i = 0; i < runs; i++) {
+      const p = vx(['run', 'app#after'])
       out.push({ code: p.exitCode, out: p.stdout.toString() + p.stderr.toString() })
     }
+    if (then !== undefined) out.at(-1)!.after = vx(then).stdout.toString()
     return out
   } finally {
     await rm(root, { recursive: true, force: true })
@@ -202,4 +204,15 @@ it('a carried server no machine was sent is in no count', async () => {
     1,
     '1 failed · 1 skipped · 2 total',
   ])
+}, 60_000)
+
+it('a carried server that died says what it printed, with it and in `vx last`', async () => {
+  const [r] = await runOver("began: true, output: 'port 80 is taken\\n'", 1, [
+    'last',
+    '--log',
+    'app#srv',
+  ])
+  expect(r!.out).toContain('exited with code 3 while it ran; its output:')
+  expect(r!.out.match(/port 80 is taken/g)).toHaveLength(1)
+  expect(r!.after).toContain('port 80 is taken')
 }, 60_000)

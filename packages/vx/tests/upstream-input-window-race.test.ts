@@ -93,12 +93,14 @@ it("a hit's input written after git listed it, before its key, has moved", async
   const run = {
     workspaceRoot: root,
     cacheDir: root,
+    cleanOutputs: false,
     cache: { memo: { hashFile: async () => 'EDITED' } },
     gitFilesCache: {
       enumeratedAtMs,
       oidsFor: () => undefined,
       identityOf: () => undefined,
       writtenAtMs: () => undefined,
+      droppedAtMs: () => 0,
     },
   }
   const args = { node: nodes.get('app#build')!, run, executor: {} } as unknown as ExecuteArgs
@@ -110,7 +112,9 @@ it("a hit's input written after git listed it, before its key, has moved", async
   })
   // Before the fix: judged from the key's time, it had not moved, and the
   // hit's restore stayed newer than the edit.
-  expect(await keyed.ownMoved(args)).toBe(file)
+  keyed.restoredLate(args)
+  keyed.killed(args)
+  expect(await keyed.movedKeepers()).toEqual([args])
 })
 
 function hitOver(root: string, memo: string, writtenAtMs: () => number | undefined) {
@@ -123,6 +127,7 @@ function hitOver(root: string, memo: string, writtenAtMs: () => number | undefin
       oidsFor: () => undefined,
       identityOf: () => undefined,
       writtenAtMs,
+      droppedAtMs: () => 0,
     },
   }
 }

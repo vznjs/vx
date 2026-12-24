@@ -13,12 +13,15 @@ import {
 } from '../cache/index.js'
 import {
   digestOrAbsent,
+  fileDigest,
   LINK_MODE,
   linkTargetBytes,
+  nameMoved,
   type OutputFileRow,
   racyWindowMs,
   stampGrainMs,
   WORKSPACE_OUTPUT_PREFIX,
+  writtenMs,
 } from '../memo/index.js'
 import { type ExecuteResult } from '../exec/index.js'
 import { isPassStatus, type TaskNode, type TaskOutcome } from '../graph/index.js'
@@ -35,10 +38,10 @@ import {
 } from '../util/index.js'
 import { warnOf } from '../report/index.js'
 import type { ExecuteArgs } from './execute-task.js'
+import type { KeyedTasks } from './upstream-inputs.js'
 import type { Described } from './miss-inputs.js'
 import type { MissRun } from './miss-run.js'
 import { commandWriteReach } from '../sandbox/index.js'
-import { isPlaceholder } from '../util/index.js'
 import { type InputFact, movedInput, movedWith } from './task-hash.js'
 import { forgetUndeclaredWrites } from './task-process.js'
 import { expandGroupUpstream } from './upstream.js'
@@ -53,7 +56,7 @@ export interface KeyCheck {
   movedFails?: string
   /** The other command that may have put a moved input back. */
   rewroteBy?: string | undefined
-  /** The moved input is a file only where an executor ran the task: untracked there, absent here. */
+  /** The moved input is a file only where an executor ran the task, absent here. */
   onlyThere?: boolean
 }
 
@@ -93,7 +96,7 @@ export async function movedSinceKey(
         (f.behindCtimes !== undefined && [...f.behindCtimes.keys()].some((b) => changed.has(b))),
     )
     if (there !== undefined) return there.path
-    // One the key never folded, as this disk lacks it (untracked there),
+    // One the key never folded, as this disk lacks it,
     // that the declaration matches: the command read it, and its entry
     // here was every later run's hit.
     const dir = relPosix(args.run.workspaceRoot, node.projectDir)
@@ -122,14 +125,22 @@ export async function movedSinceKey(
   }
   return (
     (await movedInput(
-      // A sandbox grant's placeholder another task of the project made and
-      // swept is vx's, never an input that moved.
-      keyed(described!.facts).filter((f) => !isPlaceholder(f.path)),
+      keyed(described!.facts),
       args.run.cache,
       commandFrom,
       m.policy.stability.strategy === 'mutable' ? ownRewrite : undefined,
-    )) ?? described!.added(isPlaceholder)
+      ownRewrite,
+    )) ?? addedInputOf(m, described!)
   )
+}
+
+/** An input file of `m`'s task, on this disk now, that `described` did not key. */
+export function addedInputOf(m: MissRun, described: Described, quick = false): string | undefined {
+  const { keyedTasks } = m.args.run
+  // Said at the run's end, a move fails no task.
+  if (keyedTasks === undefined || !m.policy.save || m.policy.stability.severity === 'error')
+    return described.added(quick)
+  return keyedTasks.addedTo(m.args, described.added, quick)
 }
 
 /** The file this process's stdout or stderr writes to, asked once. */
@@ -186,7 +197,7 @@ export async function keyStillTrue(
         args.node,
         args.run.gitFilesCache,
         wsOutputs.length > 0
-          ? 'workspace'
+          ? 'outputs'
           : commandWriteReach(node, args.run.workspaceRoot, args.nestedProjectDirs),
       )
     return true
@@ -200,17 +211,21 @@ export async function keyStillTrue(
   // reads as this task's own, and the way out is ordering, not outputs
   // (trpc: `typecheck` was told to declare package.json, which its sibling
   // `build` rewrote).
-  const alongside =
-    rewroteBy ??
-    (moved === null
-      ? undefined
-      : args.run.commandWindows?.writerDuring(
-          node.id,
-          moved,
-          described!.describedAt,
-          Date.now() + 1,
-        ))
-  // Only its ctime moved: a hard link (`cp -al src dist`), chmod or chown.
+  // Those that ran as it was written, by its ctime: one that had ended wrote none of it.
+  const beside =
+    rewroteBy !== undefined
+      ? [rewroteBy]
+      : moved === null
+        ? []
+        : (
+            args.run.commandWindows?.writersDuring(
+              moved,
+              Math.max(described!.describedAt, (lstatOrAbsent(moved)?.ctimeMs ?? -Infinity) - 1),
+              writtenBy(moved),
+            ) ?? []
+          ).filter((id) => id !== node.id)
+  const alongside = beside.length === 0 ? undefined : firstThree(beside)
+  // Only its ctime moved: a chmod or chown.
   // It is still withheld: an edit undone with its mtime put back reads the
   // same. Not said of a change an executor reported from where it ran.
   const fact =
@@ -225,7 +240,7 @@ export async function keyStillTrue(
       ? []
       : await movedWith(
           fact,
-          keyed(described!.facts).filter((f) => !isPlaceholder(f.path)),
+          keyed(described!.facts),
           args.run.cache,
           commandFrom,
           stability.strategy === 'mutable',
@@ -239,9 +254,9 @@ export async function keyStillTrue(
   // A worker's untracked file was never in the key: "changed after its key
   // was taken" sent the user looking for a file this checkout never had.
   const what = check.onlyThere
-    ? `${name} is in the checkout where it ran, untracked there, but not in this one`
+    ? `${name} is in the checkout where it ran, but not in this one`
     : ctimeOnly
-      ? `${name}'s ctime moved while the task ran, but not its bytes or mtime (a hard link, chmod or chown)`
+      ? `${name}'s ctime moved while the task ran, but not its bytes or mtime (a chmod or chown)`
       : `${name} changed after its key was taken` +
         (alongside === undefined ? '' : ` while ${alongside} ran`)
   // A task that regenerates its own input (TanStack Router's committed
@@ -282,16 +297,17 @@ export async function keyStillTrue(
   const hint =
     (args.run.watch === true && rewroteBy === undefined ? '; the next cycle runs on it' : '') +
     (ctimeOnly
-      ? "; if the task hard-links it, copy it instead, or set inputs.stability: { strategy: 'mutable' }"
+      ? "; if the task does it, set inputs.stability: { strategy: 'mutable' }"
       : moved === null || !existsSync(moved)
         ? ''
         : ownOutputHint(moved) !== undefined
           ? ownOutputHint(moved)!
           : alongside !== undefined
-            ? `; vx cannot tell ${alongside}'s writes from this task's: ` +
-              (args.run.persistentRegistry?.has(alongside) === true
-                ? 'keep that server from writing it'
-                : 'make one depend on the other so they never run together')
+            ? (read ? '' : appeared(moved)) +
+              `; vx cannot tell ${alongside}'s writes from this task's: ` +
+              (beside.every((id) => args.run.persistentRegistry?.has(id) === true)
+                ? `keep ${beside.length === 1 ? 'that server' : 'those servers'} from writing it`
+                : `make one depend on the other${beside.length === 1 ? '' : 's'} so they never run together`)
             : notTheTask
               ? '; the sandbox let the task write none of it, so another process changed it during the run (an editor, a checkout)' +
                 (args.run.watch === true ? '' : '; the next run runs on it')
@@ -324,7 +340,7 @@ export async function keyStillTrue(
   forgetUndeclaredWrites(
     args.node,
     args.run.gitFilesCache,
-    wsOutputs.length > 0 ? 'workspace' : 'project',
+    wsOutputs.length > 0 ? 'outputs' : 'project',
   )
   check.unkeyed = true
   check.drifted = moved
@@ -360,7 +376,7 @@ export async function uncachedInputHeld(
     if (changed === undefined) return
     const there = existsSync(path.join(args.run.workspaceRoot, changed))
       ? 'changed while the task ran'
-      : 'is in the checkout where it ran, untracked there, but not in this one'
+      : 'is in the checkout where it ran, but not in this one'
     warnOf(args.log)(
       `[vx] ${node.id}: \`${printable(changed)}\` ${there}, ` +
         "and inputs.stability.severity is 'error', so the task fails",
@@ -409,16 +425,12 @@ async function backdateKeptOutputs(m: MissRun): Promise<void> {
 /**
  * A run that saves nothing (no save planned, a failure, a kill, an earlier
  * check, an uncached task) may never have re-checked its key, so its kept
- * outputs are dated back whether or not an input moved: a local run, or one
- * built over an unkeyed upstream.
+ * outputs are dated back whether or not an input moved: laid here from another
+ * machine, they are dated as they landed.
  */
 export async function backdateUnsaved(m: MissRun): Promise<void> {
-  const { policy, args } = m
-  if (
-    (policy.unkeyedUpstream !== undefined || !policy.remoteOnly) &&
-    args.executor.capabilities?.remote !== true
-  )
-    await backdateKeptOutputs(m)
+  const { policy } = m
+  if (policy.unkeyedUpstream !== undefined || !policy.remoteOnly) await backdateKeptOutputs(m)
 }
 
 /**
@@ -474,12 +486,24 @@ export async function backdateOutputs(
   // Back, never forward: a file the command left alone (it failed first) is
   // older than an edit made before the run, and dated later it read as
   // built from it.
-  await Promise.all(
-    files.map(async (f) => {
-      const st = await lstat(f).catch(() => undefined)
-      if (st !== undefined && st.mtimeMs > startedMs) await lutimes(f, at, at).catch(() => {})
-    }),
-  )
+  // vx's own write, after the command's window closed: with no window of its
+  // own, `vx watch` took a committed output's new date for a person's edit.
+  const closeWindow =
+    args.run.commandWindows?.open(
+      node.id,
+      node.projectDir,
+      wsOutputs.length > 0 ? 'workspace' : 'project',
+    ) ?? (() => {})
+  try {
+    await Promise.all(
+      files.map(async (f) => {
+        const st = await lstat(f).catch(() => undefined)
+        if (st !== undefined && st.mtimeMs > startedMs) await lutimes(f, at, at).catch(() => {})
+      }),
+    )
+  } finally {
+    closeWindow()
+  }
 }
 
 /** Whether write grant `grant` (absolute) may reach `abs`: a glob by its whole directory, to err toward "it could". */
@@ -536,7 +560,8 @@ function readRows(
  * task build from bytes no key names, and the save filed them under one
  * that does, so every later hit replayed them under a green run. Held to
  * the stamps the dependency's own save or restore left; one with none
- * stamped here (it ran elsewhere) is not checked. On every miss's save, so
+ * stamped here (it ran elsewhere) is not checked. On every miss's save of a
+ * small run (`leftToOneLook`), so
  * kept to an lstat per stamped file: rows stamped in this process come from
  * memory, and no directory, link or span is asked.
  */
@@ -559,10 +584,7 @@ export async function upstreamOutputsHeld(
   // (`ExecuteResult.changed`).
   if (args.executor.capabilities?.remote === true) {
     const root = args.run.workspaceRoot
-    const under =
-      result.changed === undefined || result.changed.length === 0
-        ? undefined
-        : args.run.keyedTasks?.declaredUnder(args.node, result.changed, root)
+    const under = args.run.keyedTasks?.declaredUnder(args.node, result.changed ?? [], root)
     if (under !== undefined) {
       const file = printable(under.file)
       const failed = fails && under.output
@@ -574,6 +596,7 @@ export async function upstreamOutputsHeld(
       return false
     }
   }
+  if (!fails && leftToOneLook(m)) return true
   const found = movedUpstreamOutput(args)
   if (found === undefined) return true
   const { node } = args
@@ -583,10 +606,9 @@ export async function upstreamOutputsHeld(
   warnOf(args.log)(
     `[vx] ${node.id}: ` +
       (moved.ctimeOnly
-        ? `the ctime of \`${rel}\`, an output of ${by.node.id}, moved while it ran, but not its size or mtime (a hard link, chmod or chown) — `
+        ? `the ctime of \`${rel}\`, an output of ${by.node.id}, moved while it ran, but not its size or mtime (a chmod or chown) — `
         : `an output of ${by.node.id} changed while it ran (the task itself, a checkout, a stash, another process): \`${rel}\` — `) +
-      said(fails) +
-      (moved.ctimeOnly ? '; if the task hard-links it, copy it instead' : ''),
+      said(fails),
   )
   forgetUndeclaredWrites(args.node, args.run.gitFilesCache, 'workspace')
   // Its bytes are not the ones its key names: a dependant folding that key
@@ -594,6 +616,26 @@ export async function upstreamOutputsHeld(
   check.unkeyed = true
   await backdateKeptOutputs(m)
   return false
+}
+
+/** How many files a run looks at before its saves, before it leaves the rest to one look for all. */
+const OUTPUT_LOOKS = 20_000
+const outputLooks = new WeakMap<KeyedTasks, number>()
+
+/**
+ * Whether the outputs under this save are looked at once for every save, soon
+ * after it and at the run's end (`KeyedTasks.unmoved`, `sweepOutputs`): an
+ * entry over one that moved is dropped there, and until then only this run
+ * takes it. 1,000 builds behind 1,000 packages looked at 20 million files.
+ * A small run looks before each save, and says so at the task. `clean: false`
+ * always does: what it kept is dated back at once.
+ */
+function leftToOneLook(m: MissRun): boolean {
+  const { args, policy } = m
+  const { keyedTasks, cache } = args.run
+  if (!policy.save || policy.deferred || policy.keepOutputs) return false
+  if (keyedTasks === undefined || cache.discard === undefined) return false
+  return (outputLooks.get(keyedTasks) ?? 0) > OUTPUT_LOOKS
 }
 
 /** The first dependency's output here that is not as its task left it. */
@@ -609,12 +651,15 @@ export function movedUpstreamOutput(
   const { memo } = args.run.cache
   const { node } = args
   const root = args.run.workspaceRoot
+  const { keyedTasks } = args.run
   const { judged, later } = lastWriters(deps, args)
   const movedOf = (
     by: TaskOutcome,
     rows: readonly OutputFileRow[],
     rewritten: ReadonlySet<string> | undefined,
   ): { by: TaskOutcome; moved: MovedOutput } | undefined => {
+    if (keyedTasks !== undefined)
+      outputLooks.set(keyedTasks, (outputLooks.get(keyedTasks) ?? 0) + rows.length)
     const moved = outputMoved(rows, by.node.projectDir, root, node, rewritten)
     return moved === undefined ? undefined : { by, moved }
   }
@@ -707,13 +752,13 @@ function outputMoved(
     if (rewritten?.has(abs) === true) continue
     if (r.mode !== LINK_MODE && r.ino === undefined) return { file: abs, ctimeOnly: false }
     const s = r.mode === LINK_MODE ? undefined : lstatOrAbsent(abs)
-    if (outputHeld(r, abs, s)) continue
+    if (outputHeld(r, abs, s, rows)) continue
     return {
       file: abs,
       ctimeOnly:
         s !== undefined &&
         Math.floor(s.ctimeMs) !== r.ctimeMs &&
-        outputHeld({ ...r, ctimeMs: Math.floor(s.ctimeMs) }, abs, s),
+        outputHeld({ ...r, ctimeMs: Math.floor(s.ctimeMs) }, abs, s, rows),
     }
   }
   return undefined
@@ -726,17 +771,36 @@ export function outputPath(r: OutputFileRow, projectDir: string, root: string): 
   return projectDir.endsWith('/') ? projectDir + r.path : `${projectDir}/${r.path}`
 }
 
-/** Whether the file at `abs`, found as `s`, is the one row `r`'s stamp names. A link is read, not judged by `s`. */
-export function outputHeld(r: StampedOutputRow, abs: string, s: Stats | undefined): boolean {
+const leftAtOf = new WeakMap<readonly OutputFileRow[], number>()
+
+/** When a task left the outputs `rows` stamp: the newest of them, and a second for the links and folders beside them. */
+function leftAt(rows: readonly OutputFileRow[]): number {
+  let at = leftAtOf.get(rows)
+  if (at === undefined) {
+    at = rows.reduce((max, r) => Math.max(max, r.ctimeMs ?? 0), 0) + 1000
+    leftAtOf.set(rows, at)
+  }
+  return at
+}
+
+/** Whether the file at `abs`, found as `s`, is the one row `r` of `rows` names by its stamp. A link is read, not judged by `s`. */
+export function outputHeld(
+  r: StampedOutputRow,
+  abs: string,
+  s: Stats | undefined,
+  rows: readonly OutputFileRow[],
+): boolean {
   // A link's row holds its target's length and CRC-32: one repointed
   // (`ln -sfn`) while the dependant ran led it to other bytes.
   if (r.mode === LINK_MODE) return linkHeld(abs, r)
   if (
     s === undefined ||
     s.ino !== r.ino ||
-    Math.floor(s.ctimeMs) !== r.ctimeMs ||
     s.size !== r.size ||
-    Math.abs(s.mtimeMs - (r.stampMtimeMs ?? r.mtimeMs)) >= 1
+    (((Math.floor(s.ctimeMs) !== r.ctimeMs &&
+      (!nameMoved(s) || writtenMs(abs, s) > leftAt(rows))) ||
+      Math.abs(s.mtimeMs - (r.stampMtimeMs ?? r.mtimeMs)) >= 1) &&
+      !timesAlone(r, abs, s))
   )
     return false
   if (r.racyDigest !== undefined) {
@@ -748,6 +812,15 @@ export function outputHeld(r: StampedOutputRow, abs: string, s: Stats | undefine
   return true
 }
 
+/** Whether only the times of `r`'s file moved, where they move by themselves (`timesMayMove`). */
+function timesAlone(r: StampedOutputRow, abs: string, s: Stats): boolean {
+  if (r.bytes === undefined || fileDigest(abs) !== r.bytes) return false
+  // Read once: these times answer for the next dependant.
+  r.ctimeMs = Math.floor(s.ctimeMs)
+  r.stampMtimeMs = s.mtimeMs
+  return true
+}
+
 /** Whether `abs` is still the link `r` names: its target's length and CRC-32. */
 function linkHeld(abs: string, r: OutputFileRow): boolean {
   if (lstatOrAbsent(abs)?.isSymbolicLink() !== true) return false
@@ -756,7 +829,11 @@ function linkHeld(abs: string, r: OutputFileRow): boolean {
 }
 
 /** A row as `recordOutputStamps` leaves it: the mtime it stamped, beside the entry's. */
-type StampedOutputRow = OutputFileRow & { stampMtimeMs?: number; racyDigest?: number | bigint }
+type StampedOutputRow = OutputFileRow & {
+  stampMtimeMs?: number
+  racyDigest?: number | bigint
+  bytes?: string
+}
 
 const claimsByNode = new WeakMap<TaskNode, ((abs: string) => boolean) | undefined>()
 
@@ -816,9 +893,7 @@ export async function upstreamInputsHeld(m: MissRun, check: KeyCheck): Promise<b
             : '')),
   )
   forgetUndeclaredWrites(args.node, args.run.gitFilesCache, 'project')
-  const files = args.run.gitFilesCache
-  if (files !== undefined)
-    for (const dir of [...files.keys()]) if (atOrUnder(moved.file, dir)) files.delete(dir)
+  args.run.gitFilesCache?.forgetListingsOf(moved.file, writtenBy(moved.file))
   // Its key folds one that no longer describes its bytes: nothing built on it saves either.
   check.unkeyed = true
   check.drifted = moved.file

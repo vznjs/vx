@@ -63,6 +63,10 @@ export function acquireRunLock(
   workspaceRoot: string,
   opts: { log: (line: string) => void; signal?: AbortSignal; dir?: string; of?: 'lock' },
 ): Promise<(() => Promise<void>) & { path: string; waited?: boolean }> // waited: another process held it; run() then loads again
+// Throws inside a task of a run on this workspace: a wait for that run never ends.
+export function refuseInsideRun(workspaceRoot: string, dir?: string): void
+// The same of a store that run holds: another worktree's clean, or `--global`.
+export function refuseStoreOfOuterRun(stores: readonly string[]): Promise<void>
 // The run a kill ended before it wrote its rows, which `vx last` names; null while the lock's holder lives.
 export function killedRun(
   workspaceRoot: string,
@@ -103,6 +107,8 @@ export interface TaskArtifacts {
   uploaded?(key: string): Promise<boolean | undefined>
   // After a false: why no remote can ever take it (its size, over a limit).
   refused?(key: string): Promise<string | undefined>
+  // Whether the entry `restore` laid for `task` holds `file`; undefined when none was laid.
+  laid?(task: { id: string; projectDir: string }, file: string): boolean | undefined
 }
 // What a machine that runs the run's tasks reads its cache under
 // (`ExecutorContext.cacheFacts`, `CommandContext.artifactsFor`).
@@ -368,7 +374,11 @@ is a link or another owner's is refused and the run goes on unlocked,
 since a lock in the shared directory was anyone's to plant, L-47),
 keyed by the resolved workspace root (`--cache-dir` does not
 make two runs strangers; a read-only checkout can take it; two
-processes whose `TMPDIR` differs hold two locks, item 970), and is a
+processes whose `TMPDIR` differs hold two locks, item 970, and meet at the
+second hold: SQLite's lock on `.vx/tmp/run.lock`, whose holder `run.pid`
+beside it names; a disk that refuses every lock, or an SMB share where
+SQLite's own second lock is refused, has no other holder to wait for,
+`tests/run-lock-no-wait.unsafe.test.ts`), and is a
 directory HELD exactly while it is not empty. Its one entry,
 `h-<pid>-<start>-<n>`, names the holder and is unique to that taking.
 The lock is built beside its name and renamed onto it, which succeeds
@@ -413,7 +423,9 @@ start time unchanged, and the next run waited for the reaper, or for
 good. A process inside a task of the run that holds the lock
 (`VX_RUN_WORKSPACE` names the same lock) is refused rather than left
 to wait for its own parent: `vx cache clean` in a task waited for good
-(X-104). The start time is read once per process for its entry, and
+(X-104). A task that hands on none of vx's variables (`env -i`, `sudo`) is
+known by its processes: the holder is above this one, by way of the process
+group each task gets, and the vx is refused the same way. The start time is read once per process for its entry, and
 `/proc/<pid>/stat` once per poll while waiting; elsewhere, where it
 would cost a `ps` spawn per run, and under a procfs mounted for another
 pid namespace (`util/procfs.ts`), the lock trusts the pid
@@ -514,6 +526,11 @@ export interface RunHandoff {
   keep?: HeldPersistent // an earlier hand-back: a server still up whose task is unchanged stays up; the rest stop first
   kept?: ReadonlyMap<string, TaskOutcome> // vx watch: an earlier cycle's uncached passes and failures, kept while key and upstream hold
   commandWindows?: CommandWindows // where the run records when each command ran (and each restore or deferred fetch) and where it may write; vx watch passes its own to tell a user's mid-cycle write from the run's
+  uploadsLater?: {
+    readonly edited: AbortSignal
+    readonly stop: AbortSignal
+    keep(rest: Promise<void>): void
+  } // vx watch: once `edited` aborts, the run returns with its uploads still going and hands their end to `keep`
 }
 // run()'s argument inside vx (runCore / planCore): the public options and the hand-off.
 export interface CoreRunOptions extends RunOptions {
@@ -594,6 +611,7 @@ export function settleProbedHit(args: ExecuteArgs): (() => TaskOutcome) | undefi
 // watch-kept.ts: an outcome a later `vx watch` cycle may keep while its key holds
 export function keepsOutcome(o: TaskOutcome): boolean
 export function keptByKey(o: TaskOutcome): boolean // a cached pass left unsaved because the server it met is older than its key: its key alone says when it runs again
+export function noteStood(o: TaskOutcome): void // the cycle that left it has ended: a file under its outputs written later is another run's, and the task runs again
 // attempt-outputs.ts: the declared globs a run matched no file for, where the files are (a remote executor's worker);
 // a trailing-slash glob (`out/`) matches only a folder
 export function missingOutputs(sets: readonly OutputSet[]): string[]
@@ -637,7 +655,7 @@ both paths share are `taskEnv` and `taskTimeoutMs` in `task-process.ts`.
    got none, and `vx run dev -- --port 4000` dropped the port.
 3. If the run's stop landed during the awaits before this (the key,
    the sandbox's arming, request and wrap), spawn nothing: release the
-   bridges and placeholders and return `aborted` with the signal's exit.
+   bridges and return `aborted` with the signal's exit.
    Spawned anyway, the server came up after the teardown, and a Ctrl-C
    took 7 s to end the run.
 4. Call `runPersistent(opts)`. Stash the returned `child` in
@@ -680,7 +698,8 @@ one-shot handler mid-cleanup.
    the wait (another task's) is a moved input at the re-check: the save
    is withheld, never filed under bytes the command did not read
    (tests/prepared-key.test.ts). Its `cache.get` is asked in the wait
-   too, and step 3 awaits that answer.
+   too, and step 3 awaits that answer. While it downloads, the task's
+   slot is lent (`RunContext.waitsWithSlot`).
 2. `cleanArgs = { projectDir, outputs, nestedProjectDirs }` is
    prepared once.
 3. **If caching is on**: `cache.get(hash)`.
@@ -749,7 +768,8 @@ one-shot handler mid-cleanup.
    (`keyStillTrue`, item 743): the key the describe re-derived before
    the command must equal it, no input may have moved since its
    fact (`movedInput`), and no input file may have been added since
-   the listing (`described.added`, cache.md's `addedInput`), at the save and
+   the listing (`described.added`, cache.md's `addedInput`; `KeyedTasks.addedTo`
+   leaves another project's folders no command reached to `sweep`), at the save and
    quickly just before the first attempt (`MissRun.addedBefore`: a file added
    while the task waited and gone by the save; an uncached task takes it
    too, handed to `KeyedTasks.ran` for its dependants' saves, and
@@ -853,8 +873,13 @@ run drops the facts it holds about where `undeclaredWriteReach`
 (`orchestrator.md`) says the task may have written: `'project'`
 deletes the project's git snapshot and its index OIDs, the
 workspace-wide partition;
-`'workspace'` clears every partition. The next reader
-re-enumerates (one `git ls-files`) and hashes by content. A task on a
+`'workspace'` clears every partition, but for one that is there for the
+task's `outputs.workspaceFiles` alone: then the project's go and those of
+the projects these may name a file in (`deleteReached`). Else an edit
+during the first build of 1,000 packages that write to one root folder
+had git list each package again (2026-12-23). The next reader
+re-enumerates and hashes by content: the dropped list again when no name
+in the project moved since (`standingListing`), else one `git ls-files`. A task on a
 remote executor wrote on its own disk and drops nothing (item 743:
 turborepo#13788, `tests/undeclared-writes.test.ts`). Any task that
 `mayWriteFingerprint` (`sandbox.md`) tells the run's
@@ -888,9 +913,6 @@ credential file); the outcome's `fix:` adds the outputs' write grants
 (`refusedWrites`), and its label is vx's exit 1, never "exited 0". Asked from the request, not a trace: a tool that stats
 a config before opening it (oxlint) leaves no record.
 
-A file refused at the project's top, which vx would make empty before
-the next run for its literal grant, is granted `'.'` when the task's
-`allow.read` lets it list the project: a pack read the empty file.
 A write refused in a dependency's declared outputs (the request's
 `dependencyReads` and `dependencyReported`) gets none either: that
 project's task writes them, and the runtime's note says so
@@ -1178,7 +1200,11 @@ and input-fingerprint rows in one transaction, record the whole-subtree
 output prefixes the next hit's skip-restore reads, and mark the exact
 written paths against the git snapshot so a same-project consumer
 re-spawns git only when its globs can see them. Moved out of
-`execute-task.ts` on 2026-09-09 as pure code motion.
+`execute-task.ts` on 2026-09-09 as pure code motion. A task another
+machine ran, whose files here are just as the store's own entry under its
+key laid them, keeps that entry and records only its input rows
+(`save({ held })`): saved again, it was another copy than the one the
+remote holds.
 
 **Stale-hit-critical.** A line changed here changes what a later run
 replays under a green result; treat edits like `execute-task.ts` ones.
@@ -1193,13 +1219,15 @@ export function wholeTreeOf(glob: string, folder: string): string // what the wa
 export interface OutputDirSnapshot {
   hash: string
   projectDir: string
-  prefixes: readonly string[] // the whole-subtree output prefixes
+  prefixes: readonly string[] // the whole-subtree output prefixes, a root output's under `workspace-outputs/`
+  workspaceRoot: string
   holds: (files: readonly string[], rows: ReadonlyArray<{ path: string }>) => boolean // the walk's files are the entry's rows (item 1087)
   atEnd?: boolean // a dependant's glob adds to this tree: walked at run end only
 }
 export function entryHolds(
   node: TaskNode,
-  takes: (rel: string) => boolean,
+  outputs: readonly string[],
+  nestedProjectDirs: string[],
 ): (files: readonly string[], rows: ReadonlyArray<{ path: string }>) => boolean
 export async function recordOutputDirSnapshots(
   cache: CacheLayer,
@@ -1224,6 +1252,7 @@ export interface SaveMissArgs {
   wsOutputs: readonly string[] // declared outputs.workspaceFiles
   ownOutputFiles?: string[] | undefined // an ADDITIVE task's own set, in place of the glob walk (item 588)
   ownWsOutputFiles?: string[] | undefined // the same for `workspaceFiles` (A-43)
+  foreignOutputs?: readonly string[] | undefined // `ExecuteResult.foreignOutputs`: kept out of the entry
   captured: readonly TaskInputComponent[] // Tier-3 rows from the pre-exec describe
   command: string
   durationMs: number
@@ -1232,8 +1261,10 @@ export interface SaveMissArgs {
   peakRssBytes?: number | undefined
   outputDirSnapshots?: OutputDirSnapshot[] | undefined // queued for the snapshots when present (`snapshotWhileRunning`)
   deferSave?: ((save: () => Promise<void>, taskId: string) => Promise<boolean>) | undefined // the run's save lane; resolves when the save settles, true when it landed
+  ranElsewhere?: boolean | undefined // another machine ran it: files the store's own entry laid keep that entry
   measure?: boolean | undefined // a telemetry sink listens: time the save, stat its artifact
   outputsMissing?: (() => boolean) | undefined // the attempt's outputs check asked again: only empty folders it refuses save nothing
+  writtenOver?: (() => string | undefined) | undefined // a committed output written over since the save was decided: said, nothing saved
 }
 export interface SaveFacts {
   saveMs?: number // the save's own time (pack, write, index)
@@ -1425,9 +1456,29 @@ export type ExternalDigests = ReadonlyMap<
 >
 
 // an extra file's content hash ('' when absent; a directory: every file under
-// it but node_modules and .git), read once per run through `hashes`
+// it but node_modules, .git, vx.lock.json and declared outputs, which go to `built`), read once per run through `hashes`
 export function hashExtra(workspaceRoot: string, rel: string, hashes?: ExtraHashes): Promise<string>
-export type ExtraHashes = Map<string, Promise<string>> // absolute path → hash, one run's
+export interface ExtraHashes {
+  readonly held: Map<string, Promise<string>> // absolute path → hash, one run's
+  readonly declared?: () => Promise<OutputWriters> // asked only for a directory
+  readonly built?: Map<string, BuiltFiles> // absolute path → what its hash left out
+  folds?: (task: string, dep: string) => boolean // set once the run has its graph
+  readonly parts?: BuiltPart[] // each claimant's answer, asked again at the run's end
+}
+// the tasks declaring a file, by its real path, as an output
+export type OutputWriters = (abs: string) => readonly string[]
+export type BuiltFiles = readonly { readonly by: readonly string[]; hash: string }[]
+// of `tasks`, those whose key took built files that are others now
+export function builtMoved(
+  tasks: Iterable<TaskNode>,
+  then: ExtraHashes,
+  now: ExtraHashes,
+): Promise<string[]>
+// What every task of the workspace declares as outputs, from the lock (`vx lock`: the loaded configs)
+export function declaredOutputs(
+  workspaceRoot: string,
+  projects: Iterable<readonly [dir: string, name: string, config: ProjectConfig | undefined]>,
+): Promise<OutputWriters>
 // `ctx` carrying the run's hashes (a spread of it keeps them); core makes its
 // discover, project, key and fingerprint contexts so
 export function withExtraHashes<T extends object>(ctx: T, hashes: ExtraHashes | undefined): T
@@ -1492,6 +1543,17 @@ All are on the `@vzn/vx` façade.
   claim carry it (`withExtraHashes`), and every hash a claim takes goes
   through it. A run hashes before any task starts, so no task's write
   falls between; a `vx watch` cycle discovers, and hashes, afresh.
+- **A declared output is keyed by its task, where a key folds it.** A
+  directory's hash leaves out what any task of the workspace declares as an
+  output, by the file's real place: `file:../../crates/wasm/pkg` is keyed
+  through `dependsOn`. Read, it moved during the run that built it, and the
+  run dropped all it had saved, in every CI job. A folder that holds nothing
+  else hashes as absent. A task whose key folds none of the tasks declaring
+  a file still keys on it (`<part>:built`): a build it does not name, a
+  formatter whose outputs are the folder's sources. When such files move in
+  the run, only those tasks' entries are dropped (`FingerprintWatch.movedBuilt`).
+  Whether a folder is in a project's digest is the claimant's own answer, its
+  digests with that file changed beside those without, kept in a memo row.
 - **Once per process.** The file's size, mtime, ctime and inode gate the
   read within a process (a `vx watch` cycle): size and mtime alone keep
   the digests of a same-size file copied in with its mtime (`cp -p`). A
@@ -1698,9 +1760,9 @@ restores or runs after it, by the edge.
   up-front `preProbed` entry) happens before.
 - Save anything: a hit writes no rows and no artifact. The miss path is
   `miss-save.ts`.
-- Restore a `workspaceFiles` output through the directory proof: a
-  root-anchored output can land anywhere, so the proof is skipped and
-  the glob walk decides.
+- Prove a `workspaceFiles` output under a wildcard (`dist/*.js`) by its
+  directories: every project may share that folder, so the glob walk
+  decides. A whole tree or a literal is proven as a project output is.
 
 ### Tests
 
@@ -1804,6 +1866,7 @@ export async function movedInput(
   cache: CacheLayer,
   commandFrom?: number, // the command's start on the file system's clock (`fsClockNow`), just after the describe
   byBytes?: (file: string, ctimeMs: number) => boolean, // `'mutable'`: true judges that write by bytes
+  alone?: (file: string, ctimeMs: number) => boolean, // no other command may have written it: a time an SMB share moved is judged by bytes
 ): Promise<string | undefined>
 // command-windows.ts: when each command of the run ran, and each restore or deferred fetch, and where it may write.
 export interface CommandWindows {
@@ -1871,7 +1934,9 @@ export interface UpfrontGroupKey {
   `VX_INPUTS_STABILITY_STRATEGY=mutable`, true when no other command
   that may write the file ran between the describe and that write,
   `command-windows.ts`; `vx watch` reads the same windows to tell a
-  user's write during a cycle from the run's own, `RunHandoff.commandWindows`) such a write is hashed and compared instead. Returns the
+  user's write during a cycle from the run's own, `RunHandoff.commandWindows`) such a write is hashed and compared instead. So is one an SMB
+  share may have dated by itself (`maySettle`, memo.md), where `alone`
+  answers that no other command may have written it. Returns the
   first moved path; execute-task then withholds the save.
 - `keyOf` — wraps a key derivation for `executeTask` and `plan()`: a
   throw (a runtime probe that exits non-zero, a refused `inputs.env`
@@ -2367,6 +2432,7 @@ export interface PlanArgs {
   concurrency?: number // the run's workers, for the predicted wall time
   executorOf?: (id: string) => string | undefined // placement labels (`orchestrator.md`)
   restorable?: ReadonlySet<string> // what the run would restore ahead of its deps on a local hit
+  lateHits?: (restoreTier: ReadonlySet<string>) => Promise<readonly string[]> // tasks the run finds cached once the ones before them ended
   otherPlatform?: ReadonlyMap<string, readonly string[]> // tasks `exec.platforms` leave this machine out of, each → its platforms
 }
 
@@ -2578,7 +2644,7 @@ export function workerRuntime(opts: {
   just before the spawn: a stop landing there ran the task (B-72). Internal, not on `@vzn/vx`.
 - `workerRuntime({ root, onServer })` — runs a task another machine
   placed as the local floor would: `prepare` builds its sandbox here
-  (walls, real paths, placeholders) from the config the task carries,
+  (walls, real paths, the folders its grants bind) from the config the task carries,
   before anything lists the tree; `run` runs it on the floor with both
   streams in one bounded capture, in written order; `sweep` removes each
   bind the task never wrote. `probe` answers a runtime probe once per
@@ -2780,6 +2846,7 @@ export function forwardSignals(args: {
   done: Promise<void> // settles once run() has left its finally
   boundMs: number // how long a signal waits for `done`
   handsTerminal?: boolean // a task holds the terminal: exit 128 + signo, never die of the signal
+  withShell?: boolean // under CI, the end of the step's shell is a SIGTERM (`onShellGone`)
   held?: HeldSignals // taken over once these listeners are on; a signal it heard is replayed
 }): SignalForwarding // { remove(): void }
 export interface HeldSignals {
@@ -2798,6 +2865,14 @@ SIGHUP handler, here or in `vx watch`: a handler replaces the inherited
 terminal closed (2026-10-08). Nor does one started with SIGINT ignored
 (a script's `vx run build &`) install a SIGINT handler. `startedIgnoring`
 (`util.md`) reads each disposition once, before the first handler.
+
+GitHub signals a cancelled step's shell alone and bash passes nothing on,
+so under `CI` vx looks every 200 ms whether a process above it has ended
+(`onShellGone`) and takes that for a SIGTERM. Not when the run asks for a
+server (`npm run dev &` serves later steps), nor when vx was started in
+the background: SIGINT ignored, `/dev/null` as stdin where Node reset
+the signals, or vx the leader of its own process group (`set -m`, a new
+session). Proven in `tests/stop-with-shell.test.ts`.
 
 Under a parent that relays stops (the Node launcher,
 Bun's `bun vx` runner), a stop sent to the whole group arrives twice; the
@@ -3716,6 +3791,8 @@ nothing runs and caches here.
 
 - `hasHook(plugins, hook)` — the zero-cost gate: does any plugin
   declare the stage.
+- `sandboxOf(plugins)` → the declared sandbox plugin's runtime. One of
+  another release than core names both versions when it breaks.
 - `pluginFailure(plugin, hook, err)` → the `UserError` naming a
   plugin's throw, as every stage and a plugin verb (`hook` is
   `command '<verb>'`) word it.
@@ -4254,7 +4331,8 @@ can never drift on the stability gate.
 - `deriveStableKeys(args: DeriveStableKeysArgs): StableKey[]` — `StableKey`
   is `{ hash, node }`; topo walk deriving every task's key the
   same way execute-task does; returns stable+cacheable non-group tasks
-  with their keys. A persistent task is keyed as on the live path (the
+  with their keys (`fetchOnly`: also those that write inside another's
+  outputs, to download, not to restore, ahead). A persistent task is keyed as on the live path (the
   two paths must agree, item 727: a key only one path had gave its
   dependents a second key a `--force` run never saved under;
   `keyed-projects.test.ts` R4 compares them). Given `uncachedKeys`, it
@@ -4292,8 +4370,9 @@ check-ignore` over their directories (`util/git-ignored.ts`) that
   `GitFilesCache.ignoredOutputs`),
   when a same-project upstream may write undeclared (every input), when
   its own `outputs.files` meet another same-project task's (M-5: restored
-  early, it raced the producer's restore), when ANY upstream declares
-  `outputs.workspaceFiles` (it may land in this project), or the task
+  early, it raced the producer's restore), when any upstream declares
+  `outputs.workspaceFiles` that some task may read or also write
+  (`rootOutputReach`), or the task
   reads `inputs.workspaceFiles` whose literal prefixes reach an
   upstream `outputs.files` producer's outputs: their globs, less what
   git ignores whole unless an entry starts inside it, as for a
@@ -4338,22 +4417,25 @@ check-ignore` over their directories (`util/git-ignored.ts`) that
   builds none of the sets: building them cost about 2 ms (median) of a 27 ms memoised walk
   over the 3,000-task bench.
 
-- `probesAfterWrites(nodes, workspaceRoot): ReadonlySet<string>` — the
-  cached tasks with `inputs.runtime` / `workspaceRuntime` probes
-  behind a writer their key does not fold (X-34). A probe is a shell
-  command and may read anywhere, so its answer taken up front is the
-  previous run's bytes. A writer is an upstream whose command may write
-  (`commandWriteReach`) or that declares outputs; "does not fold" is
-  `graph/folds.ts`' `foldedDeps`, transitively (a writer behind a
-  folded dependency that leaves it out counts; so does a folded writer
-  that is not cached, whose writes its key does not follow). `deriveStableKeys`
-  takes no key for such a task (unstable, so never probed or restored
-  ahead of its writer, and its probe is not spawned up front), and
-  `ComputeHashArgs.probesAfterWrites` answers its probes for it alone.
-  A key that folds a cached writer's keeps the run's shared answer: an early
-  answer then costs a spurious miss on the run after the bytes change,
-  never a stale hit. Memoised per graph; a graph with no probe walks
-  nothing.
+- `probesAfterWrites(nodes, workspaceRoot, early?): ReadonlySet<string>` — the
+  tasks with `inputs.runtime` / `workspaceRuntime` probes behind a writer
+  (X-34), cached or not: a probe is a shell command and may read anywhere,
+  and an uncached task's answer taken before its tool was restored failed it
+  on every CI job after the first. A writer is an upstream whose command may
+  write (`commandWriteReach`) or that declares outputs. `deriveStableKeys`
+  takes no key for such a task, and `ComputeHashArgs.probesAfterWrites`
+  answers its probes for it alone. With `early`, a writer that is cached and
+  folded (`graph/folds.ts`' `foldedDeps`, transitively) counts for none.
+  Memoised per graph; a graph with no probe walks nothing.
+- `lateAbove(nodes, late, missed): ReadonlySet<string>` — `late` with the missed
+  tasks and all above them, which no store holds either: not asked early.
+- `earlyKeysLate(nodes, workspaceRoot): ReadonlySet<string> | undefined` — those
+  that wait even for an early key; the others' every writer is cached and
+  folded. Their keys are derived up front too (`late`), over `earlyHashCache` (a copy of the run's answers, so none is
+  taken for a later key), and trusted for a hit alone: the local
+  short-circuit adds the hits, the remote prefetch fetches ahead and never
+  calls one missed. 150 packages keyed on one version command asked it 150
+  times a cached run, and a remote gave them one layer at a time.
 
 The helpers (`synthUpstream`, `foldedBy`, `topoOrder`) are internal and
 not exported.
@@ -4559,6 +4641,8 @@ export class FingerprintWatch {
     readonly names: readonly string[], // the claimed files
     read: ReadonlyMap<string, Uint8Array>, // the bytes of those present
     at: number,
+    extras?: ReadonlyMap<string, string>, // the extra files keys folded, with their hashes
+    declared?: ExtraHashes['declared'], // what those hashes leave out
   )
   wrote(): void
   moved(): readonly string[] | undefined
@@ -4945,7 +5029,10 @@ export function restoreTierExclusions(
   the `schedule` stage, and a `@vzn/vx-dte` run waited on a worker it
   never started (2026-11-11).
 - An `outputs.workspaceFiles` producer upstream takes its dependents out
-  of BOTH tiers — not just the restore tier. A root-anchored output is
+  of BOTH tiers — not just the restore tier — unless its folder is no
+  task's: apart from every project, root input, claimed file and other
+  root output, and no link on the way (`rootOutputReach`). A root-anchored
+  output is
   boundary-ignoring, so it can land in a dependent's own project dir; and
   execute-task reuses a `preProbed` hash verbatim, which makes probe reuse
   a stale-hit path when the key is preliminary.
@@ -4987,7 +5074,8 @@ export interface PrefetchArgs {
   remoteRead: boolean // the policy's remote-read axis; false returns at once
   remoteWrite: boolean // with reads off: hand the keys to probeBeforeUpload
   ended?: Promise<void> | undefined // the graph is done: a run that writes no remote starts no more pulls
-  held?: (ids: readonly string[], missed: readonly string[]) => void // once: the stable tasks a store holds, and those none does
+  held?: (ids: readonly string[], missed: readonly string[]) => void // once: the tasks a store holds, and those none does
+  earlyHeld?: (hits: readonly StableKey[]) => void // the tasks below whose probes wait, held under the key asked before their writers ran
   spans?: Record<string, unknown>[] // --profile: the keys' derivation and the batch probe
 }
 
@@ -5003,7 +5091,9 @@ export function getContext(node: TaskNode, command: string): CacheGetContext
 ### Sequence
 
 1. `deriveStableKeys` — the pure-input keys of every stable task
-   (`orchestrator.md`); none, nothing to do.
+   (`orchestrator.md`), one that writes inside another's outputs too
+   (`fetchOnly`: a download lands in the store, not in the tree); none,
+   nothing to do.
 2. The keys the local store already holds (`localHasMany`) are dropped:
    a run the local cache answers makes no remote call.
 3. The hits the index kept from an earlier probe (`remoteKnown`, maybe
@@ -5026,6 +5116,12 @@ export function getContext(node: TaskNode, command: string): CacheGetContext
    batch gives no answer and `held` is set, each key is asked on its
    own (`remoteHasEach`): with no answer demand counts every task left
    (main f71b377 asked 15 workers and cancelled 11).
+   With tasks whose probes wait for a writer (`earlyKeysLate`), their
+   early keys are derived and fetched after this answer, leaving out all
+   above a miss (`lateAbove`); `RunContext.earlyHeld` hands those a store
+   holds to `keyFor`, which then asks the command no more. `held` hears
+   as missed each cached task whose key folds a missed one's: left out,
+   a distributed run let a worker go that had work (24 tasks: 28 s, now 22 s).
 5. `concurrency` pumps drain the list through the layer's `prefetch`
    (the hash, the task id and its command); a rejected fetch is
    swallowed.

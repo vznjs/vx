@@ -50,12 +50,18 @@ import {
 } from '../workspace/index.js'
 import { DEFAULT_BUILD, parseDependencySpec } from '../graph/index.js'
 import { workspaceFile } from '../handoff.js'
-import { applyConfigHooks, applyDiscoverHooks, applyProjectHooks, hasHook } from './plugin-host.js'
+import {
+  applyConfigHooks,
+  applyDiscoverHooks,
+  applyProjectHooks,
+  hasHook,
+  sandboxOf,
+} from './plugin-host.js'
 import type { BranchFacts, VxPlugin } from './plugin.js'
 import { setSandboxRuntime } from '../sandbox/index.js'
 import { freezeDeep, readOnly } from './read-only.js'
 import { holdLockFiles } from './run-lock.js'
-import { type ExtraHashes, withExtraHashes } from './lockfile-claim.js'
+import { declaredOutputs, type ExtraHashes, withExtraHashes } from './lockfile-claim.js'
 
 /**
  * The workspace config with the plugin `config` stage applied — the first
@@ -90,7 +96,10 @@ export async function loadWorkspacePlugins(
     }
   }
   const plugins = (loaded?.plugins ?? []) as readonly VxPlugin[]
-  setSandboxRuntime(plugins.find((p) => p.sandbox !== undefined)?.sandbox)
+  // Set only by a workspace that declares one: a program that runs two at once
+  // lost the sandbox of the first as the second, with none, loaded.
+  const sandbox = sandboxOf(plugins)
+  if (sandbox !== undefined) setSandboxRuntime(sandbox)
   const branch: BranchFacts = {}
   const settingPlugins = new Map<string, string>()
   if (loaded === null || !hasHook(plugins, 'config')) {
@@ -353,7 +362,25 @@ function lockedDiscovery(
   const projects = lockedProjects(workspaceRoot, read.projects)
   // An `--affected` selection reads its untracked files from `git`, and the
   // run reuses it.
-  const facts: DiscoveryFacts = { git, lock, hashes: new Map() }
+  let declared: ReturnType<typeof declaredOutputs> | undefined
+  const facts: DiscoveryFacts = {
+    git,
+    lock,
+    hashes: {
+      held: new Map(),
+      built: new Map(),
+      parts: [],
+      declared: () =>
+        (declared ??= declaredOutputs(
+          workspaceRoot,
+          Object.entries(read.projects).map(([rel, p]) => [
+            path.join(workspaceRoot, rel),
+            p.name,
+            p.config,
+          ]),
+        )),
+    },
+  }
   if (read.nestedWorkspaces !== undefined)
     facts.walls = read.nestedWorkspaces.map((rel) => path.join(workspaceRoot, rel))
   discoveries.set(projects, facts)

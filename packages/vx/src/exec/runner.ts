@@ -19,6 +19,9 @@ import {
   RawUtf8Decoder,
   statOrAbsent,
   type SecretMask,
+  noteTaskStart,
+  afterRunTime,
+  runTime,
 } from '../util/index.js'
 import {
   type Child,
@@ -31,7 +34,6 @@ import {
   sweepDeadShell,
   guardLine,
   spawnGuarded,
-  runTime,
   treeToken,
   untilGroupsGone,
   VX_RUN_TREE_ENV,
@@ -630,28 +632,6 @@ const SIGNAL_ALIASES = new Set(['SIGIOT', 'SIGPOLL', 'SIGCLD'])
 const TIMEOUT_SIGKILL_GRACE_MS = 2000
 
 /**
- * Run `fn` after `ms` of run time. Time vx spent stopped (Ctrl-Z) is not run
- * time: its tasks were stopped too.
- */
-function afterRunTime(ms: number, fn: () => void): { clear: () => void } {
-  // Re-arm for the run time left, or a long Ctrl-Z lifted the timeout.
-  const due = runTime() + ms
-  let timer: ReturnType<typeof setTimeout>
-  const arm = (delay: number): void => {
-    timer = setTimeout(() => {
-      const left = due - runTime()
-      if (left > 1) arm(left)
-      // One turn later, after pending child exits are read: due in the same
-      // turn as an exit, it fired before Bun reaped it, and a task that
-      // exited 0 in time was failed as timed out.
-      else timer = setTimeout(fn, 0)
-    }, delay)
-  }
-  arm(ms)
-  return { clear: () => clearTimeout(timer) }
-}
-
-/**
  * Arm a SIGTERM timeout on a child. `timedOut()` says whether it fired (a real
  * failure, not a Ctrl-C abort); `settle()`, awaited after exit, cancels the
  * timers and, if it fired, waits out the grace for the child's group and
@@ -954,8 +934,8 @@ export interface PersistentSpawn {
   readyMs: () => number
   /** ms from spawn to the child's exit, or to now: a crashed server's time. */
   liveMs: () => number
-  /** Whether the readiness timeout fired: `ready` rejects only after the kill grace. */
-  gaveUp: () => boolean
+  /** Why, once the readiness timeout fired: `ready` rejects with it only after the kill grace. */
+  gaveUp: () => PersistentReadyError | undefined
 }
 
 // `capture` is `runCommand`'s: a persistent task returns at ready with no
@@ -1001,6 +981,7 @@ export function runPersistent(opts: PersistentOptions): PersistentSpawn {
   // When the readiness wait gave up: the wait's length, not the kill grace
   // a TERM-trapping server runs out after it.
   let gaveUpAt: number | undefined
+  let gaveUp: PersistentReadyError | undefined
   // The shell exited non-zero before a match: a marker read after it, from
   // a child it left running, cannot make an exited server ready.
   let failedExit = false
@@ -1013,6 +994,7 @@ export function runPersistent(opts: PersistentOptions): PersistentSpawn {
   const readyFrom = opts.readyWhen !== undefined ? new RegExp(opts.readyWhen, 'g') : undefined
 
   let child: ReturnType<typeof Bun.spawn>
+  noteTaskStart()
   const pipes = new TaskPipes(opts.terminal, true)
   const restoreModes = opts.terminal === true ? keepTerminalModes() : undefined
   // What the server starts carries it: a stop finds what left its group
@@ -1053,7 +1035,7 @@ export function runPersistent(opts: PersistentOptions): PersistentSpawn {
       ),
       readyMs: () => Math.round(performance.now() - start),
       liveMs: () => Math.round(performance.now() - start),
-      gaveUp: () => false,
+      gaveUp: () => undefined,
     }
   } finally {
     pipes.spawned()
@@ -1202,6 +1184,11 @@ export function runPersistent(opts: PersistentOptions): PersistentSpawn {
     const giveUp = async (): Promise<void> => {
       if (readyAt !== undefined) return
       gaveUpAt = performance.now()
+      const why = new PersistentReadyError(
+        `no line matched readyWhen /${readyRe.source}/ within ${asWritten(limit)}; killed`,
+        'timeout',
+      )
+      gaveUp = why
       // On the group guard until the SIGKILL: the shell may die and let the
       // group go while the server runs out the grace.
       const letGo = holdGroups([child])
@@ -1215,12 +1202,7 @@ export function runPersistent(opts: PersistentOptions): PersistentSpawn {
       } finally {
         letGo()
       }
-      rejectReady(
-        new PersistentReadyError(
-          `no line matched readyWhen /${readyRe.source}/ within ${asWritten(limit)}; killed`,
-          'timeout',
-        ),
-      )
+      rejectReady(why)
     }
     readyTimer = afterRunTime(opts.timeoutMs, () => void giveUp())
   }
@@ -1267,7 +1249,7 @@ export function runPersistent(opts: PersistentOptions): PersistentSpawn {
     ready,
     readyMs: () => Math.round((readyAt ?? gaveUpAt ?? performance.now()) - start),
     liveMs: () => Math.round((exitedAt ?? performance.now()) - start),
-    gaveUp: () => gaveUpAt !== undefined,
+    gaveUp: () => gaveUp,
   }
 }
 
@@ -1428,6 +1410,7 @@ export async function runCommand(opts: RunOptions): Promise<RunResult> {
     opts.terminal === true ? undefined : spareScript(opts.cwd, env, execWrap(fullCommand))
   const spare = script === undefined ? undefined : takeSpare()
   const onSpare = spare === undefined ? undefined : await runOnSpare(spare, script!)
+  noteTaskStart()
   const pipes = onSpare === undefined ? new TaskPipes(opts.terminal) : spare!.pipes
   const restoreModes = opts.terminal === true ? keepTerminalModes() : undefined
   if (onSpare !== undefined) proc = onSpare as unknown as Child

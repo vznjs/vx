@@ -29,6 +29,7 @@ export interface TaskNode {
   outputsAddedToBy?: string[] // dependants' output globs that add into this task's tree, those outside the run too
   outsideAdders?: TaskNode[] // those dependants outside the run (`markOutsideAdditions`): their entries tell an addition from a stray
   excludedUpstream?: TaskOutcome[] // dependencies --exclude-dependencies dropped, with their keys
+  excludedMakers?: string[] // of those, groups looked through, the tasks with outputs
   outputWalls?: readonly string[] // folders in projectDir its outputs never reach: nested projects and workspaces
 }
 
@@ -143,6 +144,12 @@ export function markOutsideAdditions(
 // returns how many it flagged. See "transparent folders" in cli.md.
 export function markSurfacedDeps(nodes: Map<string, TaskNode>): number
 
+// The tasks whose key leaves a dependency out; `folded` names those it folds.
+export function leavingTasks(
+  nodes: ReadonlyMap<string, TaskNode>,
+  folded: (id: string) => readonly string[],
+): Set<string>
+
 // stand-ins.ts, internal (not on the façade): what each edge past a default
 // build on a package cycle stands in for, kept off TaskNode's public shape
 // under a symbol key that spread copies carry.
@@ -150,6 +157,16 @@ export type StandIns = Readonly<Record<string, readonly string[]>>
 export function standInsOf(node: TaskNode): StandIns | undefined
 export function setStandIns(node: TaskNode, standIns: StandIns): void
 export function addStandIn(node: TaskNode, id: string, past: readonly string[]): void // the walk's
+
+// A default build waits for its writers where one command waits for
+// both (`orderDefaultBuilds`). Behind a writer that declares a file git does
+// not ignore, every command's build waits. Behind one that declares none (a
+// type check), another command that does not wait for it keeps the build as it
+// is, so the first gets a twin: a second node, `ui#build (2)`, that a key, a
+// row, a plan and a run's result name by its task.
+export function setTwinOf(node: TaskNode, id: string): void
+export function isTwin(node: TaskNode): boolean
+export function idOfTask(node: TaskNode): string // a twin's task, else its id
 
 // True only when two output globs PROVABLY select an overlapping set —
 // the test behind the refusal below, on the façade because
@@ -332,7 +349,8 @@ other task's `outputs.workspaceFiles`, which may land in any project
 (X-135). The test is `outputsOverlap`, so only a proven overlap is
 refused; the stability gate keeps the "may reach" cases preliminary. An
 output the reader's own `!` entries take back whole (`outputTakenBack`)
-does not count, nor do its own outputs, nor an output git ignores
+does not count, nor do its own outputs (less what they hand back with a
+`!`, which its key does read), nor an output git ignores
 whole: the overlaps found are collected, one per output, and git is
 asked once for all of them (`refuseOverlaps`: one `git
 check-ignore` over each output's directory, `util/git-ignored.ts`, and a
@@ -343,7 +361,12 @@ through `overlapCandidates`, so it is not all pairs: 4,000 tasks in one
 project check in milliseconds. The index is kept per side, readers and
 writers, and pairs across sides only (X-101): filed together, 5,000
 tasks reading one shared input (`tsconfig.base.json`) paired every
-reader with every other and built the graph in 15 s; 0.2 s now.
+reader with every other and built the graph in 15 s; 0.2 s now. Tasks
+with one `inputs.workspaceFiles` list are one reader (a preset gives every
+package the same): each output is matched once for all of them, and
+`leavingTasks`, the tasks whose `inputs.tasks` leaves a dependency out, are
+the only ones asked what they may read. Told apart, 1,000 packages naming
+`**/tsconfig.json` took 20 s and 2 GB; under 1 s now.
 A refused `vx lock` builds the graph once more with `refusals` to name
 every overlap: built per requested task instead, a 1,500-task chain each
 reading the one before it took 295 s, 1.4 s now. Only a refusal no build
@@ -649,6 +672,10 @@ export interface ScheduleOptions {
   settledOf?: (outcome: TaskOutcome) => Promise<Partial<TaskOutcome> | void> | undefined
   /** Told of the next ready tasks while no slot is free, once each: their keys are taken while they wait. */
   prepare?: (node: TaskNode, upstream: TaskOutcome[]) => void
+  /** Handed the run's `lend`: a task waiting for a download gives its slot to another meanwhile. */
+  lends?: (lend: (id: string, download: Promise<unknown>) => Promise<void>) => void
+  /** Slots lent at once at most: the user's download limit, else 64. */
+  lendsAtOnce?: number | undefined
   /** True for an outcome whose dependents need nothing of what it still owes. */
   trails?: (outcome: TaskOutcome) => boolean
   /** The outcome of an exec-tier task settled in place, or undefined to dispatch it. */
@@ -719,6 +746,10 @@ export class KeyFailed extends Error {
 // any task's key failed, and `--dry` exits 1 on it.
 export function markKeyFailed<T extends object>(o: T): T
 export function isKeyFailed(o: object): boolean
+// Mark the outcome of a server a stopped run left starting, for the next
+// cycle of `vx watch` to wait on: `aborted` to the graph, `starting` in the output.
+export function markStarting<T extends object>(o: T): T
+export function isStarting(o: object): boolean
 
 // Thrown by `execute` when vx's own clean before an attempt, or its save
 // after an exit 0, threw: the outcome keeps `exitCode` and `durationMs`
@@ -781,7 +812,8 @@ dependants it names join the restore lane, and it is idle when
 beneath it that the same walk passes through; else it dispatches as
 usual (`orchestrator/held-servers.ts` holds every server that walk would
 idle were each remote key a hit, and asks the remote for the keys above
-it).
+it). A demotion above a held server whose answer is still out dispatches
+it at once: the answer waits for the demoted task's end.
 
 A run counts dependents once: the `most-work` baseline is also every
 row's `blocks` (groups count for nothing in either), and the
@@ -999,6 +1031,10 @@ export function selectFoldedDeps(
 // The dependencies one task's key folds, as `keyUpstream` hands them to
 // the key: scheduled edges less order-only ones, plus `excludedUpstream`.
 export function foldedDeps(node: TaskNode, nodeOf: (id: string) => TaskNode): FoldCandidate[]
+// whether one task's key folds another's, however deep; each `dep` walked from once
+export function foldReach(
+  nodes: ReadonlyMap<string, TaskNode>,
+): (task: string, dep: string) => boolean
 // An `inputs.tasks` spec that matches a member only through a group is refused,
 // and an exact one that names no dependency.
 export function refuseFiltersThroughGroups(nodes: ReadonlyMap<string, TaskNode>): void

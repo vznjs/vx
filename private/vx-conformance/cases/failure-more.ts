@@ -1018,4 +1018,49 @@ export default [
       },
     ],
   }),
+  defineCase({
+    id: 'failure/library-check-fails-and-builds-still-run',
+    category: 'failure',
+    kind: 'correctness',
+    title: 'A failed type check of a library stops no build that uses the library',
+    why: 'A library used from its source has no build, only a type check. A build of an app that uses it asks for the builds below it, not for that check. When the check fails, the app still builds and the run fails with the check’s error. A runner that skips the build names a cause the config never gave it, and one type error leaves every app without output.',
+    from: ['default-build-order'],
+    workspace: {
+      projects: {
+        ui: {
+          tasks: { typecheck: { command: 'exit 1', inputs: ['src/**'], cache: false } },
+          files: { 'src/a.txt': 'ui\n' },
+        },
+        web: {
+          deps: ['ui'],
+          tasks: {
+            build: {
+              command: 'mkdir -p dist && cp src/a.txt dist/out.txt',
+              dependsOn: ['^build'],
+              inputs: ['src/**'],
+              outputs: ['dist/**'],
+            },
+            typecheck: {
+              command: 'true',
+              dependsOn: ['^build', '^typecheck'],
+              inputs: ['src/**'],
+            },
+          },
+          files: { 'src/a.txt': 'web\n' },
+        },
+      },
+    },
+    steps: [
+      {
+        run: 'build',
+        also: ['typecheck'],
+        expect: {
+          exit: 'fail',
+          ran: ['web#build'],
+          notRan: ['web#typecheck'],
+          files: { 'packages/web/dist/out.txt': 'web\n' },
+        },
+      },
+    ],
+  }),
 ]

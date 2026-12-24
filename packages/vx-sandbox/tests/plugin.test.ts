@@ -17,8 +17,6 @@ const MEMBERS = [
   'sandboxRequestFor',
   'dependencyReads',
   'runSandboxed',
-  'sweepPlaceholders',
-  'untouchedPlaceholderLine',
   'reachedWithheld',
   'withheldLinkLine',
   'keyedOutsideGrants',

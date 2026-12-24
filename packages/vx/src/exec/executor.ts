@@ -37,6 +37,11 @@ export interface ResolvedSandboxConfig {
    * entry, never the contents, as seatbelt's exact match gives.
    */
   globEntries?: readonly string[]
+  /**
+   * Folders vx made for a write grant that an output names itself (`dist`),
+   * absolute: empty, the command starts without them, as outside the sandbox.
+   */
+  startsWithout?: readonly string[]
   /** Linux: write grants spelled through a link in the project, bound there too (`linkedWriteBinds`). */
   linkedWrites?: readonly { readonly link: string; readonly target: string }[]
   /** Linux: each link a read grant is spelled through in the project, laid as the link it is (`readGrantLinks`). */
@@ -104,8 +109,7 @@ export interface SandboxViolation {
    */
   target?: string
   /**
-   * vx's own note beside a failure (the cwd it cannot read, a placeholder the
-   * task never wrote, a withheld link), not a denial: shown with the denials,
+   * vx's own note beside a failure (the cwd it cannot read, a withheld link), not a denial: shown with the denials,
    * never counted as one.
    */
   hint?: true
@@ -142,7 +146,7 @@ export interface SandboxViolation {
    * it is, never at the wall.
    */
   landed?: true
-  /** macOS: a config file the sandbox keeps read-only inside a write grant (`.git/hooks`). */
+  /** What the sandbox keeps read-only inside a write grant (`.git/hooks`, a wall of `writeRoot`): no grant opens it. */
   kept?: true
   ignorable?: readonly ('read' | 'write' | 'network' | 'systemInfo' | 'machLookup')[]
 }
@@ -350,6 +354,8 @@ export interface ServerSpec {
   readonly command: string
   readonly cwd: string
   readonly env: NodeJS.ProcessEnv
+  /** `env.secret`: names masked in any output of it that is quoted, as secret-looking ones are. */
+  readonly secret?: readonly string[]
   /** `exec.persistent.readyWhen`: ready at the first output line it matches; absent, at spawn. */
   readonly readyWhen?: string
   /** Bounds the readiness wait: its `exec.timeout`, else the run's. */
@@ -367,6 +373,12 @@ export interface ExecuteRequest {
   readonly workspaceRoot: string
   /** Present for cacheable tasks (the miss path); absent for a task without `cache: true`. */
   readonly inputs?: TaskInputs
+  /**
+   * The inputs an uncached task declares, described when asked: its
+   * dependants' keys fold them, so an executor with its own checkout can hold
+   * what it runs on to them. Absent for a task with `inputs` above, or none.
+   */
+  readonly describeInputs?: () => Promise<TaskInputs>
   /**
    * The task's cache key (cacheable tasks): the stable address an executor
    * keeping its own remote record of executions needs.
@@ -396,6 +408,18 @@ export interface ExecuteRequest {
    */
   readonly committedOutputs?: ReadonlyMap<string, string>
   /**
+   * Committed outputs the command starts from bytes git does not hold (a
+   * user's edit), absolute: this disk holds them, and an executor with its own
+   * checkout sends them.
+   */
+  readonly editedOutputs?: readonly string[]
+  /**
+   * For an executor with its own checkout: it left `file` (absolute), an
+   * output someone wrote here while the command ran there, as it is here. Core
+   * then saves nothing from this disk.
+   */
+  readonly onKeptEdit?: (file: string) => void
+  /**
    * Cache reads are off for this run (`--force` / `--no-cache`), or remote
    * reads are (`--cache-policy=remote:`). An executor with its own record of
    * executions must not serve this request from it.
@@ -423,6 +447,13 @@ export interface ExecuteRequest {
    */
   readonly attempt?: number
   /**
+   * Set when core may run the task again if this attempt fails (`retries`,
+   * or a known flake): an executor that plans ahead keeps it to come.
+   */
+  readonly mayRetry?: true
+  /** How many attempts the task has in all, where more than one: an executor that runs it again on another machine for a dependant there tries as often. */
+  readonly attempts?: number
+  /**
    * Whether outputs must land here now. 'eager' (or absent): materialise.
    * 'deferred': leave them remote and return `outputs: {kind:'deferred'}` with
    * a closure core calls if a local consumer needs them. 'trailing': the task
@@ -437,6 +468,8 @@ export interface ExecuteRequest {
     readonly workspaceFiles: readonly string[]
     /** Projects inside this one (relative to it, POSIX), which `files` never reaches. */
     readonly nestedDirs?: readonly string[]
+    /** Another task writes under them too (`exclusiveOutputs: false`): vx tells whose a file is by its change time. */
+    readonly shared?: true
   }
   readonly command: string
   /** Appended to `command`, shell-quoted, by the executor (forwarded CLI args). */
@@ -487,6 +520,12 @@ export interface ExecuteResult extends RunResult {
   /** Sandbox violations (empty when unsandboxed). */
   readonly violations: readonly SandboxViolation[]
   /**
+   * Files and folders something else put under the outputs while the command
+   * ran (absolute), where the executor can tell: a save leaves them out. None
+   * for a task that may ask a program outside, which may write for it.
+   */
+  readonly foreignOutputs?: readonly string[]
+  /**
    * Where the outputs are. Absent: `{kind:'disk'}`, in place under `cwd`.
    * `deferred`: not on disk; core calls `materialize()` lazily, at most once,
    * then saves an ordinary entry, so nothing stays deferred. An executor may
@@ -506,6 +545,12 @@ export interface ExecuteResult extends RunResult {
    * change does.
    */
   readonly changed?: readonly string[]
+  /**
+   * A file its key folds, from this disk, that the machine which ran it did not
+   * have (workspace-relative POSIX): an older run's, in a folder its task
+   * keeps. Core does not save the result.
+   */
+  readonly lacked?: string
   /**
    * A `remote` executor's: the declared output globs that matched nothing
    * where the command ran and exited 0 (`missingOutputs`). Core fails the
@@ -550,6 +595,8 @@ export interface ExecuteResult extends RunResult {
     readonly began: boolean
     /** Why it never got ready, when it did not: its row says so. */
     readonly notReady?: 'timeout' | 'exited' | 'spawn'
+    /** The end of what it printed there: kept as its failed output. */
+    readonly output?: string
   }[]
   /**
    * The cores and memory of the machine `where` names, as it reports them:
@@ -966,10 +1013,19 @@ export function assertExecuteResult(
     dead !== undefined &&
     (!Array.isArray(dead) ||
       dead.some(
-        (d: { taskId?: unknown; exitCode?: unknown; began?: unknown; notReady?: unknown } | null) =>
+        (
+          d: {
+            taskId?: unknown
+            exitCode?: unknown
+            began?: unknown
+            notReady?: unknown
+            output?: unknown
+          } | null,
+        ) =>
           typeof d?.taskId !== 'string' ||
           !Number.isInteger(d.exitCode) ||
           typeof d.began !== 'boolean' ||
+          (d.output !== undefined && typeof d.output !== 'string') ||
           (d.notReady !== undefined &&
             !['timeout', 'exited', 'spawn'].includes(d.notReady as string)),
       ))

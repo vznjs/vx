@@ -204,9 +204,8 @@ dev: {
 },
 e2e: {
   dependsOn: ['dev'],
-  // Playwright removes its output directory, which a write grant cannot be.
   exec: {
-    command: 'playwright test --output test-results/run',
+    command: 'playwright test',
     sandbox: { allow: { read: ['.'], write: ['test-results/'], network: ['localhost:5173'] } },
   },
   inputs: { files: ['e2e/**', 'package.json'] },

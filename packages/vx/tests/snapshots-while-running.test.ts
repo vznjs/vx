@@ -34,6 +34,7 @@ function fakeCache(stamped: Set<string>) {
 const snap = (hash: string, atEnd = false): OutputDirSnapshot => ({
   hash,
   projectDir: '/p',
+  workspaceRoot: '/',
   prefixes: ['dist'],
   holds: () => true,
   ...(atEnd ? { atEnd } : {}),

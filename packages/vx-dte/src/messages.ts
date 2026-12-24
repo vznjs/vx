@@ -37,6 +37,18 @@ export interface DepOrder {
   outputs: { files: string[]; workspaceFiles: string[] }
   /** Projects nested in its project, workspace-relative: their files are none of its outputs. */
   nested: string[]
+  /** Workspace-relative files its run removed under its outputs: gone here too once its entry is laid. */
+  removed?: string[]
+}
+
+/** A committed output a task starts from other than its checkout holds it (`ToWorker`'s `start`). */
+export interface StartFile {
+  /** Workspace-relative. */
+  file: string
+  /** What it is on the run's machine: `exec` an executable, `gone` no file. */
+  as: 'file' | 'exec' | 'link' | 'gone'
+  /** Its bytes in base64 (a link's target); the next message of the same file goes on with them. */
+  bytes?: string
 }
 
 /**
@@ -68,13 +80,17 @@ export interface RunOrder {
    * they wrote is no stray or edit of its own.
    */
   made?: string[]
-  /** The tasks it depends on itself, of `deps` and `made`: their files are held to what they left here. */
-  direct?: string[]
   /**
-   * The projects whose files its key may fold; absent, any file's. A tracked
-   * file another task changed elsewhere is no reason to save it under `runKey`.
+   * The files its key may fold; absent, any. A tracked file another task
+   * changed that none of them names is no reason to save it under `runKey`.
    */
-  keyedUnder?: string[]
+  keyedBy?: KeyedFiles[]
+  /** Its inputs, when one names a file or folder outright: a key holds what lies there though git ignores it. */
+  named?: { files: string[]; workspaceFiles: string[] }
+  /** Of `made`, the uncached ones whose files here are other than the ones the run took (`WiredResult.laid`). */
+  differs?: string[]
+  /** An uncached task's: what the tasks after it declare, of the files its outputs may be. */
+  readBy?: KeyedFiles[]
   /** `ExecuteRequest.rewrites`. */
   rewrites?: 'mutable' | 'unchecked'
   /** Outputs to put back to the commit's bytes first: workspace-relative path to git blob, as its key folds them. */
@@ -88,6 +104,8 @@ export interface RunOrder {
   env: Record<string, string>
   /** `HOST_ENV` names its key folds as unset: the worker leaves them unset, not its own. */
   unset?: string[]
+  /** The names `exec.env.define` sets, for a sandboxed task: a proxy variable of its own wins over the sandbox's. */
+  defined?: string[]
   /** Its `env.define` sets PATH or its `inputs.env` keys it: the worker runs it as sent, not its own. */
   path?: true
   /** Its `exec.env.secret`: the names in `env` whose values its saved output masks. */
@@ -97,7 +115,7 @@ export interface RunOrder {
   trail?: true
   /** Nothing in the run reads its files, this machine included: one no remote can take is no failure. */
   spare?: true
-  outputs: { files: string[]; workspaceFiles: string[] }
+  outputs: { files: string[]; workspaceFiles: string[]; shared?: true }
   /** Its recorded peak: the worker starts it when that much is free. */
   cores: number
   memory: number
@@ -115,6 +133,15 @@ export interface RunOrder {
   servers?: ServerOrder[]
   /** The runtime probes its key includes, as the orchestrator answered them: the worker's must answer the same. */
   runtime?: RuntimeOrder[]
+}
+
+/** Files one or more tasks declare alike, each in its own of `projects` (workspace-relative). */
+export interface KeyedFiles {
+  /** Stands for more declarations than an order carries: any file of `projects`, ignored ones too. */
+  any?: true
+  projects: string[]
+  inputs: { files: string[]; workspaceFiles: string[] }
+  outputs?: { files: string[]; workspaceFiles: string[] }
 }
 
 /**
@@ -146,6 +173,8 @@ export interface ServerOrder {
   command: string
   cwd: string
   env: Record<string, string>
+  /** Its `env.secret`: masked in the output the worker quotes. */
+  secret?: readonly string[]
   /** Its `env.define` sets PATH: the worker runs it as sent (`RunOrder.path`). */
   path?: true
   readyWhen?: string
@@ -169,6 +198,10 @@ export type ToWorker =
     }
   /** Part of an order's `deps`, ahead of the batch whose order was too long for one frame. */
   | { type: 'deps'; task: string; deps: WiredDep[] }
+  /** The tracked files a sparse checkout left off the run's disk, so in none of its keys; after the welcome. */
+  | { type: 'absent'; files: string[] }
+  /** What a task's command starts from, ahead of its batch (`ExecuteRequest.editedOutputs`). */
+  | { type: 'start'; task: string; files: StartFile[] }
   | { type: 'cancel'; task: string }
   /** No task left in the run uses persistent task `task`: it stops here. */
   | { type: 'unserve'; task: string }
@@ -212,6 +245,8 @@ export interface Load {
   readonly at?: number
   /** Each server it runs, its base as fitted (`server-fit.ts`): cores it uses with no dependant's work. */
   readonly servers?: Record<string, number>
+  /** Each server it runs, the most memory its process tree held there (bytes). */
+  readonly held?: Record<string, number>
   /** Each server it started, ms from its spawn to its first dependant's: what that task waited. */
   readonly starts?: Record<string, number>
 }
@@ -280,7 +315,10 @@ export const PART_LISTS = ['violations', 'changed', 'removed'] as const
 export type PartList = (typeof PART_LISTS)[number]
 
 /** A result as JSON carries it: its output stays in the cache entry, and a violation's time is a string. */
-export type WiredResult = Omit<ExecuteResult, 'violations' | 'outputs' | 'stdout' | 'stderr'> & {
+export type WiredResult = Omit<
+  ExecuteResult,
+  'violations' | 'outputs' | 'stdout' | 'stderr' | 'foreignOutputs'
+> & {
   violations?: (Omit<ExecuteResult['violations'][number], 'timestamp'> & { timestamp: string })[]
   /** The copy of its entry it saved (`DepOrder.copy`). */
   copy?: string
@@ -290,6 +328,12 @@ export type WiredResult = Omit<ExecuteResult, 'violations' | 'outputs' | 'stdout
   cpuShare?: number
   /** Workspace-relative files under its outputs the task removed (an upstream's, a committed one): this machine removes them too. */
   removed?: string[]
+  /** The uncached upstreams whose files here its failed run changed, put away since: they are made again. */
+  spoiled?: string[]
+  /** A digest of the files `readBy` names that an uncached task left: two workers' copies of it may differ. */
+  laid?: string
+  /** A remote took the entry it names from that worker. */
+  sent?: true
   /** Dependency keys whose remote copy did not read back: this machine sends its own over them. */
   unread?: string[]
 }
@@ -310,6 +354,11 @@ export const HOST_ENV = [
   'TMP',
   'PNPM_HOME',
   'COREPACK_HOME',
+  'RUSTUP_HOME',
+  'CARGO_HOME',
+  'GOPATH',
+  'GOMODCACHE',
+  'GOCACHE',
   'XDG_CONFIG_HOME',
   'XDG_DATA_HOME',
   'XDG_CACHE_HOME',

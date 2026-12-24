@@ -4,7 +4,7 @@
 // (through the executor) and the persistent path (spawned in execute-task).
 
 import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, statSync } from 'node:fs'
-import { lstat, mkdir, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readdir, realpath, stat } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import path from 'node:path'
 import { bindableWrites, globDir, punchWalls } from './binds.js'
@@ -18,13 +18,12 @@ import type {
   ExecuteRequest,
   ResolvedSandboxConfig,
   SandboxViolation,
-  TaskNode,
   SandboxArmer,
   SandboxedNode,
   ReadableDep,
   DependencyReads,
   SandboxRequest,
-  Placeholder,
+  MadeFolder,
   WithheldLink,
 } from '@vzn/vx'
 
@@ -33,7 +32,7 @@ const {
   repoRootOf,
   atOrUnder,
   grantAlternatives,
-  isMountableLiteral,
+  namedPath,
   namesDirectory,
   loopbackPorts,
   replacedBySandbox,
@@ -41,9 +40,8 @@ const {
   toRealPath,
   nameDir,
   grantPrefix,
-  forgetPlaceholder,
   lstatOrAbsent,
-  notePlaceholder,
+  madeFolders,
   relPosix,
   restorableOutput,
   scannable,
@@ -242,8 +240,8 @@ export function standAtRoot(workspaceRoot: string): () => void {
  * only the files the outputs take, never what lies beside them.
  */
 export async function sandboxRequestFor(
-  node: Pick<TaskNode, 'projectDir'>,
-  sandbox: NonNullable<ExecConfig['sandbox']>,
+  node: { readonly projectDir: string; readonly outputs?: readonly string[] },
+  written: NonNullable<ExecConfig['sandbox']>,
   workspaceRoot: string,
   keyed: ReadonlySet<string> | undefined,
   /** The projects nested in this one (their dirs): a wall its grants do not reach. */
@@ -271,8 +269,11 @@ export async function sandboxRequestFor(
   // Linux mounts each path by name (`nameDir` keeps vx's own globs from
   // reading the project's as a pattern, and SRT is handed it literal).
   if (process.platform === 'linux') {
-    for (const d of [node.projectDir, home, workspaceRoot, toRealPath(workspaceRoot)]) nameDir(d)
+    for (const d of [node.projectDir, home, workspaceRoot, toRealPath(workspaceRoot)])
+      // Each folder above it too: `../../shared` in `[client]/shop` is a name under `[client]`.
+      for (let at = d; at !== path.dirname(at); at = path.dirname(at)) nameDir(at)
   }
+  const sandbox = withProjectWrites(written, node.projectDir)
   const bad = unmountable(home)
   if (bad !== null) throw new UserError(`exec.sandbox: ${home} ${bad.why}${bad.rest}`)
   const devTmp = tmpUnderDev()
@@ -393,14 +394,17 @@ export async function sandboxRequestFor(
   // Made before the walls judge the binds: a directory grant naming nothing
   // yet (`dist/`, `dist/**`) was judged as a file, its bind its parent, and
   // a root project's was refused for `.git`.
-  const placeholders = await prepareOutputsForBind(node.projectDir, writes)
-  let config: ResolvedSandboxConfig
-  try {
-    config = wallOff(resolved, workspaceRoot, walls, sealed, writeRoot)
-  } catch (err) {
-    await sweepPlaceholders(placeholders)
-    throw err
-  }
+  const made = await prepareOutputsForBind(node.projectDir, writes)
+  let config = wallOff(resolved, workspaceRoot, walls, sealed, writeRoot)
+  const named = node.outputs ?? []
+  const granted = new Set(
+    writes.map((w) => path.resolve(node.projectDir, namedPath(w) ?? grantPrefix(w))),
+  )
+  const startsWithout = made
+    .map((m) => m.path)
+    .filter((d) => granted.has(d) && named.includes(d))
+    .map(toRealPath)
+  if (startsWithout.length > 0) config = { ...config, startsWithout }
   const depLinks = [...dependencyReadLinks(depBinds, workspaceRoot), ...depFolderLinks].filter(
     (l) => !config.linkedReads?.some((o) => o.at === l.at),
   )
@@ -482,7 +486,7 @@ export async function sandboxRequestFor(
     ...(dependencyOutputs.length === 0 ? {} : { dependencyReads: [...dependencyOutputs] }),
     ...(dependencyReported.length === 0 ? {} : { dependencyReported: [...dependencyReported] }),
   }
-  return { sandbox: request, placeholders, withheld: links.withheld, unkeyed, reached }
+  return { sandbox: request, made, withheld: links.withheld, unkeyed, reached }
 }
 
 /**
@@ -945,73 +949,74 @@ export function reachedWithheld(
 }
 
 /**
- * Ensure each declared write path exists on the host as either an empty
- * file (a literal path) or a directory (a glob's static prefix, or a
- * literal ending in `/`) so bwrap's --bind can find a real fs entry to
- * mount. Without this, writes inside the sandbox to a non-existent
- * allowWrite path silently disappear (bwrap creates a tmpfs that
- * evaporates on exit).
- *
- * A literal that names nothing yet is a FILE — `dist/vx` for `bun build
- * --outfile dist/vx` — and the task that meant a directory (`write:
- * ['dist']`, then `mkdir -p dist`) met "File exists" from its own tool,
- * with the empty file left behind for every later run to meet again
- * (its `dist/**` clean matches nothing under a file; 2026-09-16). So a
- * directory is spelled `dist/`, and the files created here are returned
- * so the caller can take back the ones the task never wrote.
- *
- * `cleanOutputs` ran just before this in the cache-enabled path, so
- * we know any stale content was wiped; what's left is to materialize
- * the empty skeleton.
+ * The write grants with a place in the project named by its whole path, or
+ * under `~`, spelled from the project: what vx makes, takes back and lays as
+ * a link for `dist/` it does for `<project>/dist/`.
+ */
+function withProjectWrites<S extends NonNullable<ExecConfig['sandbox']>>(
+  sandbox: S,
+  projectDir: string,
+): S {
+  const write = sandbox.allow?.write
+  if (write?.some((g) => path.isAbsolute(g) || g.startsWith('~')) !== true) return sandbox
+  const real = toRealPath(projectDir)
+  const spelled = write.map((grant) => {
+    if (!path.isAbsolute(grant) && !grant.startsWith('~')) return grant
+    // `dist/.` names a folder, which the slash says once normalized.
+    const folder = namesDirectory(grant) ? '/' : ''
+    const abs = path.normalize(expandHome(grant) + folder)
+    const dir = [projectDir, real].find((d) => abs.startsWith(`${d}/`))
+    return dir === undefined ? grant : `./${abs.slice(dir.length + 1)}`
+  })
+  return { ...sandbox, allow: { ...sandbox.allow, write: spelled } }
+}
+
+/**
+ * Makes the folder each write grant needs on the host, so bwrap finds one to
+ * bind: a glob's static prefix, a literal ending in `/` (`dist/`), or the
+ * folder a literal file (`dist/vx`) is in. Without it, writes to a missing
+ * path silently disappear. Returns those it made: vx's own until the task
+ * writes in them (`sweepMadeFolders`).
  */
 async function prepareOutputsForBind(
   projectDir: string,
   outputs: readonly string[],
-): Promise<Placeholder[]> {
-  const placeholders: Placeholder[] = []
-  for (const g of outputs) {
-    const hasWildcard = !isMountableLiteral(g)
+): Promise<MadeFolder[]> {
+  const made: string[] = []
+  const make = async (dir: string): Promise<void> => {
+    const top = await mkdir(dir, { recursive: true })
+    if (top !== undefined) for (let d = dir; atOrUnder(d, top); d = path.dirname(d)) made.push(d)
+  }
+  for (const grant of outputs) {
+    // `app/\[id\]/` names the folder `app/[id]/`.
+    const g = namedPath(grant) ?? grant
+    const hasWildcard = namedPath(grant) === undefined
     // A grant OUTSIDE the project is the user's own path — never joined
     // onto the project dir, which would create a literal `~` there. Its
-    // directory is still created when the grant names one — a glob's
-    // static prefix, or a literal spelled `dir/` — because bwrap cannot
+    // directory is still created — a glob's static prefix, a literal
+    // spelled `dir/`, or the folder a file is in — because bwrap cannot
     // bind a directory that does not exist: `~/.bun/install/cache/**` on a
     // runner that has never populated it silently granted nothing, and the
     // task failed with the tool's own confusing message (`bun build
     // --compile` reported a network error for an unwritable cache;
     // 2026-09-05). The `dir/` spelling was skipped until 2026-09-29.
     if (path.isAbsolute(g) || g.startsWith('~')) {
-      if (!hasWildcard && !namesDirectory(g)) continue
+      // A file's folder too: the bind is the folder, and with none there the
+      // grant did nothing on the first machine to run the task.
       const abs = expandHome(hasWildcard ? grantPrefix(g) : g)
-      await mkdir(abs, { recursive: true }).catch(() => undefined)
+      const dir = hasWildcard || namesDirectory(g) ? abs : path.dirname(abs)
+      await mkdir(dir, { recursive: true }).catch(() => undefined)
       continue
     }
     const dir = hasWildcard || namesDirectory(g)
-    const abs = path.join(projectDir, hasWildcard ? grantPrefix(g) : g)
+    const abs = path.resolve(projectDir, hasWildcard ? grantPrefix(g) : g)
     try {
-      if (dir) {
-        await mkdir(abs, { recursive: true })
-        continue
-      }
-      // Whatever is already there is what the task meant — a grant on the
-      // project dir itself is a directory, and touching it as a file is
-      // an EISDIR, not a missing bind. `lstat`, and an exclusive create: a
-      // dangling link at the grant made vx, unsandboxed, create the empty
-      // file at the link's target in another project (item 1003).
-      if (await lstat(abs).catch(() => undefined)) continue
-      await mkdir(path.dirname(abs), { recursive: true })
-      try {
-        await writeFile(abs, '', { flag: 'wx' })
-      } catch (err) {
-        // Another task of this run, with the same grant, made it since the look above.
-        if ((err as NodeJS.ErrnoException).code === 'EEXIST') continue
-        throw err
-      }
-      const made = { path: abs, mtimeMs: (await lstat(abs)).mtimeMs }
-      placeholders.push(made)
-      notePlaceholder(abs, made.mtimeMs)
+      // A file is the command's to make: the bind is its folder (`bindOf`).
+      // An empty one made here was read, and saved, by the task beside it.
+      if (dir) await make(abs)
+      else if ((await lstat(abs).catch(() => undefined)) === undefined)
+        await make(path.dirname(abs))
     } catch (err) {
-      await sweepPlaceholders(placeholders)
       const code = (err as NodeJS.ErrnoException).code
       if (code !== 'EEXIST' && code !== 'ENOTDIR') throw err
       // A file stands where the grant needs a directory: `out.txt/` over a
@@ -1023,7 +1028,7 @@ async function prepareOutputsForBind(
       )
     }
   }
-  return placeholders
+  return madeFolders(made)
 }
 
 /**
@@ -1042,8 +1047,9 @@ async function makeLinkTargets(
   let made = false
   for (const g of writes) {
     if (path.isAbsolute(g) || g.startsWith('~')) continue
-    if (isMountableLiteral(g) && !namesDirectory(g)) continue
-    const at = path.resolve(projectDir, isMountableLiteral(g) ? g : grantPrefix(g))
+    const named = namedPath(g)
+    if (named !== undefined && !namesDirectory(g)) continue
+    const at = path.resolve(projectDir, named ?? grantPrefix(g))
     if ((await stat(at).catch(() => undefined)) !== undefined) continue
     // The link may sit above the grant (`dist/types/` over `dist -> build`).
     if (!(await linkOnPath(projectDir, at))) continue
@@ -1157,66 +1163,6 @@ function wallOff(
     ...(writeGlobs === undefined ? {} : { writeGlobs }),
     ...(reads.length === 0 ? {} : { walled: { reads, walls } }),
   }
-}
-
-/**
- * Remove the placeholder files the task never wrote — still empty, mtime
- * untouched — and return their paths. What the task wrote is its output
- * and stays; what it did not is vx's own litter, and litter under a
- * declared output would be archived as the task's (an empty `dist/vx`
- * saved as a build) or, as a file where the task wanted a directory,
- * would fail every later run the same way.
- */
-export async function sweepPlaceholders(placeholders: readonly Placeholder[]): Promise<string[]> {
-  const untouched: string[] = []
-  for (const p of placeholders) {
-    // `lstat`: a link the task put in the placeholder's place is its
-    // output, never vx's litter to remove (item 1003).
-    const st = await lstat(p.path).catch(() => undefined)
-    if (st === undefined || !st.isFile() || st.size !== 0 || st.mtimeMs !== p.mtimeMs) {
-      forgetPlaceholder(p.path)
-      continue
-    }
-    await rm(p.path, { force: true })
-    untouched.push(p.path)
-  }
-  return untouched
-}
-
-/**
- * One sweep, however many askers, each getting the SAME list.
- *
- * A failed persistent task has two askers — the child's exit handler and
- * the readiness failure that reports the hint — and a second
- * `sweepPlaceholders` cannot serve the later one: the first one's `rm`
- * already happened, so it finds nothing and names nothing. Collecting
- * both lists and unioning them does not close it either, because a sweep
- * still between its `rm` and its return has published nothing yet, and
- * the union is then empty on both sides. Sharing the one promise is what
- * makes the answer independent of who asked first.
- */
-export function placeholderSweeper(placeholders: readonly Placeholder[]): () => Promise<string[]> {
-  let once: Promise<string[]> | undefined
-  return () => (once ??= sweepPlaceholders(placeholders))
-}
-
-/**
- * The line a failed task gets for a placeholder it never wrote. Not a
- * diagnosis — the task may have died before its first write — but the
- * one clue to the trap: a grant that meant a directory is bound as a
- * file, and the task's own `mkdir` says only "File exists" (or "Not a
- * directory" for a path inside it, B-96). Added when
- * the task already failed and the sandbox reported nothing else, so it
- * never reddens a pass and never buries a real denial.
- */
-export function untouchedPlaceholderLine(projectDir: string, placeholder: string): string {
-  const rel = relPosix(projectDir, placeholder)
-  return (
-    `vx: the sandbox write grant \`${rel}\` named nothing on disk, so vx bound it as an empty ` +
-    `file, which the task never wrote (removed again). If the task creates a directory there ` +
-    `("File exists" or "Not a directory" from its own mkdir), spell the grant \`${rel}/\` — a literal without the ` +
-    `slash is a file.`
-  )
 }
 
 /**

@@ -60,12 +60,11 @@ export function containerOf(probe: ContainerProbe = {}): Container {
         : {}),
     ...(memory !== undefined
       ? {
-          memory: () => held(path.join(root, memory), 'memory.current', 'inactive_file'),
+          memory: () => held(path.join(root, memory), 'memory.current', ''),
         }
       : m1 !== undefined
         ? {
-            memory: () =>
-              held(path.join(root, 'memory', m1), 'memory.usage_in_bytes', 'total_inactive_file'),
+            memory: () => held(path.join(root, 'memory', m1), 'memory.usage_in_bytes', 'total_'),
           }
         : {}),
   }
@@ -105,11 +104,13 @@ function memoryV1(dir: string): number | undefined {
   return n !== undefined && n < 2 ** 60 ? n : undefined
 }
 
-function held(dir: string, usage: string, cache: string): number | undefined {
+/** Its use less its file cache: a page read twice is `active_file`, and the kernel drops that too. */
+function held(dir: string, usage: string, prefix: string): number | undefined {
   const n = number(read(path.join(dir, usage)))
-  return n === undefined
-    ? undefined
-    : Math.max(0, n - (field(read(path.join(dir, 'memory.stat')), cache) ?? 0))
+  if (n === undefined) return undefined
+  const stat = read(path.join(dir, 'memory.stat'))
+  const cache = (name: string) => field(stat, `${prefix}${name}`) ?? 0
+  return Math.max(0, n - cache('inactive_file') - cache('active_file'))
 }
 
 const scaled = (n: number | undefined, by: number): number | undefined =>

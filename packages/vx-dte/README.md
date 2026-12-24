@@ -186,6 +186,8 @@ and `--memory` come from `cpu` and `memory`.
 
 - The container clones this checkout (mounted read-only) into its own
   filesystem, at its tracked files as they are, uncommitted changes too.
+- `HEAD` there is this checkout's own commit, so a task that reads the
+  commit id gets the real one.
 - It runs `prepare`, then the workspace's own
   `node_modules/.bin/vx dte worker`.
 - So the image needs Bun and git, and `prepare` installs vx.
@@ -579,6 +581,9 @@ one of its cores is free and the task's memory fits.
   goes back to the queue at once.
 - A worker's use counts what its running tasks used on their last run
   (history's measured CPU and peak RAM).
+- Plus the most memory each server on it has held, once per server.
+- A task killed for memory needs what it had reached. Killed having filled
+  half of its worker, it goes to a bigger one next time.
 - Plus the cores its machine spends on no task of the run while it runs
   some: each frame's load less its tasks', averaged.
 - That overhead is a GitHub runner's own agent and the like: 0.6 to 1.1
@@ -636,6 +641,8 @@ a worker of the platform core placed it on.
   none runs only on this machine's.
 - A worker of another platform runs only the tasks that name it, so they
   never wait behind the rest. It leaves when they are done.
+- With no size of this machine's platform, a task naming none runs on the
+  first size's.
 - The run starts a worker of each platform its work needs.
 - A task none of whose platforms any size has refuses the run before a
   worker starts.
@@ -661,6 +668,23 @@ restore there.
   restores its output, never its files.
 - Under `--cache-download=toplevel` or `none`, a task's files it defers land
   here only if a task here needs them.
+- A task whose dependency `--exclude-dependencies` left out is refused by
+  name when that dependency has outputs: no worker has its files.
+
+**What a task starts from.** The bytes one machine would start it from,
+whatever ran on its worker before.
+
+<details><summary>Details</summary>
+
+- A committed output starts as the commit has it, or as edited here: the
+  run sends an edited one with the task.
+- A retry starts from what the first try found.
+- A file its dependency deleted is gone on every worker that runs a
+  dependant.
+- An uncached task's copy on another worker has as many tries as the task,
+  and one that wrote no declared output failed.
+
+</details>
 
 **Sandboxed tasks.** A sandboxed task runs on a worker inside the worker's
 own sandbox, with the same `exec.sandbox`, built there
@@ -706,6 +730,11 @@ bounds a run's.
 - Two runs that make one key at once each land their own; the cache keeps
   one whole entry, and a later hit lands that one.
 - A cached one is saved here once its files land.
+- A file someone writes in its output folder here while it runs stays as
+  they wrote it. This machine then saves no entry of it.
+- Under `outputs.clean: false` an older run's files stay beside the ones
+  that land. A hit restores only the entry, and a task keyed on one of
+  those older files is not saved, since no worker has it.
 - An output over 256 KB is read from the entry first.
 - A task that declares no output (a test, a lint) is done here once its
   worker says so.
@@ -758,8 +787,8 @@ a plugin changes where a command runs, never what it is.
 <details><summary>Details</summary>
 
 - A task runs with the orchestrator's environment under the worker's root.
-- `HOME`, `TMPDIR`, `USER` and the like are the worker's own, unless the
-  task's `env.define` sets them or its `inputs.env` keys them.
+- `HOME`, `TMPDIR`, `USER`, `CARGO_HOME`, `GOPATH` and the like are the
+  worker's own, unless the task's `env.define` sets them or its `inputs.env` keys them.
 - A keyed one is the orchestrator's value, or unset where it is unset
   there. So the worker runs on what the key saw.
 - A pattern (`TMP*`) keys each name it covers: one unset on the
@@ -784,7 +813,7 @@ answers "1.4.3" on this worker, "1.4.4" on the run's machine, …``.
 **Dependencies' files.** A worker restores, by key, the declared outputs of
 every task the one it runs depends on.
 
-- It restores each after its own dependencies, so an additive task's
+- It downloads them at once and lays each after its own dependencies, so an additive task's
   rewrite of an upstream file stands.
 - It skips the ones it ran or restored before.
 - Before a restore it removes other files under those outputs, as a hit
@@ -804,9 +833,13 @@ every task the one it runs depends on.
   makes its own copy, once.
 - Workers make them at the same time: an idle one starts its copy while the
   first runs, when more dependants wait for it than that worker has room for.
+- A copy that fails on one worker is made on another. Once it failed on each,
+  or two workers failed while making it, its dependants fail, saying why.
 - Later, a dependant goes to a worker that has the files. It waits there no
   longer than the task takes to run, then a free worker makes a copy.
 - Two copies may differ, as two runs of an uncached task may.
+- A cached dependant whose key read one is saved only where it read the same
+  bytes.
 - A sandboxed one with no write grant leaves no file, so its dependants go
   anywhere.
 - An idle worker holding such files stays while a task to come reads them.
@@ -820,6 +853,8 @@ every task the one it runs depends on.
 - That worker takes no more tasks, and the task runs on another. A second
   fault fails the run.
 - The run says each fault as it comes, naming the worker and its reason.
+- An uncached task whose files no entry can hold (a link to an absolute
+  path, as a Python environment has) passes when nothing asks for them.
 - A task whose files are over the remote's upload limit fails, naming the
   size and the limit. It is not run twice, and its worker goes on.
 - It passes with a warning when nothing in the run needs its files: no task
@@ -872,13 +907,21 @@ The same goes for a task core would not save:
 - one whose outputs hold a committed file reached through a linked output
   directory (`dist -> build`): no key names it, so a hit put old bytes back
   over a newer commit
-- one that left a tracked file under its project changed on its worker (a
-  formatter's input)
-- one that found an untracked, unignored file under its project there (its
-  outputs and its dependencies' aside), which this machine never sees
+- one that may have read other bytes than its key names, because a task on
+  its worker changed them, even if only while it ran
 
-For those last two, core withholds its own save when the key read that file
-or its inputs declare it, and says so.
+The files that count for that last one:
+
+- the inputs and outputs of the task, of each dependency, near or far, and
+  of the dev servers it uses, behind a committed link too
+- every file of the project, for a task that declares no inputs
+- a git-ignored file too, when an input names it outright
+
+A change to any other file keeps no result out of the cache. Core withholds
+its own save too, and says which file changed.
+
+- An uncached task that rewrote a committed input is followed: its cached
+  dependants run, and their keys never replay the build of the old file.
 
 - An untracked one, core says, is in the checkout where it ran, untracked
   there, but not in this one.
@@ -956,8 +999,9 @@ executor declares `timeouts`).
   failed.
 - Core asks for this (`ExecuteRequest.attempt`): the worker, or what ran
   beside it, may be the flake.
-- With no other worker of its platform in the run, it runs there again
-  rather than wait.
+- With no other worker of its platform in the run, or none as big, it runs
+  there again rather than wait.
+- Its worker stays while the retry is to come.
 - A worker still holding a cancelled attempt that it has not answered
   takes no new attempt of that task until it ends that one. Its end is
   never counted as the retry's.
@@ -966,6 +1010,9 @@ executor declares `timeouts`).
   is not learned as the task's either.
 
 </details>
+
+**CI faults.** A `5xx` or no answer from GitHub or GitLab to a request for
+workers is asked again for up to a minute.
 
 **Relay faults.** A relay that answers nothing for 10 s, every try counted,
 fails every task not done (`the relay is unreachable`).
@@ -1167,6 +1214,8 @@ next run plans by it before any worker of that size joins.
   long, rather than end it on the dot.
 - Each server's base is `@vzn/vx-dte#server-base:<task>`, its start that
   measure's time.
+- The most memory it held is `@vzn/vx-dte#server-memory:<task>`, in MiB:
+  its worker books it once, beside its tasks'.
 - Core keeps them in the run's history.
 - A history plugin (`@vzn/vx-history`) shares them as it shares task
   timings.
@@ -1409,9 +1458,8 @@ next time (`TaskExecutor.advice`).
 - Raise a size's `max`, or change its `cpu` and `memory`, by them.
 - They are in the footer and the run summary, and `@vzn/vx-ci` prints them
   under "Workers to declare".
-- The replays get 2 s at the run's end. Past that, no `best`, `more` or
-  `any` line is given, not even from the replays that finished, and the
-  footer says `best  not worked out` instead; the summary has none.
+- The replays get 0.1 s at the run's end, so a run of many tasks has none
+  of these lines.
 
 <details><summary>Details</summary>
 
@@ -1492,7 +1540,7 @@ order of preference. `exec.worker` picks one.
 - `memory` (bytes, or `'8GB'`, `'512MiB'`) is what the run counts on when it
   starts one, until the worker reports what its machine has.
 - `max` is how many of it may be in the run at once, a lost one replaced.
-  Absent, there is no cap.
+  Absent, there is no cap. `0` turns the size off: no task is planned on it.
 - `platform` is its machines' platform: `linux-x64`, `linux-arm64`,
   `darwin-x64` or `darwin-arm64`.
 - Absent, the size is planned as this machine's platform and not checked on

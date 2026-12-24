@@ -409,3 +409,53 @@ it('asks git for the checkout’s edits once for all tasks that wait on the answ
   over[1]!(2)
   expect(await Promise.all(waiting)).toEqual([2, 2, 2])
 })
+
+// A generator that declares nothing changed a committed file on the worker,
+// and the formatter over it wrote it again: what the generator changed was
+// held against all above the formatter, which ran again on every run.
+it('hits above a formatter that wrote an uncached generator’s committed file again', async () => {
+  const files = {
+    'g/schema': '1\n',
+    'g/gen/x': 'fmt 1\n',
+    'g/vx.config.mjs': `export default { name: 'g', tasks: {
+  gen: { exec: { command: 'cat schema > gen/x' }, inputs: { files: ['schema'] } },
+  fmt: { dependsOn: ['gen'], exec: { command: "sed 's/^/fmt /' gen/x > gen/y && mv gen/y gen/x" }, inputs: { files: ['vx.config.mjs'] }, outputs: { files: ['gen/**'] }, cache: true },
+  build: { dependsOn: ['fmt'], exec: { command: 'mkdir -p out && cat gen/x > out/o && echo built-g' }, inputs: { files: ['schema'] }, outputs: { files: ['out/**'] }, cache: true },
+} }
+`,
+    'h/vx.config.mjs': `export default { name: 'h', tasks: {
+  bytes: { dependsOn: ['g#fmt'], exec: { command: 'mkdir -p out && cat ../g/gen/x > out/o && echo built-h' }, inputs: { tasks: [], files: ['vx.config.mjs'], workspaceFiles: ['g/gen/**'] }, outputs: { files: ['out/**'] }, cache: true },
+} }
+`,
+  }
+  for (const [rel, text] of Object.entries(files)) {
+    await mkdir(path.dirname(path.join(root, rel)), { recursive: true })
+    await writeFile(path.join(root, rel), text)
+  }
+  const git = (...a: string[]) => Bun.spawnSync(['git', ...a], { cwd: root })
+  const relock = vx(['lock'])
+  expect([relock.exitCode, relock.stderr.toString()]).toEqual([0, expect.any(String)])
+  const commit = () => {
+    git('add', '-A')
+    git('-c', 'user.email=t@vx.local', '-c', 'user.name=t', 'commit', '-qm', 'g')
+  }
+  commit()
+  const run = () => {
+    const r = vx(['run', 'g#build', 'h#bytes'], 'e2e-formatted')
+    const out = r.stdout.toString() + r.stderr.toString()
+    expect([r.exitCode, out]).toEqual([0, expect.any(String)])
+    return out
+  }
+  const built = async () =>
+    Promise.all(['g/out/o', 'h/out/o'].map((f) => readFile(path.join(root, f), 'utf8')))
+  run()
+  expect(await built()).toEqual(['fmt 1\n', 'fmt 1\n'])
+  const again = run()
+  expect(again).not.toContain('changed where it ran')
+  expect(again).toContain('local 3✓')
+  // CONTROL: what the generator makes of other sources is read, not hit over.
+  await writeFile(path.join(root, 'g/schema'), '2\n')
+  commit()
+  run()
+  expect(await built()).toEqual(['fmt 2\n', 'fmt 2\n'])
+}, 60_000)

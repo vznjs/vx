@@ -818,7 +818,7 @@ function isTokenAsk(req: Request): boolean {
 
 // PR #4146, 2026-10-23: one 503 from GitHub's token endpoint ended small#2
 // before it joined.
-it('asks GitHub for an OIDC token again after a 5xx, three tries at most, never after a 4xx', async () => {
+it('asks GitHub for an OIDC token again after a 5xx, for ten seconds at most, never after a 4xx', async () => {
   let calls = 0
   let fail = [503, 502]
   const issuer = Bun.serve({
@@ -839,7 +839,9 @@ it('asks GitHub for an OIDC token again after a 5xx, three tries at most, never 
   expect(calls).toBe(3)
   calls = 0
   fail = [503, 503, 503, 503]
-  await expect(oidcToken(url, 'b', 'aud')).rejects.toThrow("GitHub's OIDC token: HTTP 503")
+  await expect(oidcToken(url, 'b', 'aud', { ms: 1_000, tries: 20 })).rejects.toThrow(
+    "GitHub's OIDC token: HTTP 503",
+  )
   expect(calls).toBe(3)
   calls = 0
   fail = [401]
@@ -849,7 +851,7 @@ it('asks GitHub for an OIDC token again after a 5xx, three tries at most, never 
 
 // 2026-11-30: a slow minute of GitHub's token endpoint ended four workers
 // in a day before they joined. A join, with nothing else to do, waits longer.
-it('asks GitHub for a join token past three failed tries, a hello token three at most', async () => {
+it('asks GitHub for a join token or a hello token past three failed tries', async () => {
   let calls = 0
   let fail: number[] = []
   const issuer = Bun.serve({
@@ -875,8 +877,8 @@ it('asks GitHub for a join token past three failed tries, a hello token three at
     expect(calls).toBe(4)
     calls = 0
     fail = [503, 503, 503, 503]
-    await expect(proof.sign!(['hello', R, 'h'])).rejects.toThrow("GitHub's OIDC token: HTTP 503")
-    expect(calls).toBe(3)
+    expect(await proof.sign!(['hello', R, 'h'])).toBe('tok')
+    expect(calls).toBe(5)
   } finally {
     for (const k of [
       'ACTIONS_ID_TOKEN_REQUEST_URL',

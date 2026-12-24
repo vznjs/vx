@@ -78,7 +78,9 @@ A task waits up to `timeoutMs` for a server that answered before in the run.
 
 It waits up to 10 s for one that takes connections and has not answered yet, such as one that starts on its first request.
 
-One no connection reaches (a laptop off the VPN) holds a task for core's `run.pluginTimeout` (3 s) at most.
+One no connection reaches (a laptop off the VPN) holds a run for core's `run.pluginTimeout` (3 s): the first downloads wait, the rest are not asked.
+
+One that refuses the first read turns the remote off at once on a laptop. A job with a CI token tries on for 3 s, as the server may be restarting.
 
 A server that answered in the run and then refuses connections is restarting: uploads try on for up to 30 s, and the remote stays on.
 
@@ -97,6 +99,9 @@ A CI job's requests carry its own OIDC token. The server's `ALLOW` decides wheth
 - On GitHub Actions the job's token is asked for the server's origin, and asked again before it ends.
 
   After a 5xx, a 429 or no answer from GitHub it is asked again, `retries` + 1 tries in all (3 by default), before the remote turns off.
+
+  A token it still holds is used until it ends, and a new one asked for meanwhile.
+  With none left, it is asked for during 30 s before the remote turns off.
 
   The job needs `permissions: id-token: write`, which sets `ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN`.
 

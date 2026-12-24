@@ -33,7 +33,7 @@ import {
 } from './task-hash.js'
 
 /** Moves every remembered run: bump it when what a token stands for changes. */
-const RUN_MEMO_VERSION = 'run-memo-v2'
+const RUN_MEMO_VERSION = 'run-memo-v3'
 
 export interface RunKeysArgs {
   nodes: Map<string, TaskNode>
@@ -51,7 +51,11 @@ const RUN_PARTS = memoParts<RunKeysArgs>({
   claimedFiles: (files) => JSON.stringify([...files].sort()),
   nestedDirsByProject: (dirs) => JSON.stringify([...dirs]),
   // Which outputs git ignores decides which a reader may see (`readableOutputs`).
-  gitFilesCache: (git) => [...git.ignoredOutputs].sort().join('\0'),
+  // `outputLinks`: whether a root output may be read (`rootOutputReach`).
+  gitFilesCache: (git) =>
+    [...[...git.ignoredOutputs].sort(), '', ...git.outputLinks, '', ...git.readerLinks]
+      .flat()
+      .join('\0'),
   // Folded into a config's key; a remembered graph's token names the
   // lock, not `.vx/workspace` or the variables.
   hashCache: (hc) =>
@@ -82,6 +86,7 @@ const NODE_PARTS = memoParts<TaskNode, HashCache>({
   worker: unread('placement only, as `exec.worker` in the config hash'),
   outputWalls: unread('where outputs stop, from the projects `nestedDirsByProject` folds'),
   excludedUpstream: onlyAbsent('its key folds an outcome this run decides'),
+  excludedMakers: unread('placement only'),
 })
 
 /**

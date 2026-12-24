@@ -125,18 +125,18 @@ it('a failed task whose kept failures were pruned says so, not that it printed n
   db.run('DELETE FROM failures WHERE run_id = ?', [runIds['bad']!])
   const said = () => vx('last', runIds['bad']!, '--log', 'a#bad')
   try {
-    // Within the newest 50: not pruning, so it does not say so.
+    // An older run kept its own: no pruning took this one's.
+    db.run(
+      "INSERT INTO failures(run_id, task_id, output, locations) VALUES ('00', 'a#x', '', '[]')",
+    )
     expect(said()).toEqual({
       code: 0,
       out: '',
       err: noticed('vx last: a#bad ended failed, and this run kept no output for it\n', 'info'),
     })
-    // 50 newer failed runs: past the window.
-    for (let i = 0; i < 50; i++)
-      db.run(
-        "INSERT INTO failures(run_id, task_id, output, locations) VALUES (?, 'a#x', '', '[]')",
-        [`zz-${String(i).padStart(2, '0')}`],
-      )
+    // Only a newer one did, whatever their number: pruning takes the oldest
+    // first, and one run's output alone can fill the 8 MB.
+    db.run("UPDATE failures SET run_id = 'zz' WHERE run_id = '00'")
     expect(said()).toEqual({
       code: 0,
       out: '',
@@ -146,7 +146,7 @@ it('a failed task whose kept failures were pruned says so, not that it printed n
       ),
     })
   } finally {
-    db.run("DELETE FROM failures WHERE run_id LIKE 'zz-%'")
+    db.run("DELETE FROM failures WHERE run_id IN ('00', 'zz')")
     for (const r of kept)
       db.run(
         'INSERT INTO failures(run_id, task_id, input_moved, output, locations, sandbox_fix) VALUES (?, ?, ?, ?, ?, ?)',

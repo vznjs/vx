@@ -562,7 +562,7 @@ describe('Cache.key', () => {
     expect(files.map((r) => r.name).sort()).toEqual(['one.txt', 'two.txt'])
     // Total rows = sum of every component above.
     expect(byKind('format')).toEqual([
-      { name: 'cache-version', hash: 'vx-cache-v57' },
+      { name: 'cache-version', hash: 'vx-cache-v58' },
       { name: 'vx-version', hash: '0.0.0' },
     ])
     expect(sink.length).toBe(2 + 1 + 1 + 2 + 1 + 1 + 1 + 2)
@@ -3827,7 +3827,7 @@ describe('skip-restore staleness — millisecond mtimes (the v22 KNOWN-OPEN fix)
       entry: { taskId: 'pkg#build', command: 'b', durationMs: 1, stdout: '' },
     })
     // What the miss path does after every save (miss-save.ts).
-    cache.memo.recordOutputStamps(hash, projectDir, workspaceRoot)
+    void cache.memo.recordOutputStamps(hash, projectDir, workspaceRoot)
     return outFile
   }
 
@@ -3835,7 +3835,7 @@ describe('skip-restore staleness — millisecond mtimes (the v22 KNOWN-OPEN fix)
   /** A restore as the hit path runs it: extract, then stamp (hit-restore.ts). */
   const restore = async (hash: string) => {
     await cache.restoreOutputs(hash, projectDir)
-    cache.memo.recordOutputStamps(hash, projectDir, workspaceRoot)
+    void cache.memo.recordOutputStamps(hash, projectDir, workspaceRoot)
   }
 
   it('a same-size different-content rewrite is detected (was invisible within one second)', async () => {
@@ -3942,7 +3942,7 @@ describe('skip-restore staleness — millisecond mtimes (the v22 KNOWN-OPEN fix)
         outputFiles: [outFile],
         entry: { taskId: 'pkg#build', command: 'b', durationMs: 1, stdout: '' },
       })
-      cache.memo.recordOutputStamps(hash, projectDir, workspaceRoot)
+      void cache.memo.recordOutputStamps(hash, projectDir, workspaceRoot)
     }
     // The control: the rows really are identical but for the stamp.
     const strip = (h: string) => rowsOf(h).map(({ ino: _i, ctimeMs: _c, ...r }) => r)

@@ -250,7 +250,7 @@ it(
       await rm(root, { recursive: true, force: true })
       return r.code === 0 ? null : r.out + r.err
     }
-    const refusal = "leave it out of lib#t's inputs.tasks, so its key hashes those bytes instead"
+    const refusal = "drop that entry, as lib#t's key already covers those files through lib#mid"
     // A direct dependant is told it depends, and only the fix left to it.
     const direct =
       "leave lib#build out of lib#t's inputs.tasks, so its key hashes those bytes instead"

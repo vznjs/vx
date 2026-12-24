@@ -1,0 +1,629 @@
+// What git does to a committed output around and during a run (a reset, a pull,
+// a checkout, a filter), and what a user saves at its edges, stays right.
+
+import { existsSync, lstatSync } from 'node:fs'
+import { appendFile, chmod, readFile, rm } from 'node:fs/promises'
+import path from 'node:path'
+import { expect, it, spyOn } from 'bun:test'
+import { GitFilesCache, populateGitFilesCache } from '../src/cache/git-inputs.js'
+import { OutputGuard } from '../src/orchestrator/attempt-outputs.js'
+import { identityOf, noteAt, noteCommitted } from '../src/orchestrator/committed-notes.js'
+import { acquireRunLock } from '../src/orchestrator/run-lock.js'
+import type { Logger } from '../src/report/index.js'
+import { adder, at, build, freshEach, HIT, list, root, TIMEOUT } from './helpers/committed-adder.js'
+import { writeLocalWorkspace } from './helpers/local-workspace.js'
+import { run } from './helpers/orchestrator.js'
+import { BIN, vxSync } from './helpers/vx.js'
+import { git } from './helpers/workspace.js'
+
+const nullLogger: Logger = { status() {}, taskStdout() {}, taskStderr() {}, taskComplete() {} }
+
+freshEach()
+
+for (const [what, stage, undo] of [
+  ['git add', [['add', '-A']], ['reset', '-q']],
+  ['a commit', [['commit', '-q', '-a', '-m', 'built']], ['reset', '-q', 'HEAD~1']],
+] as const)
+  it(
+    `a command that adds to a committed file adds no line more once ${what} is undone`,
+    async () => {
+      await adder()
+      await Bun.write(at('src/a.txt'), 'b\n')
+      build()
+      for (const args of stage) git(root, ...args)
+      build()
+      const built = await list()
+      git(root, ...undo)
+      build()
+      expect(await list()).toBe(built)
+      await Bun.write(at('src/a.txt'), 'c\n')
+      build()
+      expect(await list()).toBe('base b c')
+    },
+    TIMEOUT,
+  )
+
+for (const [what, attr] of [
+  ['line ends', 'text eol=crlf'],
+  ['a filter', 'filter=up'],
+] as const)
+  for (const step of ['staged', 'committed'] as const)
+    it(
+      `a command that adds to a committed file git stores through ${what} keeps the result ${step} since`,
+      async () => {
+        git(root, 'config', 'filter.up.clean', 'tr a-z A-Z')
+        git(root, 'config', 'filter.up.smudge', 'tr A-Z a-z')
+        await adder()
+        await Bun.write(at('.gitattributes'), `out/list ${attr}\n`)
+        git(root, 'add', '-A')
+        git(root, 'commit', '-q', '-m', 'attributes')
+        await rm(at('out/list'))
+        git(root, 'checkout', '-q', 'out/list')
+        build()
+        git(root, 'add', '-A')
+        if (step === 'committed') git(root, 'commit', '-q', '-m', 'built')
+        build()
+        await Bun.write(at('src/a.txt'), 'b\n')
+        build()
+        expect((await list()).replaceAll('\r', '')).toBe('base a b')
+      },
+      TIMEOUT,
+    )
+
+it(
+  'text saved in a file its task wrote, once vx laid what the command starts from, is there after the next run',
+  async () => {
+    await adder('', 'cat src/a.txt >> out/list; cat src/a.txt >> out/page')
+    // An edit of the user's, not committed, is what each build starts from.
+    await Bun.write(at('out/list'), 'base\nmine\n')
+    build()
+    await Bun.write(at('src/a.txt'), 'b\n')
+    // The edit is laid first: the user saves while git gives the page's version.
+    await Bun.write(
+      at('.tbin/git'),
+      `#!/bin/sh\ncase "$*" in *cat-file*--filters*) echo typed >> ${at('out/list')};; esac\nexec ${Bun.which('git')} "$@"\n`,
+    )
+    await chmod(at('.tbin/git'), 0o755)
+    const said = vxSync(root, ['run', 'build'], {
+      env: { PATH: `${at('.tbin')}:${process.env['PATH']}` },
+    }).text
+    expect(await list()).toBe('base mine typed b')
+    expect(said).toContain("out/list was changed after the task's key was taken")
+    await Bun.write(at('src/a.txt'), 'c\n')
+    build()
+    expect(await list()).toBe('base mine typed c')
+  },
+  TIMEOUT,
+)
+
+it(
+  'text saved in a committed output its task left alone, just after the command, is there after the next run',
+  async () => {
+    await adder('', 'cat src/a.txt > out/list')
+    build()
+    await Bun.write(at('src/a.txt'), 'b\n')
+    // The user saves once vx has looked at what the command left.
+    const { noteLeft } = OutputGuard.prototype
+    const looked = spyOn(OutputGuard.prototype, 'noteLeft').mockImplementation(async function (
+      this: OutputGuard,
+      passed: boolean,
+    ) {
+      await noteLeft.call(this, passed)
+      await appendFile(at('out/page'), 'typed\n')
+    })
+    try {
+      await run({ cwd: root, tasks: ['build'], log: nullLogger })
+      expect(looked).toHaveBeenCalledTimes(1)
+    } finally {
+      looked.mockRestore()
+    }
+    await Bun.write(at('src/a.txt'), 'c\n')
+    build()
+    expect(await readFile(at('out/page'), 'utf8')).toBe('page\ntyped\n')
+  },
+  TIMEOUT,
+)
+
+it('a committed output saved over since vx judged it gets no note', async () => {
+  await adder()
+  const abs = at('out/list')
+  const st = lstatSync(abs)
+  const note = (seen: string) => {
+    noteCommitted(root, [{ abs, start: undefined, seen }], undefined)
+    return noteAt(root, abs, st)
+  }
+  expect(note(identityOf(st))).toBeDefined()
+  expect(note('1:1')).toBeUndefined()
+})
+
+for (const [what, change, held] of [
+  ['changed', 'echo theirs > out/page', 'theirs\n'],
+  ['added', 'echo theirs > out/new', 'page\n'],
+  ['removed', 'rm out/page', undefined],
+] as const)
+  it(
+    `a committed output a git pull ${what} while an attempt fails stays so, and the task is not retried`,
+    async () => {
+      // The first attempt stands in for the user who pulls, then fails.
+      await adder(
+        ', retries: 1',
+        'cat src/a.txt >> out/list; if [ -f .tpull ]; then rm .tpull; git merge -q theirs; exit 1; fi',
+      )
+      git(root, 'checkout', '-q', '-b', 'theirs')
+      await Bun.$`sh -c ${change}`.cwd(root)
+      git(root, 'add', '-A')
+      git(root, 'commit', '-q', '-m', 'theirs')
+      git(root, 'checkout', '-q', '-')
+      await Bun.write(at('.tpull'), '')
+      const said = build()
+      expect(said).toContain('r#build is not retried: git changed out/')
+      expect(existsSync(at('out/page')) ? await readFile(at('out/page'), 'utf8') : undefined).toBe(
+        held,
+      )
+      expect(existsSync(at('out/new'))).toBe(what === 'added')
+      build()
+      expect(await list()).toBe('base a')
+      expect(git(root, 'status', '--short', '-uno').trim()).toBe('M out/list')
+    },
+    TIMEOUT,
+  )
+
+it('git lists a big repository once when its index moves during a run, not once a folder', async () => {
+  const dirs = Array.from({ length: 30 }, (_, i) => `p${i}/dist`)
+  for (const d of dirs) await Bun.write(at(`${d}/a`), 'a')
+  git(root, 'add', '-A')
+  const cache = new GitFilesCache()
+  await populateGitFilesCache(
+    root,
+    dirs.map((d) => at(path.dirname(d))),
+    cache,
+  )
+  for (const d of dirs) await Bun.write(at(`${d}/new`), 'n')
+  git(root, 'add', '-A')
+  const spawned = spyOn(Bun, 'spawnSync')
+  try {
+    for (const _ of [1, 2])
+      for (const d of dirs) {
+        const committed = cache.committedIn(at(d))
+        expect([committed(at(`${d}/new`)), committed(at(`${d}/none`))]).toEqual([true, false])
+      }
+    expect(spawned.mock.calls.length).toBeLessThan(12)
+  } finally {
+    spawned.mockRestore()
+  }
+})
+
+it(
+  'a commit of what an attempt left, made before it fails, keeps its retry',
+  async () => {
+    // The command stands in for the user who commits beside it.
+    await adder(
+      ', retries: 1',
+      'cat src/a.txt >> out/list; if [ -f .tonce ]; then rm .tonce; git commit -qam wip; exit 1; fi',
+    )
+    await Bun.write(at('.tonce'), '')
+    const said = build()
+    expect(said).toContain('retrying r#build (attempt 2/2)')
+    expect(said).not.toContain('not retried')
+    expect(await list()).toBe('base a')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a new page staged while an attempt fails stays, with what was typed since, and in no entry',
+  async () => {
+    // The first attempt stands in for the user, then fails.
+    await adder(
+      ', retries: 1',
+      'cat src/a.txt > out/list; if [ -f .tadd ]; then rm .tadd; echo mine > out/new; git add out/new; echo more >> out/new; exit 1; fi',
+    )
+    await Bun.write(at('.tadd'), '')
+    const said = build()
+    expect(said).toContain('retrying r#build (attempt 2/2)')
+    expect(said).toContain('out/new was changed while an attempt that failed ran')
+    expect(await readFile(at('out/new'), 'utf8')).toBe('mine\nmore\n')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a command that stages its own output is retried',
+  async () => {
+    await adder(
+      ', retries: 1',
+      'cat src/a.txt >> out/list; git add out/list; if [ -f .tonce ]; then rm .tonce; exit 1; fi',
+    )
+    await Bun.write(at('.tonce'), '')
+    const said = build()
+    expect(said).toContain('retrying r#build (attempt 2/2)')
+    expect(said).not.toContain('not retried')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a file a git pull brings into the outputs of a task still waiting its turn stays, and no entry holds it',
+  async () => {
+    await adder()
+    // `slow` stands in for the user who pulls while it runs.
+    await Bun.write(
+      at('vx.config.mjs'),
+      `export default { tasks: {
+         slow: { exec: { command: '[ ! -f .tpull ] || { rm .tpull; git merge -q theirs; }' }, cache: false },
+         build: { dependsOn: ['slow'], exec: { command: 'cat src/a.txt > out/list' },
+           inputs: { files: ['src/**'], tasks: [] }, outputs: { files: ['out/**'] }, cache: true } } }`,
+    )
+    await writeLocalWorkspace(root)
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'waits')
+    git(root, 'checkout', '-q', '-b', 'theirs')
+    await Bun.write(at('out/new'), 'theirs\n')
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'theirs')
+    git(root, 'checkout', '-q', '-')
+    await Bun.write(at('.tpull'), '')
+    // Left by an earlier build: the clean still takes it.
+    await Bun.write(at('out/old'), 'old\n')
+    build()
+    expect(await readFile(at('out/new'), 'utf8')).toBe('theirs\n')
+    expect(existsSync(at('out/old'))).toBe(false)
+    git(root, 'reset', '-q', '--hard', 'HEAD~1')
+    build()
+    expect(existsSync(at('out/new'))).toBe(false)
+  },
+  TIMEOUT,
+)
+
+it(
+  'text saved in a committed output while its task waits is not written over by a hit',
+  async () => {
+    await adder()
+    await Bun.write(
+      at('vx.config.mjs'),
+      `export default { tasks: {
+         slow: { exec: { command: '[ ! -f .ttype ] || { rm .ttype; echo typed >> out/page; }' }, inputs: { files: ['lib/**'] }, outputs: { files: [] }, cache: true },
+         build: { dependsOn: ['slow'], exec: { command: 'cat src/a.txt > out/list' },
+           inputs: { files: ['src/**'], tasks: [] }, outputs: { files: ['out/**'] }, cache: true } } }`,
+    )
+    await Bun.write(at('lib/a'), 'a')
+    await writeLocalWorkspace(root)
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'waits')
+    build()
+    git(root, 'checkout', '-q', '--', 'out')
+    await Bun.write(at('.ttype'), '')
+    await Bun.write(at('lib/a'), 'b')
+    const said = build()
+    expect(await readFile(at('out/page'), 'utf8')).toBe('page\ntyped\n')
+    expect(said).toContain(
+      "out/page, a committed output, was changed since the task's key was taken",
+    )
+    expect(await list()).toBe('a')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a dist git puts back is not saved, once the built one was staged during the run',
+  async () => {
+    await adder()
+    // `slow` and the build stand in for the user's two git commands.
+    await Bun.write(
+      at('vx.config.mjs'),
+      `export default { tasks: {
+         slow: { exec: { command: '[ ! -f .tgit ] || git add -A' }, cache: false },
+         build: { dependsOn: ['slow'], exec: { command: 'cat src/a.txt > out/list; [ ! -f .tgit ] || { rm .tgit out/list; git checkout -q out/list; }' },
+           inputs: { files: ['src/**'], tasks: [] }, outputs: { files: ['out/list'] }, cache: true } } }`,
+    )
+    await writeLocalWorkspace(root)
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'waits')
+    build()
+    await Bun.write(at('src/a.txt'), 'b\n')
+    await Bun.write(at('.tgit'), '')
+    expect(build()).toContain('git put out/list back while it ran')
+    expect(await list()).toBe('a')
+    build()
+    expect(await list()).toBe('b')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a new file its command stages is saved at once',
+  async () => {
+    await adder('', 'cat src/a.txt > out/new; git add out')
+    const said = build()
+    expect(said).not.toContain('not saved')
+    expect(said).toMatch(/local +1↑/)
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page a git pull changes while the run waits for another run is built beside, and saved',
+  async () => {
+    await adder('', 'cat src/a.txt > out/list')
+    build()
+    git(root, 'commit', '-q', '-am', 'built')
+    await Bun.write(at('src/a.txt'), 'b\n')
+    const release = await acquireRunLock(root, { log: () => {} })
+    const waited = Bun.spawn([process.execPath, BIN, 'run', 'build'], {
+      cwd: root,
+      stdout: 'pipe',
+      stderr: 'pipe',
+      env: { ...process.env, NO_COLOR: '1' },
+    })
+    let heard = ''
+    const hear = async (stream: ReadableStream<Uint8Array>): Promise<void> => {
+      for await (const chunk of stream) {
+        const before = heard.includes('waiting for another vx run')
+        heard += new TextDecoder().decode(chunk)
+        if (before || !heard.includes('waiting for another vx run')) continue
+        await Bun.write(at('out/page'), 'theirs\n')
+        git(root, 'commit', '-q', '-m', 'theirs', '--', 'out/page')
+        await release()
+      }
+    }
+    await Promise.all([hear(waited.stdout), hear(waited.stderr)])
+    expect(heard).toContain('waiting for another vx run')
+    expect(heard).not.toContain('not saved')
+    expect(await readFile(at('out/page'), 'utf8')).toBe('theirs\n')
+    expect(build()).toMatch(HIT)
+  },
+  TIMEOUT,
+)
+
+it(
+  'a checkout of a dist during a build is never saved, however often',
+  async () => {
+    await adder(
+      '',
+      'cat src/a.txt > out/list; [ ! -f .tgit ] || { rm .tgit out/list; git checkout -q out/list; }',
+    )
+    for (const between of [false, false, true]) {
+      await Bun.write(at('.tgit'), '')
+      expect(build('--force')).toContain('git put out/list back while it ran')
+      expect(await list()).toBe('base')
+      if (!between) continue
+      build('--force')
+      expect(await list()).toBe('a')
+    }
+  },
+  TIMEOUT,
+)
+
+it(
+  'a commit during a run asks git once, not once for each folder of the output',
+  async () => {
+    await adder(
+      '',
+      'cat src/a.txt > other; git add other; for d in out/d*; do rm $d/f; cp src/a.txt $d/f; done',
+    )
+    for (let i = 0; i < 30; i++) await Bun.write(at(`out/d${i}/f`), 'old\n')
+    git(root, 'add', 'out')
+    git(root, 'commit', '-q', '-m', 'folders')
+    const calls = at('.tgit/calls')
+    await Bun.write(
+      at('.tgit/git'),
+      `#!/bin/sh\necho "$@" >> ${calls}\nexec ${Bun.which('git')} "$@"\n`,
+    )
+    await chmod(at('.tgit/git'), 0o755)
+    const r = vxSync(root, ['run', 'build'], {
+      env: { PATH: `${at('.tgit')}:${process.env.PATH}` },
+    })
+    expect(r.code, r.text).toBe(0)
+    const listings = (await readFile(calls, 'utf8')).split('\n').filter((l) => /ls-files/.test(l))
+    expect(listings.length, listings.join('\n')).toBeLessThan(9)
+    // Asked at all: the index moved.
+    expect(listings.length).toBeGreaterThan(1)
+  },
+  TIMEOUT,
+)
+
+for (const typed of [false, true])
+  it(
+    `a branch switched to while a half-generated file is built keeps its text${typed ? ', the text typed before committed' : ''}`,
+    async () => {
+      // The command stands in for the user first, then rewrites its own line in place.
+      await adder(
+        '',
+        'if [ -f .tgit ]; then sh .tgit; rm .tgit; fi; t=$(grep -v ^LIST out/list); echo "$t LIST" | sed "s/ LIST//" > out/list; echo "LIST $(cat src/a.txt)" >> out/list',
+      )
+      git(root, 'checkout', '-q', '-b', 'mate')
+      await Bun.write(at('out/list'), 'theirs\n')
+      git(root, 'commit', '-q', '-a', '-m', 'mate')
+      git(root, 'checkout', '-q', '-')
+      if (typed) await Bun.write(at('out/list'), 'typed\n')
+      const mine = typed ? 'typed' : 'base'
+      await Bun.write(
+        at('.tgit'),
+        `git commit -qm typed out/list; git branch mine; git checkout -q mate\n`,
+      )
+      expect(build()).toContain('git changed out/list while it ran')
+      expect(await list()).toBe('theirs LIST a')
+      // Another source, then the first again: a colleague's text stays.
+      await Bun.write(at('src/a.txt'), 'b\n')
+      build()
+      expect(await list()).toBe('theirs LIST b')
+      // And no entry of the other branch's holds it.
+      git(root, 'checkout', '-q', '-f', 'mine')
+      await Bun.write(at('src/a.txt'), 'a\n')
+      build()
+      expect(await list()).toBe(`${mine} LIST a`)
+    },
+    TIMEOUT,
+  )
+
+it(
+  'git status while a build holds the bytes git has is no checkout',
+  async () => {
+    const same = 'cat src/a.txt > out/list; rm out/page; echo page > out/page; sleep 0.8'
+    await adder('', `${same}; git status > .tsaid`)
+    const said = build()
+    expect(said).not.toContain('back while it ran')
+    expect(build()).toMatch(HIT)
+    // One git did write is refused still. Dated back: git takes a file of the
+    // same second, size and inode for its own, and writes nothing.
+    await adder('', `${same}; touch -t 200001010000 out/page; git checkout -q -- out/page`)
+    expect(build('--force')).toContain('git put out/page back while it ran')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a command that stages its output and writes on is saved',
+  async () => {
+    await adder('', 'cat src/a.txt >> out/list; git add out/list; echo end >> out/list')
+    expect(build()).not.toContain('not saved')
+    expect(build()).toMatch(HIT)
+    await Bun.write(at('src/a.txt'), 'b\n')
+    expect(build()).not.toContain('not saved')
+    expect(await list()).toBe('base b end')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a stash taken and popped before a command adds to a committed file leaves no line of the last source',
+  async () => {
+    await adder()
+    await Bun.write(
+      at('vx.config.mjs'),
+      `export default { tasks: {
+         slow: { exec: { command: '[ ! -f .tgit ] || { rm .tgit; git stash -q; git stash pop -q; }' }, cache: false },
+         build: { dependsOn: ['slow'], exec: { command: 'cat src/a.txt >> out/list' },
+           inputs: { files: ['src/**'], tasks: [] }, outputs: { files: ['out/list'] }, cache: true } } }`,
+    )
+    await writeLocalWorkspace(root)
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'waits')
+    build()
+    await Bun.write(at('src/a.txt'), 'b\n')
+    await Bun.write(at('.tgit'), '')
+    build()
+    expect(await list()).toBe('base b')
+    build()
+    expect(await list()).toBe('base b')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a dist git puts back between the look at it and its save is not saved',
+  async () => {
+    await adder('', 'cat src/a.txt > out/list')
+    build()
+    await Bun.write(at('src/a.txt'), 'b\n')
+    const { own } = OutputGuard.prototype
+    const spy = spyOn(OutputGuard.prototype, 'own').mockImplementation(async function (
+      this: OutputGuard,
+      key: string,
+    ) {
+      const mine = await own.call(this, key)
+      await rm(at('out/list'))
+      git(root, 'checkout', '-q', 'out/list')
+      return mine
+    })
+    try {
+      await run({ cwd: root, tasks: ['build'], log: nullLogger })
+    } finally {
+      spy.mockRestore()
+    }
+    expect(await list()).toBe('base')
+    build()
+    expect(await list()).toBe('b')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a file staged while vx lists the files builds no finished package again',
+  async () => {
+    await adder('', 'cat src/a.txt > out/list')
+    build()
+    await Bun.write(at('other'), 'x')
+    const real = Bun.which('git')
+    await Bun.write(
+      at('.tgit/git'),
+      `#!/bin/sh\ncase "$*" in *status*) ${real} "$@"; r=$?; env -i ${real} -C ${root} add other; exit $r;; esac\nexec ${real} "$@"\n`,
+    )
+    await chmod(at('.tgit/git'), 0o755)
+    const r = vxSync(root, ['run', 'build'], {
+      env: { PATH: `${at('.tgit')}:${process.env.PATH}` },
+    })
+    expect(git(root, 'status', '--short')).toContain('A  other')
+    expect(r.text).toMatch(HIT)
+  },
+  TIMEOUT,
+)
+
+it(
+  'a command that writes in the moment vx laid its start keeps the file it made again',
+  async () => {
+    await adder('', 'cat src/a.txt > out/list')
+    build()
+    await rm(at('out/list'))
+    await Bun.write(at('src/a.txt'), 'bb\n')
+    const { noteLeft } = OutputGuard.prototype
+    // One inode, one millisecond: only size and date tell the write.
+    const spy = spyOn(OutputGuard.prototype, 'noteLeft').mockImplementation(function (
+      this: OutputGuard,
+      passed: boolean,
+    ) {
+      const { starts } = this as unknown as { starts?: Map<string, { at?: string }> }
+      for (const [abs, start] of starts ?? []) start.at = identityOf(lstatSync(abs))
+      return noteLeft.call(this, passed)
+    })
+    try {
+      await run({ cwd: root, tasks: ['build'], log: nullLogger })
+    } finally {
+      spy.mockRestore()
+    }
+    expect(await list()).toBe('bb')
+  },
+  TIMEOUT,
+)
+
+it(
+  'each file a branch switch brings during a run is asked for, not the first alone',
+  async () => {
+    await adder('', 'git switch -q other; echo mine > out/x1; cat src/a.txt > out/list')
+    git(root, 'switch', '-q', '-c', 'other')
+    await Bun.write(at('out/x1'), 'theirs')
+    await Bun.write(at('out/x2'), 'theirs')
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'other')
+    git(root, 'switch', '-q', '-')
+    expect(build()).toContain('not saved')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a deleted committed output whose deletion is staged during the run is made again',
+  async () => {
+    await writeLocalWorkspace(root)
+    await Bun.write(
+      at('vx.config.mjs'),
+      `export default { tasks: {
+         first: { exec: { command: '[ ! -e go ] || { rm go; git add -A; echo edit >> src/b.txt; }; mkdir -p one; cat src/b.txt > one/o' },
+           inputs: { files: ['src/b.txt'] }, outputs: { files: ['one/**'] }, cache: true },
+         build: { dependsOn: ['first'], exec: { command: 'mkdir -p out; cat one/o src/a.txt > out/list' },
+           inputs: { files: ['src/a.txt'] }, outputs: { files: ['out/**'] }, cache: true } } }`,
+    )
+    for (const f of ['a', 'b']) await Bun.write(at(`src/${f}.txt`), `${f}\n`)
+    build()
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'built')
+    await rm(at('one'), { recursive: true })
+    await rm(at('out'), { recursive: true })
+    await Bun.write(at('src/b.txt'), 'b2\n')
+    await Bun.write(at('go'), '')
+    const r = vxSync(root, ['run', 'build'])
+    expect(r.code, r.text).toBe(0)
+    expect(await list()).toBe('b2 edit a')
+  },
+  TIMEOUT,
+)

@@ -126,6 +126,55 @@ describe('an interactive task under a vx on a terminal', () => {
   }, 30_000)
 
   // CONTROL: the same command undeclared reads end of input at once.
+  // Asked again on each save, the question took the lines typed for the server.
+  it('under vx watch a prompt a server waits for asks once, and the server keeps the lines', async () => {
+    const root = await makeWorkspace({ prefix: 'vx-interactive-watch-' })
+    try {
+      const dir = await addProject(root, 'app', {
+        config: `export default { tasks: {
+          ask: { exec: { command: 'echo ASKING; read a; echo "ask:[$a]"', interactive: true } },
+          dev: { dependsOn: ['ask'], exec: { command: 'echo UP; while read l; do echo "dev:[$l]"; done', interactive: true, persistent: {} } },
+          build: { exec: { command: 'cat src/a > out' }, inputs: { files: ['src/**'] }, outputs: { files: ['out'] }, cache: true },
+        } }`,
+        files: { 'src/a': '1\n', '.gitignore': 'out\n' },
+      })
+      let screen = ''
+      const proc = Bun.spawn([process.execPath, BIN, 'watch', 'build', 'dev', '--all'], {
+        cwd: root,
+        env: { ...process.env, CI: '', GITHUB_ACTIONS: '', NO_COLOR: '1' },
+        terminal: { data: (_t, data) => void (screen += new TextDecoder().decode(data)) },
+      })
+      proc.terminal!.localFlags &= ~ECHO
+      const shows = async (text: RegExp, times = 1): Promise<void> => {
+        for (let i = 0; i < 400; i++) {
+          if ((screen.match(text) ?? []).length >= times) return
+          await Bun.sleep(25)
+        }
+        proc.kill('SIGTERM')
+        throw new Error(`never shown ${times} times: ${text}\n${screen}`)
+      }
+      await shows(/^ASKING\r?$/gm)
+      proc.terminal!.write('one\r')
+      await shows(/^UP\r?$/gm)
+      for (const [i, line] of ['two', 'three'].entries()) {
+        await Bun.write(path.join(dir, 'src/a'), `${line}\n`)
+        await shows(/changed app/g, i + 1)
+        await Bun.sleep(500)
+        proc.terminal!.write(`${line}\r`)
+        await shows(new RegExp(`^dev:\\[${line}\\]\\r?$`, 'gm'))
+      }
+      proc.kill('SIGTERM')
+      await proc.exited
+      proc.terminal?.close()
+      expect(screen.match(/^ASKING\r?$/gm)).toHaveLength(1)
+      // Nor does its frame say again that it ran.
+      expect(screen.match(/^└─ app#ask .*success/gm)).toHaveLength(1)
+      expect(screen).toMatch(/^└─ app#ask .*kept/m)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }, 40_000)
+
   it('without the field the task reads no terminal', async () => {
     const config = `export default { tasks: { ask: { exec: { command: ${JSON.stringify(PROBE)} } } } }`
     expect(await onTerminal(config, 'app#ask')).toEqual({ code: 0, answers: ['got:[]'] })

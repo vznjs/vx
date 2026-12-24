@@ -134,6 +134,11 @@ export interface RunContext {
   hashCache?: HashCache
   /** The run's `probesAfterWrites`, handed to every key this task takes. */
   probesAfterWrites?: ReadonlySet<string>
+  /**
+   * Late-probed tasks a remote holds under the key asked up front. Every writer
+   * below is folded in it, so the hit proves the answer (`addEarlyHits`).
+   */
+  earlyHeld?: Promise<ReadonlyMap<string, string>>
   /** What of vx's own environment the run masks, found once: absent, each task looks. */
   processSecrets?: () => ProcessSecrets
   /**
@@ -201,6 +206,8 @@ export interface RunContext {
   deferredSaves?: Map<string, Promise<SaveFacts>>
   /** Keys taken while a task waited for its slot (`prepareKey`), by task id; its dispatch takes its own. */
   preparedKeys?: Map<string, Promise<PreparedKey>>
+  /** Asked as a task waits for a lookup `prepareKey` began: its slot is lent while that downloads. */
+  waitsWithSlot?: (taskId: string) => Promise<void>
   /** Tasks in `deferredSaves` whose save waits for files still coming here: their dependants do not. */
   trailingSaves?: Set<string>
   /**

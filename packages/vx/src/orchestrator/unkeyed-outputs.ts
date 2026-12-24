@@ -7,7 +7,7 @@
 import path from 'node:path'
 import { declaresInput } from '../cache/index.js'
 import { foldedDeps, outputsOverlap, type TaskNode } from '../graph/index.js'
-import { relPosix, rootedGlob } from '../util/index.js'
+import { relPosix, rootedGlob, staticPrefix } from '../util/index.js'
 import { outputsLeft } from './run-report.js'
 
 const positive = (globs: readonly string[] | undefined): readonly string[] =>
@@ -51,7 +51,7 @@ export function unkeyedWriters(
     )
   // By globs before by closure, the dearer question. A task's `files` reach
   // its own project's writers and the root-anchored outputs, no others.
-  const byDir = new Map<string, TaskNode[]>()
+  const ownWrites = new Map<string, Map<TaskNode, readonly string[]>>()
   const anchored: TaskNode[] = []
   const rootWrites = new Map<TaskNode, readonly string[]>()
   for (const n of all) {
@@ -61,9 +61,10 @@ export function unkeyedWriters(
     if (own.length + root.length === 0) continue
     const at = relPosix(workspaceRoot, n.projectDir)
     rootWrites.set(n, [...own.map((g) => rootedGlob(at, g)), ...root])
-    const list = byDir.get(n.projectDir)
-    if (list === undefined) byDir.set(n.projectDir, [n])
-    else list.push(n)
+    if (own.length === 0) continue
+    const writers = ownWrites.get(n.projectDir)
+    if (writers === undefined) ownWrites.set(n.projectDir, new Map([[n, own]]))
+    else writers.set(n, own)
   }
   // Most tasks share a workspace declaration: each asked of every writer once.
   const bySharedGlobs = new Map<string, readonly TaskNode[]>()
@@ -72,22 +73,29 @@ export function unkeyedWriters(
     const key = shared.join('\0')
     let hit = bySharedGlobs.get(key)
     if (hit === undefined) {
-      hit = [...rootWrites].filter(([, globs]) => meets(shared, globs)).map(([n]) => n)
+      hit = [...writersNear(shared, everyWrite())].filter((n) => meets(shared, rootWrites.get(n)!))
       bySharedGlobs.set(key, hit)
     }
     return hit
   }
+  let every: ByFolder | undefined
+  const everyWrite = (): ByFolder => (every ??= byFolder(rootWrites))
+  const anchoredWrites = byFolder(
+    new Map(anchored.map((n) => [n, positive(n.config.outputs?.workspaceFiles)])),
+  )
+  const ownByFolder = new Map([...ownWrites].map(([dir, writes]) => [dir, byFolder(writes)]))
   const out = new Map<string, readonly TaskNode[]>()
   for (const reader of all) {
     const files = positive(reader.config.inputs?.files)
     const near = new Set(writersInto(positive(reader.config.inputs?.workspaceFiles)))
     if (files.length > 0) {
-      for (const w of byDir.get(reader.projectDir) ?? [])
+      const own = ownByFolder.get(reader.projectDir)
+      for (const w of own === undefined ? [] : writersNear(files, own))
         if (meets(files, positive(w.config.outputs?.files))) near.add(w)
       if (anchored.length > 0) {
         const at = relPosix(workspaceRoot, reader.projectDir)
         const rooted = files.map((g) => rootedGlob(at, g))
-        for (const w of anchored)
+        for (const w of writersNear(rooted, anchoredWrites))
           if (meets(rooted, positive(w.config.outputs?.workspaceFiles))) near.add(w)
       }
     }
@@ -97,6 +105,64 @@ export function unkeyedWriters(
     if (unfolded.length > 0) out.set(reader.id, unfolded)
   }
   return out.size === 0 ? undefined : out
+}
+
+/**
+ * Writers by the fixed folder of what they write. Globs whose folders do not
+ * contain one another never meet, and asking each pair was tasks squared: 34 s
+ * and 6 GB at 3,200 packages once one task left a dependency out of its key.
+ */
+interface ByFolder {
+  /** Writers whose fixed folder is this one. */
+  at: Map<string, TaskNode[]>
+  /** Writers whose fixed folder is below this one. */
+  below: Map<string, TaskNode[]>
+  /** Writers whose text does not tell their folder. */
+  unknown: TaskNode[]
+}
+
+const folderOf = (glob: string): string | null => {
+  const f = staticPrefix(glob)
+  return glob.includes('{') || /^[!/]|(^|\/)\.\.?(\/|$)/.test(f) ? null : f
+}
+
+function parents(folder: string): string[] {
+  const out: string[] = []
+  for (let i = folder.lastIndexOf('/'); i > 0; i = folder.lastIndexOf('/', i - 1))
+    out.push(folder.slice(0, i))
+  if (folder !== '') out.push('')
+  return out
+}
+
+function byFolder(writes: ReadonlyMap<TaskNode, readonly string[]>): ByFolder {
+  const by: ByFolder = { at: new Map(), below: new Map(), unknown: [] }
+  const add = (m: Map<string, TaskNode[]>, k: string, n: TaskNode): void => {
+    const list = m.get(k)
+    if (list === undefined) m.set(k, [n])
+    else list.push(n)
+  }
+  for (const [n, globs] of writes)
+    for (const g of globs) {
+      const f = folderOf(g)
+      if (f === null) {
+        by.unknown.push(n)
+        continue
+      }
+      add(by.at, f, n)
+      for (const up of parents(f)) add(by.below, up, n)
+    }
+  return by
+}
+
+function writersNear(reads: readonly string[], by: ByFolder): Set<TaskNode> {
+  const near = new Set(by.unknown)
+  for (const r of reads) {
+    const f = folderOf(r)
+    const folders = f === null ? [...by.at.keys()] : [f, ...parents(f)]
+    for (const at of folders) for (const n of by.at.get(at) ?? []) near.add(n)
+    if (f !== null) for (const n of by.below.get(f) ?? []) near.add(n)
+  }
+  return near
 }
 
 /** Those of `near` that run before `reader` with no path of folded keys to it. */

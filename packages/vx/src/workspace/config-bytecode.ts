@@ -36,13 +36,17 @@ import path from 'node:path'
 import { beforeExit, memoParts, refuseForeignCacheDir, xxh3hex } from '../util/index.js'
 
 /** Bumped when what a bundle holds, or how it is checked, changes. */
-const COMPILED_VERSION = 5
+const COMPILED_VERSION = 7
+
+/** The directive, after comments alone. A comment's body stops at its first end: longer tries grow with their power. */
+const USE_STRICT = /^(?:#!.*\n)?(?:\s|\/\/.*\n|\/\*(?:[^*]|\*(?!\/))*\*\/)*(['"])use strict\1/
 
 /** What `import.meta` becomes in a bundled file: an identifier no source spells. */
 const META = '__vxImportMeta'
 const META_FIELDS = new Set(['dir', 'dirname', 'path', 'filename', 'file', 'url', 'main'])
 const META_USE = new RegExp(`\\b${META}\\b(\\.[\\w$]+)?`, 'g')
-const COMPUTED_LOAD = /\b(?:require|import)\(\s*(?![\s'"])|\brequire\.resolve\b/
+const COMPUTED_LOAD =
+  /\b(?:require|import)\(\s*(?![\s'"])|\brequire\.resolve\b|=\s*require\s*(?:[;,)]|$)/m
 // Bun's build and transpiler inline `process.env.NODE_ENV` by default, and a
 // bundle's name folds no env: it froze the building run's value. Defined as
 // itself, it is read at run time, as the source reads it.
@@ -305,6 +309,8 @@ async function build(
       target: 'bun',
       format: 'cjs',
       bytecode: true,
+      // The source ran as ES modules, which are strict; the bundle is a function's body.
+      banner: '"use strict";',
       external: ['@vzn/vx'],
       define: LIVE_NODE_ENV,
       // A package's `sideEffects: false` dropped a file imported for what it does.
@@ -339,6 +345,9 @@ async function build(
               }
               if (!path.isAbsolute(to)) return undefined
               const real = realpathSync(to)
+              // A `require` may lead to another build of the package than an import does.
+              if (args.kind === 'require-call' && requireOf(args.path, from) !== to)
+                faithful = false
               if (!dynamic && !keptOut.has(packageDir(real))) {
                 bundled.add(real)
                 return { path: to }
@@ -367,6 +376,8 @@ async function build(
                   loader,
                   define: {
                     ...LIVE_NODE_ENV,
+                    // Bun's transpiler takes a browser for its target: `process.browser` read true.
+                    'process.browser': 'process.browser',
                     'import.meta': META,
                     __dirname: JSON.stringify(fileDir),
                     __filename: JSON.stringify(file),
@@ -405,11 +416,22 @@ async function build(
         },
       ],
     })
-    if (keptOut.size === 0) {
-      const lazily = new Set([...lazy.map(([, , real]) => real), ...required])
-      const shared = await sharedPackages(lazily, bundled, Object.keys(inputs))
-      if (shared.size > 0) return await build(root, configPath, bytes, loaded, shared)
+    const lazily = new Set([...lazy.map(([, , real]) => real), ...required])
+    const apart = new Set(keptOut)
+    for (const dir of await sharedPackages(lazily, bundled, Object.keys(inputs))) apart.add(dir)
+    // CommonJS that does not ask for strict code may set an undeclared name.
+    for (const [input, { format }] of Object.entries(built.metafile?.inputs ?? {})) {
+      const file = realpathSync(path.resolve(input))
+      if (format !== 'cjs' || file.endsWith('.json')) continue
+      if (USE_STRICT.test(await Bun.file(file).text())) continue
+      const dir = packageDir(file)
+      // Bundled though it was left out: a relative import reached it.
+      if (!file.includes('/node_modules/') || keptOut.has(dir)) faithful = false
+      else apart.add(dir)
     }
+    // One that is not faithful never runs; a second build would not see why.
+    if (faithful && apart.size > keptOut.size)
+      return await build(root, configPath, bytes, loaded, apart)
     const out = path.join(tmp, `${name}.js`)
     const bytecode = built.success && Bun.file(`${out}.jsc`).size > 0
     const manifest: Manifest = {
@@ -448,6 +470,15 @@ async function build(
     try {
       rmSync(tmp, { recursive: true, force: true })
     } catch {}
+  }
+}
+
+/** Where a `require` in the folder `from` leads, null when nowhere. */
+function requireOf(spec: string, from: string): string | null {
+  try {
+    return createRequire(path.join(from, 'x.js')).resolve(spec)
+  } catch {
+    return null
   }
 }
 

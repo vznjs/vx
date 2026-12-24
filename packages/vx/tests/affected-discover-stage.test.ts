@@ -99,3 +99,62 @@ it('a deleted project the discover stage added selects its dependants', async ()
   await commitGraph(root, graph(false))
   expect(await ids(root)).toEqual(['b#build'])
 })
+
+// The nested folder's own files did not move: only the discovery list did (a
+// wider or narrower `workspaces` glob), so no marker file is in the diff.
+const NESTED: Entry = { dir: 'packages/a/examples/x', name: 'x' }
+for (const [joins, edited] of [
+  [true, false],
+  [false, false],
+  [true, true],
+])
+  it(`a nested package that ${joins ? 'joins' : 'leaves'} the workspace${edited ? ', its manifest edited too,' : ''} selects the project around it`, async () => {
+    const graph = (nested: boolean): Entry[] => [
+      { dir: 'packages/a', name: 'a', deps: [] },
+      { dir: 'packages/b', name: 'b', deps: [] },
+      ...(nested ? [NESTED] : []),
+    ]
+    const root = await workspace(graph(!joins), async (root) => {
+      await mkdir(path.join(root, NESTED.dir, 'src'), { recursive: true })
+      await Bun.write(path.join(root, NESTED.dir, 'package.json'), '{"name":"x"}\n')
+      for (const name of ['a', 'b'])
+        await Bun.write(
+          path.join(root, `packages/${name}/vx.config.mjs`),
+          build.replace("'src/**'", "'**'"),
+        )
+    })
+    const keys = async (args: string[]) =>
+      new Map((await dry(root, ['build', ...args])).map((t) => [t.id, t.hash]))
+    const before = await keys(['--all'])
+    if (edited)
+      await Bun.write(
+        path.join(root, NESTED.dir, 'package.json'),
+        '{"name":"x","version":"1.0.0"}\n',
+      )
+    await commitGraph(root, graph(joins!))
+    const after = await keys(['--all'])
+    expect(after.get('a#build')).not.toBe(before.get('a#build'))
+    expect(after.get('b#build')).toBe(before.get('b#build')!)
+    expect((await ids(root)).filter((id) => id !== 'x#build')).toEqual(['a#build'])
+  })
+
+// `git ls-files --cached` still names what `rm -r` took: unstaged, the project
+// around it was selected for files it never got back.
+it('a deleted nested package selects nothing of the project around it, staged or not', async () => {
+  const rest = [
+    { dir: 'packages/a', name: 'a', deps: [] },
+    { dir: 'packages/b', name: 'b', deps: [] },
+  ]
+  const root = await workspace([...rest, NESTED], async (root) => {
+    await mkdir(path.join(root, NESTED.dir, 'src'), { recursive: true })
+    await Bun.write(path.join(root, NESTED.dir, 'package.json'), '{"name":"x"}\n')
+    await Bun.write(path.join(root, NESTED.dir, 'src/x'), '1\n')
+  })
+  await rm(path.join(root, NESTED.dir), { recursive: true })
+  await Bun.write(path.join(root, 'graph.json'), JSON.stringify(rest))
+  await lock(root)
+  const affected = async () => (await dry(root, ['build', '--affected=HEAD'])).map((t) => t.id)
+  expect(await affected()).toEqual([])
+  gitIn(root)('add', '-A')
+  expect(await affected()).toEqual([])
+})
