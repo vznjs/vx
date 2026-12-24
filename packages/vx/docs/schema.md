@@ -1942,6 +1942,9 @@ interface TaskOutputs {
 - `clean: false` after a command that crashed (another signal) starts clean.
 - `clean: false` over a file another run of this task did not leave (a later
   task's, a restore's) starts clean too.
+- `clean: false` on several tasks that fill one folder: each finds what the
+  others left there last time, a later one's files too. A task that lists or
+  bundles the folder needs one of its own.
 - `clean: false` where git tracks an output the last build changed: that file
   starts from git's version again, so the others are deleted too.
 - `clean: false` still starts a retry clean, and a hit still restores the
