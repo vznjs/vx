@@ -765,9 +765,11 @@ async function serve(
   let linked: Promise<string[]> | undefined
   /** `files` but those `m` declares through a committed link. */
   const notMade = async (m: RunOrder, files: string[]): Promise<string[]> => {
-    const links = await (linked ??= committedLinks(opts.root))
+    // quiet: with no list of links, none is taken for its own
+    const links = await (linked ??= committedLinks(opts.root)).catch((): string[] => [])
     const through = (dir: string, globs: readonly string[]): string[] =>
       globs.filter((g) => {
+        if (g.startsWith('!')) return true
         const at = path.posix.join(dir, fixedHead(g))
         return links.some((l) => at === l || at.startsWith(`${l}/`))
       })
@@ -1466,8 +1468,7 @@ async function serve(
     }
     // What the run hears of: not what an earlier task there changed and its key does not name.
     const told: string[] = []
-    const besides = new Set(left)
-    for (const f of strays) besides.delete(f)
+    const fresh = new Set([...left, ...strays])
     for (const f of changed) {
       const as =
         f === '.' || ofIt.has(f)
@@ -1476,10 +1477,10 @@ async function serve(
             ? undefined
             : await keyedFiles.named(m, f)
       if (as !== undefined) unkeyed = true
-      // A new file of an uncached task beside this one is told of as that one's.
-      const beside = f !== '.' && m.key === undefined && besides.has(f)
+      // A new file another task made, before or beside this uncached one, is told of as that one's.
+      const elsewhere = f !== '.' && m.key === undefined && fresh.has(f) && (await anothers(f))
       if (
-        (as !== undefined && !beside) ||
+        (as !== undefined && !elsewhere) ||
         (writtenSince(path.join(opts.root, f), ranFrom) && !(await anothers(f)))
       )
         told.push(f)
