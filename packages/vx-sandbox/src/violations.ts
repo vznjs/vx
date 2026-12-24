@@ -667,6 +667,8 @@ export async function parseStraceViolations(
   live: readonly string[] = [],
   /** When the command started. */
   startedAt = Infinity,
+  /** Where write grants spelled through a link were mounted. */
+  mounts: readonly string[] = [],
 ): Promise<SandboxViolation[]> {
   const text = typeof log === 'string' ? await Bun.file(log).text() : log.text
   if (text.length === 0) return []
@@ -886,7 +888,9 @@ export async function parseStraceViolations(
     const anchored = denyAnchors.some((root) => atOrUnder(abs, root))
     if (!anchored && lexical === abs) continue
     const hid =
-      lexical === abs ? undefined : hiddenLink(lexical, abs, mounted, denyAnchors, links, laid)
+      lexical === abs
+        ? undefined
+        : hiddenLink(lexical, abs, mounted, denyAnchors, links, laid, mounts)
     if (!anchored && hid === undefined) continue
     // Skip paths the user explicitly allowed (and their descendants).
     const via = hid?.holder
@@ -1017,6 +1021,8 @@ function hiddenLink(
   links: Map<string, string | null>,
   /** The links a grant names, laid as they are (`linkedReads`, `linkedWrites`). */
   laid: ReadonlySet<string>,
+  /** Where write grants spelled through a link were mounted: a folder there, no link. */
+  mounts: readonly string[],
   /** A write: the file may be new, its folder is there. */
   write = false,
 ): { holder: string; link: string } | undefined {
@@ -1039,6 +1045,9 @@ function hiddenLink(
     if (hidden(holder) && ![...laid].some((l) => atOrUnder(l, link) && atOrUnder(below, l)))
       return { holder, link: path.join(holder, path.basename(at), path.relative(at, lexical)) }
   }
+  // With `via/` granted over `via -> dist -> real` the task met no `dist`:
+  // named hidden, it failed the write that had landed.
+  if (mounts.some((m) => staysIn(lexical, m, links))) return undefined
   // A link the first one leads to (`lk/a.json -> ../lk2/b.json -> …`) lies
   // on no spelling the task used: with `lk` granted, the open failed on
   // `lk2`, and the granted target dropped it, a failure no line named.
@@ -1047,6 +1056,46 @@ function hiddenLink(
       return { holder, link }
   }
   return undefined
+}
+
+/**
+ * Whether `p` lies in the folder `mount` and no link or `..` on the way leads
+ * out of it: a path that does leaves for what the sandbox has beside the
+ * mount, which the host's own tree does not tell.
+ */
+function staysIn(p: string, mount: string, links: Map<string, string | null>): boolean {
+  if (!atOrUnder(p, mount)) return false
+  let rest = p.slice(mount.length).split('/')
+  let at = mount
+  for (let hops = 0; rest.length > 0;) {
+    const [name, ...more] = rest
+    rest = more
+    if (name === '' || name === '.') continue
+    at = path.join(at, name!)
+    if (!atOrUnder(at, mount)) return false
+    if (name === '..') continue
+    const to = linkText(at, links)
+    // Missing on the host, it is missing in the mount too.
+    if (to === undefined) return !more.includes('..')
+    if (to === null) continue
+    if (to.startsWith('/') || ++hops > 40) return false
+    rest = [...to.split('/'), ...more]
+    at = path.dirname(at)
+  }
+  return true
+}
+
+/** What the link at `p` points to, null for no link, undefined where nothing is; asked once a trace. */
+function linkText(p: string, links: Map<string, string | null>): string | null | undefined {
+  let to = links.get(p)
+  if (to !== undefined) return to
+  try {
+    to = lstatSync(p).isSymbolicLink() ? readlinkSync(p, 'utf8') : null
+  } catch {
+    return undefined
+  }
+  links.set(p, to)
+  return to
 }
 
 /** The links a task's grants lay where they lie, so a path through one is no hidden link. */
@@ -1087,15 +1136,8 @@ function linkHops(
       continue
     }
     const next = path.join(at, name!)
-    let to = links.get(next)
-    if (to === undefined) {
-      try {
-        to = lstatSync(next).isSymbolicLink() ? readlinkSync(next, 'utf8') : null
-      } catch {
-        break
-      }
-      links.set(next, to)
-    }
+    const to = linkText(next, links)
+    if (to === undefined) break
     if (to === null) {
       at = next
       continue
@@ -1802,6 +1844,8 @@ export function refusedWrites(
   stages: readonly string[] = [],
   /** The records whose path went through no link as it was written (`tracedWrites`). */
   plain?: ReadonlySet<number>,
+  /** Where write grants spelled through a link were mounted. */
+  mounts: readonly string[] = [],
 ): SandboxViolation[] {
   const real = realPathOnce()
   // Above a wall the root is shown read-only, but for what was there.
@@ -1957,7 +2001,7 @@ export function refusedWrites(
     const hid =
       landing(through, i) === through
         ? undefined
-        : hiddenLink(through, real(through), mounted(), denies, links, laid, true)
+        : hiddenLink(through, real(through), mounted(), denies, links, laid, mounts, true)
     const viaLink =
       hid === undefined
         ? {}

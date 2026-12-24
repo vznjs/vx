@@ -246,6 +246,63 @@ describe.skipIf(!available || process.platform !== 'linux')(
       expect(other, said).toEqual(['failed', ['dist/'], ''])
     })
 
+    // Granted `via/`, vx named `dist` hidden and failed the write that had
+    // landed; granted `dist/`, it asked for `via/`.
+    it('a write grant through a link to a link is enough', async () => {
+      const writes = async (write: string[], command: string) => {
+        const dir = path.join(root, 'packages', 'app')
+        await rm(dir, { recursive: true, force: true })
+        await addProject(root, 'app', {
+          config: `export default { tasks: { t: { exec: {
+          command: '${command}', sandbox: { allow: { read: ['package.json'], write: ${JSON.stringify(write)} } },
+        } } } }\n`,
+        })
+        await mkdir(path.join(dir, 'real', 'one'), { recursive: true })
+        await mkdir(path.join(dir, 'lk2'))
+        symlinkSync('real', path.join(dir, 'dist'))
+        symlinkSync('dist', path.join(dir, 'via'))
+        await writeFile(path.join(dir, 'real', 'one', 'a'), '')
+        symlinkSync('a', path.join(dir, 'real', 'one', 'beside'))
+        symlinkSync('../../lk2/b', path.join(dir, 'real', 'one', 'far'))
+        symlinkSync('../real/one/a', path.join(dir, 'lk2', 'b'))
+        await mkdir(path.join(dir, 'real', 'two'))
+        symlinkSync('../two/f', path.join(dir, 'real', 'one', 'next'))
+        said = ''
+        const o = (await run({ cwd: root, tasks: ['t'], log })).outcomes[0]!
+        const at = path.join(dir, 'real', 'one', 'a')
+        return [o.status, writeFix(o), await readFile(at, 'utf8')]
+      }
+      const ok = ['success', undefined, 'x\n']
+      for (const grant of ['via/', 'via/one/', 'via/one/a'])
+        expect(await writes([grant], 'echo x > via/one/a'), `${grant} ${said}`).toEqual(ok)
+      expect(await writes(['via/'], 'echo x > via/one/beside'), said).toEqual(ok)
+      // CONTROL: the grant names another way there.
+      for (const grant of ['dist/', 'real/one/'])
+        expect(await writes([grant], 'echo x > via/one/a'), said).toEqual(['failed', ['via/'], ''])
+      // CONTROL: a link out of the mount, to what the sandbox lacks, is named.
+      const far = await writes(['via/'], 'echo x > via/one/far 2>/dev/null || true')
+      expect([far[0], far[2]], said).toEqual(['failed', ''])
+      const beside = await writes(['via/one/', 'real/two/'], 'echo x > via/one/next || true')
+      expect([beside[0], beside[2]], said).toEqual(['failed', ''])
+    })
+
+    // `a/dist` is laid as the link it is, so nothing is mounted at `a/dist/client`.
+    it('CONTROL: a grant below a laid link whose next link is hidden fails', async () => {
+      const dir = await addProject(root, 'app', {
+        config: `export default { tasks: { t: { exec: {
+          command: 'echo x > a/dist/client/f || true',
+          sandbox: { allow: { read: ['a/'], write: ['a/dist/client/'] } },
+        } } } }\n`,
+      })
+      await mkdir(path.join(dir, 'a'))
+      await mkdir(path.join(dir, 'build', 'client'), { recursive: true })
+      symlinkSync('../mid', path.join(dir, 'a', 'dist'))
+      symlinkSync('build', path.join(dir, 'mid'))
+      const o = (await run({ cwd: root, tasks: ['t'], log })).outcomes[0]!
+      const wrote = await readFile(path.join(dir, 'build/client/f'), 'utf8').catch(() => '')
+      expect([o.status, wrote], said).toEqual(['failed', ''])
+    })
+
     // `out.txt -> build/out.txt`: the fix named `build/`, and the link, in
     // the project root no grant mounts, stayed missing: the write failed again.
     it('a write through a hidden link to a file names the link itself', async () => {

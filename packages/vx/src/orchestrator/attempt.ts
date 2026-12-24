@@ -490,13 +490,21 @@ async function runAttempt(
           ],
           node.projectDir,
         )
+  // Never a folder holding another project (`packages/`): the next run refuses it.
+  const grantable = unwritable.filter(
+    ({ grant }) =>
+      !braceAlternatives(grant)
+        .map((g) => path.resolve(node.projectDir, g))
+        .some((g) => args.nestedProjectDirs.some((d) => atOrUnder(d, g))),
+  )
   // A write grant shows what it covers: a committed output the key holds
   // (`dist/o`) asks the write grant alone, not a read grant beside it.
-  const writeHeads = unwritable.map((u) => path.resolve(node.projectDir, u.grant))
+  const writeHeads = grantable.map((u) => path.resolve(node.projectDir, u.grant))
   const unread = unseen.filter((p) => !writeHeads.some((h) => atOrUnder(p, h)))
   const refused = unseen.length > 0 || unwritable.length > 0
   if (refused) m.refusedUnrun = true
-  m.refusedWrites = unwritable.length > 0 ? [...new Set(unwritable.map((u) => u.grant))] : undefined
+  const suggested = [...new Set(grantable.map((u) => u.grant))]
+  m.refusedWrites = suggested.length > 0 ? suggested : undefined
   // Its declared workspace outputs land outside its project: without the
   // wide reach, `vx watch` took each run's own write there for the user's
   // and ran one more cycle after every edit.
@@ -520,6 +528,7 @@ async function runAttempt(
         ? refusedResult(
             unread,
             unwritable,
+            grantable,
             node.projectDir,
             args.run.workspaceRoot,
             [
@@ -782,6 +791,8 @@ function vxLine(m: MissRun, line: string): string {
 function refusedResult(
   unseen: readonly string[],
   unwritable: readonly { readonly shown: string; readonly grant: string }[],
+  /** Those whose grant would hold no other project. */
+  grantable: readonly { readonly shown: string; readonly grant: string }[],
   projectDir: string,
   workspaceRoot: string,
   inputs: readonly { readonly base: string; readonly globs: readonly string[] }[] = [],
@@ -844,14 +855,22 @@ function refusedResult(
           : `${said} Grant it, e.g. \`allow: { read: [${quoted(grants)}] }\`.`,
     })
   }
-  if (unwritable.length > 0)
+  if (unwritable.length > 0) {
+    const grants = [...new Set(grantable.map((u) => u.grant))]
+    const others = unwritable.filter((u) => !grantable.includes(u)).map((u) => u.shown)
     lines.push({
       timestamp,
       hint: true,
       line:
         `vx: this task's outputs lie outside its sandbox's write grants, so it was not run: ` +
-        `${listed(unwritable.map((u) => u.shown))}. Grant them, e.g. \`allow: { write: [${quoted([...new Set(unwritable.map((u) => u.grant))])}] }\`.`,
+        `${listed(unwritable.map((u) => u.shown))}.` +
+        (grants.length > 0 ? ` Grant them, e.g. \`allow: { write: [${quoted(grants)}] }\`.` : '') +
+        (others.length > 0
+          ? ` No one grant covers ${listed(others)}, as other projects lie there: name each ` +
+            `folder, in the outputs and in \`allow: { write }\`.`
+          : ''),
     })
+  }
   return {
     exitCode: 0,
     durationMs: 0,

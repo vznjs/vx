@@ -32,6 +32,7 @@ const {
   normalizeGlob,
   relPosix,
   staticPrefix,
+  jsString,
 } = sandboxHost
 
 type Kind = NonNullable<SandboxViolation['ignorable']>[number]
@@ -522,7 +523,7 @@ export function sandboxFix(
   outputs?: Partial<TaskOutputs>,
   /**
    * The projects nested in this one (absolute): no write grant is
-   * spelled into one (`vx lock` refuses it; `nestedWritesHint` names it).
+   * spelled into one (`nestedWritesHint` says what is).
    */
   nested: readonly string[] = [],
   /** The task's `allow.read` grants, as written. */
@@ -695,9 +696,8 @@ export function sandboxFix(
         )
     } else if (inUpstream(v.path)) continue
     else if (owners.of(v.path) !== undefined) continue
-    // A nested project's folder is walled: `vx lock` refuses any write
-    // grant there, and a test that built its fixture projects was told
-    // to grant each, then refused (`nestedWritesHint` says what is).
+    // A nested project's folder is walled: a test that built its fixture
+    // projects was told to grant each, then refused (`nestedWritesHint`).
     else if (inNested(v.path) || besideNested(v, nested, entryOf)) continue
     else if (rootFile(v, dirs)) continue
     else if (
@@ -797,8 +797,9 @@ function besideNested(
 
 /**
  * The note for writes refused in a project nested in this one: its folder
- * is walled, so no grant reaches it (astro's sitemap tests built their
- * fixture projects, and the fix line granted each, which `vx lock` refused).
+ * is walled, so no grant of it, of a folder above or of a pattern reaches it
+ * (astro's sitemap tests built their fixture projects). A folder in it does,
+ * named: one of those written is.
  */
 export function nestedWritesHint(
   violations: readonly SandboxViolation[],
@@ -817,6 +818,7 @@ export function nestedWritesHint(
   const owners = ownersIn(others, dirs)
   const entryOf = entriesOnce()
   const hit = new Set<string>()
+  let inside: string | undefined
   let beside: { file: string; wall: string } | undefined
   for (const v of violations) {
     if (v.hint === true || v.path === undefined || kindOf(v, entryOf) !== 'write') continue
@@ -824,8 +826,20 @@ export function nestedWritesHint(
     if (v.kept === true) continue
     if (inUpstream(v.path) || owners.of(v.path) !== undefined) continue
     const wall = walls.find((w) => atOrUnder(v.path!, w))
-    if (wall !== undefined) hit.add(wall)
-    else if (beside === undefined && !rootFile(v, dirs)) {
+    if (wall !== undefined) {
+      hit.add(wall)
+      const isDir = v.line.startsWith('mkdir') || entryOf(v) === 'dir'
+      const dir = isDir ? v.path : path.dirname(v.path)
+      // Never one that opens a project below it or another task's outputs, nor
+      // one a grant would read as a pattern.
+      if (
+        (inside === undefined || atOrUnder(inside, dir)) &&
+        !walls.some((w) => atOrUnder(w, dir)) &&
+        !owners.reached(`${grantPath(dir, dirs)}/`) &&
+        isLiteralPattern(grantPath(dir, dirs))
+      )
+        inside = dir
+    } else if (beside === undefined && !rootFile(v, dirs)) {
       const near = besideNested(v, nested, entryOf)
       if (near !== undefined) beside = { file: v.path, wall: near }
     }
@@ -855,7 +869,11 @@ export function nestedWritesHint(
     hint: true,
     line:
       `vx: the task wrote in ${named.length > 1 ? 'projects' : 'a project'} nested in this one ` +
-      `(${shown}${more}), which no write grant reaches: a task of that project writes there, ` +
+      `(${shown}${more}), which no pattern and no folder above it grants: ` +
+      (inside === undefined
+        ? ''
+        : `name the folder, e.g. \`allow: { write: [${jsString(`${grantPath(inside, dirs)}/`)}] }\`, `) +
+      'let a task of that project write there, ' +
       'or have the command write in this project or under $TMPDIR.',
   }
 }
