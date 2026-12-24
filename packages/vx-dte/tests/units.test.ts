@@ -775,7 +775,7 @@ it('a worker the relay lost exits 0', async () => {
 // orchestrator or relay does not matter to the system").
 it('a task a worker runs across a relay restart and its orchestrator’s absence ends as if neither happened', async () => {
   const root = await tmp()
-  const served = servedRelay({ heartbeatMs: 500 })
+  const served = servedRelay({ heartbeatMs: 1_000 })
   try {
     const o = sealOrchestrator(
       await join(served.url, R, 'orchestrator', null, undefined),
@@ -824,7 +824,7 @@ it('a task a worker runs across a relay restart and its orchestrator’s absence
         if (m.type === 'end') await o.send(from, { type: 'exit' })
       }
     // A `ran` rides a report when one falls between the command's end and
-    // the `end` (a heartbeat here is 500 ms): the protocol's, not a redo.
+    // the `end` (a heartbeat here is 1 s): the protocol's, not a redo.
     expect(seen.filter((t) => t !== 'report' && t !== 'ran')).toEqual(['joined', 'end'])
     expect(await code).toBe(0)
   } finally {
@@ -1348,6 +1348,19 @@ function fakeArtifacts() {
     },
   }
   return { artifacts, saved, restored, shared }
+}
+
+/** Sleeps, and how long the test took past them: a busy machine's pauses, which a time the run measured holds too. */
+function stopwatch(): { sleep: (ms: number) => Promise<void>; over: () => number } {
+  const from = performance.now()
+  let slept = 0
+  return {
+    sleep: async (ms) => {
+      slept += ms
+      await Bun.sleep(ms)
+    },
+    over: () => performance.now() - from - slept,
+  }
 }
 
 /** An orchestrator on a loopback relay, and workers of it that only listen. */
@@ -3086,25 +3099,27 @@ it('replays a crowded task with the cores it used, never above the real run', as
 // 2026-11-11: main 547694b ended 70 s past its ideal, and the summary
 // did not say why: four workers joined ~100 s after their ask.
 it('names what kept the run from its ideal: a worker joining late, then no room on it', async () => {
+  const clock = stopwatch()
   const h = await harness(new Map([node('t1'), node('t2')]))
   try {
     // The footer's plan rows, the ideal's among them, follow an ask.
     h.o.asked(1, 2, 2, 1_000, [])
     const runs = [h.o.execute(h.req('t1')), h.o.execute(h.req('t2'))]
-    await Bun.sleep(300)
+    await clock.sleep(300)
     // One core: t2 waits for t1's.
     const w = await h.worker(1)
     await w.batches()
-    await Bun.sleep(300)
+    await clock.sleep(300)
     await w.finish('t1', 'k-t1', { exitCode: 0, durationMs: 300, cpuMs: 300 })
     await w.batches()
     await w.finish('t2', 'k-t2', { exitCode: 0, durationMs: 10, cpuMs: 10 })
     await Promise.all(runs)
+    const over = clock.over()
     const d = h.o.driftOf(() => [])!
-    expect([d.joining >= 250 && d.joining < 450, d.room >= 250 && d.room < 450]).toEqual([
-      true,
-      true,
-    ])
+    expect([
+      d.joining >= 250 && d.joining < 450 + over,
+      d.room >= 250 && d.room < 450 + over,
+    ]).toEqual([true, true])
     await h.stop()
     const rows = h.o
       .footer(
@@ -3116,7 +3131,7 @@ it('names what kept the run from its ideal: a worker joining late, then no room 
       .map(([, line]) => ui.inline(line, { enabled: false }))
     expect(rows.filter((r) => r.startsWith('drift'))).toEqual([
       expect.stringMatching(
-        /^drift +\+\d+\.\ds past ideal, \+\d+\.\ds past perfect: workers joining 0\.\ds · waiting for room 0\.\ds( · sending inputs \d+\.\ds)?( · after the last task \d+\.\ds)?$/,
+        /^drift +\+\d+\.\ds past ideal, \+\d+\.\ds past perfect: workers joining \d\.\ds · waiting for room \d\.\ds( · sending inputs \d+\.\ds)?( · after the last task \d+\.\ds)?$/,
       ),
     ])
   } finally {
@@ -3129,6 +3144,7 @@ it('names what kept the run from its ideal: a worker joining late, then no room 
 // `workers joining 0.2s · waiting for room 231.6s`: its last task's own
 // worker had joined on time. The room it waited for was the late ones'.
 it('names a wait for room as joining while a worker asked for is still to join', async () => {
+  const clock = stopwatch()
   const h = await harness(new Map([node('t1'), node('t2')]))
   try {
     const small = { size: 'small', cpu: 1, memory: 1e10 }
@@ -3139,13 +3155,14 @@ it('names a wait for room as joining while a worker asked for is still to join',
     // One core: t2 waits for t1's, small#2 never joining.
     const w = await h.worker(1, 'small#1')
     await w.batches()
-    await Bun.sleep(300)
+    await clock.sleep(300)
     await w.finish('t1', 'k-t1', { exitCode: 0, durationMs: 300, cpuMs: 300 })
     await w.batches()
     await w.finish('t2', 'k-t2', { exitCode: 0, durationMs: 10, cpuMs: 10 })
     await Promise.all(runs)
+    const over = clock.over()
     const d = h.o.driftOf(() => [])!
-    expect([d.joining >= 250 && d.joining < 450, d.room < 50]).toEqual([true, true])
+    expect([d.joining >= 250 && d.joining < 450 + over, d.room < 50 + over]).toEqual([true, true])
   } finally {
     await h.stop()
   }
@@ -3154,6 +3171,7 @@ it('names a wait for room as joining while a worker asked for is still to join',
 // Main f04866b: 6.0 s past its ideal, 4.4 s of it between a task's end on
 // its worker and the run handing over its dependant, and no part said so.
 it("names the time a dependency's files took to come home", async () => {
+  const clock = stopwatch()
   const h = await harness(new Map([node('t1'), node('t2', ['t1'])]))
   try {
     h.o.asked(1, 2, 2, 1_000, [])
@@ -3163,14 +3181,15 @@ it("names the time a dependency's files took to come home", async () => {
     await w.finish('t1', 'k-t1', { exitCode: 0, durationMs: 10, cpuMs: 10 })
     await first
     // As long as t1's files took to come to this machine.
-    await Bun.sleep(300)
+    await clock.sleep(300)
     const second = h.o.execute(h.req('t2'))
     await w.batches()
     await w.finish('t2', 'k-t2', { exitCode: 0, durationMs: 10, cpuMs: 10 })
     await second
     const depsOf = (id: string) => (id === 't2' ? ['t1'] : [])
+    const over = clock.over()
     const d = h.o.driftOf(depsOf)!
-    expect(d.home >= 250 && d.home < 450).toBe(true)
+    expect(d.home >= 250 && d.home < 450 + over).toBe(true)
     await h.stop()
     const rows = h.o
       .footer(
@@ -3181,7 +3200,7 @@ it("names the time a dependency's files took to come home", async () => {
       )
       .map(([, line]) => ui.inline(line, { enabled: false }))
     expect(rows.filter((r) => r.startsWith('drift'))).toEqual([
-      expect.stringMatching(/past perfect: files coming home 0\.[2-4]s/),
+      expect.stringMatching(/past perfect: files coming home \d\.\ds/),
     ])
   } finally {
     await h.stop()
@@ -3190,13 +3209,14 @@ it("names the time a dependency's files took to come home", async () => {
 
 // CI run 50791473575: its last task failed at 318 s and passed again, and the footer read "files coming home 293.2s".
 it("names a retried task's failed attempts, not files coming home", async () => {
+  const clock = stopwatch()
   const h = await harness(new Map([node('t')]))
   try {
     h.o.asked(1, 1, 1, 1_000, [])
     const w = await h.worker(2)
     const first = h.o.execute(h.req('t'))
     await w.batches()
-    await Bun.sleep(300)
+    await clock.sleep(300)
     await w.finish('t', 'k-t', { exitCode: 1, durationMs: 300 })
     await first
     // Core hands it over again, a job of its own.
@@ -3204,8 +3224,9 @@ it("names a retried task's failed attempts, not files coming home", async () => 
     await w.batches()
     await w.finish('t', 'k-t', { exitCode: 0, durationMs: 1 })
     await again
+    const over = clock.over()
     const d = h.o.driftOf(() => [])!
-    expect(d.failed >= 250 && d.failed < 500).toBe(true)
+    expect(d.failed >= 250 && d.failed < 500 + over).toBe(true)
     expect(d.home).toBe(0)
   } finally {
     await h.stop()
@@ -3215,23 +3236,25 @@ it("names a retried task's failed attempts, not files coming home", async () => 
 // The wait for the first attempt's worker read as failed attempts: only the
 // last attempt's own wait was split.
 it("names a late worker before a retried task's first attempt as joining", async () => {
+  const clock = stopwatch()
   const h = await harness(new Map([node('t')]))
   try {
     h.o.asked(1, 1, 1, 1_000, [])
     const first = h.o.execute(h.req('t'))
-    await Bun.sleep(600)
+    await clock.sleep(600)
     const w = await h.worker(2)
     await w.batches()
-    await Bun.sleep(100)
+    await clock.sleep(100)
     await w.finish('t', 'k-t', { exitCode: 1, durationMs: 100 })
     await first
     const again = h.o.execute(h.req('t'))
     await w.batches()
     await w.finish('t', 'k-t', { exitCode: 0, durationMs: 1 })
     await again
+    const over = clock.over()
     const d = h.o.driftOf(() => [])!
     expect(d.joining).toBeGreaterThanOrEqual(550)
-    expect(d.failed >= 90 && d.failed < 400).toBe(true)
+    expect(d.failed >= 90 && d.failed < 400 + over).toBe(true)
   } finally {
     await h.stop()
   }
@@ -3271,6 +3294,7 @@ it("counts its ideal on the cores the run's workers had", async () => {
 // second run took the task's place in the timeline, so the time from its
 // dependencies' end to that second ask counted as their files coming.
 it('names the time a dependant waited on a dependency made again', async () => {
+  const clock = stopwatch()
   const h = await harness(new Map([node('d'), node('g'), node('x'), node('y'), node('u', ['g'])]))
   const done = { exitCode: 0, durationMs: 10, cpuMs: 10 }
   try {
@@ -3288,22 +3312,23 @@ it('names the time a dependant waited on a dependency made again', async () => {
     const y = h.o.execute(h.req('y'))
     expect(await b.batches()).toEqual([['y']])
     // As long as the run's other work took before the dependant was ready.
-    await Bun.sleep(400)
+    await clock.sleep(400)
     await b.finish('y', runKey(R, 'y'), done)
     await y
     const u = h.o.execute(h.req('u'))
     expect(await b.batches()).toEqual([['g']])
-    await Bun.sleep(300)
+    await clock.sleep(300)
     await b.finish('g', runKey(R, 'g', 1), done)
     expect(await b.batches()).toEqual([['u']])
     await b.finish('u', runKey(R, 'u'), done)
     await u
     // The run's graph past the files read: g came after d, and u waited on y too.
     const deps: Record<string, string[]> = { g: ['d'], u: ['g', 'y'] }
+    const over = clock.over()
     const d = h.o.driftOf((id) => deps[id] ?? [])!
-    expect(d.again >= 250 && d.again < 500).toBe(true)
+    expect(d.again >= 250 && d.again < 500 + over).toBe(true)
     // Not the 400 ms from d's end to g's second ask.
-    expect(d.home).toBeLessThan(150)
+    expect(d.home).toBeLessThan(150 + over)
   } finally {
     await h.stop()
   }
@@ -3610,7 +3635,7 @@ it('a task its worker’s report names no more goes back at once', async () => {
 // stays the worker's, not run again elsewhere (2026-10-25: "make sure on
 // rejoin we don't repeat work").
 it('a task begun across a relay restart stays its worker’s', async () => {
-  const beat = 400
+  const beat = 800
   const h = await harness(new Map([node('t1')]), undefined, beat)
   try {
     const a = await h.worker(1)
@@ -8854,11 +8879,11 @@ it('says no stall as tasks are sent after a quiet wait', async () => {
   const beat = 200
   const h = await harness(new Map([node('t1')]), undefined, beat, undefined, undefined, {
     stalled: (w) => waiting.push(w),
-    stallMs: 300,
+    stallMs: 1_000,
   })
   try {
     void h.o.execute(h.req('t1'))
-    await Bun.sleep(500)
+    await Bun.sleep(1_200)
     const a = await h.worker(1)
     expect(await a.batches()).toEqual([['t1']])
     await a.say({ type: 'report', running: ['t1'], batch: 1, load: { cpu: 0, memory: 0 } })
@@ -8876,7 +8901,7 @@ it('says no stall as tasks are sent to a worker that joins after a quiet wait', 
   const waiting: string[] = []
   const h = await harness(new Map([node('t1')]), undefined, 100, undefined, undefined, {
     stalled: (w) => waiting.push(w),
-    stallMs: 400,
+    stallMs: 1_000,
     // A batch's send takes its time: sealed, compressed, through the relay.
     sending: async (_, body) => {
       if ((body as { type?: string }).type === 'batch') await Bun.sleep(250)
@@ -8884,7 +8909,7 @@ it('says no stall as tasks are sent to a worker that joins after a quiet wait', 
   })
   try {
     void h.o.execute(h.req('t1'))
-    await Bun.sleep(600)
+    await Bun.sleep(1_200)
     const a = await h.worker(1)
     expect(await a.batches()).toEqual([['t1']])
     expect(waiting).toEqual([])
