@@ -4970,6 +4970,7 @@ it('a copy that needs a migration has it run there first, then its server stops'
   }
 })
 
+const ANYWHERE_ELSE = { root: '/ws', apart: () => true }
 it('a task needs what a server it uses was set up with, and refuses a place without it', () => {
   const [, u] = uncached('u', ['web'])
   const nodes = new Map([
@@ -4978,13 +4979,72 @@ it('a task needs what a server it uses was set up with, and refuses a place with
     uncached('web', ['g'], SERVER),
     ['u', u] as const,
   ])
-  expect(apart(nodes, () => true)).toEqual({ upstream: 'g', dependant: 'u' })
+  expect(apart(nodes, ANYWHERE_ELSE)).toEqual({ upstream: 'g', dependant: 'u' })
   // Published from the worker that may: what follows it runs anywhere.
   const once = new Map([
     uncached('g', [], { worker: 'big' }, { outputs: { files: [] } }),
     uncached('u', ['g']),
   ])
-  expect(apart(once, () => true)).toBeUndefined()
+  expect(apart(once, ANYWHERE_ELSE)).toBeUndefined()
+})
+
+// A Linux bundle behind a cached Mac build was refused for the setup that
+// build alone reads (2026-12-24).
+it('a setup of another worker type is not needed behind the cached task that reads it', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'vx-dte-apart-'))
+  await mkdir(path.join(root, 'web'))
+  await symlink('../lib/gen', path.join(root, 'web', 'linked'))
+  await mkdir(path.join(root, 'app'))
+  await symlink(path.join(root, 'lib', 'gen'), path.join(root, 'app', 'whole'))
+  Bun.spawnSync(['git', 'init', '-q'], { cwd: root })
+  Bun.spawnSync(['git', 'add', '-A'], { cwd: root })
+  const at = {
+    root,
+    apart: (up: TaskNode, d: TaskNode) => up.config.exec?.worker !== d.config.exec?.worker,
+  }
+  const MAC = { worker: 'mac' }
+  const gen = (glob: string) => ({ outputs: { files: [glob] } })
+  const reads = (...workspaceFiles: string[]) => ({
+    cache: true,
+    inputs: { files: ['src/**'], workspaceFiles },
+  })
+  const run = (
+    bundle: Record<string, unknown>,
+    { setup = gen('gen/**'), build = { cache: true }, server = {} } = {},
+  ) => {
+    const nodes = [
+      uncached('setup', [], MAC, setup),
+      uncached('build', ['setup'], MAC, build),
+      uncached('web', ['build'], SERVER, { ...reads('lib/dist/**'), cache: false, ...server }),
+      uncached('bundle', ['web'], {}, bundle),
+    ].map(([id, n]) => {
+      const projectDir = path.join(root, id === 'bundle' ? 'web' : 'lib')
+      return [id, { ...n, projectDir }] as const
+    })
+    return apart(new Map(nodes), at)
+  }
+  const refused = { upstream: 'setup', dependant: 'bundle' }
+  try {
+    expect(run(reads('lib/dist/**'))).toBeUndefined()
+    // What may read the setup's files is refused still, however it says so.
+    for (const glob of [
+      'lib/gen/v',
+      'lib/**',
+      './lib/gen/**',
+      'web/linked/**',
+      'web/**',
+      'app/whole/**',
+    ])
+      expect(run(reads(glob))).toEqual(refused)
+    expect(run(reads('lib/gen/v'), { setup: gen('gen/') })).toEqual(refused)
+    expect(run(reads('lib/dist/**'), { setup: {} as never })).toEqual(refused)
+    expect(run({})).toEqual(refused)
+    expect(run(reads('lib/dist/**'), { server: reads('lib/gen/v') })).toEqual(refused)
+    // An uncached build's files don't travel: it is made beside the bundle, and its setup too.
+    expect(run(reads('lib/dist/**'), { build: { cache: false } })).toEqual(refused)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 // A dependant's sandbox list was walked on the orchestrator, so it waited
