@@ -950,7 +950,7 @@ export function reachedWithheld(
 }
 
 /**
- * The write grants less each folder named inside another one named (`dist/`,
+ * The write grants less each path named inside a folder named too (`dist/`,
  * `dist/types/`): it grants nothing more, and its own mount kept `dist` there,
  * so `cp -r public dist` landed in `dist/public` and `rm -rf dist` failed.
  * One a link leads elsewhere stays, and so does one in a grant that is not
@@ -962,9 +962,9 @@ function withoutNested(grants: readonly string[], projectDir: string): readonly 
     const named = grant.replace(/\/\*\*$/, '/')
     return /[*?[\]{}!\\]/.test(named) ? undefined : path.resolve(projectDir, expandHome(named))
   })
-  const kept = grants.filter((grant, i) => {
+  const kept = grants.filter((_, i) => {
     const inner = at[i]
-    if (inner === undefined || !/\/(?:\*\*)?$/.test(grant)) return true
+    if (inner === undefined) return true
     return !at.some(
       (o) =>
         o !== undefined &&

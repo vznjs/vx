@@ -2158,7 +2158,7 @@ node_modules`, `-> ../b`) is judged by its target the same way: bound
 ['dist']`, or one in `workspaceFiles` (`namedTaskOutputs`), clears the folder itself, so one vx made for its grant goes in
   the config as `startsWithout`: left out of the stage (`stagedOutputs`),
   or removed with its bind where a wider bind holds the task's directory
-  (`withoutFolders`; a folder granted inside another granted one gets no
+  (`withoutFolders`; a path granted inside a folder granted too gets no
   mount, `withoutNested`; an output folder that keeps its files loses its own
   bind there too, so the task may remove it, and a link the task leaves in
   its place is refused, `noLinksAt`); seatbelt binds nothing, so there it is only

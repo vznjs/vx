@@ -2605,8 +2605,8 @@ export default defineProject({
   missing (a mount needs something to bind), never the file.
 - `write: ['coverage/']` or `write: ['dist/**']`: a directory, made first
   when missing. `dist/.` names one too, as `dist/` does.
-- `write: ['dist/', 'dist/types/']`: the same as `dist/` alone. The task
-  makes `dist/types` itself.
+- `write: ['dist/', 'dist/types/']`: the same as `dist/` alone, as is a file
+  granted in it. The task makes `dist/types` itself.
 - `write: ['coverage']` works as well when the task makes the directory
   itself (`mkdir coverage`).
 - `write: ['~/.config/tool/state.json']`: a file's folder is made when it
