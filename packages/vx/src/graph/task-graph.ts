@@ -2772,13 +2772,13 @@ function fileIn(memo: TakeBackMemo, p: string): boolean | undefined {
   return memo.files.get(p)
 }
 
-/** Whether `output` spells the folder `dir` itself above what it writes, as `**\/.next/**` does `.next`: a bare wildcard names none. */
+/** Whether `output` spells the folder `dir` itself above what it writes, as `**\/.next/**` does `.next`: a segment of wildcards alone names none. */
 function namesFolder(output: string, dir: string): boolean {
   const segs = output.split('/')
   return segs.some(
     (seg, i) =>
       i > 0 &&
-      !/^\*+$/.test(segs[i - 1]!) &&
+      !/^[*?.]+$/.test(segs[i - 1]!) &&
       seg !== '' &&
       taskGlob(segs.slice(0, i).join('/')).match(dir),
   )
@@ -2839,8 +2839,8 @@ function readsOutputs(
         path.join(named!, at === '' ? name : name.slice(reader.rel!.length + 1)),
       )
       // Nothing there may be a file git ignores (`.env.local`), absent on CI
-      // alone: a name with a dot is one, unless the output names it a folder.
-      return there ?? (/\.[^/]*$/.test(name) && !namesFolder(go, name))
+      // alone: a name with an extension is one, unless the output names it a folder.
+      return there ?? (namesFile(g) && !namesFolder(go, name))
     }
     const meets = (g: string): boolean =>
       outputsOverlap(g, go) &&

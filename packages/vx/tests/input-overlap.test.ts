@@ -142,7 +142,14 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
   it('judges a missing file as it does one that is there', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'vx-missing-file-'))
     await Bun.write(path.join(root, 'here/.env.local'), '')
-    const outputs = ['**/*.tsbuildinfo', '**/dist/**', '**/dist', '*/out', '**/*.map']
+    const outputs = [
+      '**/*.tsbuildinfo',
+      '**/dist/**',
+      '**/dist',
+      '*/out',
+      '.*/cache/**',
+      '*.*/o/**',
+    ]
     for (const out of outputs)
       for (const at of ['here', 'gone']) {
         const own = app({ build: task(['src/**'], [out]), check: task(['.env.local'], []) })
@@ -153,12 +160,13 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
         }
         expect(refusal(rooted, undefined, {}, root)).toBeNull()
       }
-    // CONTROL: a name with no dot, and one the output spells as a folder.
+    // CONTROL: names that may be a folder no build has made yet, and one the
+    // output spells as a folder.
     const gone = (name: string, out: string) =>
       refusal(app({ build: task(['src/**'], [out]), check: task([name], []) }))
-    expect(gone('gen', '**/*.js')).toMatch(/^app#check reads "gen"/)
-    for (const out of ['.next/**', '.next/a.js', '**/.next/**', '.ne*/**', '.next', '**/.next/x/*'])
-      expect(gone('.next', out)).toMatch(/^app#check reads "\.next"/)
+    for (const name of ['gen', '.next']) expect(gone(name, '**/*.js')).toMatch(/^app#check reads /)
+    for (const out of ['A.app/**', 'A.app/a.js', '**/A.app/**', '*.app/**', 'A.app'])
+      expect(gone('A.app', out)).toMatch(/^app#check reads "A\.app"/)
     await rm(root, { recursive: true })
   })
 
