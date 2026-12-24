@@ -488,11 +488,6 @@ export class Orchestrator extends RunReport<Worker> {
   >()
   /** Each graph's dependants of each task, walked once (`skipped`). */
   private readonly dependants = new WeakMap<ReadonlyMap<string, TaskNode>, Map<string, string[]>>()
-  /** Each graph's tasks' uncached upstreams, whose files lie on one worker only (`pinUp`). */
-  private readonly afterUncached = new WeakMap<
-    ReadonlyMap<string, TaskNode>,
-    Map<string, readonly string[]>
-  >()
 
   constructor(private readonly o: OrchestratorOptions) {
     super()
@@ -842,7 +837,11 @@ export class Orchestrator extends RunReport<Worker> {
       const t = stack.pop()!
       if (seen.has(t)) continue
       seen.add(t)
-      if (p.has(t) ? !p.ended(t) : nodes.get(t)?.config.exec?.command !== undefined) return true
+      if (
+        (p.has(t) ? !p.ended(t) : nodes.get(t)?.config.exec?.command !== undefined) &&
+        needed(nodes, t).has(id)
+      )
+        return true
       stack.push(...(down.get(t) ?? []))
     }
     return false
@@ -1142,7 +1141,7 @@ export class Orchestrator extends RunReport<Worker> {
     const avoids = new Map<string, string>()
     for (const [id, job] of [...byId]) {
       if (nodes?.has(id) === true) job.up ??= upstream(nodes, id)
-      job.reads = this.kept.size === 0 ? [] : [...(job.up ?? [])].filter((d) => this.kept.has(d))
+      job.reads = this.kept.size === 0 ? [] : [...needed(nodes, id)].filter((d) => this.kept.has(d))
       const why = this.uncopied(job)
       if (why !== undefined) {
         // Said on its stream too: a row's frame is what the task wrote, and a
@@ -1592,7 +1591,8 @@ export class Orchestrator extends RunReport<Worker> {
     // Failed there while the first run goes on: made again at once, it ran ten times a second.
     if (known !== undefined && (known.dead !== undefined || known.failed.has(a.id))) return false
     const up = upstream(this.o.nodes(), id)
-    for (const d of up) if (this.kept.get(d)?.workers.has(a.id) === false) return false
+    for (const d of needed(this.o.nodes(), id))
+      if (this.kept.get(d)?.workers.has(a.id) === false) return false
     this.place(
       a,
       {
@@ -1630,13 +1630,15 @@ export class Orchestrator extends RunReport<Worker> {
     for (const a of this.workers.values())
       for (const [id, job] of a.busy) {
         const n = nodes.get(id)
-        if (job.copy !== true && n !== undefined && leaves(n)) running.set(id, { a, job })
+        if (job.copy !== true && n !== undefined && n.config.cache !== true)
+          running.set(id, { a, job })
       }
     for (const [id, { a: on, job }] of running) {
       const waiting = this.readers(nodes, id).filter(
         (r) =>
           p.has(r) &&
           !p.ended(r) &&
+          needed(nodes, r).has(id) &&
           [...upstream(nodes, r)].every((d) => running.has(d) || !p.has(d) || p.ended(d)),
       )
       for (const a of idle) {
@@ -1680,17 +1682,6 @@ export class Orchestrator extends RunReport<Worker> {
    */
   private pinnedAhead(nodes: ReadonlyMap<string, TaskNode> | undefined, id: string): boolean {
     if (nodes === undefined || this.kept.size === 0) return false
-    let memo = this.afterUncached.get(nodes)
-    if (memo === undefined) this.afterUncached.set(nodes, (memo = new Map()))
-    let ups = memo.get(id)
-    if (ups === undefined) {
-      ups = [...upstream(nodes, id)].filter((d) => {
-        const n = nodes.get(d)
-        const exec = n?.config.exec
-        return exec?.command !== undefined && exec.persistent === undefined && leaves(n!)
-      })
-      memo.set(id, ups)
-    }
     const node = nodes.get(id)
     const place =
       node === undefined || this.o.placeOf === undefined
@@ -1698,7 +1689,7 @@ export class Orchestrator extends RunReport<Worker> {
         : this.o.placeOf(node)
     // A worker of another place never takes it: its files there pin nothing.
     const mine = (a: Worker): boolean => place === undefined || a.platform === place
-    return ups.some((d) => {
+    return [...needed(nodes, id)].some((d) => {
       const k = this.kept.get(d)
       return k !== undefined && this.holder(k, mine) !== undefined
     })
@@ -2671,7 +2662,7 @@ export class Orchestrator extends RunReport<Worker> {
       this.homes.add(task)
     else this.homes.delete(task)
     const node = this.o.nodes()?.get(task)
-    if (head.exitCode === 0 && node !== undefined && leaves(node)) {
+    if (head.exitCode === 0 && node !== undefined && node.config.cache !== true) {
       const dead = this.kept.get(task)?.dead
       this.kept.set(task, {
         // Beside the copies made while it ran.
@@ -3768,10 +3759,10 @@ function sandboxConfigs(nodes: ReadonlyMap<string, TaskNode> | undefined): Sandb
 }
 
 /**
- * A task and an upstream of it that `leaves` files, which `bound` says
+ * A task and an uncached upstream it `needed` where it runs, which `bound` says
  * cannot run where the task does (its `exec.worker` or `exec.platforms`):
- * the task reads those files where the upstream ran, or runs it again
- * where it runs itself. Undefined when none.
+ * the task runs where the upstream ran, or runs it again where it runs
+ * itself. Undefined when none.
  */
 export function apart(
   nodes: ReadonlyMap<string, TaskNode>,
@@ -3782,7 +3773,7 @@ export function apart(
   const named = [...nodes.values()].filter(
     (n) =>
       runs(n) &&
-      leaves(n) &&
+      n.config.cache !== true &&
       (n.config.exec?.worker !== undefined || n.config.exec?.platforms !== undefined),
   )
   if (named.length === 0) return undefined
@@ -3801,7 +3792,8 @@ export function apart(
       seen.add(id)
       const d = nodes.get(id)
       if (d === undefined) continue
-      if (runs(d) && bound(u, d)) return { upstream: u.id, dependant: id }
+      if (runs(d) && needed(nodes, id).has(u.id) && bound(u, d))
+        return { upstream: u.id, dependant: id }
       walk.push(...(below.get(id) ?? []))
     }
   }
@@ -3827,6 +3819,32 @@ function upstream(nodes: ReadonlyMap<string, TaskNode> | undefined, id: string):
   }
   walk(id)
   return out
+}
+
+/** Each graph's `needed`, walked once a task. */
+const neededBy = new WeakMap<ReadonlyMap<string, TaskNode>, Map<string, ReadonlySet<string>>>()
+
+/**
+ * The uncached upstreams `id` needs to have run on its own worker (`leaves`),
+ * and those they need there, each after its own dependencies.
+ */
+function needed(nodes: ReadonlyMap<string, TaskNode> | undefined, id: string): ReadonlySet<string> {
+  const node = nodes?.get(id)
+  if (nodes === undefined || node === undefined) return new Set()
+  let memo = neededBy.get(nodes)
+  if (memo === undefined) neededBy.set(nodes, (memo = new Map()))
+  let had = memo.get(id)
+  if (had === undefined) {
+    const up = upstream(nodes, id)
+    const want = new Set<string>()
+    for (const d of up)
+      if (leaves(nodes, nodes.get(d)!, node)) {
+        want.add(d)
+        for (const n of needed(nodes, d)) want.add(n)
+      }
+    memo.set(id, (had = new Set([...up].filter((d) => want.has(d)))))
+  }
+  return had
 }
 
 /** Whether worker `a` takes tasks of `need`'s platform. */

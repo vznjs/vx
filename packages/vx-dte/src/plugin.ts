@@ -19,7 +19,7 @@ import type { DteInit, DteSetup } from './init.js'
 import { repoEnv } from './host.js'
 import type { Need } from './plan/index.js'
 // Not the index: a config load never reads the planner.
-import { bookedCores } from './plan/model.js'
+import { bookedCores, serversOf } from './plan/model.js'
 import type { Orchestrator } from './orchestrator.js'
 import type { Proof } from './seal.js'
 import type { Size } from './plan/index.js'
@@ -1286,28 +1286,6 @@ function unmeasuredOf(u: DteOptions['unmeasured']): Need {
 function refuse(option: string, want: string, got: unknown): never {
   const said = typeof got === 'number' ? String(got) : (JSON.stringify(got) ?? String(got))
   throw new UserError(`dte() option "${option}" must be ${want}, got ${said}`)
-}
-
-/**
- * The persistent tasks `id` needs where it runs, as core hands them to a
- * `servers` executor: its dependencies that are servers, through groups,
- * and the servers they depend on.
- */
-export function serversOf(nodes: ReadonlyMap<string, TaskNode> | undefined, id: string): string[] {
-  const out: string[] = []
-  const seen = new Set<string>()
-  const stack = [...(nodes?.get(id)?.deps ?? [])]
-  while (stack.length > 0) {
-    const d = stack.pop()!
-    if (seen.has(d)) continue
-    seen.add(d)
-    const n = nodes?.get(d)
-    if (n === undefined) continue
-    if (n.config.exec?.persistent !== undefined) out.push(d)
-    else if (n.config.exec !== undefined) continue
-    stack.push(...n.deps)
-  }
-  return out
 }
 
 /** What a task asks of a worker, from its history. */
