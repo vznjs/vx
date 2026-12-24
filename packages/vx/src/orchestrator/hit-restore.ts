@@ -7,7 +7,7 @@
 // so the two cannot drift. Stale-hit-critical: a line moved here changes
 // which bytes a green run replays. The mirror of miss-save.ts.
 
-import { renameSync } from 'node:fs'
+import { lstatSync, readdirSync, renameSync } from 'node:fs'
 import path from 'node:path'
 import {
   type CacheEntry,
@@ -514,6 +514,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
             relPosix(node.projectDir, f),
           )
           respell(node.projectDir, foundRels, heldRels)
+          respellOwn(node.projectDir, heldRels, [], cleanArgs.committed)
           poppedTo(node.projectDir, foundRels)
           const blocking = inTheWay(foundRels, heldRels)
           staleRels = notHeld(foundRels, heldRels).filter(
@@ -538,6 +539,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
             relPosix(args.run.workspaceRoot, f),
           )
           respell(args.run.workspaceRoot, foundWsRels, heldWsRels)
+          respellOwn(args.run.workspaceRoot, heldWsRels, [], wsCleanArgs.committed)
           poppedTo(args.run.workspaceRoot, foundWsRels)
           const blocking = inTheWay(foundWsRels, heldWsRels)
           staleWsRels = notHeld(foundWsRels, heldWsRels).filter(
@@ -587,6 +589,11 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
             ),
           )
         }
+        // One file with the entry's own, on a Mac's disk: cleared, it took that along.
+        leftovers = {
+          rels: noTwins(node.projectDir, leftovers.rels, heldRels),
+          wsRels: noTwins(args.run.workspaceRoot, leftovers.wsRels, heldWsRels),
+        }
         const blocking = {
           rels: inTheWay(leftovers.rels, heldRels),
           wsRels: inTheWay(leftovers.wsRels, heldWsRels),
@@ -631,6 +638,9 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
           rels: leftovers.rels.filter((r) => !blocking.rels.has(r)),
           wsRels: leftovers.wsRels.filter((r) => !blocking.wsRels.has(r)),
         }
+        const above = heldFor(args)?.namesOf
+        respellOwn(node.projectDir, heldRels, after.rels, cleanArgs.committed, above)
+        respellOwn(args.run.workspaceRoot, heldWsRels, after.wsRels, wsCleanArgs.committed, above)
       }
       const committedAt = await committedStarts(args, [
         ...heldRels.map((r) => path.join(node.projectDir, r)).filter(cleanArgs.committed),
@@ -864,6 +874,8 @@ export function upstreamRows(args: ExecuteArgs): ((abs: string) => boolean) | un
 interface Held {
   /** In a row of an upstream's entry of this run. */
   readonly rows: (abs: string) => boolean
+  /** The names such rows have for it: other spellings too, on a Mac's disk. */
+  readonly namesOf: (abs: string) => readonly string[]
   /** Laid by an upstream this one adds to, by its rows or, with none, its globs. */
   readonly laid: (abs: string) => boolean
   /** Held by an upstream, or committed. */
@@ -1281,8 +1293,12 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
   }
   const projCommitted = committedFiles(args.run.gitFilesCache, node.projectDir)
   const wsCommitted = committedFiles(args.run.gitFilesCache, args.run.workspaceRoot)
+  const namesOf = spelledIn(() => held)
   const sure = (abs: string): boolean =>
-    held.has(abs) || dirs.some((d) => abs.startsWith(d)) || projCommitted(abs) || wsCommitted(abs)
+    namesOf(abs).length > 0 ||
+    dirs.some((d) => abs.startsWith(d)) ||
+    projCommitted(abs) ||
+    wsCommitted(abs)
   // A file a dependant's globs name is its addition only when an entry of
   // that dependant holds it as it is: else it may be one an earlier run of
   // this task left (the store that held its rows lost them). An uncached
@@ -1300,10 +1316,12 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
     return f
   }
   const noneNames = (abs: string): boolean => named.every((n) => !n.holds(abs) || leftBy(n.d)(abs))
-  const rows = (abs: string): boolean => held.has(abs) || dirs.some((d) => abs.startsWith(d))
+  const rows = (abs: string): boolean =>
+    namesOf(abs).length > 0 || dirs.some((d) => abs.startsWith(d))
   return {
     rows,
-    laid: (abs) => held.has(abs) || dirs.some((d) => abs.startsWith(d)) || byGlobs(abs),
+    namesOf,
+    laid: (abs) => namesOf(abs).length > 0 || dirs.some((d) => abs.startsWith(d)) || byGlobs(abs),
     upstreams: (abs) => sure(abs) || byGlobs(abs),
     held: (abs) => sure(abs) || isAddition(abs) || byGlobs(abs),
     kept: (abs) => sure(abs) || byGlobs(abs) || (isAddition(abs) && addersHold(abs)),
@@ -1378,8 +1396,9 @@ export function entriesHold(
   }
   const current = (h: HeldRow): boolean =>
     !asIs || args.run.cache.memo.isOutputsCurrent(h.root, [{ ...h.row, path: h.rel }])
+  const namesOf = spelledIn(rows)
   return (abs) =>
-    (rows().get(abs) ?? []).some(current) ||
+    namesOf(abs).some((n) => rows().get(n)!.some(current)) ||
     dirs.some((d) => abs.startsWith(d.at) && current(d.held))
 }
 
@@ -1745,7 +1764,8 @@ const prefixMemo = new Map<string, readonly string[] | null>()
  * replaces `Out.txt`: the two are one file, and removing the found name
  * after the restore would remove the restored one.
  */
-const fold: (rel: string) => string = process.platform === 'darwin' ? foldCase : (rel) => rel
+const MAC_NAMES = process.platform === 'darwin'
+const fold: (rel: string) => string = MAC_NAMES ? foldCase : (rel) => rel
 
 export function foldCase(rel: string): string {
   return rel.normalize('NFC').toLowerCase()
@@ -1786,12 +1806,96 @@ export function misspelt(
  * name its build never wrote, missing on a disk that tells them apart.
  */
 function respell(root: string, found: readonly string[], held: readonly string[]): void {
-  if (process.platform !== 'darwin') return
+  if (!MAC_NAMES) return
   for (const [from, to] of misspelt(found, held, fold)) {
     try {
       renameSync(path.join(root, from), path.join(root, to))
     } catch {
       // Two folders, on a disk that tells them apart: neither is the other's.
+    }
+  }
+}
+
+/**
+ * The names `names` has for a path: itself, and on a Mac's disk each other
+ * spelling of the same file (its folder keeps the first task's).
+ */
+function spelledIn(
+  names: () => { has(abs: string): boolean; keys(): Iterable<string> },
+): (abs: string) => readonly string[] {
+  let byFold: Map<string, string[]> | undefined
+  return (abs) => {
+    if (!MAC_NAMES) return names().has(abs) ? [abs] : []
+    if (byFold === undefined) {
+      byFold = new Map()
+      for (const n of names().keys()) {
+        const same = byFold.get(fold(n))
+        if (same === undefined) byFold.set(fold(n), [n])
+        else same.push(n)
+      }
+    }
+    return (byFold.get(fold(abs)) ?? []).filter((n) => n === abs || isOne(n, abs))
+  }
+}
+
+/** Whether two names are one file or folder on this disk. */
+function isOne(a: string, b: string): boolean {
+  const [x, y] = [lstatOrAbsent(a), lstatOrAbsent(b)]
+  return x !== undefined && x.ino === y?.ino && x.dev === y.dev
+}
+
+/**
+ * `respell` where tasks share the folder: a file gets the entry's spelling, and
+ * a folder only when all in it is the entry's, `going`, or has that spelling in
+ * the rows of a task `above`. Another task's file keeps the name its own entry
+ * holds. A committed file stays as git spells it.
+ */
+function respellOwn(
+  root: string,
+  held: readonly string[],
+  going: readonly string[],
+  committed: (abs: string) => boolean,
+  above?: (abs: string) => readonly string[],
+): void {
+  if (!MAC_NAMES) return
+  const files = new Set([...held, ...going].map((f) => fold(stripTrailingSlash(f))))
+  const inFolder = new Map<string, Set<string>>()
+  for (const f of held)
+    for (let at = stripTrailingSlash(f); at !== '.'; at = path.posix.dirname(at)) {
+      const dir = path.posix.dirname(at)
+      const names = inFolder.get(dir)
+      if (names === undefined) inFolder.set(dir, new Set([path.posix.basename(at)]))
+      else names.add(path.posix.basename(at))
+    }
+  const allOwn = (dir: string, to: string): boolean => {
+    const there = readdirSync(path.join(root, dir), { withFileTypes: true })
+    if (there.length === 0) return files.has(fold(dir))
+    return there.every((e) => {
+      const rel = `${dir}/${e.name}`
+      const abs = path.join(root, rel)
+      if (e.isDirectory()) return allOwn(rel, to)
+      if (committed(abs)) return false
+      return files.has(fold(rel)) || above?.(abs).some((n) => n.startsWith(to)) === true
+    })
+  }
+  // The outer folders first: what lies in one is found under its new name.
+  for (const [dir, names] of [...inFolder].sort(([a], [b]) => a.length - b.length)) {
+    try {
+      const there = readdirSync(path.join(root, dir))
+      const exact = new Set(there)
+      if ([...names].every((n) => exact.has(n))) continue
+      const byFold = new Map(there.map((t) => [fold(t), t]))
+      for (const name of names) {
+        const as = exact.has(name) ? undefined : byFold.get(fold(name))
+        if (as === undefined) continue
+        const [from, to] = [path.posix.join(dir, as), path.posix.join(dir, name)]
+        const [a, b] = [path.join(root, from), path.join(root, to)]
+        if (!isOne(a, b) || committed(a) || committed(b)) continue
+        if (lstatSync(a).isDirectory() && !allOwn(from, b + path.sep)) continue
+        renameSync(a, b)
+      }
+    } catch {
+      // Not there yet, or gone since: the restore lays it.
     }
   }
 }
@@ -1874,6 +1978,16 @@ function underHeldFile(key: string, heldKeys: ReadonlySet<string>): boolean {
   for (let i = key.indexOf('/'); i !== -1; i = key.indexOf('/', i + 1))
     if (heldKeys.has(key.slice(0, i))) return true
   return false
+}
+
+/** `found` without another spelling of a file in `held`, where the disk takes both for one. */
+function noTwins(root: string, found: string[], held: readonly string[]): string[] {
+  if (!MAC_NAMES || found.length === 0) return found
+  const wanted = new Map(held.map((h) => [fold(h), h]))
+  return found.filter((f) => {
+    const twin = wanted.get(fold(f))
+    return twin === undefined || !isOne(path.join(root, twin), path.join(root, f))
+  })
 }
 
 function notHeld(found: readonly string[], held: readonly string[]): string[] {
