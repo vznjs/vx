@@ -212,6 +212,7 @@ src/orchestrator/upstream-inputs.ts
 src/orchestrator/upstream.ts
 src/orchestrator/watch-kept.ts
 src/orchestrator/worker-runtime.ts
+src/orchestrator/worktree-walls.ts
 src/report/events.ts
 src/report/forecast.ts
 src/report/framed-output.ts
@@ -307,6 +308,7 @@ src/workspace/index.ts
 src/workspace/json-data.ts
 src/workspace/load-reads.ts
 src/workspace/lockfile.ts
+src/workspace/members.ts
 src/workspace/migration.ts
 src/workspace/module-state.ts
 src/workspace/nested-dirs.ts
@@ -511,6 +513,7 @@ types/workspace/fingerprint.d.ts
 types/workspace/index.d.ts
 types/workspace/load-reads.d.ts
 types/workspace/lockfile.d.ts
+types/workspace/members.d.ts
 types/workspace/migration.d.ts
 types/workspace/nested-dirs.d.ts
 types/workspace/package-graph.d.ts

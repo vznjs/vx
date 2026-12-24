@@ -51,8 +51,8 @@ export default defineProject({
 `workspaceFiles` by name. `inputs.tasks` picks which upstream tasks'
 keys count.
 
-A var in the key isn't the same as a var the task sees. List it in
-both, as above. Change it and the key changes:
+A var in `inputs.env` reaches the command and counts in the key. Change
+it and the key changes:
 
 ```sh frame="terminal"
 $ NODE_ENV=production vx run packages/api#bundle

@@ -769,3 +769,25 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a build over files copied with their dates in the second git looked is saved',
+  async () => {
+    await adder('', 'cat src/a.txt > out/list')
+    build()
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'built')
+    build()
+    // Both land in one second, past the one the files were written in.
+    await Bun.sleep(1020)
+    await Bun.sleep(1020 - (Date.now() % 1000))
+    Bun.spawnSync(['sh', '-c', 'cp -a out out.t && rm -r out && mv out.t out'], { cwd: root })
+    git(root, 'update-index', '-q', '--refresh')
+    await Bun.write(at('src/new.txt'), 'n\n')
+    const said = build()
+    expect(said).not.toContain('was changed after')
+    expect(said).toContain('1↑')
+    expect(build()).toMatch(HIT)
+  },
+  TIMEOUT,
+)

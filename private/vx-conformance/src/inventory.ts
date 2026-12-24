@@ -18,6 +18,8 @@ export const INVENTORY: Record<Verdict, string[]> = {
   pending: [
     'input-key-gaps',
     'root-outputs',
+    'nested-worktree-outputs',
+    'workspace-members',
     'worktree-resave',
     'abort',
     'aborted-outcome',

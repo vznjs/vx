@@ -305,7 +305,12 @@ export class Cache implements CacheLayer {
   get memo(): StoreMemo // the store's own memos over its index (memo.md); a layer's memo is this one
   // Not on the layer contract: what prune's orphan sweep would reap right
   // now — `vx info`'s `orphans` row.
-  orphanStats(): Promise<{ orphans: number; orphanBytes: number }>
+  orphanStats(): Promise<{
+    orphans: number
+    orphanBytes: number
+    missing: number // entries whose artifact is gone
+    missingBytes: number
+  }>
 }
 
 export interface PruneOptions {
@@ -1525,6 +1530,13 @@ export function listInputsAhead(
 // Where the tasks' `outputs.workspaceFiles` may lie, for the enumeration's
 // pathspecs: a committed file there is in the key. Undefined for anywhere.
 export function rootOutputHeads(tasks: Iterable<TaskConfig>): string[] | undefined
+/** The folders under those that hold a tracked `package.json` and that `members` names: a `node_modules` there is installed, no output. */
+export function committedPackages(
+  tasks: Iterable<TaskConfig>,
+  workspaceRoot: string,
+  git: GitFilesCache,
+  members: (root: string) => (dir: string) => boolean,
+): string[]
 
 // What a task's files fold to is a function of this token, or undefined (only resolving says).
 export function filesToken(
@@ -2345,6 +2357,8 @@ export interface RepoFacts {
   gitDir: string // absolute
 }
 export function repoFacts(dir: string): RepoFacts | null
+// The repository's other worktrees under `root` that hold a workspace (`holds`).
+export function worktreesUnder(root: string, holds: (dir: string) => boolean): string[]
 // The refusal the enumeration would throw (no git, not a work tree), asked
 // before the picker; undefined, and free via repoFacts, when git tracks dir.
 export function gitRefusal(dir: string): UserError | undefined

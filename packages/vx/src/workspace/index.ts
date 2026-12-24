@@ -17,6 +17,7 @@ export { pipelineRunArgs, PIPELINE_FLAGS } from './pipeline.js'
 export { readClaimedFiles } from './fingerprint.js'
 export { checkBracketLiterals } from './bracket-literal.js'
 export { checkDependencyRules } from './dependency-rules.js'
+export { workspaceMembers } from './members.js'
 export { computeNestedProjectDirs } from './nested-dirs.js'
 export { buildPackageGraph, type PackageGraph } from './package-graph.js'
 export {

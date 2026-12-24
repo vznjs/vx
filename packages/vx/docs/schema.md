@@ -2039,6 +2039,9 @@ each path.
   under a glob's own literal folder is the build's.
 - `workspaceFiles: ['dist/apps/web/**']` takes the ones under
   `dist/apps/web` too, as long as no project lies there.
+- `workspaceFiles: ['packages/sdk/**']` leaves `packages/sdk/node_modules`
+  alone when your workspace's package list names `packages/sdk` and git
+  holds its `package.json`: what is installed there is no output.
 
 **Project boundaries.**
 
@@ -2053,8 +2056,12 @@ each path.
   nested project.
 - `**/gen/**` whose only match is `sub/gen/x` matched nothing: the task
   fails, and the error names `sub/gen/x` and the project it lies in.
-- `sub/` holding its own `.vx/workspace.*`: no outer output glob matches
-  under it, so the clean never deletes its files.
+- `sub/` holding its own `.vx/workspace.*`: no outer `outputs.files` glob
+  matches under it, so the clean never deletes its files.
+- `outputs.workspaceFiles: ['examples/*/src/api.ts']` does reach into an
+  example with a workspace of its own.
+- A git worktree inside the checkout that holds the workspace, such as
+  `.claude/worktrees/feat`: no output glob from outside matches under it.
 - An outer input glob still matches inside a nested workspace, so an edit
   there re-keys the outer task.
 
