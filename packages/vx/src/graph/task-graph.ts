@@ -2202,7 +2202,12 @@ function detectInputOverlaps(
   const filesWriters: TaskNode[] = []
   let projectReaders = false
   let rootReaders = false
-  const memo: TakeBackMemo = { byTask: new Map(), byList: new Map(), files: new Map() }
+  const memo: TakeBackMemo = {
+    byTask: new Map(),
+    byList: new Map(),
+    files: new Map(),
+    root: workspaceRoot,
+  }
   const byList = new Map<string, Side>()
   const found: Found = new Map()
   const bucket = (name: string): Side[] => {
@@ -2343,9 +2348,9 @@ interface Overlap {
     through: TaskNode | undefined,
   ) => UserError
   /** The refusal when the reader depends on the writer unfolded, yet `glob` keys none of the output. */
-  unkeyed: (reader: TaskNode, glob: string, unknown: boolean) => UserError
+  unkeyed: (reader: TaskNode, glob: string, unknown: boolean, fold: string) => UserError
   /** The error for a reader that leaves out of its key a writer whose files stay on another machine. */
-  remote: (reader: TaskNode) => UserError
+  remote: (reader: TaskNode, fold: string) => UserError
 }
 
 /** Each overlapped output, root-relative, and what reads it, by glob list and field. */
@@ -2512,12 +2517,14 @@ function refuseOverlaps(
       // Listed here, where the writer's files never are, its key named none of
       // them and never moved: the first result was a hit whatever they became.
       if (neverWritesLocally(o.writer)) {
-        for (const reader of readers) refuse(o.remote(reader))
+        for (const reader of readers)
+          refuse(o.remote(reader, foldWay(folds, reader, o.writer, nodes)))
         continue
       }
       const blind = blindOf(g, o)
       if (blind === undefined) continue
-      for (const reader of readers) refuse(o.unkeyed(reader, blind, !pass.has(g)))
+      for (const reader of readers)
+        refuse(o.unkeyed(reader, blind, !pass.has(g), foldWay(folds, reader, o.writer, nodes)))
     }
 }
 
@@ -2679,6 +2686,24 @@ function through(
 }
 
 /**
+ * How a reader that leaves out a writer it depends on can fold it. `inputs.tasks`
+ * names direct dependencies only, and one that leaves the writer out brings no key.
+ */
+function foldWay(
+  folds: DependencyReads['folds'],
+  reader: TaskNode,
+  writer: TaskNode,
+  nodes: ReadonlyMap<string, TaskNode>,
+): string {
+  const by = reader.deps.includes(writer.id)
+    ? writer.id
+    : reader.deps.find((d) => folds(nodes.get(d)!, writer))
+  return by === undefined
+    ? `depend on ${writer.id} and fold it into its inputs.tasks`
+    : `fold ${by} into its inputs.tasks`
+}
+
+/**
  * Whether a reader's take-back list covers an output glob, asked once per list
  * and glob (per pair was 2.7 s of an astro plan).
  */
@@ -2692,6 +2717,8 @@ type TakeBackMemo = {
   byList: Map<string, TakeBack>
   /** Whether a path is a file, stated once per build: every writer glob asks again. */
   files: Map<string, boolean>
+  /** The folder `workspaceFiles` names sit in. */
+  root: string | undefined
 }
 
 /**
@@ -2765,6 +2792,8 @@ function readsOutputs(
   const readers = reader.readers ?? [reader.node]
   if (readers.length === 1 && reader.node === writer.node) return
   const at = reader.at === undefined || reader.at === '' ? '' : `${reader.at}/`
+  // The folder the reader's names sit in, `at` cut off.
+  const named = field === 'files' ? reader.node.projectDir : memo.root
   const readerAt = reader.anchor === undefined || reader.anchor === '' ? '' : `${reader.anchor}/`
   // Each output alternative on its own: `{dist,zz}` with only `dist` ignored is
   // ignored where it meets a reader's `*/o`, as `dist` alone is.
@@ -2785,18 +2814,24 @@ function readsOutputs(
     // where the overlap may stand.
     if (takenBack(memo, reader.node, at, field, mine, reader.globs, readers.length > 1)) continue
     // `outputsOverlap` reads a literal as a folder an output may write in:
-    // `tsconfig.json` met `**\/dist`. A literal that is a file in the
-    // reader's own project meets an output only where the output covers it.
+    // `tsconfig.json` met `**\/dist`. A literal that is a file on disk
+    // meets an output only where the output covers it.
     const file = namesFile(go)
+    const besideFile = (g: string): boolean => {
+      // Unescaped, as `outputCovers` and the disk take it: a folder may be `[a]`.
+      const name = named === undefined ? null : literalPath(g)
+      return (
+        name !== null &&
+        !outputCovers(go, name) &&
+        fileIn(memo, path.join(named!, at === '' ? name : name.slice(reader.rel!.length + 1)))
+      )
+    }
     const meets = (g: string): boolean =>
       outputsOverlap(g, go) &&
       // Nor does `**\/*.ts` read a `schema.json/` nobody writes.
       (!file || outputCovers(g, go) || readsUnder(g, go)) &&
       !outputTakenBack(g, writer.back ?? []) &&
-      (field !== 'files' ||
-        !isLiteralPattern(g) ||
-        outputCovers(go, g) ||
-        !fileIn(memo, path.join(reader.node.projectDir, g.slice(at.length))))
+      !besideFile(g)
     // Each brace alternative on its own, as the key walks them: `{dist,src}/**`
     // names the ignored `dist` as `dist/**` does, and `{tsconfig.json,package.json}`
     // is two files, not a pattern that may write in `**\/dist`.
@@ -2813,12 +2848,24 @@ function readsOutputs(
           ? JSON.stringify(local(whole))
           : `${JSON.stringify(local(whole))} (its ${JSON.stringify(local(go))})`
       const out = at !== '' && mine.startsWith(at) ? mine.slice(at.length) : mine
-      // `!out` that takes back the whole entry is refused in turn: name only
-      // the other way out.
-      const exclude = (r: string): string | undefined =>
-        outputTakenBack(gi.slice(at.length), [out])
-          ? undefined
-          : `add ${JSON.stringify(`!${out}`)} to ${r}'s inputs.${field}`
+      // An entry or alternative `!out` takes back whole is refused in turn:
+      // drop those too, or name only the other way out when that is this entry,
+      // or a source the writer leaves alone (`['lib/**', '!lib/keep/**']`).
+      const exclude = (r: string): string | undefined => {
+        const add = `add ${JSON.stringify(`!${out}`)} to ${r}'s inputs.${field}`
+        const gone = new Set(
+          reader.globs
+            .flatMap(alternativesOf)
+            .filter((alt) => outputTakenBack(alt.slice(at.length), [out])),
+        )
+        if (gone.size === 0) return add
+        if (alternativesOf(gi).every((alt) => gone.has(alt))) return undefined
+        const met = new Set(reader.globs.flatMap(parts))
+        const names = [...gone].filter((alt) => met.has(alt))
+        const drop = `drop its ${names.map((alt) => JSON.stringify(alt.slice(at.length))).join(' and ')}`
+        if ([...met].every((alt) => gone.has(alt))) return drop
+        return names.length === gone.size ? `${drop} and ${add}` : undefined
+      }
       if (by === undefined) found.set(rooted, (by = new Map()))
       by.set(who, {
         readers,
@@ -2878,26 +2925,21 @@ function readsOutputs(
             'VX_E_INPUT_IS_OUTPUT',
           )
         },
-        remote: (task) =>
+        remote: (task, fold) =>
           new UserError(
             `${task.id} reads ${JSON.stringify(gi.slice(at.length))} in inputs.${field}, which matches ` +
               `${writer.node.id}'s output ${shown} — ${writer.node.id} is exec.remote: 'only', so its files ` +
-              `never come to this machine and ${task.id}'s key never sees them. Drop that entry, and fold ` +
-              `${task.deps.includes(writer.node.id) ? writer.node.id : `the dependency it reaches ${writer.node.id} through`} ` +
-              `into its inputs.tasks.`,
+              `never come to this machine and ${task.id}'s key never sees them. Drop that entry, and ${fold}.`,
             'VX_E_INPUT_IS_OUTPUT',
           ),
-        unkeyed: (task, glob, unknown) => {
+        unkeyed: (task, glob, unknown, fold) => {
           const fixes = [
             // A name with no folder of its own (`**/*.gen.ts`) is walked nowhere: only folding keys it.
             // Nor one git may ignore unasked: no glob keys it, named or not.
             ...(unknown || rootless(staticPrefix(out)) === ''
               ? []
               : [`add ${JSON.stringify(out)} to ${task.id}'s inputs.${field}`]),
-            // inputs.tasks names direct dependencies only.
-            task.deps.includes(writer.node.id)
-              ? `fold ${writer.node.id} into its inputs.tasks`
-              : `fold the dependency it reaches ${writer.node.id} through into its inputs.tasks`,
+            fold,
           ]
           return new UserError(
             `${task.id} reads ${JSON.stringify(glob.slice(at.length))} in inputs.${field}, which matches ` +

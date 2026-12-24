@@ -480,6 +480,8 @@ const releaseTasks = {
               },
             },
           },
+          // Once, whatever waits for it.
+          outputs: { files: [] },
         },
       ],
       [

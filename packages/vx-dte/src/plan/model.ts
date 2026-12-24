@@ -29,14 +29,65 @@ export interface PlanTask {
 
 /**
  * An uncached task that may leave files its dependants read: no cache
- * carries them. A sandboxed one writes only where its grants say; with
- * none (a gate like a lint or a version check) it leaves nothing, and
+ * carries them. One declaring it writes none (a publish, a deploy) leaves
+ * nothing: made again beside each dependant, it published twice. Nor does a
+ * sandboxed one with no write grant (a gate like a lint or a version check):
  * pinning every dependant to its worker held a run's shards on one.
  */
-export function leaves(node: TaskNode): boolean {
-  if (node.config.cache === true) return false
-  const sandbox = node.config.exec?.sandbox
+function leavesFiles({ config }: TaskNode): boolean {
+  const { outputs } = config
+  if (outputs?.files.length === 0 && (outputs.workspaceFiles?.length ?? 0) === 0) return false
+  const sandbox = config.exec?.sandbox
   return sandbox === undefined || (sandbox.allow?.write?.length ?? 0) > 0
+}
+
+/**
+ * The persistent tasks `id` needs where it runs, as core hands them to a
+ * `servers` executor: its dependencies that are servers, through groups,
+ * and the servers they depend on.
+ */
+export function serversOf(
+  nodes: ReadonlyMap<string, TaskNode> | undefined,
+  id: string,
+  /** Also those that a task a server waits for used: what it did to them the server stands on. */
+  behind = false,
+): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  const stack = (nodes?.get(id)?.deps ?? []).map((d) => ({ d, below: false }))
+  while (stack.length > 0) {
+    const { d, below } = stack.pop()!
+    // Reached from a server and from the task itself, each way counts.
+    const way = below ? `${d}\0` : d
+    if (seen.has(way)) continue
+    seen.add(way)
+    const n = nodes?.get(d)
+    if (n === undefined) continue
+    const server = n.config.exec?.persistent !== undefined
+    if (server && !out.includes(d)) out.push(d)
+    else if (!server && n.config.exec !== undefined && !below) continue
+    for (const up of n.deps) stack.push({ d: up, below: behind && (below || server) })
+  }
+  return out
+}
+
+/**
+ * Whether `reader` needs uncached `up`, upstream of it, to have run on its
+ * own worker: for the files it leaves there, or for what it did to a server
+ * both use (a migration, a seed), as each worker starts its own.
+ */
+export function leaves(
+  nodes: ReadonlyMap<string, TaskNode>,
+  up: TaskNode,
+  reader: TaskNode,
+): boolean {
+  const { exec, cache } = up.config
+  if (cache === true || exec?.command === undefined || exec.persistent !== undefined) return false
+  if (leavesFiles(up)) return true
+  const used = serversOf(nodes, up.id)
+  if (used.length === 0) return false
+  const uses = serversOf(nodes, reader.id, true)
+  return used.some((sv) => uses.includes(sv))
 }
 
 /**

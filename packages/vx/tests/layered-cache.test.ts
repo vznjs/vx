@@ -515,6 +515,25 @@ describe('LayeredCache', () => {
       ])
     })
 
+    // The run waits for the batch's answer before it ends.
+    it('a hasMany or a has that never answers', async () => {
+      const errors: Error[] = []
+      const hung = {
+        has: () => new Promise(() => {}),
+        hasMany: () => new Promise(() => {}),
+        get: async () => null,
+        put: async () => {},
+      } as unknown as RemoteCacheLayer
+      const layered = layeredOver(local, hung, { onRemoteError: (e) => errors.push(e) })
+      const both = (): Promise<unknown[]> =>
+        Promise.all([layered.remoteHasMany(['h-many']), layered.has('h-one')])
+      expect(await withTimeout('50ms', both)).toEqual([null, null])
+      expect(errors.map((e) => e.message).sort()).toEqual([
+        'probe h-one failed: has() did not answer within 50 ms (run.pluginTimeout) — degraded to a miss',
+        'probe of 1 artifact failed: hasMany() did not answer within 50 ms (run.pluginTimeout) — degraded to a miss',
+      ])
+    })
+
     // 300 changed tasks waited their 3 s in turn, a few at a time: a minute.
     it('a server no connection reaches is waited for once, until it is reached', async () => {
       let asked = 0

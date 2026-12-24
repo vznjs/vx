@@ -737,13 +737,16 @@ So before execution starts, `run()` kicks off **background prefetches**:
    memo — no double hashing). This derivation touches **no cache layer**
    — keys only.
 2. Each **stable-key** task's remote GET is fired concurrently under a
-   bounded pool (`cache.concurrency.download`; a task the run reaches first
-   downloads its own beside it). The prefetch ingests a hit
+   bounded pool (`cache.concurrency.download`). A task the run reaches first
+   downloads its own beside it, within the limit once you set one. The prefetch ingests a hit
    into the _local_ cache; misses/errors degrade to `false`.
 3. Execution starts immediately — the prefetches race alongside it, so
    remote latency overlaps real work instead of blocking it.
    A task that waits for its download lends its place to the next ready
    one (64 at once at most) and takes a free place again after it.
+   Past a limit you set, a download waits its turn. A key no remote was
+   asked for yet is asked first, so a task with nothing to download builds
+   at once.
 4. When `execute-task` later calls `cache.get(hash)`, the `LayeredCache`
    **awaits the already-in-flight (resolved-or-pending) prefetch** for
    that key rather than starting a fresh round-trip: **at most ONE

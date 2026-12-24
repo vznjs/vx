@@ -822,6 +822,8 @@ every task the one it runs depends on.
 - Folders left empty there go too, as a clean here removes them: an entry
   keeps an empty folder, so a hit would replay it.
 - Files a task writes without declaring them stay on the worker.
+- An uncached task runs again on each worker that needs its files, maybe at the
+  same time. A publish or deploy declares `outputs: { files: [] }` to run once.
 
 <details><summary>Details</summary>
 
@@ -840,8 +842,11 @@ every task the one it runs depends on.
 - Two copies may differ, as two runs of an uncached task may.
 - A cached dependant whose key read one is saved only where it read the same
   bytes.
-- A sandboxed one with no write grant leaves no file, so its dependants go
+- One that declares `outputs: { files: [] }` leaves no file, nor does a
+  sandboxed one with no write grant: it runs once, and its dependants go
   anywhere.
+- Unless both use a server: each worker starts its own, so a migration runs on
+  each worker that takes a test after it.
 - An idle worker holding such files stays while a task to come reads them.
 - No new worker is asked for such a task where a copy takes longer than the
   worker's start.

@@ -92,8 +92,6 @@ export interface ScheduleOptions {
    * its slot to another meanwhile, and waits for a free one after it.
    */
   lends?: (lend: (id: string, download: Promise<unknown>) => Promise<void>) => void
-  /** Places lent at once at most: what the user lets download at once, else 64. */
-  lendsAtOnce?: number | undefined
   /**
    * True for an outcome whose dependants need nothing of what it still owes
    * (its files are on their way to this machine, and none of them reads this
@@ -409,11 +407,7 @@ class GraphRun {
 
   private async lend(id: string, download: Promise<unknown>): Promise<void> {
     const leave = this.slots.get(id)
-    if (
-      leave === undefined ||
-      this.lent >= Math.min(LENT_AT_ONCE, this.options.lendsAtOnce ?? LENT_AT_ONCE)
-    )
-      return
+    if (leave === undefined || this.lent >= LENT_AT_ONCE) return
     this.slots.delete(id)
     this.lent++
     leave()

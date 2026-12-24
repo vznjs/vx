@@ -157,7 +157,9 @@ it.each([true, false])(
     const extras = new Map([['patches/p.patch', 'another']])
     // Written just now, so the look finds it moved too, once it has read it.
     if (patched) await writeFile(path.join(root, 'patches', 'p.patch'), 'two')
-    const watch = new FingerprintWatch(root, ['deps.lock'], read, Date.now(), extras)
+    // The next millisecond: `Date.now()` cuts its fraction, and a patch dated
+    // after it needs no read, so the look was over before the write below.
+    const watch = new FingerprintWatch(root, ['deps.lock'], read, Date.now() + 1, extras)
     const look = watch.holds()
     writeFileSync(lockfile, 'packages/a=a2\n')
     watch.wrote()

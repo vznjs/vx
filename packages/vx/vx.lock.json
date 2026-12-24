@@ -7282,6 +7282,9 @@
             ]
           }
         }
+      },
+      "outputs": {
+        "files": []
       }
     },
     "release.github.linux.attest": {
@@ -7530,6 +7533,9 @@
             ]
           }
         }
+      },
+      "outputs": {
+        "files": []
       }
     },
     "release.github.darwin.attest": {
