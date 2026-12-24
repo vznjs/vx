@@ -69,6 +69,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'cli-task-names',
     'committed-case',
     'committed-git',
+    'committed-git-during',
     'committed-notes',
     'committed-starts',
     'committed-starts-kept',

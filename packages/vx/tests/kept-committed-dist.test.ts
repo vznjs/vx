@@ -476,3 +476,63 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'an empty file git keeps an ignored dist with comes back once the dist is deleted',
+  async () => {
+    await setUp(`{ build: ${PLAIN('', 'mkdir -p dist; echo z > dist/z')} }`)
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\ndist/*\n!dist/.gitkeep\n')
+    await mkdir(path.join(app, 'dist'))
+    await writeFile(path.join(app, 'dist/.gitkeep'), '')
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'keep')
+    await run()
+    await rm(path.join(app, 'dist'), { recursive: true })
+    expect(await run()).toMatch(/build[^\n]*(up-to-date|restored)/)
+    expect(dist()).toEqual(['.gitkeep', 'z'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a build that fails after the shared committed dist was deleted lays no old page beside the new ones',
+  async () => {
+    // As tools that keep a record each, in the folder they fill together.
+    const step = (name: string, after: string): string =>
+      `{ ${after} exec: { command: 'sh tool.sh ${name}' }, inputs: { files: ['${name}/**'] },
+         outputs: { files: ['dist/**'], clean: false }, cache: true }`
+    await setUp(
+      `{ one: ${step('lib', '')}, two: ${step('css', "dependsOn: ['one'],")}, build: ${step('types', "dependsOn: ['two'],")} }`,
+    )
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    await writeFile(
+      path.join(app, 'tool.sh'),
+      `[ ! -e $1/TYPO ] || exit 1
+mkdir -p dist; r=dist/.rec-$1; touch $r
+for f in a b; do grep -qxF "$f $(cat $1/$f)" $r || cp $1/$f dist/$f.$1; done
+n=$(for f in a b; do echo "$f $(cat $1/$f)"; done)
+[ "$n" = "$(cat $r)" ] || echo "$n" > $r
+`,
+    )
+    const text = (file: string, to: string) => writeFile(path.join(app, file), `${to}\n`)
+    for (const dir of ['lib', 'css', 'types']) {
+      await mkdir(path.join(app, dir))
+      for (const f of ['a', 'b']) await text(`${dir}/${f}`, 'v1')
+    }
+    await run()
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    await text('lib/a', 'v2')
+    await run()
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await text('types/a', 'v2')
+    await text('types/TYPO', '')
+    await run(1)
+    await rm(path.join(app, 'types/TYPO'))
+    for (let i = 0; i < 2; i++) {
+      await run()
+      expect(['a.lib', 'a.css', 'a.types', 'b.types'].map(holds)).toEqual(['v2', 'v1', 'v2', 'v1'])
+    }
+  },
+  TIMEOUT,
+)

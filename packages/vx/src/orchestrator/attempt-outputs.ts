@@ -119,7 +119,7 @@ import {
   tookFiles,
 } from './kept-notes.js'
 import { bracketLiteralHint } from './miss-save.js'
-import { heldBlobs, heldStat, outputFolders, wipedFolders } from './task-hash.js'
+import { EMPTY_BLOB, heldBlobs, heldStat, outputFolders, wipedFolders } from './task-hash.js'
 import type { TaskPolicy } from './task-policy.js'
 
 /** The files a save stores as the task's own; absent fields mean all it declares. */
@@ -751,11 +751,12 @@ export class OutputGuard {
       // Of a folder that is gone whole, an incremental tool leaves what is laid and up to date.
       const { id: taskId } = this.args.node
       const { inWiped, beside } = this.wipedNow()
-      for (const abs of held.keys())
+      for (const [abs, oid] of held)
         if (heldStat(abs) === undefined) {
           const before = removedLast(root, taskId, abs)
           if (before) this.removedBefore.add(abs)
-          const whole = this.policy.keepOutputs || (inWiped(abs) ? beside : before)
+          const whole =
+            this.policy.keepOutputs || (inWiped(abs) ? beside || EMPTY_BLOB.has(oid) : before)
           ;(whole ? this.putBack : this.gone).add(abs)
         }
     }
@@ -806,8 +807,9 @@ export class OutputGuard {
     for (const abs of found) {
       const st = heldStat(abs)
       if (st === undefined || !isFileOrLink(st)) continue
-      // A generator this one waits for wrote it and declares nothing: its key names that task.
-      if (theirs(st) && noteAt(run.workspaceRoot, abs, st) === undefined) continue
+      // Written while a task this one waits for ran that declares nothing: by it, and its
+      // key names that task, or by a person who saved meanwhile. The start is noted for both.
+      const generated = theirs(st) && noteAt(run.workspaceRoot, abs, st) === undefined
       // Laid by a task before this one: its start stays what that task's was.
       if (laid?.(abs) === true && noteAt(run.workspaceRoot, abs, st) === undefined) {
         this.passedBy.set(abs, identityOf(st))
@@ -844,6 +846,7 @@ export class OutputGuard {
       // Saved after the key named git's version of it: no entry may hold it.
       if (
         own !== undefined &&
+        !generated &&
         held?.has(abs) !== true &&
         laid?.(abs) !== true &&
         git.cleanAtListing(abs) !== undefined &&

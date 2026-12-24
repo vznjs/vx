@@ -790,7 +790,7 @@ export function noteLeftAlone(
 ): void {
   // It started from git's version and was left so: that save was a user's.
   // Nor does a note on other bytes say more; one on these is a task's before it.
-  const users: { abs: string; left: true }[] = []
+  const users: { abs: string; start?: OwnStart; left: true }[] = []
   for (const rel of rels) {
     const note = read(root, rel)
     if (note === undefined || note.left === true) continue
@@ -806,7 +806,16 @@ export function noteLeftAlone(
     rmSync(noteOf(root, rel), { force: true })
     // Committed since: with no note, the entry of the run it was saved in
     // calls it the task's once that commit is undone.
-    if (same) users.push({ abs, left: true })
+    if (same && committed) users.push({ abs, left: true })
+    // Saved while a command ran that then failed, say: the user's text is what
+    // the next one starts from. Noted with git's version, that was laid over it.
+    else if (same && clean === undefined) {
+      const id = storedOids([abs]).get(abs)
+      if (id === undefined) continue
+      keepStart(root, abs)
+      const oid = git?.stagedOid(abs)
+      users.push({ abs, start: { id, ...(oid === undefined ? {} : { git: oid }) }, left: true })
+    }
   }
   noteCommitted(root, users, git)
   const file = leftOf(root, taskId)

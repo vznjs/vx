@@ -4,6 +4,7 @@ import {
   identityOf,
   isFileOrLink,
   keptStart,
+  leftAlone,
   notedCommitted,
   removedLast,
   wipedSince,
@@ -1234,6 +1235,12 @@ function goneFrom(run: GitFilesCache): Gone {
   return gone
 }
 
+/** Git's id of an empty file, SHA-1 and SHA-256. */
+export const EMPTY_BLOB: ReadonlySet<string> = new Set([
+  'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391',
+  '473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813',
+])
+
 /**
  * The task's committed outputs that are not there (`rm -rf dist`, a clean
  * script) though its last pass wrote them, each by what git holds: the command
@@ -1262,19 +1269,30 @@ function goneStarts(args: ComputeHashArgs): ReadonlyMap<string, string> | undefi
   const others = [...(args.node.addsToOutputsOf ?? []), ...(args.node.outputsAddedToBy ?? [])]
   const shared = others.length > 0
   const keeps = config.outputs.clean === false
-  const half = keeps && wipedSince(root, id)
+  // Nor once a step it shares the folder with has passed: `dist` is half new.
+  const half =
+    keeps &&
+    wipedSince(root, id) &&
+    !others.some((o) => leftAlone(root, o) !== undefined && !wipedSince(root, o))
   // All of it is gone (`rm -rf dist`), as a person asks for who wants a deleted
   // source's page out: the command starts from nothing. Git's version of a part
   // brings a tool's record back without its pages; all of it, and a page the
   // tool had no need to write reads as one whose source is gone.
-  if (!beside && !keeps && !shared && [...(mine?.keys() ?? [])].every(under)) return undefined
+  const fromNothing = !beside && !keeps && !shared && [...(mine?.keys() ?? [])].every(under)
   const held = new Map<string, string>()
   for (const [abs, oid] of mine ?? []) {
     if (heldStat(abs) !== undefined) continue
+    // An empty file (`dist/.gitkeep`) is no page of a deleted source.
+    if (EMPTY_BLOB.has(oid) && under(abs) && !removedLast(root, id, abs)) {
+      if (!run.isFiltered(abs)) held.set(abs, oid)
+      continue
+    }
+    if (fromNothing) continue
     const back =
       // Not where the shared folder went with it: the tool's record stays gone, and
       // the tool never removes a page it does not know.
-      (removedLast(root, id, abs) && !(shared && !beside && under(abs))) ||
+      (removedLast(root, id, abs) &&
+        !(shared && ((!beside && under(abs)) || wipedSince(root, id)))) ||
       (beside && under(abs)) ||
       (!shared && wroteLast(root, id, abs))
     // Gone with its whole folder and not all this task's to lay: a tool's own
