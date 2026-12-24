@@ -614,7 +614,10 @@ class WatchLoop {
     // it, and watch idled over stale output. One to a task the run was running
     // its re-check found; any other is heard here.
     const { heard: written, inWindow } = this.heardSinceRun(await args.initialRun.dirty)
-    const heard = this.hearPutBack(args.keptDirs, await args.initialRun.dirty) || written
+    // Git names no file it committed or checked out meanwhile, and no key does
+    // for a task with no inputs: their times say it.
+    const unnamed = new Set([...(args.keptDirs ?? []), ...(gitMoved ? this.uncached : [])])
+    const heard = this.hearPutBack(unnamed, await args.initialRun.dirty) || written
     // Armed while the run waits on a server: its keys come when it returns.
     if (args.initial !== undefined) {
       if (!heard) {
@@ -1897,7 +1900,7 @@ class WatchLoop {
    * edit between the two reached neither. An
    * edit before its task keyed it re-runs to a hit. `inWindow` is what the
    * keys must judge: a write inside a command's window, a file gone, and one
-   * in `dirtyAtStart` that was put back.
+   * in `dirtyAtStart` that was put back; less those no key names (`readUnkeyed`).
    */
   private heardSinceRun(dirtyAtStart: ReadonlySet<string> | undefined): {
     heard: boolean
@@ -1918,14 +1921,19 @@ class WatchLoop {
         t = st.ctimeMs
       } catch {
         // Gone: a deletion has no date. The keys say whether the run saw it.
-        inWindow.push(abs)
+        const before = dirtyAtStart === undefined || dirtyAtStart.has(abs)
+        if (!before && this.readUnkeyed(abs) && this.hear(abs)) heard = true
+        else inWindow.push(abs)
         continue
       }
       if (
         initialRun.windows.writerDuring('', abs, t, t + racyWindowMs(t, FILE_HASH_RACY_MS)) !==
         undefined
       ) {
-        inWindow.push(abs)
+        if (this.readUnkeyed(abs) && this.hear(abs)) {
+          this.changes.guess(abs)
+          heard = true
+        } else inWindow.push(abs)
         continue
       }
       if (this.hear(abs)) heard = true
@@ -1960,6 +1968,7 @@ class WatchLoop {
       if (st === undefined || st.ctimeMs < this.args.initialRun.from) continue
       if (!this.hear(abs)) continue
       this.changes.putBack(abs)
+      if (this.readUnkeyed(abs)) this.changes.guess(abs)
       heard = true
     }
     return heard
@@ -2001,6 +2010,20 @@ class WatchLoop {
 
   private isDeclaredOutput(abs: string): boolean {
     return this.isOutputPath(path.dirname(abs), path.basename(abs))
+  }
+
+  /**
+   * Whether a task with a command and no inputs may have read `abs`, a tracked
+   * file no task declares its output: its key names no file, so it never moves
+   * and the edit waited for the next save. An untracked one may be what the
+   * task itself writes, and is left to the keys.
+   */
+  private readUnkeyed(abs: string): boolean {
+    return (
+      this.changes.tracked(abs) &&
+      !this.isDeclaredOutput(abs) &&
+      [...this.uncached].some((dir) => abs.startsWith(dir + path.sep) && !this.fenced(dir, abs))
+    )
   }
 
   /** `abs` as an event no watcher delivered: true when it is pending, a change at its judgement. */

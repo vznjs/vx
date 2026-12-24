@@ -2689,6 +2689,10 @@ Every other flag is `vx run`'s ([Flags](#flags)).
 - There, a file git lists as untracked or modified, written since the run started by none of its commands, is a change. The first cycle runs on it.
 - git is asked again once the watchers are up, so a save between the two is not lost.
 - A file written while a command of its own project ran may be that command's: the keys are taken again, and it is a change when one moved.
+- A task with a command and no `inputs` has no file in its key. A file git tracks in its project, changed or deleted during the run, is a change for it.
+- So a formatter with no `inputs` that rewrites sources runs once more.
+- A task that writes another text into the file each run is named after three such cycles. After the fourth the watch comes to rest.
+- A new file git does not track yet is not told from the task's own there: it is built with your next save.
 - A loop that armed while the run waited on a server does both once the run returns. So an edit beside a dev server already up is a cycle too.
 - A tracked file deleted during the run has no date to tell it from one deleted before: the keys are taken again for it too.
 - An edit committed during the run is no longer modified, and a checkout or stash leaves clean files the run never read.
