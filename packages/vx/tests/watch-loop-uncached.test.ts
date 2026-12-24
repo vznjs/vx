@@ -4,7 +4,7 @@
 // Fixture and markers: `helpers/watch-loop.ts`; the edit-cycle claims are
 // `watch-loop.test.ts`.
 
-import { writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { describe, expect, it } from 'bun:test'
 import {
@@ -15,6 +15,7 @@ import {
   until,
   useWatchFixture,
 } from './helpers/watch-loop.js'
+import { gitIn } from './helpers/workspace.js'
 
 describe('vx watch loop (e2e): undeclared outputs', () => {
   const f = useWatchFixture()
@@ -103,4 +104,30 @@ describe('vx watch loop (e2e): undeclared outputs', () => {
     },
     40_000,
   )
+
+  it('a page saved by hand beside the committed file an uncached task writes starts no loop', async () => {
+    await writeFile(
+      path.join(f.dir, 'vx.config.mjs'),
+      `export default { tasks: { build: { exec: { command: 'sleep 0.1; cat src/a.txt > docs/api && echo run >> ${f.log}' }, inputs: { files: ['src/**'] }, outputs: { files: ['docs/**'] } } } }\n`,
+    )
+    await mkdir(path.join(f.dir, 'docs'))
+    await writeFile(path.join(f.dir, 'docs', 'api'), 'x\n')
+    await writeFile(path.join(f.dir, 'docs', 'guide'), 'v1\n')
+    const git = gitIn(f.root)
+    git('add', '-A')
+    git('commit', '-q', '-m', 'docs')
+    f.watch = startWatch(f.root)
+    const w = f.watch
+    await until(() => w.out().includes('watching '), 'the watching marker')
+    await Bun.sleep(SETTLE_MS)
+    await writeFile(path.join(f.dir, 'docs', 'guide'), 'mine\n')
+    await Bun.sleep(SETTLE_MS)
+    const before = await executions(f.log)
+    await writeFile(path.join(f.dir, 'src', 'a.txt'), 'a2\n')
+    await until(async () => (await executions(f.log)) > before, 'the edit cycle')
+    await Bun.sleep(2 * SETTLE_MS)
+    // One redundant cycle, for the task's own file: its bytes are unknown till seen.
+    expect(await executions(f.log)).toBeLessThanOrEqual(before + 2)
+    expect(await readFile(path.join(f.dir, 'docs', 'guide'), 'utf8')).toBe('mine\n')
+  }, 40_000)
 })

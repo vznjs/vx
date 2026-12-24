@@ -48,6 +48,8 @@ export interface ArtifactTask {
   readonly foreign?: readonly string[] | undefined
   /** `outputs.clean: false`: a restore leaves its earlier entries' files. */
   readonly keep?: boolean
+  /** `ExecuteRequest.upstreamHolds`: files a restore leaves, though an earlier entry of the task held them. */
+  readonly upstreamHolds?: ((abs: string) => boolean) | undefined
   /** The copy a restore lays (`TaskArtifacts.copyOf`), and no other build of the key: null when no cache holds it. */
   readonly copy?: string
   /** Called once a restore holds the entry, before it lays a file: what must be read or cleared here first. */
@@ -256,16 +258,20 @@ export function taskArtifacts(cache: CacheLayer, workspaceRoot: string): TaskArt
         entry.outputFiles.filter((p) => !p.startsWith(prefix)),
         entry.outputFiles.filter((p) => p.startsWith(prefix)).map((p) => p.slice(prefix.length)),
       )
-      if (left.rels.length > 0)
+      const own = (root: string) => (rel: string) =>
+        task.upstreamHolds?.(path.join(root, rel)) !== true
+      const rels = left.rels.filter(own(task.projectDir))
+      const wsRels = left.wsRels.filter(own(workspaceRoot))
+      if (rels.length > 0)
         await cleanOutputPaths({
           projectDir: task.projectDir,
-          rels: left.rels,
+          rels,
           outputs: task.outputs.files,
         })
-      if (left.wsRels.length > 0)
+      if (wsRels.length > 0)
         await cleanOutputPaths({
           projectDir: workspaceRoot,
-          rels: left.wsRels,
+          rels: wsRels,
           outputs: task.outputs.workspaceFiles,
         })
       return decodeOutputLog(entry.stdout)

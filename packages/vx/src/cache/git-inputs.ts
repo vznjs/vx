@@ -4457,14 +4457,15 @@ export async function writtenByGit(
  * branch) changed, added or removed since the listing, or left in conflict.
  * `was`: absolute path → the OID it had; `found`: the ones on disk now. What
  * is staged and in no commit is an `add`, maybe the command's own. A file of
- * a submodule is not judged. `moved`: whether `HEAD` went to other files: a
- * commit of what lies there brings none.
+ * a submodule is not judged. `moved`: whether the commit brought the file,
+ * which git now holds as `oid`: one of what the command wrote there did not.
  */
 export function broughtByGit(
   workspaceRoot: string,
   was: ReadonlyMap<string, string>,
   found: readonly string[],
-  moved: () => boolean,
+  moved: (abs: string, oid: string | undefined) => boolean,
+  sinceMs: number,
 ): string[] {
   const ask = (...args: string[]): string | undefined => {
     const proc = Bun.spawnSync({
@@ -4484,12 +4485,89 @@ export function broughtByGit(
   const staged = new Map<string, string>()
   const fields = changes.split('\0')
   for (let i = 0; i + 1 < fields.length; i += 2) staged.set(fields[i + 1]!, fields[i]!)
-  return [...was.keys(), ...found].filter((abs) => {
+  const files = [...was.keys(), ...found]
+  const anew = new Map<string, string>()
+  for (const abs of files) {
     const rel = relPosix(workspaceRoot, abs)
-    if (staged.has(rel)) return staged.get(rel) === 'U'
-    if (oids.get(rel) === was.get(abs) || !moved()) return false
+    const oid = oids.get(rel)
+    if (staged.has(rel) && staged.get(rel) !== 'U' && oid !== undefined && oid !== was.get(abs))
+      anew.set(abs, oid)
+  }
+  // A merge stopped elsewhere, or a page of another branch.
+  const theirs = ofACommit(workspaceRoot, anew, sinceMs)
+  return files.filter((abs) => {
+    const rel = relPosix(workspaceRoot, abs)
+    const oid = oids.get(rel)
+    if (staged.has(rel)) return staged.get(rel) === 'U' || theirs.has(abs)
+    if (oid === was.get(abs) || !moved(abs, oid)) return false
     return ![...gitlinks].some((g) => rel.startsWith(`${g}/`))
   })
+}
+
+/**
+ * The ones of `staged` (absolute path → the version staged) that a commit holds
+ * or a merge brought, not a `git add`: one of any branch has it, or a merge,
+ * rebase or cherry-pick stopped since `sinceMs`. Asked of git once a repository.
+ */
+export function ofACommit(
+  workspaceRoot: string,
+  staged: ReadonlyMap<string, string>,
+  sinceMs: number,
+): Set<string> {
+  const out = new Set<string>()
+  for (const [dir, group] of byRepo(workspaceRoot, staged.keys())) {
+    const ask = (cmd: string[]): string => {
+      const proc = Bun.spawnSync({
+        cmd,
+        env: listingEnv(dir, workspaceRoot),
+        cwd: dir,
+        stdout: 'pipe',
+        stderr: 'ignore',
+      })
+      return proc.exitCode === 0 ? decodeGitZ(proc.stdout).text : ''
+    }
+    const [gitDir = '', common = ''] = ask([
+      executablePath('git'),
+      ...['rev-parse', '--absolute-git-dir', '--git-common-dir'],
+    ]).split('\n')
+    const since = Math.floor(sinceMs)
+    const stopped = ['MERGE_HEAD', 'REBASE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD'].some(
+      (f) => (lstatOrAbsent(path.join(gitDir, f))?.mtimeMs ?? 0) >= since,
+    )
+    if (gitDir !== '' && stopped) {
+      for (const abs of group) out.add(abs)
+      continue
+    }
+    // An object git wrote since then is in no commit, unless a fetch brought both:
+    // the log below reads every commit of the repository.
+    const fetched = (lstatOrAbsent(path.join(gitDir, 'FETCH_HEAD'))?.mtimeMs ?? 0) >= since
+    const objects = path.resolve(dir, common, 'objects')
+    const born = (oid: string): number =>
+      lstatOrAbsent(path.join(objects, oid.slice(0, 2), oid.slice(2)))?.birthtimeMs ?? 0
+    const oidOf = new Map(
+      group
+        .map((abs) => [abs, staged.get(abs)!.replace(/^.*:/, '')] as const)
+        .filter(([, oid]) => fetched || born(oid) < since),
+    )
+    if (oidOf.size === 0) continue
+    // `:<mode> <mode> <oid> <oid> <status>\0<path>\0`
+    const fields = ask(
+      gitOf(
+        dir,
+        [...oidOf.keys()],
+        ...['log', '--all', '--format=', '--raw', '--no-abbrev', '--no-renames', '--relative'],
+        ...['-z', ...[...new Set(oidOf.values())].map((oid) => `--find-object=${oid}`)],
+      ),
+    ).split('\0')
+    const held = new Set<string>()
+    for (let i = 0; i + 1 < fields.length; i++) {
+      const at = /:\d+ \d+ ([0-9a-f]+) ([0-9a-f]+) [A-Z]\d*$/.exec(fields[i]!)
+      if (at === null) continue
+      held.add(`${at[1]!} ${fields[i + 1]!}`).add(`${at[2]!} ${fields[i + 1]!}`)
+    }
+    for (const [abs, oid] of oidOf) if (held.has(`${oid} ${relPosix(dir, abs)}`)) out.add(abs)
+  }
+  return out
 }
 
 /** The ones of `files` (absolute) whose version in git's index is in no commit checked out: a `git add` put it there. */

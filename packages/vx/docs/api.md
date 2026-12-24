@@ -155,6 +155,7 @@ export interface ArtifactTask {
   readonly others?: ReadonlySet<string>
   readonly foreign?: readonly string[] | undefined
   readonly keep?: boolean
+  readonly upstreamHolds?: ((abs: string) => boolean) | undefined
   readonly copy?: string
   readonly before?: () => Promise<void>
 }
@@ -860,6 +861,7 @@ export interface ExecuteRequest {
   readonly cacheKey?: string
   readonly unsaved?: boolean
   readonly keepOutputs?: boolean
+  readonly upstreamHolds?: (abs: string) => boolean
   readonly rewrites?: 'mutable' | 'unchecked'
   readonly committedOutputs?: ReadonlyMap<string, string>
   readonly editedOutputs?: readonly string[]

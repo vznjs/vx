@@ -100,6 +100,7 @@ export interface TaskArtifacts {
   shareAs?(key: string, as: string): Promise<boolean>
   // Names the copy of `key` held here: two builds of one key differ, and a
   // restore given `ArtifactTask.copy` lays that one or none.
+  // One given `ArtifactTask.upstreamHolds` leaves the files a dependency holds.
   copyOf?(key: string): Promise<string | undefined>
   // This machine's entry sent over the remotes' copy another machine found corrupt.
   resend(key: string): Promise<boolean>

@@ -13,11 +13,14 @@
 
 import {
   chmodSync,
+  closeSync,
   constants,
   copyFileSync,
+  fsyncSync,
   lstatSync,
   lutimesSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   readlinkSync,
@@ -44,6 +47,8 @@ export interface OwnStart {
   readonly id: string
   /** Absent: git trusts the file's version in no run (a filter, a weakened stat), and could not say. */
   readonly git?: string
+  /** The bytes of its kept copy, once noted. */
+  readonly kept?: string
 }
 
 interface Note {
@@ -87,6 +92,26 @@ const bytesOf = (abs: string): string =>
   lstatSync(abs).isSymbolicLink()
     ? `link ${xxh3hex(readlinkSync(abs))}`
     : xxh3hex(readFileSync(abs))
+
+/** The bytes of the user's edit kept for `rel`; undefined where none is. */
+function keptBytes(root: string, rel: string): string | undefined {
+  try {
+    return bytesOf(copyOf(root, rel))
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Whether the edit `note` says the command started from is still kept as it
+ * was. A power cut can take the copy's bytes and leave the note: laid, it put
+ * zeros over the user's text.
+ */
+function startHeld(root: string, rel: string, note: Pick<Note, 'start'>): boolean {
+  if (note.start === undefined) return true
+  const kept = keptBytes(root, rel)
+  return kept !== undefined && (note.start.kept ?? kept) === kept
+}
 
 function read(root: string, rel: string): Note | undefined {
   try {
@@ -204,14 +229,32 @@ export function gitLeftAlone(root: string, taskId: string): void {
 
 /** The note on `abs`, unmoved since. */
 export function noteAt(root: string, abs: string, st: Stats): Note | undefined {
-  const note = read(root, relPosix(root, abs))
-  return note?.at === identityOf(st) ? note : undefined
+  const rel = relPosix(root, abs)
+  const note = read(root, rel)
+  return note?.at === identityOf(st) && startHeld(root, rel, note) ? note : undefined
+}
+
+/** vx dated `abs` anew, which lay as `was`: a note on it holds still, or the next run took it for a user's edit. */
+export function followNote(root: string, abs: string, was: Stats): void {
+  const note = noteAt(root, abs, was)
+  const st = note === undefined ? undefined : lstatOrAbsent(abs)
+  if (st === undefined) return
+  try {
+    writeFileSync(
+      noteOf(root, relPosix(root, abs)),
+      JSON.stringify({ ...note, at: identityOf(st) }),
+    )
+  } catch {
+    // A tree vx cannot write.
+  }
 }
 
 /** The note on `abs`, whose bytes it holds again (`git stash pop`), where git still holds what the note says. */
 export function noteOfBytes(root: string, abs: string, oid: string | undefined): Note | undefined {
-  const note = read(root, relPosix(root, abs))
-  if (note === undefined || (note.start ?? note).git !== oid) return undefined
+  const rel = relPosix(root, abs)
+  const note = read(root, rel)
+  if (note === undefined || (note.start ?? note).git !== oid || !startHeld(root, rel, note))
+    return undefined
   try {
     return note.bytes === bytesOf(abs) ? note : undefined
   } catch {
@@ -245,7 +288,11 @@ export function noteCommitted(
     for (const f of files) {
       const { abs, start: from, unsure, left } = f
       const at = known(f) ?? oids.get(abs)
-      const start = from === undefined ? from : { id: from.id, ...(at ? { git: at } : {}) }
+      const kept = from && (from.kept ?? keptBytes(root, relPosix(root, abs)))
+      const start =
+        from === undefined
+          ? from
+          : { id: from.id, ...(at ? { git: at } : {}), ...(kept ? { kept } : {}) }
       const st = lstatOrAbsent(abs)
       if (st === undefined || !isFileOrLink(st)) continue
       const rel = relPosix(root, abs)
@@ -275,6 +322,30 @@ export function noteCommitted(
   }
 }
 
+/**
+ * Whether a power cut took the bytes of the note on `f` (ext4 keeps the size
+ * and dates, and zeros), and the file's last ones with them: what lies there
+ * is still no user's edit.
+ */
+function lostNote(root: string, f: NoteProbe): boolean {
+  const file = noteOf(root, f.rel)
+  const st = lstatOrAbsent(file)
+  return st !== undefined && Math.floor(st.ctimeMs) >= Math.floor(f.ctimeMs) && isZeros(file)
+}
+
+const isZeros = (file: string): boolean => readFileSync(file).every((b) => b === 0)
+
+/**
+ * What a task whose note is lost started from: the edit kept, else what git
+ * holds. Neither where the cut took the copy too: the file holds the edit.
+ */
+function lostStart(root: string, f: NoteProbe): Pick<Note, 'start' | 'git'> | undefined {
+  const kept = keptBytes(root, f.rel)
+  if (kept === undefined) return { git: f.oid }
+  if (isZeros(copyOf(root, f.rel))) return undefined
+  return { start: { id: `kept ${kept}`, git: f.oid, kept } }
+}
+
 /** What says `f`'s bytes are a task's: a note on them, or a killed command that found others. */
 function heldNote(
   root: string,
@@ -285,6 +356,7 @@ function heldNote(
   try {
     if (note?.at === identityOf(f)) return note
     if (note !== undefined && note.bytes === bytesOf(path.join(root, f.rel))) return note
+    if (note === undefined && lostNote(root, f)) return lostStart(root, f)
   } catch {
     return undefined
   }
@@ -333,7 +405,7 @@ export function notedCommitted(
       }
     }
     // Its edit not kept, its bytes are all that is left of it.
-    if (note.start !== undefined && lstatOrAbsent(copyOf(root, f.rel)) === undefined) {
+    if (!startHeld(root, f.rel, note)) {
       moved?.add(f.rel)
       continue
     }
@@ -436,6 +508,27 @@ function copyAs(from: string, to: string): void {
   chmodSync(to, st.mode & 0o7777)
 }
 
+/** How long `flush` may take in a row: a codemod over 3,000 committed files waited for seconds. */
+const FLUSH_MS = 200
+const ROW_MS = 1000
+let flushedMs = 0
+let flushedAt = 0
+
+function flush(file: string): void {
+  const from = performance.now()
+  // A watch goes on for days: each of its runs may flush.
+  if (from - flushedAt > ROW_MS) flushedMs = 0
+  if (flushedMs > FLUSH_MS) return
+  const fd = openSync(file, 'r')
+  try {
+    fsyncSync(fd)
+  } finally {
+    closeSync(fd)
+    flushedAt = performance.now()
+    flushedMs += flushedAt - from
+  }
+}
+
 /** Copies a user's edit aside before the command that starts from it. */
 function keepStart(root: string, abs: string): void {
   try {
@@ -443,6 +536,9 @@ function keepStart(root: string, abs: string): void {
     const to = copyOf(root, relPosix(root, abs))
     rmSync(to, { force: true })
     copyAs(abs, to)
+    // The one copy of a user's text once the command wrote over it: on disk
+    // before that, or a power cut leaves zeros. Only after an edit, 1 to 10 ms.
+    if (!lstatSync(to).isSymbolicLink()) flush(to)
   } catch {
     // Not kept: the next run starts from what git holds, or keys its bytes.
   }
@@ -665,6 +761,8 @@ export function noteLeftAlone(
   taskId: string,
   rels: readonly string[],
   git: GitFilesCache | undefined,
+  /** Noted in this run by a task before it, whose doubt this one can't settle. */
+  others: ReadonlySet<string> = new Set(),
 ): void {
   // It started from git's version and was left so: that save was a user's.
   // Nor does a note on other bytes say more; one on these is a task's before it.
@@ -672,6 +770,7 @@ export function noteLeftAlone(
   for (const rel of rels) {
     const note = read(root, rel)
     if (note === undefined || note.left === true) continue
+    if (note.unsure !== undefined && others.has(rel)) continue
     const abs = path.join(root, rel)
     const st = lstatOrAbsent(abs)
     const same = st !== undefined && note.at === identityOf(st)

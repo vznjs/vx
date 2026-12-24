@@ -1101,7 +1101,7 @@ async function resolveKeyInput(
     if (unlisted.length > 0) files = [...files, ...unlisted].sort()
   }
   const gone = skipFiles ? undefined : goneStarts(args)
-  if (gone !== undefined && gone !== 'some') files = [...new Set([...files, ...gone.keys()])].sort()
+  if (gone !== undefined) files = [...new Set([...files, ...gone.keys()])].sort()
 
   const upstreamPairs = filterUpstreamHashes(
     args.upstream,
@@ -1159,13 +1159,13 @@ async function resolveKeyInput(
     ...(args.node.platform !== undefined ? { platform: args.node.platform } : {}),
     ...(args.captureInto !== undefined ? { captureInto: args.captureInto } : {}),
   }
-  const there = skipFiles || gone === 'some' ? undefined : await heldOutputs(args, files)
-  const held = gone === undefined || gone === 'some' ? there : new Map([...(there ?? []), ...gone])
+  const there = skipFiles ? undefined : await heldOutputs(args, files)
+  const held = gone === undefined ? there : new Map([...(there ?? []), ...gone])
   if (held === undefined) return { input, listings: resolved.listings }
   // One the last pass removed is laid back for the command alone: where git's
   // file lies there still, the build is another, whose removal no hit makes.
   const keyed = new Map(held)
-  if (gone !== undefined && gone !== 'some')
+  if (gone !== undefined)
     for (const [abs, oid] of gone)
       if (removedLast(args.workspaceRoot, args.node.id, abs)) keyed.set(abs, `${oid}:removed`)
   const merged = fileHashes === undefined ? keyed : layered(fileHashes, keyed)
@@ -1229,7 +1229,7 @@ function goneFrom(run: GitFilesCache): Gone {
  * starts from that, as in a clean checkout. Keyed without them the build was
  * saved under a key no later run asks, and the next one built again.
  */
-function goneStarts(args: ComputeHashArgs): ReadonlyMap<string, string> | 'some' | undefined {
+function goneStarts(args: ComputeHashArgs): ReadonlyMap<string, string> | undefined {
   const run = args.gitFilesCache
   const { config } = args.node
   if (run === undefined || run.stagedOids.size === 0 || config.cache !== true) return undefined
@@ -1255,9 +1255,9 @@ function goneStarts(args: ComputeHashArgs): ReadonlyMap<string, string> | 'some'
     if (heldStat(abs) !== undefined) continue
     const back =
       removedLast(root, id, abs) || (beside && under(abs)) || (!shared && wroteLast(root, id, abs))
-    // Deleted by hand: of a start without it, a tool's own record would name a
-    // file that is not there. The command starts from what is.
-    if (!back && !shared) return 'some'
+    // Gone with its whole folder and not all this task's to lay: a tool's own
+    // record there would name files that are not. It starts from nothing.
+    if (!back && config.outputs.clean === false && !beside && under(abs)) return undefined
     if (back && !run.isFiltered(abs)) held.set(abs, oid)
   }
   return held.size > 0 ? held : undefined

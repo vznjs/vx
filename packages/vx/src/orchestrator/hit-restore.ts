@@ -490,6 +490,12 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         }
       } else {
         leftovers = found ?? ownLeftovers(placeOf(args), hash, heldRels, heldWsRels)
+        const inRows = upstreamRows(args)
+        if (inRows !== undefined)
+          leftovers = {
+            rels: leftovers.rels.filter((r) => !inRows(path.join(node.projectDir, r))),
+            wsRels: leftovers.wsRels.filter((r) => !inRows(path.join(args.run.workspaceRoot, r))),
+          }
         if (found === undefined && upstreamHeld(args) !== undefined) {
           const proj =
             walked?.proj ??
@@ -723,7 +729,14 @@ export function upstreamLaid(args: ExecuteArgs): ((abs: string) => boolean) | un
   return heldFor(args)?.laid
 }
 
+/** Whether the entry an upstream's outcome this run stands on holds the file; undefined where none is asked. */
+export function upstreamRows(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
+  return heldFor(args)?.rows
+}
+
 interface Held {
+  /** In a row of an upstream's entry of this run. */
+  readonly rows: (abs: string) => boolean
   /** Laid by an upstream this one adds to, by its rows or, with none, its globs. */
   readonly laid: (abs: string) => boolean
   /** Held by an upstream, or committed. */
@@ -1106,6 +1119,7 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
     return f
   }
   return {
+    rows: (abs) => held.has(abs) || dirs.some((d) => abs.startsWith(d)),
     laid: (abs) => held.has(abs) || dirs.some((d) => abs.startsWith(d)) || byGlobs(abs),
     upstreams: (abs) => sure(abs) || byGlobs(abs),
     held: (abs) => sure(abs) || isAddition(abs) || byGlobs(abs),

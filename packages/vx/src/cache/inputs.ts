@@ -3380,8 +3380,17 @@ function dirLinkInput(abs: string, oids: ReadonlyMap<string, string> | undefined
   const oid = oids?.get(abs)
   if (oid !== undefined && !oid.startsWith('120000:')) return false
   try {
-    return lstatSync(abs).isSymbolicLink() && statSync(abs).isDirectory()
+    if (!lstatSync(abs).isSymbolicLink()) return false
   } catch {
+    return false
+  }
+  try {
+    // One git holds that leads nowhere yet may lead to a folder once a task made
+    // it: dropped, a clean checkout's key named no file and replayed its first
+    // build. An untracked one is an editor's lock.
+    return statOrAbsent(abs)?.isDirectory() ?? oid !== undefined
+  } catch {
+    // A loop.
     return false
   }
 }
