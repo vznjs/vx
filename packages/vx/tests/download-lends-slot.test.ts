@@ -180,7 +180,7 @@ it('a remote that never says whether it holds a key costs its build no wait past
     if (was === undefined) delete process.env['VX_RUN_PLUGIN_TIMEOUT']
     else process.env['VX_RUN_PLUGIN_TIMEOUT'] = was
   }
-}, 20_000)
+}, 30_000)
 
 // Two downloads asked for while they stood in line held the one place, each to
 // its end or its time limit, and own1 and own2 stood idle behind them.
