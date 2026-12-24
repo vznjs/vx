@@ -171,7 +171,7 @@ describe('vx init writes configs the repo’s own tools accept', () => {
           const dir = path.join(root, 'packages', name)
           await mkdir(dir, { recursive: true })
           await writeFile(path.join(dir, 'package.json'), pkg)
-          await writeFile(path.join(dir, 'tsconfig.json'), '{}')
+          await writeFile(path.join(dir, 'tsconfig.json'), '{ "include": ["src"] }')
         }
         await vx(root, ['init'])
         expect(
@@ -1071,6 +1071,40 @@ describe('migrateScripts', () => {
     expect(gen?.todos.filter((t) => t.includes('$npm_'))).toEqual([
       'the script reads $npm_package_config_x, which the package manager sets and vx does not: define it under exec.env.define or drop it',
     ])
+  })
+
+  it('passes a variable of the shell that a script names', () => {
+    // `BUMP=minor vx run release` released a patch, green: `${BUMP:-patch}` saw no BUMP.
+    const p = project(
+      {
+        release: 'npm version ${BUMP:-patch} && echo "it\'s $TAG on $CI"',
+        prebuild: 'echo $STAGE',
+        build: 'tsc',
+        own: 'export X=1; for t in a b; do echo $t $X; done; read -r l; echo $l',
+        quoted: "node -e 'console.log(`$A`)' \\$B $1 $$ $?",
+        both: 'echo $npm_package_name $TAG',
+        itself: 'PORT=${PORT:-3000} serve; docker run -e TOKEN=$TOKEN img',
+        words: 'echo "waiting for TARGET; read X" && deploy $TARGET $X',
+        inner: 'npm run release && run-s bo*',
+      },
+      { name: 'app', version: '1.0.0' },
+    )
+    expect(
+      Object.fromEntries((p?.tasks ?? []).map((t) => [t.name, (t.task as any).exec.env])),
+    ).toEqual({
+      release: { passThrough: ['BUMP', 'TAG'] },
+      build: { passThrough: ['STAGE'] },
+      own: undefined,
+      quoted: undefined,
+      both: { passThrough: ['TAG'], define: { npm_package_name: { raw: 'pkg.name' } } },
+      itself: { passThrough: ['PORT', 'TOKEN'] },
+      words: { passThrough: ['TARGET', 'X'] },
+      inner: { passThrough: ['BUMP', 'TAG'] },
+    })
+    // Not in the key as passed: the cache block to paste names it.
+    expect(p?.tasks.find((t) => t.name === 'build')?.todos.join()).toContain(
+      "inputs: { files: ['**'], env: ['STAGE'] }",
+    )
   })
 
   it('a script reading $npm_package_* gets it defined, from the manifest (D-34)', () => {
@@ -2523,7 +2557,7 @@ describe('vx init on a workspace with no scripts', () => {
     try {
       const notes = async (): Promise<string[]> =>
         row((await vx(root, ['init', '--dry'])).out, 'note').filter(
-          (l) => !l.startsWith('each script'),
+          (l) => !l.startsWith('each script') && !l.startsWith('a task gets only'),
         )
       expect(await notes()).toEqual([
         'the workspace globs ("packages/*") match no package.json: add a package under one, or fix the glob',

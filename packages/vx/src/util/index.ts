@@ -6,6 +6,7 @@ export {
   DISK_FULL_HINT,
   errorCode,
   errorDocument,
+  fsRefusal,
   fsRefusalHint,
   isDiskFull,
   isFsRefusal,

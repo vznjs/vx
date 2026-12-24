@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import type { ProjectConfig, TaskConfig, WorkspaceRules } from '../config.js'
 import {
@@ -29,6 +29,7 @@ import {
   type DependencySpec,
   rootedGlob,
   taskGlobOf,
+  statOrAbsent,
 } from '../util/index.js'
 import type { PackageGraph, ProjectEntry } from '../workspace/index.js'
 import { isDefaultBuild } from './default-build.js'
@@ -1636,9 +1637,10 @@ function collideAcross(
         return
       }
       if (reaches(ws.id, files.id)) {
-        const own = wsGlobs.map((g) =>
-          at === '' ? g : g.startsWith(`${at}/`) ? g.slice(at.length + 1) : null,
-        )
+        const own = wsGlobs.map((spelled) => {
+          const g = spelled.replace(/^\.\//, '')
+          return at === '' ? g : g.startsWith(`${at}/`) ? g.slice(at.length + 1) : null
+        })
         if (own.every((g): g is string => g !== null)) {
           ;(ws.addsToOutputsOf ??= []).push(files.id)
           ;(files.outputsAddedToBy ??= []).push(...own)
@@ -2356,9 +2358,10 @@ interface Overlap {
 /** Each overlapped output, root-relative, and what reads it, by glob list and field. */
 type Found = Map<string, Map<string, Overlap>>
 
-function isFile(p: string): boolean {
+/** Whether a path is a file, or undefined where nothing is there. */
+function isFile(p: string): boolean | undefined {
   try {
-    return statSync(p).isFile()
+    return statOrAbsent(p)?.isFile()
   } catch {
     return false
   }
@@ -2716,7 +2719,7 @@ type TakeBackMemo = {
   byTask: Map<TaskNode, Map<string, { all: TakeBack; shared: TakeBack; handedBack: string[] }>>
   byList: Map<string, TakeBack>
   /** Whether a path is a file, stated once per build: every writer glob asks again. */
-  files: Map<string, boolean>
+  files: Map<string, boolean | undefined>
   /** The folder `workspaceFiles` names sit in. */
   root: string | undefined
 }
@@ -2765,10 +2768,21 @@ function takenBack(
   return verdict
 }
 
-function fileIn(memo: TakeBackMemo, p: string): boolean {
-  let file = memo.files.get(p)
-  if (file === undefined) memo.files.set(p, (file = isFile(p)))
-  return file
+function fileIn(memo: TakeBackMemo, p: string): boolean | undefined {
+  if (!memo.files.has(p)) memo.files.set(p, isFile(p))
+  return memo.files.get(p)
+}
+
+/** Whether `output` spells the folder `dir` itself above what it writes, as `**\/.next/**` does `.next`: a segment of wildcards alone names none. */
+function namesFolder(output: string, dir: string): boolean {
+  const segs = output.split('/')
+  return segs.some(
+    (seg, i) =>
+      i > 0 &&
+      !/^[*?.]+$/.test(segs[i - 1]!) &&
+      seg !== '' &&
+      taskGlob(segs.slice(0, i).join('/')).match(dir),
+  )
 }
 
 /** A glob's brace alternatives, each normalized: asked per reader-writer pair, split once per glob string, which the configs bound. */
@@ -2820,11 +2834,15 @@ function readsOutputs(
     const besideFile = (g: string): boolean => {
       // Unescaped, as `outputCovers` and the disk take it: a folder may be `[a]`.
       const name = named === undefined ? null : literalPath(g)
-      return (
-        name !== null &&
-        !outputCovers(go, name) &&
-        fileIn(memo, path.join(named!, at === '' ? name : name.slice(reader.rel!.length + 1)))
+      if (name === null || outputCovers(go, name)) return false
+      const there = fileIn(
+        memo,
+        path.join(named!, at === '' ? name : name.slice(reader.rel!.length + 1)),
       )
+      // Nothing there may be a file git ignores (`.env`), absent on CI alone: a
+      // name with a dot is one, unless the output names it a folder. `gen` is
+      // the folder a build has yet to make.
+      return there ?? (/\.[^/]*$/.test(name) && !namesFolder(go, name))
     }
     const meets = (g: string): boolean =>
       outputsOverlap(g, go) &&

@@ -154,6 +154,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   markUndecodable(absPaths: readonly string[]): void
   setPresent(root: string, absPaths: readonly string[]): void
   presentAtSnapshot(abs: string): boolean
+  setGone(absPaths: readonly string[]): void
+  goneAtSnapshot(abs: string): boolean
   setWorkspaceRoot(root: string): void
   get worktreeDirty(): boolean | null
   setWorktreeDirty(dirty: boolean | null): void
@@ -505,6 +507,8 @@ export async function findWorkspaceRoot(
 ): Promise<string>
 == function fix (src/ui/components.ts)
 export function fix(action: Inline): Block
+== function fsRefusal (src/util/errors.ts)
+export function fsRefusal(err: unknown): UserError | undefined
 == function gap (src/ui/components.ts)
 export function gap(): Block
 == function globOf (src/sandbox/paths.ts)
@@ -1813,6 +1817,7 @@ export interface MigrationMember {
   readonly dir: string
   readonly configPath: string | null
   readonly esModule?: boolean
+  readonly compilesAll?: boolean
 }
 == type MigrationPlan (src/workspace/migration.ts)
 export interface MigrationPlan {

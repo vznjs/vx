@@ -70,6 +70,7 @@ export {
   acquireRunLock,
   holdLockFiles,
   killedRun,
+  otherRunEnds,
   refuseInsideRun,
   refuseStoreOfOuterRun,
 } from './run-lock.js'

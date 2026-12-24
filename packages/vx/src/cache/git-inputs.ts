@@ -1437,6 +1437,18 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     return false
   }
 
+  /** Tracked files git's status named and did not see on disk, absolute; one met there since leaves (`statOf`). */
+  private gonePaths = new Set<string>()
+
+  setGone(absPaths: readonly string[]): void {
+    this.gonePaths = new Set(absPaths)
+  }
+
+  /** Whether git's status listed `abs` as deleted as the snapshot was taken, and no look since met it. */
+  goneAtSnapshot(abs: string): boolean {
+    return this.gonePaths.has(abs)
+  }
+
   setWorkspaceRoot(root: string): void {
     this.wsRoot = root
   }
@@ -1775,6 +1787,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     if (this.stats.has(abs)) return this.stats.get(abs)
     const st = lstatOrAbsent(abs)
     this.stats.set(abs, st)
+    // Put back since: a key may fold it, and its next deletion is one of this run.
+    if (st !== undefined) this.gonePaths.delete(abs)
     return st
   }
 
@@ -4934,6 +4948,12 @@ export async function applyGitEnumeration(
   cache.setPresent(
     workspaceRoot,
     [...enumeration.edited, ...untracked].map((rel) => path.join(workspaceRoot, rel)),
+  )
+  const onDisk = new Set([...enumeration.edited, ...untracked])
+  cache.setGone(
+    (enumeration.changed ?? [])
+      .filter((rel) => !onDisk.has(rel))
+      .map((rel) => path.join(workspaceRoot, rel)),
   )
   // Sort once, then each project's files are a contiguous range found
   // by binary search on its `dir/` prefix — O((F+P) log F) instead of

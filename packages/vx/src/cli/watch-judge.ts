@@ -413,6 +413,12 @@ export class ChangeJudge {
     this.lastState.set(abs, UNSEEN)
   }
 
+  /** Whether a committed output waits to be judged: another vx may be writing it now. */
+  committedOutputWaits(): boolean {
+    for (const abs of this.pending.keys()) if (this.committedOutput(abs)) return true
+    return false
+  }
+
   private committedOutput(abs: string): boolean {
     return this.ctx.declaredOutput?.(abs) === true && this.tracked(abs)
   }
@@ -678,6 +684,34 @@ export class ChangeJudge {
     return this.serverMayHaveWritten(abs)
   }
 
+  /** Ignored files a cycle wrote in place: a task's own log from the second time on. */
+  private readonly rewrittenIgnored = new Set<string>()
+
+  /**
+   * Whether `abs`, ignored and written during the last cycle, is the user's
+   * edit: it stood before that cycle, no cycle had written it, and only tasks
+   * that declare what they write ran beside it. A log such a task rewrites
+   * undeclared costs one cycle, once.
+   */
+  private firstRewrite(abs: string): boolean {
+    const last = this.lastCycle
+    if (last === undefined || this.rewrittenIgnored.has(abs)) return false
+    this.rewrittenIgnored.add(abs)
+    try {
+      const st = fs.lstatSync(abs)
+      const t = st.ctimeMs
+      return (
+        st.isFile() &&
+        st.birthtimeMs > 0 &&
+        st.birthtimeMs < last.start &&
+        this.cycle?.windows.onlyCachedDuring(abs, t, t + racyWindowMs(t, FILE_HASH_RACY_MS)) ===
+          true
+      )
+    } catch {
+      return false
+    }
+  }
+
   /** `byServer`: a server the last cycle left running counts as that cycle (`serverMayHaveWritten`). */
   private writtenDuringLastCycle(abs: string, byServer = false): boolean {
     // A server the last cycle left running is still that cycle's: its writes
@@ -793,7 +827,10 @@ export class ChangeJudge {
         (dir) => p.startsWith(dir + path.sep) && this.ctx.fenced?.(dir, p) !== true,
       ) &&
         // No task writes a dependency copy: an install mid-cycle is judged by state.
-        (this.lastState.get(p) === UNSEEN || isUnder(extras, p) || !this.writtenDuringLastCycle(p)))
+        (this.lastState.get(p) === UNSEEN ||
+          isUnder(extras, p) ||
+          !this.writtenDuringLastCycle(p) ||
+          this.firstRewrite(p)))
     // A path still there names the cycle before a gone one: an editor or
     // `sed -i` saving through a temporary file fires that file first, and
     // the cycle was announced by a name already renamed away.

@@ -246,6 +246,77 @@ it("a second save of a new input while its server boots is not taken for the ser
   expect(await w.proc.exited).toBe(0)
 }, 40_000)
 
+// A build that names no inputs reads any file of its project, and there the
+// boot-write rule still took the second save for the server's: the build
+// stayed on the first. One more cycle builds it once the server is up; a
+// server's own ignored file starts none.
+it.each([
+  ['', false],
+  [', or with an edit elsewhere', true],
+])(
+  'a second save of a file no input names, while its server boots, is built once the server is up%s',
+  async (_, elsewhere) => {
+    root = await makeWorkspace({ prefix: 'vx-watch-ready-' })
+    outside = await mkdtemp(path.join(os.tmpdir(), 'vx-watch-ready-marks-'))
+    const [pids, go] = [path.join(outside, 'pids'), path.join(outside, 'go')]
+    const dir = await addProject(
+      root,
+      'web',
+      `export default { tasks: {
+      build: { outputs: { files: ['dist/**'] }, exec: { command: 'mkdir -p dist && cat src/*.txt > dist/out.txt; echo b >> ${outside}/builds' } },
+      dev: {
+        dependsOn: ['build'],
+        exec: {
+          command: 'echo $$ >> ${pids}; date +%s%N > boot.log; while [ ! -f ${go} ]; do sleep 0.02; done; echo READY; exec sleep 1000',
+          persistent: { readyWhen: 'READY' },
+        },
+      },
+    } }`,
+    )
+    await addProject(
+      root,
+      'api',
+      `export default { tasks: { dev: { inputs: { files: ['src/**'] }, exec: { command: 'true' } } } }`,
+    )
+    await Bun.write(path.join(root, 'packages', 'api', 'src', 'b.txt'), 'b\n')
+    await Bun.write(path.join(dir, 'src', 'a.txt'), 'a\n')
+    await writeFile(path.join(dir, '.gitignore'), 'dist\nboot.log\n')
+    const out = (): Promise<string> =>
+      Bun.file(path.join(dir, 'dist', 'out.txt'))
+        .text()
+        .catch(() => '')
+    watch = startWatch(root, ['--all'], {}, 'dev')
+    const w = watch
+    await until(() => w.out().includes('watching '), 'the watching marker')
+    await until(async () => (await lines('pids')).length >= 1, 'the first server')
+    await Bun.sleep(1000)
+    const before = (await lines('pids')).length
+    await writeFile(path.join(dir, 'src', 'new.txt'), 'save 1\n')
+    await until(
+      async () => (await lines('pids')).length > before,
+      'the server after the first save',
+    )
+    await Bun.sleep(1000)
+    await writeFile(path.join(dir, 'src', 'new.txt'), 'save 2\n')
+    await Bun.sleep(1000)
+    if (elsewhere) {
+      await Bun.write(path.join(root, 'packages', 'api', 'src', 'b.txt'), 'b2\n')
+      await Bun.sleep(1000)
+    }
+    const servers = (await lines('pids')).length
+    await writeFile(go, '')
+    await until(async () => (await out()) === 'a\nsave 2\n', 'the build of the second save')
+    await Bun.sleep(1000)
+    const builds = (await lines('builds')).length
+    await Bun.sleep(1500)
+    expect([(await lines('pids')).length, (await lines('builds')).length]).toEqual([
+      servers,
+      builds,
+    ])
+  },
+  40_000,
+)
+
 // Every save anywhere restarted a server still starting, so a slow one never
 // came up while its developer kept saving. Nor did the save wait for it.
 it('an edit elsewhere is built beside a starting server, which starts once', async () => {

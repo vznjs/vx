@@ -28,10 +28,11 @@ import {
   npmVarsNamed,
   type Owner,
   readsLifecycleEvent,
+  pnpmSynced,
+  runByManager,
   runsScriptHooks,
   scriptCommand,
   yarnPnp,
-  yarnRun,
 } from '../script-command.js'
 import {
   dropOwnOutputInputs,
@@ -1605,6 +1606,9 @@ export async function mapTurboWorkspace(
         { name: meta.name, persistentAt, withOf },
         inferredOf.get(meta.name) ?? [],
       )
+      const synced = override === undefined ? pnpmSynced(name, meta.dir, hookMemo) : undefined
+      if (synced !== undefined && mapped.task !== null)
+        (mapped.task['exec'] as { command: string }).command = synced
       if (override === undefined && mapped.task !== null)
         npmScriptEnv(mapped.task, name, command === script, meta, opts)
       tasks.push(mapped)
@@ -2009,7 +2013,7 @@ function npmScriptEnv(
   // built `undefined`).
   const named = new Set([...npmVarsNamed(exec.command), ...(opts.filesRead?.(meta.dir) ?? [])])
   // `yarn run <name>` sets its own.
-  const live = opts.manifestField === undefined && exec.command !== yarnRun(script)
+  const live = opts.manifestField === undefined && !runByManager(exec.command, script)
   const wanted = (v: string) => named.has(v) || live
   const field = (path: string, value: string, text = false): unknown =>
     opts.manifestField?.(path, text) ?? value

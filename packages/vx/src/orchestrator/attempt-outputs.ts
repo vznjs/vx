@@ -6,6 +6,7 @@
 // the pass never wrote, if a literal path, fails it (`missingOutputs`).
 
 import path from 'node:path'
+import { isLocalExecutor } from './local-executor.js'
 import { copyFileSync, lstatSync, lutimesSync, readdirSync, rmSync, type Stats } from 'node:fs'
 import {
   changedUnder,
@@ -56,6 +57,7 @@ import {
   lstatOrAbsent,
   normalizeGlob,
   outputExcluded,
+  realpathOf,
   relPosix,
   span,
   splitNegations,
@@ -393,10 +395,14 @@ export class OutputGuard {
     if (held !== undefined && laid !== undefined)
       // What is not there no task laid, whatever its globs say.
       held = new Map([...held].filter(([f]) => !laid(f) || heldStat(f) === undefined))
-    // A worker has only its checkout to go on from: it starts from git's, but
-    // over nothing a task before this one laid.
-    if (asIsHere !== undefined && laid !== undefined)
-      this.starting = new Map([...asIsHere].filter(([f]) => !laid(f)))
+    // A worker has only its checkout to go on from: it is given what lies here
+    // (`''`: not git's), but for what a task before this one laid.
+    if (asIsHere !== undefined)
+      this.starting = new Map(
+        [...asIsHere]
+          .filter(([f]) => laid?.(f) !== true)
+          .map(([f, id]) => [f, args.run.gitFilesCache?.cleanAtListing(f) === undefined ? '' : id]),
+      )
     const spared = cleans && !additionsTaken(args) ? await this.sparedPages(held, known) : undefined
     // Nor does git's version go over one: this task's entry names each that git
     // holds, whoever wrote it.
@@ -417,6 +423,37 @@ export class OutputGuard {
         node.projectDir,
         [...held.keys()].map((f) => relPosix(node.projectDir, f)),
       )
+    }
+    // A tool's record git holds another of, popped from a stash, names pages git
+    // holds none of: a worker is given them with it.
+    const git = args.run.gitFilesCache
+    if (
+      !isLocalExecutor(args.executor) &&
+      keepOutputs &&
+      attempt === 1 &&
+      git !== undefined &&
+      !additionsTaken(args)
+    ) {
+      // Through a committed link (`dist -> build`), each where it lies: git names it there.
+      const here = behindLinks(
+        args.run.workspaceRoot,
+        [...(await this.outputsNow()), ...(await this.wsOutputsNow())].filter(
+          (f) => laid?.(f) !== true,
+        ),
+      )
+      const ignored = ignoredBy(args.run.workspaceRoot, git.listedAtStart?.ignored ?? [])
+      // Not where its own record is laid back to git's: that names none of them.
+      const edited = (f: string): boolean =>
+        git.stagedOids.has(f) &&
+        git.cleanAtListing(f) === undefined &&
+        (asIsHere !== undefined || held === undefined || held.size === 0)
+      if (here.some(edited))
+        this.starting = new Map([
+          ...here
+            .filter((f) => !git.stagedOids.has(f) && !ignored(f))
+            .map((f): [string, string] => [f, '']),
+          ...(this.starting ?? []),
+        ])
     }
     if (attempt === 1 && cleans) await this.clearLaterWriters()
     if (stamps && attempt === 1) await this.clearEarlierRun(held, spared?.page)
@@ -1052,8 +1089,7 @@ export class OutputGuard {
       const back =
         keyed === undefined &&
         laid?.(abs) !== true &&
-        (st.ctimeMs >= run.runStartedAtMs ||
-          (git.cleanAtListing(abs) ?? git.stagedOid(abs)) === undefined) &&
+        st.ctimeMs >= run.runStartedAtMs &&
         noteAt(run.workspaceRoot, abs, st) === undefined
           ? noteOfBytes(
               run.workspaceRoot,
@@ -2466,4 +2502,42 @@ export function writtenUnderGrants(
     walk(abs)
   }
   return { files: [...found].sort(), more }
+}
+
+/** `files` where each lies under `root`; none that lies outside. */
+function behindLinks(root: string, files: readonly string[]): string[] {
+  const real = (p: string): string | undefined => {
+    try {
+      return realpathOf(p)
+    } catch {
+      // quiet: gone since the walk, it is no file to start from
+      return undefined
+    }
+  }
+  const dirs = new Map<string, string | undefined>()
+  const top = real(root)
+  const dirOf = (dir: string): string | undefined => {
+    const at = real(dir)
+    if (at === undefined || top === undefined) return undefined
+    const rel = path.relative(top, at)
+    return rel.startsWith('..') || path.isAbsolute(rel) ? undefined : path.join(root, rel)
+  }
+  return files.flatMap((f) => {
+    const dir = path.dirname(f)
+    if (!dirs.has(dir)) dirs.set(dir, dirOf(dir))
+    const at = dirs.get(dir)
+    return at === undefined ? [] : [path.join(at, path.basename(f))]
+  })
+}
+
+/** Whether git ignores a file, by the paths it listed as ignored (a folder with its `/`). */
+function ignoredBy(root: string, listed: readonly string[]): (abs: string) => boolean {
+  const paths = new Set(listed)
+  return (abs) => {
+    const rel = relPosix(root, abs)
+    if (paths.has(rel)) return true
+    for (let at = rel.indexOf('/'); at !== -1; at = rel.indexOf('/', at + 1))
+      if (paths.has(rel.slice(0, at + 1))) return true
+    return false
+  }
 }

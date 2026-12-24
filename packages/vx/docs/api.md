@@ -1169,6 +1169,17 @@ export interface FingerprintDigests {
 }
 ```
 
+## `fsRefusal`
+
+function · `src/util/errors.ts`
+
+A file system refusal as the one line a verb ends with, for a tool with an
+entry of its own (`vx-migrate`); undefined for any other error.
+
+```ts
+export function fsRefusal(err: unknown): UserError | undefined
+```
+
 ## `GeneratedProject`
 
 type · `src/workspace/migration.ts`
@@ -1820,6 +1831,7 @@ export interface MigrationMember {
   readonly dir: string
   readonly configPath: string | null
   readonly esModule?: boolean
+  readonly compilesAll?: boolean
 }
 ```
 

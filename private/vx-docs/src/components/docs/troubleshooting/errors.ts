@@ -141,7 +141,13 @@ export const ERRORS: ErrorEntry[] = [
     stage: 'run',
     means: 'A flag or argument vx does not take.',
     sees: 'unknown flag …',
-    prints: ['unknown flag'],
+    prints: [
+      'unknown flag',
+      'see vx … --help',
+      'a positive integer, or a share of the cores',
+      'no pipeline named',
+      ': no such directory',
+    ],
     fix: 'Use the spelling it suggests. `vx <verb> --help` lists every flag.',
   },
   {
@@ -157,7 +163,7 @@ export const ERRORS: ErrorEntry[] = [
     stage: 'run',
     means: 'No selected project has that task.',
     sees: 'no projects declare task(s): biuld',
-    prints: ['no projects declare task(s):'],
+    prints: ['no projects declare task(s):', 'unknown task:', 'unknown project or task:'],
     fix: 'Use the name it suggests. A new task? Run `vx lock` first.',
   },
   {
@@ -188,7 +194,12 @@ export const ERRORS: ErrorEntry[] = [
     stage: 'run',
     means: '`--affected` has nothing to compare with.',
     sees: 'git ref "origin/nope" did not resolve',
-    prints: ['git ref "…" did not resolve', 'git ref "…" is'],
+    prints: [
+      'git ref "…" did not resolve',
+      'git ref "…" is',
+      'git ref "…" names',
+      '--affected has no',
+    ],
     fix: 'Name a branch you have: `--affected=origin/main`. In a shallow clone, `git fetch --depth=1 origin main`.',
   },
   {
@@ -228,7 +239,7 @@ export const ERRORS: ErrorEntry[] = [
     stage: 'ask',
     means: 'That task has not run in this checkout yet.',
     sees: 'no runs of @demo/web#test yet',
-    prints: ['no recorded runs for', 'no runs of', 'no run in progress', 'no project declares'],
+    prints: ['no recorded run', 'no runs of', 'no run in progress', 'no project declares'],
     fix: 'Run the task once, then ask again.',
   },
   {

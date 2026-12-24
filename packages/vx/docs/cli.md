@@ -2772,6 +2772,7 @@ Every other flag is `vx run`'s ([Flags](#flags)).
 **A task that writes into its own project**
 
 - `rm -rf dist && vite build` costs one extra cycle, not an endless loop, when the bytes it leaves are the same.
+- So do two `vx watch` over it: each looks at a committed output once the other's run has ended.
 - A file it rewrites with different bytes every run (a pid file, a timestamped log) must be git-ignored or declared an output.
 - Otherwise the loop re-runs on it. After three such cycles in a row, watch names the path and the remedy, once, and keeps going.
 - Your saves to a source file during three slow runs in a row look the same. When a task's inputs name the file, the notice says it may be you.
@@ -2779,7 +2780,8 @@ Every other flag is `vx run`'s ([Flags](#flags)).
 - In a submodule, the submodule's own `.gitignore` decides, as its keys read it.
 - Your edit to an ignored file still starts one in a project with a task that has a command and no `inputs`: that task reads what it likes.
 - That holds outside any project nested in it, and for an ignored file a task names outright.
-- A server with no `inputs` is not such a task: name `.env.local` in its `inputs.files`, and an edit to it starts the server again.
+- A server with no `inputs` is not such a task: name `.env.local` in its `inputs.files`, and an edit to it starts the server again when only another task needs it.
+- A server you asked for keeps running: see "When it restarts".
 - A write the last cycle made is not an edit, read off the later of its mtime and ctime. So an output a cache hit restores is the run's.
 - Unless no command of the cycle may have made it: an edit to `node_modules/.gen/**` after its task ran, while another task held the run, is a cycle.
 - The initial run counts as a cycle: a server booting after the watchers went live writes as the run.
@@ -5044,11 +5046,11 @@ not one it can use. Run `vx lock`, then the verb again.
 The lock may be missing, or not one this vx reads: not JSON, another
 version, or a hand-edited entry.
 
-It may hold no entry for a project the workspace has, not have seen a
-`vx.config` written since, or lock one that is gone.
+It may lock a project that is gone. A project or an edit it has not seen
+yet is no refusal: the run uses the lock as it is, and `vx lock --check`
+reports it.
 
-Or a plugin claims a lockfile (`bun()`, `pnpm()`, …) and
-`.vx/dependencies.lock` is missing or not one this vx reads.
+Or `.vx/dependencies.lock` is missing or not one this vx reads.
 
 Or that lock does not record the lockfile, or records digests it no
 longer resolves to: the lockfile changed since `vx lock` (an install).
@@ -5078,7 +5080,8 @@ the vx version that wrote it.
 #### `VX_E_REFUSED`
 
 Any other refusal (a plugin's, a check's) with no code of its own. The
-message is that plugin's or check's: do what it says.
+message is that plugin's or check's: do what it says. A damaged
+`cache.db` is one.
 `vx info --format json` lists the plugins.
 
 #### `VX_E_FS`
@@ -5103,8 +5106,8 @@ tasks at once (`--concurrency`), then re-run.
 `--affected` (or `--affected=<ref>`) has no base to diff against. Pass a
 branch or commit you have locally, alone: `--affected=origin/main`.
 
-The ref does not resolve, is a range (`A..B`) or an exclusion (`^A`),
-names a path inside a commit, or the repository has no history to
+The ref does not resolve, is a range that does not end at `HEAD`
+(`A..B`, `A..`) or an exclusion (`^A`), names a path inside a commit, or the repository has no history to
 compare with.
 
 A shallow clone fetches its base from origin itself. When origin cannot
@@ -6172,9 +6175,6 @@ saved with each cache entry (`entry_inputs`). When an entry is gone,
   that dependency.
 - A run that read only a remote (`--cache-policy local:,remote:rw`) and
   missed on an unchanged key says so, not "vx cannot name the cause".
-- A task with `inputs` and no `cache: true` derives a key, which
-  dependents fold, but saves no entry.
-- For such a task `vx why` can only report the key change, and says so.
 
 </div>
 </details>
@@ -6343,7 +6343,7 @@ then one row per task on the run's own grid. It reads as the run did.
 | `cpu`     | average cores used; a hit's is blank, it spent nothing   |
 | `mem`     | peak memory; a hit's is blank                            |
 | `outputs` | the bytes of its outputs, restored or written            |
-| `blocks`  | how many tasks and groups are downstream of it           |
+| `blocks`  | how many tasks are downstream of it, groups not counted  |
 | `worker`  | `local`, or the machine an executor named                |
 | `task`    | its id, then a note when there is one                    |
 

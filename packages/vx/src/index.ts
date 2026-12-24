@@ -9,7 +9,7 @@
 export { VERSION } from './version.js'
 
 // Clean error type — user-input failures print a message without a stack.
-export { UserError, isUserError } from './util/index.js'
+export { UserError, fsRefusal, isUserError } from './util/index.js'
 // Where a refused package.json stops parsing: Bun's parsers never say.
 export { jsonErrorAt } from './util/index.js'
 // Every hook a plugin may fill, in pipeline order — the one list the

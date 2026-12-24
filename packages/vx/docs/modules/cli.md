@@ -369,6 +369,7 @@ export class ChangeJudge {
   sawEvent(abs: string): void // an event: a write during `cycle` no command of it (nor a held server) may have made is a change next time, whatever it settles to
   tracked(abs: string): boolean // git tracks it: at the arm, or now (one `gitTracks`, only where a server would be blamed)
   unseen(moved: readonly (string | null)[]): void // inputs a run read in a state no judgement saw (TaskOutcome.driftedInput): each is a change next time; null marks every pending path
+  committedOutputWaits(): boolean // a committed output is pending: the loop judges once no other vx run holds the workspace
   judge(): string | undefined // the least changed path's label (a file before a directory, a live path before a gone one), or none
 }
 

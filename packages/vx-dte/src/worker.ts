@@ -51,6 +51,7 @@ import {
   leftUnder,
   names,
   namesPastLinks,
+  pastLinks,
   outputFiles,
   pruneDirs,
   realOf,
@@ -762,6 +763,24 @@ async function serve(
     return out
   }
   let linked: Promise<string[]> | undefined
+  /** `files` but those `m` declares through a committed link. */
+  const notMade = async (m: RunOrder, files: string[]): Promise<string[]> => {
+    // quiet: with no list of links, none is taken for its own
+    const links = await (linked ??= committedLinks(opts.root)).catch((): string[] => [])
+    const through = (dir: string, globs: readonly string[]): string[] =>
+      globs.filter((g) => {
+        if (g.startsWith('!')) return true
+        const at = path.posix.join(dir, fixedHead(g))
+        return links.some((l) => at === l || at.startsWith(`${l}/`))
+      })
+    const made = namesPastLinks(opts.root, m.project, {
+      files: through(m.project, m.outputs.files),
+      workspaceFiles: through('', m.outputs.workspaceFiles),
+    })
+    return files.filter(
+      (f) => !made(f) || (m.key !== undefined && keyedFiles.input(m, f, 'untracked')),
+    )
+  }
 
   /** Where the commands that ran here may write, and which tasks' they were. */
   const wroteIn = new Map<string, Set<string>>()
@@ -1052,7 +1071,9 @@ async function serve(
     const found = await stamps(upstreams.map((f) => path.join(opts.root, f)))
     // A committed file under its outputs it deletes is gone here, not there:
     // no restore removes one. Nor one laid below for its start alone: the run lays it too.
-    const mine = [...new Set([...committed, ...Object.keys(m.committed ?? {})])].map((f) =>
+    // Nor one the run's machine sent for its start.
+    const sent = from.filter((f) => f.as !== 'gone').map((f) => f.file)
+    const mine = [...new Set([...committed, ...Object.keys(m.committed ?? {}), ...sent])].map((f) =>
       path.join(opts.root, f),
     )
     dropHeld([...cleared])
@@ -1314,13 +1335,16 @@ async function serve(
     // depends on, and put it back or added it: read as the committed one, its
     // result was the next run's hit.
     const theirs = command.beside ? await keyedFiles.committed(m) : []
-    const [edited, left, added] = await Promise.all([
+    const [edited, unnamed, added] = await Promise.all([
       edits(),
       untrackedUnder(opts.root, m, [own, ...cachedDeps]),
       command.beside ? untrackedIn(opts.root, keyedFiles.projects(m)) : [],
     ])
     const since = (f: string): boolean =>
       !own(f) && !cachedDeps.some((of) => of(f)) && writtenSince(path.join(opts.root, f), ranFrom)
+    // An output declared through a committed link (`dist -> build`) is listed
+    // where it lies. One the key names as an input is a change all the same.
+    const left = unnamed.length === 0 ? unnamed : await notMade(m, unnamed)
     // `src/**/*.txt` names what lies behind a link made here, not the link.
     const behind: string[] = []
     if (m.key !== undefined)
@@ -1351,9 +1375,28 @@ async function serve(
       ...(await unkeyedHere(m)).filter((f) => !own(f)),
     ])
     const at = stampsOf(opts.root, raw)
+    // Declared through a link, an upstream's file is noted by that name
+    // (`dist/v`), and git lists it where it lies (`build/v`).
+    const past = pastLinks(opts.root)
+    let lying: Map<string, Stamp>[] | undefined
+    const asLeft = (f: string): boolean => {
+      const held = (was: Map<string, Stamp>): boolean =>
+        was.has(f) && sameStamp(was.get(f)!, at.get(f))
+      if (lies.some(held)) return true
+      lying ??= lies.map(
+        (was) =>
+          new Map(
+            [...was].flatMap(([name, stamp]): [string, Stamp][] => {
+              const real = past(name)
+              return real === undefined ? [] : [[real, stamp]]
+            }),
+          ),
+      )
+      return lying.some(held)
+    }
     const changed = [...raw].filter(
       (f) =>
-        !lies.some((was) => was.has(f) && sameStamp(was.get(f)!, at.get(f))) &&
+        !asLeft(f) &&
         // Gone, as an upstream's run left it here or its entry had it.
         (at.has(f) ||
           ![...m.deps.map((d) => d.task), ...(m.made ?? [])].some((id) => goneBy.get(id)?.has(f))),
@@ -1409,12 +1452,17 @@ async function serve(
     // One another task changed that nothing its key folds declares is not in it.
     const ofIt = new Set([...strays, ...left, ...behind, ...added, ...rebuilt, ...other])
     let unkeyed = false
+    const outputsOf = new Map<string, (file: string) => boolean>()
     /** Whether another task's output lies in `f` as that task left it, or is still to: the run has it from there. */
     const anothers = async (f: string): Promise<boolean> => {
       for (const [id, d] of [...laying, ...placed, ...restored]) {
-        if (id === m.task || !names(d.project, d.outputs)(f)) continue
+        if (id === m.task) continue
+        let its = outputsOf.get(id)
+        if (its === undefined)
+          outputsOf.set(id, (its = namesPastLinks(opts.root, d.project, d.outputs)))
+        if (!its(f)) continue
         const lay = await lie.get(id)
-        const was = lay?.get(f)
+        const was = lay?.get(f) ?? [...(lay ?? [])].find(([name]) => past(name) === f)?.[1]
         const is = stampsOf(opts.root, [f]).get(f)
         if (
           laying.has(id) ||
@@ -1427,6 +1475,7 @@ async function serve(
     }
     // What the run hears of: not what an earlier task there changed and its key does not name.
     const told: string[] = []
+    const fresh = new Set([...left, ...strays])
     for (const f of changed) {
       const as =
         f === '.' || ofIt.has(f)
@@ -1435,8 +1484,10 @@ async function serve(
             ? undefined
             : await keyedFiles.named(m, f)
       if (as !== undefined) unkeyed = true
+      // A new file another task made, before or beside this uncached one, is told of as that one's.
+      const elsewhere = f !== '.' && m.key === undefined && fresh.has(f) && (await anothers(f))
       if (
-        as !== undefined ||
+        (as !== undefined && !elsewhere) ||
         (writtenSince(path.join(opts.root, f), ranFrom) && !(await anothers(f)))
       )
         told.push(f)
