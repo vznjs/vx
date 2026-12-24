@@ -103,6 +103,14 @@ export async function saveVerdict(
     (args.noDependants !== true || policy.stability.severity === 'error')
   )
     await upstreamOutputsHeld(m, ran.result, check)
+  if (
+    passed &&
+    !policy.cacheable &&
+    !check.unkeyed &&
+    args.noDependants !== true &&
+    !(await m.guard.outputsAreItsOwn(hash))
+  )
+    check.unkeyed = true
   if (!policy.cacheable || policy.remoteOnly || policy.deferred) return { kind: 'none' }
   return args.noDependants === true ? { kind: 'count' } : { kind: 'mark' }
 }
@@ -150,6 +158,7 @@ export async function applySave(
           outputs,
           wsOutputs,
           writtenOver: () => m.guard.writtenOver(),
+          onLost: (file) => args.run.keyedTasks?.lost(node.id, file),
           ...(result.foreignOutputs === undefined ? {} : { foreignOutputs: result.foreignOutputs }),
           captured: m.inputs.captured,
           command: m.storedCommand,
@@ -286,6 +295,8 @@ export async function applySave(
           })
           if (args.run.kept !== undefined) noteLeft(node, marked.files)
           if (marked.thin && outputsGone(m, ran)) check.unkeyed = true
+          // What is built on it is held to the marks: git's file took one.
+          if (m.guard.writtenOver() !== undefined) check.unkeyed = true
         } catch (err) {
           if (!isErrno(err)) throw err
           forgetUndeclaredWrites(

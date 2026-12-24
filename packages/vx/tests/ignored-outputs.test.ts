@@ -347,3 +347,15 @@ describe('an ignored output in a project folder named with glob characters', () 
     }, 30_000)
   }
 })
+
+// `*.json` starts at no folder, which read as "anywhere": a chain of packages
+// naming the root's files so was keyed late, and each hit fetched after the last.
+it('a wildcard for root files keys up front beside an ignored dist', async () => {
+  const reader = config.replace(
+    "inputs: { files: ['**/*'] }",
+    "inputs: { files: ['src/**'], workspaceFiles: ['*.json'] }",
+  )
+  const { root, app } = await fixture({ '.gitignore': 'dist\n' })
+  await writeFile(path.join(app, 'vx.config.mjs'), reader)
+  await keyedTheSameAcrossTheBuild(root)
+})

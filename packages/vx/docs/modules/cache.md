@@ -187,6 +187,10 @@ export type SaveArgs = {
   inputComponents?: readonly TaskInputRow[] // entry_inputs rows, written in the save's transaction
 }
 
+export class OutputMovedError extends Error {
+  readonly file: string // absolute: it changed before its save had it, so nothing built on it is saved either
+}
+
 // `restoreOutputs` found no artifact where the probe found one, or a
 // corrupt one (A-52): a MISS (execute-task.ts runs the task).
 export class ArtifactVanishedError extends Error {
@@ -1371,6 +1375,11 @@ export function declaresInput(
   untracked?: boolean, // git does not track it: under the task's own outputs it is no input
   projectDir?: string, // the task's project, workspace-relative: its outputs.files a workspaceFiles glob reaches
 ): boolean
+
+/** The changed paths (workspace-relative) `declaresInput` can take through
+ *  these root-anchored globs: those at, under or above their fixed starts.
+ *  `--affected` asks each list of these alone. */
+export function underRootGlobs(rels: readonly string[], globs: readonly string[]): readonly string[]
 
 /** May `inputs.workspaceFiles` name a file under `dir` (workspace-relative)?
  *  By the positive entries' static prefixes. A changed nested repository is

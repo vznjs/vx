@@ -56,6 +56,15 @@ async function fastCommits(
   git(cwd, 'reset', '-q', reset)
 }
 
+/** An empty set of links that counts the paths asked of it: one for each path matched. */
+class CountedSet extends Set<string> {
+  looks = 0
+  override has(rel: string): boolean {
+    this.looks++
+    return super.has(rel)
+  }
+}
+
 describe('affectedProjects', () => {
   let root: string
   let projects: ProjectMeta[]
@@ -2177,7 +2186,30 @@ describe('workspaceGlobOwners at scale', () => {
       },
     })
     expect(await workspaceGlobOwners('/ws', [], changed, {}, stagedOf(configs))).toEqual([])
-    expect(reads).toBeLessThanOrEqual(paths.length)
+    // The list, and a look at whether it is in order.
+    expect(reads).toBeLessThanOrEqual(3 * paths.length)
+  })
+
+  it('asks a list of its own per package of the paths it can reach alone', async () => {
+    // Each `dist/<name>/**` was matched against every changed path.
+    const n = 200
+    const configs: Config[] = Array.from({ length: n }, (_, i) => ({
+      name: `p${i}`,
+      tasks: {
+        build: {
+          exec: { command: 'true' },
+          inputs: { files: [], workspaceFiles: [`config/p${i}.json`] },
+          outputs: { files: [], workspaceFiles: [`dist/p${i}/**`] },
+        },
+      },
+    }))
+    const asked = new CountedSet()
+    const paths = Array.from({ length: n }, (_, i) => `p/p${i}/src/a.ts`)
+    const changed = [...paths, 'config/p7.json', 'dist/p9/a.js']
+    expect(await workspaceGlobOwners('/ws', [], changed, {}, stagedOf(configs), [], asked)).toEqual(
+      ['p7', 'p9'],
+    )
+    expect(asked.looks).toBeLessThan(10)
   })
 
   it('selects no task for a nested repository its workspaceFiles take back', async () => {

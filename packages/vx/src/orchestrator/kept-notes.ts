@@ -100,6 +100,24 @@ export function noteEnded(args: ExecuteArgs): void {
   ])
 }
 
+const ownOf = (args: ExecuteArgs): string => `${fileOf(args)}.own`
+
+/** The files a keeper's last command here left as its own; undefined where none was noted. */
+export function lastOwnFiles(args: ExecuteArgs): ReadonlySet<string> | undefined {
+  try {
+    const rels = JSON.parse(readFileSync(ownOf(args), 'utf8')) as string[]
+    return new Set(rels.map((r) => path.join(args.run.workspaceRoot, r)))
+  } catch {
+    return undefined
+  }
+}
+
+export function noteOwnFiles(args: ExecuteArgs, files: readonly string[]): void {
+  writeNote(ownOf(args), [
+    JSON.stringify(files.map((f) => path.relative(args.run.workspaceRoot, f))),
+  ])
+}
+
 function readNote(
   file: string,
 ): [sinceMs: number, key?: string | undefined, stopped?: string | undefined] {

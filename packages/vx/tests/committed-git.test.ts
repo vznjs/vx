@@ -1,11 +1,16 @@
 // What git does to a committed output around and during a run (a reset, a pull,
 // a checkout, a filter), and what a user saves at its edges, stays right.
 
-import { appendFileSync, existsSync, lstatSync } from 'node:fs'
+import { appendFileSync, existsSync, lstatSync, readFileSync, rmSync } from 'node:fs'
 import { appendFile, chmod, readdir, readFile, rm, symlink } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it, spyOn } from 'bun:test'
-import { GitFilesCache, ofACommit, populateGitFilesCache } from '../src/cache/git-inputs.js'
+import {
+  GitFilesCache,
+  ofACommit,
+  populateGitFilesCache,
+  writeBlobsTo,
+} from '../src/cache/git-inputs.js'
 import { OutputGuard } from '../src/orchestrator/attempt-outputs.js'
 import { identityOf, noteAt, noteCommitted } from '../src/orchestrator/committed-notes.js'
 import { acquireRunLock } from '../src/orchestrator/run-lock.js'
@@ -1123,3 +1128,51 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a cached formatter over the committed files of a generator that declares nothing is a hit once built',
+  async () => {
+    await Bun.write(
+      at('vx.config.mjs'),
+      `export default { tasks: {
+         gen: { exec: { command: 'cp schema out/api' }, inputs: { files: ['schema'] } },
+         fmt: { exec: { command: 'sed -i.t s/^/fmt-/ out/api; rm out/api.t; echo x >> .tran' }, dependsOn: ['gen'], inputs: { files: ['rules'] }, outputs: { files: ['out/**'] }, cache: true } } }`,
+    )
+    await Bun.write(at('schema'), 'a\n')
+    await Bun.write(at('rules'), 'r\n')
+    await Bun.write(at('out/api'), 'fmt-a\n')
+    await writeLocalWorkspace(root)
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'formatted')
+    const fmt = async (): Promise<[string, string]> => {
+      const said = vxSync(root, ['run', 'fmt']).text
+      expect(await readFile(at('out/api'), 'utf8')).toBe('fmt-a\n')
+      return [await readFile(at('.tran'), 'utf8'), said]
+    }
+    expect((await fmt())[1]).not.toContain('not saved')
+    expect((await fmt())[0]).toBe('x\n')
+    // As a fresh checkout has it.
+    await rm(at('out/api'))
+    git(root, 'checkout', '-q', '.')
+    expect((await fmt())[0]).toBe('x\n')
+  },
+  TIMEOUT,
+)
+
+// The task failed as an internal error before its command began.
+it('a committed output folder removed while git is asked for its files is made again', async () => {
+  await adder()
+  const clean = (): void => rmSync(at('out'), { recursive: true, force: true })
+  const oid = git(root, 'rev-parse', 'HEAD:out/page').trim()
+  class Cleaned extends Map<string, string> {
+    override *[Symbol.iterator](): MapIterator<[string, string]> {
+      yield* super[Symbol.iterator]()
+      clean()
+    }
+  }
+  writeBlobsTo(new Cleaned([[at('out/page'), `100644:${oid}`]]), (abs) => {
+    clean()
+    return abs
+  })
+  expect(readFileSync(at('out/page'), 'utf8')).toBe('page\n')
+})

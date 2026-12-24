@@ -316,6 +316,7 @@ src/workspace/plugin-skew.ts
 src/workspace/project-loader.ts
 src/workspace/repo-id.ts
 src/workspace/workspace.ts
+types/cache/archive.d.ts
 types/cache/cache-dir.d.ts
 types/cache/cache.d.ts
 types/cache/checkpointer.d.ts
@@ -332,6 +333,7 @@ types/cache/prune.d.ts
 types/cache/remote-lane.d.ts
 types/cache/run-store.d.ts
 types/cache/store-index.d.ts
+types/cache/tar-stream.d.ts
 types/cache/unswept.d.ts
 types/cache/zstd.d.ts
 types/config.d.ts

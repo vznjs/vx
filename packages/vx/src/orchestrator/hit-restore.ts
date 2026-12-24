@@ -28,6 +28,7 @@ import {
   OUTPUT_DIRS_OVER_CAP,
   type OutputFileRow,
   WORKSPACE_OUTPUT_PREFIX,
+  FS_CLOCK_TICK_MS,
 } from '../memo/index.js'
 import {
   isCacheHit,
@@ -755,6 +756,56 @@ function heldFor(args: ExecuteArgs): Held | undefined {
   return held
 }
 
+interface RanBefore {
+  readonly id: string
+  readonly window: readonly [number, number]
+  readonly undeclared: boolean
+}
+
+/**
+ * The same-project dependencies that ran a command earlier in this run, with
+ * their wall-clock windows (ms): a file the clean deletes stamped inside one
+ * is that task's write, which the clean is about to take (ngrx: an
+ * ng-packagr step with no outputs, then `build` over the same `dist/`).
+ */
+export function ranBefore(args: ExecuteArgs): RanBefore[] {
+  const out: RanBefore[] = []
+  const toWall = (ns: bigint): number => args.run.runStartedAtMs + Number(ns) / 1e6
+  const seen = new Set<string>()
+  const visit = (outcomes: readonly TaskOutcome[]): void => {
+    for (const o of outcomes) {
+      if (seen.has(o.node.id)) continue
+      seen.add(o.node.id)
+      if (o.groupUpstream !== undefined) visit(o.groupUpstream)
+      const t = o.timing
+      if (o.status !== 'success' || o.node.projectDir !== args.node.projectDir) continue
+      if (t?.startNs === undefined || t.endNs === undefined || t.endNs <= t.startNs) continue
+      out.push({
+        id: o.node.id,
+        window: [toWall(t.startNs), toWall(t.endNs)],
+        undeclared: o.node.config.outputs === undefined,
+      })
+    }
+  }
+  visit(args.upstream)
+  return out
+}
+
+/**
+ * Whether a file with these times was last written while such a task ran that
+ * declares no outputs: a generator's work. One that declares them, or none
+ * (`files: []`), did not write it, so a person did.
+ */
+export function wroteBefore(args: ExecuteArgs): (st: { ctimeMs: number }) => boolean {
+  let windows: readonly (readonly [number, number])[] | undefined
+  return ({ ctimeMs }) => {
+    windows ??= ranBefore(args)
+      .filter((w) => w.undeclared)
+      .map((w) => w.window)
+    return windows.some(([from, to]) => ctimeMs >= from - FS_CLOCK_TICK_MS && ctimeMs <= to)
+  }
+}
+
 /**
  * The first of `files`, committed outputs a hit would lay, that no longer
  * holds the committed bytes the key names: a user's save, or a `git pull`,
@@ -764,10 +815,11 @@ function heldFor(args: ExecuteArgs): Held | undefined {
 function changedSince(args: ExecuteArgs, files: readonly string[]): string | undefined {
   const { gitFilesCache: git, workspaceRoot } = args.run
   if (git === undefined) return undefined
+  const theirs = wroteBefore(args)
   const touched = files.filter((abs) => {
     if (git.cleanAtListing(abs) === undefined) return false
     const st = heldStat(abs)
-    if (st === undefined || !st.isFile() || cleanStill(git, abs, st)) return false
+    if (st === undefined || !st.isFile() || cleanStill(git, abs, st) || theirs(st)) return false
     return noteAt(workspaceRoot, abs, st) === undefined
   })
   if (touched.length === 0) return undefined
@@ -1166,10 +1218,16 @@ function addedByEntries(
   return (abs) => holds.some((h) => h(abs))
 }
 
-/** Whether an entry of a task adding to this one's outputs holds a file as it is; undefined where one has none. */
+/**
+ * Whether an entry of a task adding to this one's outputs holds a file as it
+ * is; undefined where none has entries. An uncached one's went before the run
+ * (`unknownFound`).
+ */
 export function heldByAdders(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
-  const adders = args.run.overlapping?.get(args.node.id) ?? []
-  if (adders.length === 0 || adders.some((a) => a.config.cache !== true)) return undefined
+  const adders = (args.run.overlapping?.get(args.node.id) ?? []).filter(
+    (a) => a.config.cache === true,
+  )
+  if (adders.length === 0) return undefined
   const holds = adders.map((a) => entriesHold(args, a))
   return (abs) => holds.some((h) => h(abs))
 }
@@ -1189,7 +1247,7 @@ export function notePreRun(args: ExecuteArgs, stamps: ReadonlyMap<string, Output
 }
 
 /** Whether `outputs`, a task's in `projectDir`, name a file (absolute). */
-function globsHold(
+export function globsHold(
   projectDir: string,
   workspaceRoot: string,
   outputs:

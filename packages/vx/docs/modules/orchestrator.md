@@ -1266,6 +1266,7 @@ export interface SaveMissArgs {
   measure?: boolean | undefined // a telemetry sink listens: time the save, stat its artifact
   outputsMissing?: (() => boolean) | undefined // the attempt's outputs check asked again: only empty folders it refuses save nothing
   writtenOver?: (() => string | undefined) | undefined // a committed output written over since the save was decided: said, nothing saved
+  onLost?: ((file: string) => void) | undefined // the save found an output changed: what is built on it is not saved either
 }
 export interface SaveFacts {
   saveMs?: number // the save's own time (pack, write, index)
@@ -4647,6 +4648,8 @@ export class FingerprintWatch {
   )
   wrote(): void
   moved(): readonly string[] | undefined
+  holds(): Promise<boolean> // asked beside the run before a save is settled; a move is left to the end look
+  asOf(at: number): FingerprintWatch // the same files since a killed run's start (`settleUnswept`)
   say(log: Logger): void
 }
 ```
@@ -5077,6 +5080,8 @@ export interface PrefetchArgs {
   ended?: Promise<void> | undefined // the graph is done: a run that writes no remote starts no more pulls
   held?: (ids: readonly string[], missed: readonly string[]) => void // once: the tasks a store holds, and those none does
   earlyHeld?: (hits: readonly StableKey[]) => void // the tasks below whose probes wait, held under the key asked before their writers ran
+  over?: (ids: readonly string[]) => Promise<void> // settles once each of them is over: the keys that read what they wrote are taken then
+  isOver?: (id: string) => boolean
   spans?: Record<string, unknown>[] // --profile: the keys' derivation and the batch probe
 }
 
@@ -5126,6 +5131,9 @@ export function getContext(node: TaskNode, command: string): CacheGetContext
 5. `concurrency` pumps drain the list through the layer's `prefetch`
    (the hash, the task id and its command); a rejected fetch is
    swallowed.
+6. Keys that read what another task writes are taken once those writers
+   are over (`over`), at most four times a run, and fetched at once: a
+   chain of builds behind generators came down one after another.
 
 ### Invariants
 

@@ -174,6 +174,31 @@ it(
 )
 
 it(
+  "an uncached later task's file of a deleted source stays gone from a kept folder",
+  async () => {
+    await setUp(`{ gen: ${task('js', "inputs: { files: ['src/**', 'inc.mjs'] },")},
+      build: { dependsOn: ['gen'],
+        exec: { command: 'echo x >> dist/index; while read p; do echo page > dist/$p.html; done < pages' },
+        inputs: { files: ['pages'] }, outputs: { files: ['dist/**'] }, cache: false } }`)
+    await writeFile(path.join(app, 'pages'), 'b0\n')
+    await run()
+    const two = (await stat(path.join(app, 'dist/two.js'))).ino
+    await src('one', 'v2')
+    await run()
+    expect(holds('index')).toBe('x')
+    // What it kept is kept still.
+    expect((await stat(path.join(app, 'dist/two.js'))).ino).toBe(two)
+    await writeFile(path.join(app, 'pages'), 'b1\n')
+    const all = ['b1.html', 'index', 'one.js', 'two.js']
+    await run()
+    expect(dist()).toEqual(all)
+    await fresh()
+    expect([dist(), holds('index')]).toEqual([all, 'x'])
+  },
+  TIMEOUT,
+)
+
+it(
   'an uncached later task that writes over the files takes none from a kept folder',
   async () => {
     // Its record is in no outputs: cleared, the folder kept only what one edit made.
@@ -191,6 +216,24 @@ it(
       'v1\ntop',
     ])
     expect((await stat(path.join(app, 'dist/two.js'))).ino).toBe(two)
+  },
+  TIMEOUT,
+)
+
+it(
+  'an uncached later task that keeps its files writes them all once they were taken',
+  async () => {
+    await setUp(TWO.replace(/cache: true }\s*}$/, 'cache: false } }'))
+    await run()
+    await src('one', 'v2')
+    for (let i = 0; i < 2; i++) {
+      await run()
+      expect(dist()).toEqual(['one.d', 'one.js', 'two.d', 'two.js'])
+    }
+    await unlink(path.join(app, 'src/two'))
+    await run()
+    await fresh()
+    expect(dist()).toEqual(['one.d', 'one.js'])
   },
   TIMEOUT,
 )
@@ -338,6 +381,34 @@ it(
   },
   TIMEOUT,
 )
+
+// Such a run writes the page again and saves nothing, or not for the tasks left
+// out: no entry held it as it lay, and the folder went, though the compiler's
+// undeclared record still called its files built.
+for (const flag of ['--no-cache', '--exclude-dependencies'])
+  it(
+    `a page a later task wrote in a ${flag} run takes no file of the kept task along`,
+    async () => {
+      await setUp(`{
+        js: { cache: true, inputs: { files: ['src/**'] }, exec: { command: 'bun inc.mjs js .rec-js' },
+          outputs: { files: ['dist/**'], clean: false } },
+        build: { dependsOn: ['js'], cache: true, exec: { command: 'mkdir -p dist; echo p > dist/p.html' },
+          inputs: { files: [] }, outputs: { files: ['dist/*.html'] } },
+      }`)
+      await run()
+      await src('one', 'v2')
+      const r = await vx(root, ['run', 'packages/app#build', flag])
+      expect(r.code, r.text).toBe(0)
+      await src('one', 'v3')
+      await run()
+      expect(dist()).toEqual(['one.js', 'p.html', 'two.js'])
+      expect(holds('one.js')).toBe('v3')
+      await rm(path.join(app, 'dist'), { recursive: true })
+      await run()
+      expect(dist()).toEqual(['one.js', 'p.html', 'two.js'])
+    },
+    TIMEOUT,
+  )
 
 it(
   'three tasks over one committed folder: an undone edit leaves its page',

@@ -50,7 +50,7 @@ for (const [store, label] of [
           (e: Error) => e.message,
         )
       expect([saved, indexDb(cache).query('SELECT path FROM output_files').all()]).toEqual([
-        'outputs/dist/a.bin: 65546 bytes, 65536 declared',
+        'outputs/dist/a.bin changed while it was saved: it is not the file the task left',
         [],
       ])
     } finally {

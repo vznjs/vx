@@ -1643,6 +1643,11 @@ With the rule off, an edge fixes the order, and the dependant is
 - it is **never restore-tier**: it restores or runs after its upstream,
   by the edge.
 
+An upstream with `outputs.clean: false` keeps its own files and a cached
+dependant's. What only an uncached dependant's globs name goes before the
+upstream runs, so its entry never holds that task's files. A file it cannot
+place starts it clean.
+
 The upstream keeps strict ownership of its glob — a miss or a restore
 wipes the whole tree, the dependant's additions included, and the
 dependant restores or runs after — and its "already current" check

@@ -14,6 +14,7 @@ import {
   committedFiles,
   committedPastOutputLinks,
   type GitFilesCache,
+  OutputMovedError,
   resolveOutputTree,
   outputWalkTakes,
   resolveOutputs,
@@ -241,6 +242,8 @@ export interface SaveMissArgs {
   outputsMissing?: (() => boolean) | undefined
   /** A committed output written over since the save was decided (absolute). */
   writtenOver?: (() => string | undefined) | undefined
+  /** The save found an output changed (absolute): it is not the one a dependant's key names. */
+  onLost?: ((file: string) => void) | undefined
 }
 
 /** What a measured save cost, on the outcome once it lands. */
@@ -540,7 +543,7 @@ export async function saveMiss(
     // Tier-3 input fingerprint: the digest rows captured by the pre-exec
     // describe above, persisted with the entry inside `cache.save`'s
     // transaction. Miss path only — the warm/hit path never reaches here.
-    await cache.save({
+    const landing = cache.save({
       hash: a.hash,
       projectDir: node.projectDir,
       outputFiles,
@@ -548,6 +551,7 @@ export async function saveMiss(
       // The root an output symlink's target must stay inside, outputs.workspaceFiles or not.
       workspaceRoot: a.workspaceRoot,
       ...(held ? { held } : {}),
+      ...(a.writtenOver !== undefined ? { writtenOver: a.writtenOver } : {}),
       ...(wsOutputFiles.length > 0 ? { workspaceOutputFiles: wsOutputFiles } : {}),
       ...(wsTree.emptyDirs.length > 0 ? { workspaceOutputDirs: wsTree.emptyDirs } : {}),
       inputComponents: a.captured.map((c) => ({ entryHash: a.hash, ...c })),
@@ -562,6 +566,15 @@ export async function saveMiss(
         ...(a.cpuMs !== undefined ? { cpuMs: a.cpuMs } : {}),
         ...(a.peakRssBytes !== undefined ? { peakRssBytes: a.peakRssBytes } : {}),
       },
+    })
+    await landing.catch((err: unknown) => {
+      if (err instanceof OutputMovedError) a.onLost?.(err.file)
+      // Gone as it was packed: a checkout removes a file before it writes it.
+      else {
+        const { code, path: file } = err as NodeJS.ErrnoException
+        if (code === 'ENOENT' && file !== undefined) a.onLost?.(file)
+      }
+      throw err
     })
     endSave()
     // Local writes off (`--cache-policy local:`, or an unwritable cache
@@ -598,6 +611,9 @@ export async function saveMiss(
     }
     const stamped = cache.memo.recordOutputStamps?.(a.hash, node.projectDir, a.workspaceRoot)
     if (stamped !== undefined) await stamped
+    // Saved whole, then put back by git before its stamp: left unstamped, it reads as unknown, not moved.
+    const over = a.writtenOver?.()
+    if (over !== undefined) a.onLost?.(over)
     const compared = cache.memo.settleResaved?.(a.hash, node.projectDir, a.workspaceRoot)
     if (compared !== undefined) await compared
     // The directory snapshot behind the next hit's skip-restore, taken at

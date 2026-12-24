@@ -69,6 +69,7 @@ import {
   keySnapshotOf,
   movedInput,
 } from './task-hash.js'
+import { namesThroughLinks } from './stable-keys.js'
 import { inputStabilityOf } from './task-policy.js'
 
 /** A dependency's input files listed again (`ownInputs`), less its own outputs. */
@@ -227,6 +228,8 @@ export class KeyedTasks {
   private walks = 0
   /** The entries this run saved here, for the end sweep (`sweep`). */
   private savedHere: Saved[] = []
+  /** Each task whose save found one of its outputs changed, with that file: no row names its files. */
+  private readonly lostOutputs = new Map<string, string>()
   /** Whether any task keys on `inputs.workspaceFiles`. */
   private readonly readsWorkspace: boolean
   /** Windows opened so far: a `reachedSince` answer stands until another opens. */
@@ -541,6 +544,11 @@ export class KeyedTasks {
     setImmediate(() => ahead.forEach(listAhead))
   }
 
+  /** An output of task `id` changed before its save had it: the end sweep drops what was built on it. */
+  lost(id: string, file: string): void {
+    this.lostOutputs.set(id, file)
+  }
+
   /** An entry saved here under `hash`: the end sweep may take it back. */
   saved(args: ExecuteArgs, hash: string): void {
     if (args.executor.capabilities?.remote !== true)
@@ -679,8 +687,12 @@ export class KeyedTasks {
    * Task `node`, run on another machine, changed `files` there. They are no
    * outputs of it, so they did not come back: this disk holds the old ones.
    */
-  changedElsewhere(node: TaskNode, files: readonly string[]): void {
-    this.elsewhere.set(node.id, new Set(files))
+  changedElsewhere(
+    node: TaskNode,
+    files: readonly string[],
+    links?: ReadonlyMap<string, string>,
+  ): void {
+    this.elsewhere.set(node.id, new Set(namesThroughLinks(files, links)))
   }
 
   /**
@@ -981,7 +993,12 @@ export class KeyedTasks {
     for (const { id, file, at } of moved) {
       const writers = (
         run.commandWindows?.writersDuring(file, at, at + FS_CLOCK_TICK_MS) ?? []
-      ).filter((w) => this.nodes.get(w)?.config.exec?.persistent === undefined)
+      ).filter(
+        (w) =>
+          this.nodes.get(w)?.config.exec?.persistent === undefined &&
+          // Its own save found the change: not its command's, however close behind it.
+          !(w === id && this.lostOutputs.has(id)),
+      )
       const above = this.above(id)
       const spared = new Set(writers.flatMap((w) => [...this.above(w)]))
       for (const { args, hash, at: savedAt } of this.savedHere) {
@@ -1040,6 +1057,11 @@ export class KeyedTasks {
       // On this thread: nothing else runs now, and the thread pool took as
       // long for twice the CPU (3,600 files: 9 ms).
       for (const { id, hash, projectDir } of batch) {
+        const lost = this.lostOutputs.get(id)
+        if (lost !== undefined) {
+          moved.push({ id, file: lost, at: lstatNow(lost)?.ctimeMs ?? goneAt(lost) })
+          continue
+        }
         const known = stamped.get(hash) ?? read.get(hash)
         if (known === undefined && this.nodes.get(id)?.config.cache === true) unread?.(id)
         const rows = known ?? []
@@ -1088,9 +1110,16 @@ export class KeyedTasks {
     probesMoved?: ProbesMoved,
   ): Promise<string[]> {
     const saves = this.savedHere.filter((s) => isIn(s.hash))
-    if (saves.length === 0 || (await run.fingerprintWatch?.holds()) === false) return []
+    if (saves.length === 0) return []
+    const watch = run.fingerprintWatch
+    // Another branch's install, put back by now, is no proof either.
+    if (watch !== undefined)
+      watch.switched =
+        run.gitFilesCache?.switchedSince(run.runStartedAtMs, run.workspaceRoot) === true
+    if ((await watch?.holds()) === false) return []
     const under = this.closureOf(saves, (node) => this.folded(node))
-    const left = new Set<string>()
+    // A dependency folder a task built meanwhile, under a key that took its old files.
+    const left = new Set(await run.fingerprintWatch?.movedBuilt(saves.map((s) => s.args.node)))
     const askers = new Set<string>()
     for (const id of [...under, ...saves.map((s) => s.args.node.id)]) {
       const inputs = this.nodes.get(id)?.config.inputs

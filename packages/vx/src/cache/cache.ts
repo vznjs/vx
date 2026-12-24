@@ -495,6 +495,8 @@ export class Cache implements CacheLayer {
     inputComponents?: readonly TaskInputRow[]
     /** See `CacheLayer.save`. */
     held?: boolean
+    /** See `CacheLayer.save`. */
+    writtenOver?: () => string | undefined
   }): Promise<void> {
     return saving.save(this.ix, args)
   }

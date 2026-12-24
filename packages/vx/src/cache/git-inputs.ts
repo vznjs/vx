@@ -1812,6 +1812,22 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   }
 
   /**
+   * When the git command that holds the index's lock now took it (ms), or
+   * undefined. `until`: it has written its index there, so no file after that
+   * is its own (`git commit -a` holds the lock while its editor is open).
+   */
+  indexLocked(): { at: number; until: number } | undefined {
+    if (this.listedIndex === undefined) return undefined
+    const lock = lstatOrAbsent(`${this.listedIndex.file}.lock`)
+    if (lock === undefined) return undefined
+    return {
+      // Zero where the disk keeps no such time.
+      at: lock.birthtimeMs || lock.mtimeMs,
+      until: lock.size === 0 ? Number.POSITIVE_INFINITY : lock.mtimeMs,
+    }
+  }
+
+  /**
    * The index's own time (ms) while no git command holds its lock, else
    * undefined. A checkout writes its files under that lock and dates the index
    * after them: a file written after this time and before the look is not git's.
@@ -4336,7 +4352,9 @@ function eachBlob(
     const facts = repoFacts(dir)
     if (facts === null) throw new Error(`git could not give ${abs} as committed: no repository`)
     let repo = repos.get(facts.gitDir)
-    if (repo === undefined) repos.set(facts.gitDir, (repo = { dir, blobs: [] }))
+    // Asked from the top: an output folder may go meanwhile (`rm -rf dist`).
+    const top = facts.prefix === '' ? dir : path.resolve(dir, facts.prefix.replace(/[^/]+/g, '..'))
+    if (repo === undefined) repos.set(facts.gitDir, (repo = { dir: top, blobs: [] }))
     // `--path` is the top's, whatever the cwd: an attribute file below it
     // names the filters.
     repo.blobs.push({ abs, held, oid, at: `${facts.prefix}${path.basename(abs)}` })
@@ -4691,6 +4709,7 @@ function writeIndexBlob(b: IndexBlob, bytes: Uint8Array): void {
   // The mode a checkout gives it: the index's, under the umask.
   const want = (b.held.startsWith('100755:') ? 0o777 : 0o666) & ~peekUmask()
   const temp = `${b.abs}.vx-${process.pid}-${Date.now().toString(36)}`
+  mkdirSync(path.dirname(b.abs), { recursive: true })
   try {
     // A link's blob is its target.
     if (b.held.startsWith('120000:')) symlinkSync(new TextDecoder().decode(bytes), temp)

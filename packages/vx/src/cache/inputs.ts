@@ -3396,6 +3396,19 @@ function dirLinkInput(abs: string, oids: ReadonlyMap<string, string> | undefined
 }
 
 /**
+ * The ones of `rels` (from the root) that `declaresInput` can take through these
+ * root-anchored globs. With a list of its own per package (`dist/<name>/**`),
+ * asking each of every changed path took 4,000 packages 32 s.
+ */
+export function underRootGlobs(
+  rels: readonly string[],
+  globs: readonly string[],
+): readonly string[] {
+  const heads = headsOf(globs.filter((g) => !g.startsWith('!')))
+  return heads === undefined ? rels : underHeads(rels, heads)
+}
+
+/**
  * Whether a changed path is one of a task's declared file inputs, by
  * `projectRel` against `files` and `workspaceRel` against `workspaceFiles`
  * (null skips that half). A committed path under the task's own outputs counts.
@@ -4178,7 +4191,11 @@ function addedTo(
   }
   const known = listedDirs(l.listed)
   let movedDir: string | undefined
-  const looks = (l.missing?.length ?? 0) === 0 ? sharedLooks : undefined
+  // Git is no command: once it switched, no earlier look answers for another task.
+  const looks =
+    (l.missing?.length ?? 0) === 0 && l.git?.switchedSince(listedAt, l.workspaceRoot) !== true
+      ? sharedLooks
+      : undefined
   const folders = looks?.of(l, listedAt)
   const lookedAt = sweepReads?.at ?? Date.now()
   for (const asked of folders === undefined ? askedDirs(l) : looks!.toAsk(folders)) {

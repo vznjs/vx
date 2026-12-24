@@ -426,6 +426,7 @@ async function runMiss(
   if (landed === undefined) await m.guard.noteLeft(passed)
   // A throw before anything waits for it is said by its waiter, not by the process.
   landed?.catch(() => {})
+  if (landed === undefined) await m.guard.noteOwn()
   noteEnded(args)
   if ('outcome' in ran) return ran.outcome
   // A failure saves no entry: its key's rows are kept as an uncached task's,
@@ -456,7 +457,7 @@ async function runMiss(
     )
   }
   if (ran.exitCode === 0 && (ran.result.changed?.length ?? 0) > 0)
-    keyedTasks?.changedElsewhere(node, ran.result.changed!)
+    keyedTasks?.changedElsewhere(node, ran.result.changed!, args.run.gitFilesCache?.readerLinks)
   // Run on another machine, its entry laid here (now, or `landed`): what
   // that machine's tree never held goes before the save reads this disk.
   const sweeps =

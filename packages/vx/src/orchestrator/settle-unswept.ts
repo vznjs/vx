@@ -13,6 +13,7 @@ import { outputHeld, outputPath } from './input-recheck.js'
 import { type StableKey, topoOrder } from './stable-keys.js'
 import { type ComputeHashArgs, describeTaskInputs } from './task-hash.js'
 import type { RunContext } from './execute-task.js'
+import type { FingerprintWatch } from './fingerprint-watch.js'
 import type { KeyedTasks, ProbesMoved } from './upstream-inputs.js'
 
 /** The least time from a save to the look at what lies under it: a short run takes the end's alone. */
@@ -90,6 +91,7 @@ export interface SettleArgs extends Pick<ComputeHashArgs, 'gitFilesCache' | 'has
   nodes: ReadonlyMap<string, TaskNode>
   workspaceRoot: string
   nestedDirsByProject: ReadonlyMap<string, string[]>
+  fingerprintWatch: FingerprintWatch
 }
 
 /**
@@ -106,6 +108,10 @@ export async function settleUnswept(args: SettleArgs): Promise<void> {
   )
   if (left.size === 0) return
   const since = Math.min(...left.values())
+  // A lockfile written since, back to its bytes or not: another install may
+  // have lain there while that run built.
+  const watch = args.fingerprintWatch.asOf(since)
+  if ((await watch.movedExtrasBut(() => false, true)) !== undefined) return
   const hashOf = new Map(args.keys.map((k) => [k.node.id, k.hash]))
   const under = new Set<string>()
   const stack = args.keys.flatMap((k) => (left.has(k.hash) ? k.node.deps : []))
@@ -124,7 +130,13 @@ export async function settleUnswept(args: SettleArgs): Promise<void> {
     if (list === undefined) outputsOf.set(n.projectName, [outputMatcher(files)])
     else list.push(outputMatcher(files))
   }
-  const written = new Set<string>()
+  // And what took a dependency folder's files that a task built since.
+  const rebuilt = new Set(
+    await watch.movedBuilt(
+      args.keys.flatMap(({ hash, node }) => (left.has(hash) || under.has(node.id) ? [node] : [])),
+    ),
+  )
+  const written = new Set(rebuilt)
   await Promise.all(
     [...under].map(async (id) => {
       const node = nodes.get(id)!
@@ -137,11 +149,25 @@ export async function settleUnswept(args: SettleArgs): Promise<void> {
   )
   for (const id of topoOrder(nodes))
     if (under.has(id) && nodes.get(id)!.deps.some((d) => written.has(d))) written.add(id)
+  // Its own files its save looked at; one new in a list tasks share, only the end look sees (`SharedLooks`).
+  const added = new Set<string>()
+  await Promise.all(
+    args.keys.map(async ({ hash, node }) => {
+      if (!left.has(hash) || written.has(node.id)) return
+      if (node.config.inputs?.workspaceFiles?.every(isLiteralPattern) !== false) return
+      const outputs = outputsOf.get(node.projectName) ?? []
+      if (await inputWrittenSince(args, node, since, outputs)) added.add(node.id)
+    }),
+  )
   localCache.passSwept(
     args.keys
       .filter(
         ({ hash, node }) =>
-          left.has(hash) && !asksCommand(node) && !node.deps.some((d) => written.has(d)),
+          !added.has(node.id) &&
+          left.has(hash) &&
+          !rebuilt.has(node.id) &&
+          !asksCommand(node) &&
+          !node.deps.some((d) => written.has(d)),
       )
       .map((k) => k.hash),
   )
