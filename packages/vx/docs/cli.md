@@ -749,6 +749,8 @@ plus untracked files, so a new source file counts, as it does in the key.
   the raw bytes, so a CRLF edit to an LF file is a change.
 - A symlinked input is its target: a link whose target changed is a change,
   one git ignores too when an input names it without a wildcard.
+- A link that led to a folder at the base still matches as one, whatever is
+  there now: the globs below it lost their files.
 - A link to a target git cannot diff (outside the workspace, or
   ignored) is a change on every run.
 - A link to a directory selects a task whose glob may reach below it
