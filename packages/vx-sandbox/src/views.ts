@@ -49,6 +49,8 @@ const COPIED_IN_ALL = 128 * COPIED_UP_TO
 /** bwrap's time grows by the square of its mounts: past this one, only to keep to `COPIED_IN_ALL`. */
 const MOUNTED = 500
 const MOUNTED_AT_MOST = 2000
+/** More files than bwrap takes one by one (9,000 words, three each, less its own): copied, however large in all. */
+const MOST_FILES = 2500
 
 /**
  * Many granted files of one folder as ONE mount. bwrap's time grows by the
@@ -210,8 +212,8 @@ export async function readViews(
       view.mounts.push(from)
       bytes -= st.size
     }
-    // Too much either way: one mount each, which bwrap refuses by name.
-    if (bytes > COPIED_IN_ALL) {
+    // Too much either way: one mount each while bwrap takes them, else copied all the same.
+    if (bytes > COPIED_IN_ALL && files.size <= MOST_FILES) {
       dropViews(tag)
       return none
     }

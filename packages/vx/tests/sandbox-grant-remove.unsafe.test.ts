@@ -99,13 +99,14 @@ describe.skipIf(process.platform !== 'linux')('staging an output directory', () 
   })
   afterEach(() => rm(dir, { recursive: true, force: true }))
   const dist = () => path.join(dir, 'app', 'dist')
-  const stage = (extra: string) =>
+  const stage = (extra: string, committed?: ReadonlyMap<string, undefined>) =>
     stagedOutputs(`bwrap --tmpfs ${dir} --bind ${dist()} ${dist()}${extra} -- sh`, {
       cwd: path.join(dir, 'app'),
       allowRead: [],
       allowWrite: [dist()],
       granted: [dist()],
       owned: [dist()],
+      committed,
       tag: '0123456789abcdef',
     })
 
@@ -307,12 +308,12 @@ describe.skipIf(process.platform !== 'linux')('staging an output directory', () 
     symlinkSync(to, at)
   }
   const old = { 'api.md': 'old', 'guide/a.md': 'a', 'guide/b.md': 'b', latest: 'v1' }
-  const laidOut = () => {
+  const laidOut = (committed: string[] = []) => {
     rmSync(path.join(dist(), '.mcp.json'))
     for (const f of ['api.md', 'guide/a.md', 'guide/b.md'] as const)
       put(path.join(dist(), f), old[f])
     symlinkSync(old.latest, path.join(dist(), 'latest'))
-    return stage('')!
+    return stage('', new Map(committed.map((f) => [path.join(dist(), f), undefined])))!
   }
   type Edit = (d: string) => void
   it.each<[string, Edit, Edit, Record<string, string>]>([
@@ -398,6 +399,20 @@ describe.skipIf(process.platform !== 'linux')('staging an output directory', () 
     for (const f of ['api.md', 'guide/new.md'].filter(page)) expect(added(f)).toBe(false)
     const want = Object.entries({ ...old, ...now }).filter(([, text]) => text !== '')
     expect(existsSync(dist()) ? tree(dist()) : {}).toEqual(Object.fromEntries(want))
+  })
+
+  // A README half by hand: the colleague's line went from the disk, and the
+  // next `git commit -a` took it out for everyone.
+  it.each<[string, Edit]>([
+    ['anew', (d) => put(`${d}/guide/a.md`, 'built')],
+    ['in place', (d) => writeFileSync(`${d}/guide/a.md`, 'built')],
+  ])('keeps a committed page git replaced meanwhile, which the task wrote %s', (_, task) => {
+    const s = laidOut(['guide/a.md', 'guide/b.md'])
+    put(path.join(dist(), 'guide/a.md'), 'pulled')
+    task(staged(s))
+    put(path.join(staged(s), 'guide/b.md'), 'built')
+    expect(s.restore()).toEqual([path.join(dist(), 'guide/a.md')])
+    expect(tree(dist())).toEqual({ ...old, 'guide/a.md': 'pulled', 'guide/b.md': 'built' })
   })
 
   // The last link gone, its inode is the next file's.
@@ -701,16 +716,53 @@ describe.skipIf(!available || process.platform !== 'linux')(
       '(`rm -rf dist/*`)' +
       (claim ? ' or claim `dist/**` in outputs, which lets the task remove it.' : '.')
 
-    // A file grant in the task's directory binds the directory itself:
-    // nothing is staged, and the removal is refused.
-    it('refuses the removal where the task directory is bound', async () => {
-      await app('rm -rf dist && echo new > dist/new.js', "'dist/', 'out.txt'", owned)
+    // A file grant in the task's directory binds the directory itself, so the
+    // folder needs no mount of its own: `cp -r public dist` landed in it.
+    it('lets the task replace it where the task directory is bound', async () => {
+      const dir = await app(
+        'rm -rf dist && mkdir dist && echo new > dist/new.js',
+        "'dist/', 'out.txt'",
+        owned,
+      )
       const r = await runVx({ cwd: root, tasks: ['t'], log: quiet })
-      // Claimed whole already, and still not staged: no claim to offer.
-      expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines]).toEqual([
-        'failed',
-        [said(false)],
-      ])
+      expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines ?? []]).toEqual(['success', []])
+      expect(readdirSync(path.join(dir, 'dist'))).toEqual(['new.js'])
+    }, 30_000)
+
+    // The next run's grant of `dist/` would open where the link leads.
+    it('keeps no link the task made in its place there', async () => {
+      const dir = await app('rm -rf dist && ln -s /etc dist', "'dist/', 'out.txt'", owned)
+      const r = await runVx({ cwd: root, tasks: ['t'], log: quiet })
+      expect(r.outcomes[0]?.status).toBe('failed')
+      expect(existsSync(path.join(dir, 'dist'))).toBe(false)
+    }, 30_000)
+
+    // Unlinked as `gen/client`, the file went from where the task could not write.
+    it('takes nothing away behind a link the task made above it', async () => {
+      const other = path.join(root, 'other')
+      await mkdir(other)
+      symlinkSync('/etc', path.join(other, 'client'))
+      const dir = await app(
+        `rm -rf gen && ln -s ${other} gen`,
+        "'gen/client/', 'out.txt'",
+        "outputs: { files: ['gen/client/**'] },",
+      )
+      const r = await runVx({ cwd: root, tasks: ['t'], log: quiet })
+      expect(r.outcomes[0]?.status).toBe('failed')
+      expect(lstatSync(path.join(other, 'client')).isSymbolicLink()).toBe(true)
+      expect(lstatSync(path.join(dir, 'gen'), { throwIfNoEntry: false })).toBeUndefined()
+    }, 30_000)
+
+    // The other output's own refusal came first, and the next run's grant led to /etc.
+    it('keeps none beside an output that could not be put back', async () => {
+      const dir = await app(
+        'rm -rf dist && ln -s /etc dist; echo > ../../out/p',
+        "'dist/', 'out.txt', '../../out/p/'",
+        "outputs: { files: ['dist/**'], workspaceFiles: ['out/p'] },",
+      )
+      const r = await runVx({ cwd: root, tasks: ['t'], log: quiet })
+      expect(r.outcomes[0]?.status).toBe('failed')
+      expect(lstatSync(path.join(dir, 'dist'), { throwIfNoEntry: false })).toBeUndefined()
     }, 30_000)
 
     // A grant no output claims whole may be another task's to read while

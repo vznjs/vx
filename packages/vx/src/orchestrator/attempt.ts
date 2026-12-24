@@ -28,6 +28,7 @@ import { heldOutputsUnkeyed, inputFilesOf } from './task-hash.js'
 import { hashArgsOf } from './execute-args.js'
 import {
   asTrees,
+  outputMatcher,
   braceAlternatives,
   normalizeGlob,
   printable,
@@ -709,7 +710,7 @@ async function classifyExit(
   }
   m.outputsMissing = undefined
   if (code === 0 && m.refusedUnrun !== true && args.run.stopSignal?.aborted !== true) {
-    m.outputsMissing = outputsMissing(m, res)
+    m.outputsMissing = await outputsMissing(m, res)
     if (m.outputsMissing !== undefined) code = 1
   }
   // The shell's 127 and 126 name the word and nothing about why (the PATH
@@ -865,7 +866,7 @@ function refusedResult(
  * warning, as the save's own output warnings are, not into the task's
  * stream: there it printed uncoloured, or red in a frame.
  */
-function outputsMissing(m: MissRun, res: ExecuteResult): string[] | undefined {
+async function outputsMissing(m: MissRun, res: ExecuteResult): Promise<string[] | undefined> {
   const { args, policy, secrets } = m
   const { node, log } = args
   if (policy.outputs.length + policy.wsOutputs.length === 0) return undefined
@@ -885,7 +886,7 @@ function outputsMissing(m: MissRun, res: ExecuteResult): string[] | undefined {
       return abs === node.projectDir || node.projectDir.startsWith(`${abs}${path.sep}`)
     })
   // What something else put there is no output of this task.
-  const theirs = res.foreignOutputs ?? []
+  const theirs = m.guard.notOvertaken(res.foreignOutputs ?? [])
   let missing: string[]
   if (elsewhere) missing = [...(res.outputsMissing ?? [])]
   else {
@@ -970,9 +971,16 @@ function outputsMissing(m: MissRun, res: ExecuteResult): string[] | undefined {
           // A coarse filesystem clock stamps a write up to a second early.
           Date.now() - res.durationMs - 2000,
         )
-  const wroteFiles = wrote.files.filter(
-    (f) => !theirs.some((t) => atOrUnder(path.resolve(node.projectDir, f), t)),
-  )
+  // Under a shared grant, a file another task declares is that task's.
+  const owned =
+    wrote.files.length === 0
+      ? []
+      : ((await args.run.outputOwners?.(node)) ?? []).map((o) => outputMatcher(asTrees(o.files)))
+  const wroteFiles = wrote.files.filter((f) => {
+    const abs = path.resolve(node.projectDir, f)
+    const rel = relPosix(args.run.workspaceRoot, abs)
+    return !theirs.some((t) => atOrUnder(abs, t)) && !owned.some((declares) => declares(rel))
+  })
   const line =
     `[vx] ${node.id}: outputs matched no files (${missing.join(', ')}) — the command exited 0 ` +
     `but never wrote ${missing.length === 1 ? 'it' : 'them'}, so the task fails${policy.cacheable ? ' and nothing is cached' : ''}: ` +

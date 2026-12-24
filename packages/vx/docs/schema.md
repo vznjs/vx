@@ -2527,6 +2527,11 @@ export default defineProject({
   matches files created during the run.
 - `read: ['gen/*.json']` on Linux: a grant is a mount, so a read pattern
   is expanded when the task starts; a file created later is not covered.
+- `read: ['./'], write: ['dist/']` on Linux: each entry beside `dist/` is
+  mounted on its own, so a file made there later, or replaced by a rename,
+  is not seen.
+- To wait for a file of another program, have it write in a folder that is
+  there when the task starts (`run/server.port`).
 - `read: ['**/*']`: on both platforms `<dir>/**` and `<dir>/**/*` collapse
   to `<dir>`, so this lets a task list its own directory.
 - `read: ['src/*']` over the folder `src/sub`: a glob matches exactly what
@@ -2881,9 +2886,10 @@ list names)`, and the `fix:` line names `localhost:<port>`.
 - After the task, that copy replaces the host's. The host's directory is
   untouched meanwhile, so a concurrent task still reads it and a killed
   run loses nothing.
-- `write: ['.']`, a file grant in the task's directory, a folder deeper
-  in it (`src/generated/`), or no output claiming the whole directory:
-  mounted in place.
+- A file grant beside it (`write: ['dist/', '*.tsbuildinfo']`) mounts the
+  task's directory itself, and the task may remove `dist` there too.
+- `write: ['.']`, a folder deeper in it (`src/generated/`), or no output
+  claiming the whole directory: mounted in place.
 - There, remove the contents instead (`rm -rf src/generated/*`), or grant
   the folder above. A failed task names both.
 

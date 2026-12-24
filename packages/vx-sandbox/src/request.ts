@@ -370,6 +370,7 @@ export async function sandboxRequestFor(
   // its sources, and every grant there binds the root, which holds `.git`.
   // The root is bound writable, the walls kept back (`rootWalls`). Only the
   // root's own project: another's would reach its siblings.
+  const ofRoot = home === toRealPath(workspaceRoot)
   const writeRoot = sandbox.allow?.writeRoot === true
   // Proven on Linux only: seatbelt has no mounts to lay the walls back
   // with, and on a Mac in CI a root config file stayed writable.
@@ -377,7 +378,7 @@ export async function sandboxRequestFor(
     throw new UserError(
       'exec.sandbox.allow.writeRoot: Linux only; on macOS grant the paths the task writes instead',
     )
-  if (writeRoot && home !== toRealPath(workspaceRoot))
+  if (writeRoot && !ofRoot)
     throw new UserError(
       `exec.sandbox.allow.writeRoot: only a task of the workspace root's own project may ` +
         `write there; ${node.projectDir} is another project, whose writes stay in its folder`,
@@ -395,7 +396,7 @@ export async function sandboxRequestFor(
   // yet (`dist/`, `dist/**`) was judged as a file, its bind its parent, and
   // a root project's was refused for `.git`.
   const made = await prepareOutputsForBind(node.projectDir, writes)
-  let config = wallOff(resolved, workspaceRoot, walls, sealed, writeRoot)
+  let config = wallOff(resolved, workspaceRoot, walls, sealed, writeRoot, ofRoot)
   const named = node.outputs ?? []
   const granted = new Set(
     writes.map((w) => path.resolve(node.projectDir, namedPath(w) ?? grantPrefix(w))),
@@ -1108,6 +1109,8 @@ function wallOff(
   walls: readonly string[],
   sealed: readonly string[],
   writeRoot = false,
+  /** The task is of the workspace root's own project. */
+  ofRoot = false,
 ): ResolvedSandboxConfig {
   const home = toRealPath(workspaceRoot)
   // A bind outside the workspace is the user's own path (`/tmp/x`,
@@ -1124,7 +1127,13 @@ function wallOff(
     throw new UserError(
       `exec.sandbox.allow.write: the grant binding ${bind} would make ${wall} writable — another ` +
         `project's directory, .git or vx's own. A file grant binds its directory; ` +
-        `grant a directory of the task's own instead, such as "dist/", or a pattern, such as "*.log".`,
+        `grant a directory of the task's own instead, such as "dist/"` +
+        // The root holds the wall itself, so a pattern there binds as little.
+        (bind !== home
+          ? ', or a pattern, such as "*.log".'
+          : ofRoot
+            ? ', or let the task write the root: `sandbox: { allow: { writeRoot: true } }`.'
+            : '.'),
     )
   }
   const reads: string[] = []

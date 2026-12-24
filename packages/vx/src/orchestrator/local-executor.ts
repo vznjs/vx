@@ -6,7 +6,7 @@
 import path from 'node:path'
 import { runCommand, signalExitCode, stopSignal, type TaskExecutor } from '../exec/index.js'
 import { runSandboxed } from '../sandbox/index.js'
-import { braceAlternatives } from '../util/index.js'
+import { braceAlternatives, literalPath } from '../util/index.js'
 
 const locals = new WeakSet<TaskExecutor>()
 
@@ -80,6 +80,9 @@ export function localExecutor(): TaskExecutor {
           ...ownedOutputDirs(req.workspaceRoot, req.outputs.workspaceFiles),
         ],
         ...(req.outputs.shared === true ? { sharedOutputs: true as const } : {}),
+        ...(req.sandbox.committedOutputs !== undefined
+          ? { committedOutputs: req.sandbox.committedOutputs }
+          : {}),
         ...(req.sandbox.outputOwners !== undefined
           ? { outputOwners: req.sandbox.outputOwners }
           : {}),
@@ -110,12 +113,16 @@ function ownedOutputDirs(cwd: string, declared: readonly string[]): string[] {
   const files = declared.flatMap(braceAlternatives)
   const owned: string[] = []
   for (const f of files) {
-    const m = /^(?:\.\/)?([^*?[\]{}!]+?)(?:\/|\/\*\*(?:\/\*)?)?$/.exec(f)
-    if (m !== null) owned.push(m[1]!)
+    // An escaped name is one too: `app/\[id\]/gen`.
+    const dir = literalPath(f.replace(/^\.\//, '').replace(/\/(?:\*\*(?:\/\*)?)?$/, ''))
+    if (dir !== null && dir !== '' && !dir.startsWith('!')) owned.push(dir)
   }
   // A directory part of which the outputs exclude (`!.next/cache/**`) is
   // the task's state too: it stays in place rather than staged every run.
+  const taken = files.flatMap((f) =>
+    f.startsWith('!') ? [f.replace(/^!(?:\.\/)?/, '').replace(/\\(.)/g, '$1')] : [],
+  )
   return owned
-    .filter((d) => !files.some((f) => f.startsWith(`!${d}/`) || f.startsWith(`!./${d}/`)))
+    .filter((d) => !taken.some((t) => t.startsWith(`${d}/`)))
     .map((d) => path.resolve(cwd, d))
 }

@@ -501,6 +501,11 @@ export interface DeniedCall {
 export function deniedCalls(text: string, cwd?: string, reads?: boolean): DeniedCall[] // strace lines, split calls paired; paths follow each chdir from cwd; reads: successful opens too
 // vx's observer's write lines (`W <call> "<path>"`) as the records `refusedWrites` judges
 export function observedWrites(trace: string, permitted?): string[]
+// the same, with the records whose path went through no link at the call
+export function tracedWrites(
+  trace: string,
+  permitted?,
+): { records: string[]; plain: ReadonlySet<number> }
 // the observer's `L "<path>"` lines: the folders a command opened to list, each once
 export function listedFolders(trace: string): string[]
 // the observer's `N "<path>"` lines: the writes whose folder the task found missing
@@ -537,6 +542,7 @@ export function refusedWrites(
   rootWrite?: { root; walls }, // `writeRoot`'s root and its walls: a write under a wall is refused, whatever binds the root
   unheld?: readonly string[], // the globs of `scratch` no bind holds: a write under one is refused, reported at once
   stages?: readonly string[], // the folders a stage is bound over: a write under one is gone with it
+  plain?: ReadonlySet<number>, // the records whose path went through no link at the call: a link there now came later
 ): SandboxViolation[]
 // the writes refused past the wall, as paths: a failed task's hint
 export function refusedWritesOutside(violations, opts: { within; linked?; config; skip }): string[]
@@ -1459,6 +1465,8 @@ mount, vx mounts one folder (2026-12-22):
   largest are mounted in it, past 1 MiB each or 128 MiB in all. Past that,
   a folder granted to its last entry is bound itself, and a read of a file
   made there later is reported; below it, an editor's swap file is unseen.
+  More than 2,500 files are copied whatever their size: with a mount each,
+  bwrap would not start.
 - `viewStage` (`tmp.ts`): where those folders are built, `.views` beside the
   stores. In `.vx/tmp` a root's own vitest and eslint ran the copies, and
   `/tmp` may be mounted noexec. A write grant or a link in the folder has
@@ -1493,7 +1501,11 @@ directory takes what the task made, changed or removed in the staged one
 (same inode and time) is left alone, so a `git pull` or a save in that
 folder while the task runs stays (2026-12-23). A file saved in place is one file for both, so that save
 counts as the task's: replaced after it, the saved one comes back, and
-one the task removed goes. What others put there meanwhile stays on disk,
+one the task removed goes. A committed file (`committedOutputs`) that is
+another one on the host by then, after a `git pull`, stays too unless its
+text is git's as before, over the
+version the task wrote, and the task is not saved: its write had undone the
+pull on disk (2026-12-23). What others put there meanwhile stays on disk,
 until a hit or a run clears the outputs, and out of the task's entry (`foreignOutputs`): saved, each later
 hit brought it back old (2026-12-23).
 Where another task writes in the folder
@@ -2146,7 +2158,9 @@ node_modules`, `-> ../b`) is judged by its target the same way: bound
 ['dist']`, or one in `workspaceFiles` (`namedTaskOutputs`), clears the folder itself, so one vx made for its grant goes in
   the config as `startsWithout`: left out of the stage (`stagedOutputs`),
   or removed with its bind where a wider bind holds the task's directory
-  (`withoutFolders`); seatbelt binds nothing, so there it is only
+  (`withoutFolders`; an output folder that keeps its files loses its own
+  bind there too, so the task may remove it, and a link the task leaves in
+  its place is refused, `noLinksAt`); seatbelt binds nothing, so there it is only
   removed. `cp -r public dist` had landed in `dist/public`. One in
   another folder (`build/site`, `../out/p`) is staged there, empty, by a
   stage of its own (`stagedEverywhere`). `sweepMadeFolders` then takes

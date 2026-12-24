@@ -337,6 +337,47 @@ describe.skipIf(!available || process.platform !== 'linux')(
       TIMEOUT,
     )
 
+    // `js`, granted `dist/*.js`, reaches the folder `types` fills: its files
+    // are declared by `types`, and only `x.txt` by no task.
+    it(
+      'names no file another task it depends on declares',
+      async () => {
+        const inputs = { files: ['src/**'] }
+        const task = (command: string, write: string, output: string) => ({
+          exec: { command, sandbox: { allow: { read: ['src/'], write: [write] } } },
+          inputs,
+          outputs: { files: [output] },
+          cache: true,
+        })
+        const fill = 'cp src/index.js dist/types/a; cp src/index.js dist/types/x.txt'
+        const reads = async (file: string) => {
+          const read = 'mkdir -p out; cat dist/o.js dist/types/' + file + ' > out/b.js'
+          const test = {
+            ...task(read, 'out/', 'out/**'),
+            dependsOn: ['js', 'types'],
+          }
+          test.exec.sandbox.allow.read.push('dist/')
+          const js = task('cp src/index.js dist/o.js', 'dist/*.js', 'dist/o.js')
+          // No sandbox: its writes are no grant's, only its outputs name them.
+          const types = {
+            ...task(fill, '', 'dist/types/a'),
+            exec: { command: `mkdir -p dist/types; ${fill}` },
+            dependsOn: ['js'],
+          }
+          await addProject(fixture.root, '@x/app', {
+            files: { 'src/index.js': file },
+            config: `export default ${JSON.stringify({ tasks: { js, types, test } })}`,
+          })
+          const r = await runTest()
+          expectOk(r, fixture)
+          return (testOutcome(r)?.sandbox?.lines ?? []).filter((l) => l.includes('no key holds'))
+        }
+        expect(await reads('a')).toEqual([])
+        expect(await reads('x.txt')).toEqual([expect.stringContaining('dist/types/x.txt')])
+      },
+      TIMEOUT,
+    )
+
     it(
       'CONTROL: a file a narrower output glob matches is read unnoted',
       async () => {

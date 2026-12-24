@@ -5,7 +5,7 @@
 import path from 'node:path'
 import os from 'node:os'
 import { existsSync, lstatSync, readdirSync, readlinkSync, realpathSync } from 'node:fs'
-import { scratchWrites } from './binds.js'
+import { globDir, scratchWrites } from './binds.js'
 import { wallsGlobsReach } from './seatbelt.js'
 import { sandboxHost } from '@vzn/vx'
 import type { SandboxConfig, ResolvedSandboxConfig, SandboxedRunArgs } from '@vzn/vx'
@@ -342,13 +342,16 @@ export function resolveSandboxConfig(
   const linked: Array<{ link: string; target: string }> = []
   const linkedReads: Array<{ at: string; text: string }> = []
   const entries: string[] = []
+  const heads = new Set<string>()
   const foldersOnly: string[] = []
   const r: ResolvedSandboxConfig = {
     allowRead: expandGrants(
       (a.read ?? []).flatMap(grantAlternatives).map((p) => {
         for (const l of readLinkSpellings(p, projectDir, cfg.hermetic === true, root))
           if (!linkedReads.some((o) => o.at === l.at)) linkedReads.push(l)
-        return resolve(p)
+        const at = resolve(p)
+        if (process.platform === 'linux' && namedPath(at) === undefined) heads.add(globDir(at))
+        return at
       }),
       walls,
       undefined,
@@ -404,6 +407,7 @@ export function resolveSandboxConfig(
   if (pending.length > 0) r.pendingWrites = pending
   if (globs.length > 0) r.writeGlobs = globs
   if (entries.length > 0) r.globEntries = [...new Set(entries)]
+  if (heads.size > 0) r.readGlobHeads = [...heads]
   if (linked.length > 0) r.linkedWrites = linked
   if (linkedReads.length > 0) r.linkedReads = linkedReads
   if (process.platform === 'darwin') {

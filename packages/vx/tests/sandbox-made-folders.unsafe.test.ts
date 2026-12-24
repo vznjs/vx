@@ -22,6 +22,7 @@ import { localWorkspaceSource } from './helpers/local-workspace.js'
 import { run } from './helpers/orchestrator.js'
 import { pluginSource } from './helpers/plugin.js'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
+import { gitIn } from './helpers/workspace.js'
 
 const available = await sandboxAvailable('sandbox made folders test')
 
@@ -67,6 +68,12 @@ describe.skipIf(!available)('what vx makes for a write grant', () => {
     // A file granted beside it has the whole package bound.
     ['cp -r public dist; echo > log.txt', ['dist'], ['dist/', 'log.txt'], 'index.html'],
     ['mkdir dist && cp public/index.html dist/', ['dist'], ['dist/'], 'index.html'],
+    // The task replaces a folder that is there, a file granted beside it.
+    ['rm -rf dist; cp -r public dist', ['dist/**'], ['dist/', 'log.txt'], 'index.html'],
+    ['rm -rf dist; cp -r public dist', ['dist/**'], ['dist/', '*.log'], 'index.html'],
+    // The pattern names `dist` itself too.
+    ['rm -rf dist; cp -r public dist', ['dist/**'], ['dist/', '*'], 'index.html'],
+    ['cp -r public dist', ['dist'], ['dist/', 'dist*'], 'index.html'],
     ['mkdir t && cp public/index.html t/ && mv t dist', ['dist'], ['dist/', 't'], 'index.html'],
     // The outputs name what is in the folder: it stands, empty.
     ['cp public/index.html dist/', ['dist/**'], ['dist/'], 'index.html'],
@@ -270,6 +277,42 @@ describe.skipIf(!available || process.platform !== 'linux')(
       writeFileSync(path.join(dir, 'up/2'), '')
     }
     const waits = 'echo > up/1; while [ ! -e up/2 ]; do sleep 0.02; done'
+
+    it.each([
+      ['', {}, false, 'by a colleague\n'],
+      [' by a task with network', { network: ['localhost:45871'] }, false, 'by a colleague\n'],
+      [' in a workspace reached through a link', {}, true, 'by a colleague\n'],
+      [', unless it is the text it had', {}, false, 'by hand\n'],
+    ])('stays over a committed page the task wrote%s', async (_, net, by, text) => {
+      const b = await box({ 'src/a': '1', 'up/x': '', 'dist/page': 'by hand\n' })
+      const link = `${b.root}-link`
+      symlinkSync(b.root, link)
+      const git = gitIn(b.root)
+      git('init', '-q')
+      git('add', '-Af')
+      git('commit', '-qm', 'a')
+      const pulled = (async () => {
+        while (!existsSync(path.join(b.dir, 'up/1'))) await Bun.sleep(10)
+        writeFileSync(path.join(b.dir, 'new'), text)
+        renameSync(path.join(b.dir, 'new'), path.join(b.dir, 'dist/page'))
+        writeFileSync(path.join(b.dir, 'up/2'), '')
+      })()
+      const r = await b
+        .task(
+          `t=$(cat dist/page); ${waits}; echo "$t, built" > dist/page`,
+          { read: ['src/', 'dist/'], write: ['up/', 'dist/'], ...net },
+          by ? { ...more, cwd: link } : more,
+        )
+        .finally(() => rm(link))
+      await pulled
+      expect([r.status, b.read('dist/page')]).toEqual([
+        'success',
+        text === 'by hand\n' ? 'by hand, built\n' : text,
+      ])
+      if (text === 'by hand\n') return
+      expect(r.said).toContain('dist/page was changed after')
+      expect(r.said).toContain('is not saved')
+    })
 
     it('stays there, and is not in its entry', async () => {
       const b = await box({ 'src/a': '1', 'up/x': '' })

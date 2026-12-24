@@ -513,6 +513,15 @@ export function ledTo(trace: string): (p: string) => string {
   for (const m of trace.matchAll(/^R "((?:[^"\\]|\\.)*)" "(.*)"$/gm))
     led.set(path.posix.normalize(cStringPath(m[1]!)), cStringPath(m[2]!))
   if (led.size === 0) return (p) => p
+  const at = whereItLed()
+  return (p) => {
+    const raw = led.get(p)
+    return raw === undefined ? p : at(p, raw)
+  }
+}
+
+/** `p`, or where an `R` line says it led (`raw`) when it leads there no longer. */
+function whereItLed(): (p: string, raw: string) => string {
   const real = realPathOnce()
   // A `..` after a link climbs from where the link led, as the kernel walks it.
   const walked = (p: string): string => {
@@ -522,9 +531,7 @@ export function ledTo(trace: string): (p: string) => string {
       else if (part !== '' && part !== '.') at = path.join(at, part)
     return at
   }
-  return (p) => {
-    const raw = led.get(p)
-    if (raw === undefined) return p
+  return (p, raw) => {
     const to = walked(raw)
     return real(p) === real(to) ? p : to
   }
@@ -572,21 +579,42 @@ export function observedWrites(
   trace: string,
   permitted?: { writable: readonly string[]; within: string },
 ): string[] {
+  return tracedWrites(trace, permitted).records
+}
+
+/** The `R` line of the `W` line before it, which one call wrote together. */
+const OWN_LED = /(?:\n[TN] ".*")*\nR "((?:[^"\\]|\\.)*)" "(.*)"/y
+
+/**
+ * `observedWrites`, with `plain`: those whose path went through no link at the
+ * call, so none it goes through now was there. The others are judged by where
+ * they led then.
+ */
+export function tracedWrites(
+  trace: string,
+  permitted?: { writable: readonly string[]; within: string },
+): { records: string[]; plain: ReadonlySet<number> } {
   const under = (p: string, prefix: string): boolean =>
     p === prefix || p.startsWith(prefix.endsWith('/') ? prefix : `${prefix}/`)
-  const out: string[] = []
-  const led = ledTo(trace)
+  const records: string[] = []
+  const plain = new Set<number>()
+  const at = whereItLed()
   for (const m of trace.matchAll(/^W (\S+) "(.*)"$/gm)) {
-    const p = led(path.posix.normalize(cStringPath(m[2]!)))
+    OWN_LED.lastIndex = m.index + m[0].length
+    const led = OWN_LED.exec(trace)
+    const own = led?.[1] === m[2] ? led![2] : undefined
+    const named = path.posix.normalize(cStringPath(m[2]!))
+    const p = own === undefined ? named : at(named, cStringPath(own))
     if (
       permitted !== undefined &&
       !under(p, permitted.within) &&
       permitted.writable.some((w) => under(p, w))
     )
       continue
-    out.push(`deny ${m[1]} ${p}`)
+    if (own === undefined) plain.add(records.length)
+    records.push(`deny ${m[1]} ${p}`)
   }
-  return out
+  return { records, plain }
 }
 
 /** vx is root, and the file is another user's: what root reads anywhere but in the sandbox. */
@@ -1591,6 +1619,40 @@ export function refusedConnections(records: readonly string[]): SandboxViolation
 
 /** Write syscalls that act on a path's last component, not what a link there names. */
 const NAME_SYSCALL = /^(?:symlink|unlink|rename|rmdir|mknod|link)/
+
+/** The paths that are a link now which a record made there, or moved something to. */
+function linksMade(records: readonly string[], real: (p: string) => string): ReadonlySet<string> {
+  const made = new Set<string>()
+  let source = false
+  for (const record of records) {
+    const m = /^deny (?:symlink|(rename))\S* (\/.*)$/s.exec(record)
+    if (m === null) continue
+    // A move is recorded source first, then destination.
+    source = m[1] !== undefined && !source
+    if (source) continue
+    const at = path.join(real(path.dirname(m[2]!)), path.basename(m[2]!))
+    if (lstatOrAbsent(at)?.isSymbolicLink() === true) made.add(at)
+  }
+  return made
+}
+
+/**
+ * Where `raw`, which went through no link when it was written, lay: a link the
+ * task has put there since was a file or folder of its own. Judged by the link,
+ * `echo a > dist/x; ln -sf ../src/a dist/x` failed a clean task for a write to
+ * `src/a`.
+ */
+function beforeLinks(raw: string, made: ReadonlySet<string>, real: (p: string) => string): string {
+  let at = '/'
+  const names = raw.split('/')
+  for (const [n, name] of names.entries()) {
+    const next = path.join(at, name)
+    if (made.has(next)) return path.join(next, ...names.slice(n + 1))
+    at = real(next)
+  }
+  return at
+}
+
 /** The calls the observer records twice, source and destination, in that order. */
 const MOVES = /^(?:rename|link)/
 /**
@@ -1668,6 +1730,8 @@ export function refusedWrites(
   unheld: readonly string[] = [],
   /** The folders a stage is bound over (`stagedEverywhere`): each takes any write, gone with it. */
   stages: readonly string[] = [],
+  /** The records whose path went through no link as it was written (`tracedWrites`). */
+  plain?: ReadonlySet<number>,
 ): SandboxViolation[] {
   const real = realPathOnce()
   // Above a wall the root is shown read-only, but for what was there.
@@ -1777,7 +1841,14 @@ export function refusedWrites(
         inSandbox(abs, binds, readable) ||
         (cwdReal !== undefined && atOrUnder(cwdReal, abs)))
     )
-  for (const record of records) {
+  const linked = plain === undefined || plain.size === 0 ? undefined : linksMade(records, real)
+  // Only the observer knows what a path was when the task wrote it: the link
+  // there now, or its target's date, is the task's to set.
+  const landing = (p: string, i: number): string =>
+    linked === undefined || linked.size === 0 || !plain!.has(i)
+      ? real(p)
+      : beforeLinks(p, linked, real)
+  for (const [i, record] of records.entries()) {
     const m = /^deny (\S+) (\/.*)$/s.exec(record)
     if (m === null) continue
     const [, syscall, raw] = m as unknown as [string, string, string]
@@ -1793,8 +1864,8 @@ export function refusedWrites(
     // `ln -s ../src/a.ts dist/a` just made judged the write by `src/a.ts`,
     // and a clean task failed with a fix that granted `write: ['src/']`.
     const abs = NAME_SYSCALL.test(syscall)
-      ? path.join(real(path.dirname(raw)), path.basename(raw))
-      : real(raw)
+      ? path.join(landing(path.dirname(raw), i), path.basename(raw))
+      : landing(raw, i)
     const walledOff =
       rootWrite !== undefined &&
       (rootWrite.walls.some((w) => atOrUnder(abs, w)) || newAboveWalls(abs))
@@ -1804,7 +1875,7 @@ export function refusedWrites(
     // where it lands, granted, it failed the task with no line.
     const through = NAME_SYSCALL.test(syscall) ? path.dirname(raw) : raw
     const hid =
-      real(through) === through
+      landing(through, i) === through
         ? undefined
         : hiddenLink(through, real(through), mounted, denies, links, laid, true)
     const viaLink =
