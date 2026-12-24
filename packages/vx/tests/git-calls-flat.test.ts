@@ -407,3 +407,26 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a test of what the build wrote into an ignored root folder lists nothing again',
+  async () => {
+    await packages(
+      (
+        name,
+        before,
+      ) => `build: { exec: { command: 'mkdir -p ../../out/${name} && cp src/a.txt ../../out/${name}/' },
+        cache: true, dependsOn: ${JSON.stringify(before.map((b) => `${b}#build`))},
+        inputs: { files: ['src/**'] }, outputs: { files: [], workspaceFiles: ['out/${name}/**'] } },
+        test: { exec: { command: 'cat ../../out/${name}/a.txt' }, cache: true, dependsOn: ['build'],
+        inputs: { files: ['src/**'], workspaceFiles: ['out/${name}/**'], tasks: [] },
+        outputs: { files: [] } }`,
+    )
+    await put('.gitignore', '.vx/cache\nout\n')
+    gitInitCommit(root)
+    expect(relists((await run('ls-files', 'test')).calls)).toEqual([])
+    for (const name of PACKAGES) await put(`packages/${name}/src/a.txt`, `${name} edited`)
+    expect(relists((await run('ls-files', 'test')).calls)).toEqual([])
+  },
+  TIMEOUT,
+)

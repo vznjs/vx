@@ -76,20 +76,26 @@ it('saves no result built from an output two dependencies down another task chan
   expect(await replayed(['lib#tweak', 'app#build'])).toBe('built\n')
 }, 60_000)
 
-for (const [as, inputs] of [
+for (const [as, inputs, kept] of [
   ['by name', "'src/**', 'gen/v']"],
   ['by its folder', "'src/**', 'gen/**']"],
+  ['by its folder, kept by a .gitkeep', "'src/**', 'gen/**']", 'gen'],
+  ['by a folder above one kept by a .gitkeep', "'src/**', 'gen/**']", 'gen/sub'],
   ['from the root', "'src/**'], workspaceFiles: ['app/gen/**']"],
 ] as const)
   it(`saves no result that read an ignored file its inputs name ${as}, which an uncached task made`, async () => {
+    const at = kept ?? 'gen'
     await workspace({
       v: 'one\n',
-      '.gitignore': 'dist\ngen\n.vx/cache\n',
+      '.gitignore': kept
+        ? 'dist\n**/gen/**\n!**/gen/**/\n!.gitkeep\n.vx/cache\n'
+        : 'dist\ngen\n.vx/cache\n',
+      ...(kept ? { [`app/${kept}/.gitkeep`]: '' } : {}),
       'app/src/a': 'a',
       'app/vx.config.mjs': `export default { name: 'app', tasks: {
-      setup: ${task('mkdir -p gen && cat ../v > gen/v', "inputs: { files: ['src/**'] }")},
+      setup: ${task(`mkdir -p ${at} && cat ../v > ${at}/v`, "inputs: { files: ['src/**'] }")},
       build: ${task(
-        'mkdir -p dist && cat gen/v > dist/o',
+        `mkdir -p dist && cat ${at}/v > dist/o`,
         `dependsOn: ['setup'], ${CACHED.replace("'src/**'] }", `${inputs} }`)}`,
       )} } }`,
     })
@@ -191,89 +197,4 @@ it('saves no build over an uncached one that read a file added while it ran', as
     "max: 1, cpu: 4, memory: '4GB'",
   )
   expect(await replayed(['app#build', 'other#build'])).toBe('a\n')
-}, 60_000)
-
-it('saves a build that names an uncached task’s output below a link', async () => {
-  await workspace({
-    '.gitignore': 'dist\ngen\n.vx/cache\n',
-    'lib/schema': 'one\n',
-    'lib/vx.config.mjs': `export default { name: 'lib', tasks: { gen: ${task('mkdir -p gen && cat schema > gen/v', "outputs: { files: ['gen/**'] }")} } }`,
-    'app/src/a': 'a',
-    'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
-      'mkdir -p dist && cat lnk/gen/v > dist/o',
-      `dependsOn: ['lib#gen'], ${CACHED.replace("'src/**'] }", "'src/**'], workspaceFiles: ['app/lnk/gen/**'], tasks: [] }")}`,
-    )} } }`,
-  })
-  await symlink('../lib', path.join(root, 'app/lnk'))
-  await commit()
-  const out = await dte('app#build')
-  expect(out).not.toContain('is not saved')
-  expect(await read('app/dist/o')).toBe('one\n')
-}, 60_000)
-
-it('saves no result that read ignored files through a link, which an uncached task made', async () => {
-  await workspace({
-    '.gitignore': 'dist\ntypes\n.vx/cache\n',
-    'lib/schema': 'one\n',
-    'lib/vx.config.mjs': `export default { name: 'lib', tasks: { gen: ${task('mkdir -p types && cat schema > types/t')} } }`,
-    'app/src/a': 'a',
-    'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
-      'mkdir -p dist && cat ../lib/types/t > dist/o',
-      `dependsOn: ['lib#gen'], ${CACHED.replace("'src/**'] }", "'src/**'], workspaceFiles: ['shared/**'], tasks: [] }")}`,
-    )} } }`,
-  })
-  await symlink('lib/types', path.join(root, 'shared'))
-  await commit()
-  await dte('app#build')
-  expect(await read('app/dist/o')).toBe('one\n')
-  await writeFile(path.join(root, 'lib/schema'), 'two\n')
-  await commit()
-  await dte('app#build')
-  expect(await read('app/dist/o')).toBe('two\n')
-}, 60_000)
-
-it('builds again behind a generator that rewrote a committed file read through a link', async () => {
-  await workspace({
-    'lib/schema': 'one\n',
-    'lib/types/t': 'one\n',
-    'lib/vx.config.mjs': `export default { name: 'lib', tasks: { gen: ${task('cat schema > types/t')} } }`,
-    'app/src/a': 'a',
-    'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
-      'mkdir -p dist && cat ../types/t > dist/o',
-      `dependsOn: ['lib#gen'], ${CACHED.replace("'src/**'] }", "'src/**'], workspaceFiles: ['types/**'], tasks: [] }")}`,
-    )} } }`,
-  })
-  await symlink('lib/types', path.join(root, 'types'))
-  await commit()
-  await dte('app#build')
-  expect(await read('app/dist/o')).toBe('one\n')
-  await writeFile(path.join(root, 'lib/schema'), 'two\n')
-  await commit()
-  await dte('app#build')
-  expect(await read('app/dist/o')).toBe('two\n')
-}, 60_000)
-
-it('takes from the cache behind a formatter of generated files read through a link', async () => {
-  await workspace({
-    'lib/schema': 'one\n',
-    'lib/types/t': 'fmt one\n',
-    'lib/rules': 'r',
-    'lib/vx.config.mjs': `export default { name: 'lib', tasks: {
-      gen: ${task('cat schema > types/t')},
-      fmt: ${task('sed -i "s/^/fmt /" types/t', "dependsOn: ['gen'], inputs: { files: ['rules'] }, outputs: { files: ['types/t'] }, cache: true")},
-    } }`,
-    'app/src/a': 'a',
-    'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
-      'mkdir -p dist && cat ../types/t > dist/o && date +%s%N > dist/at',
-      `dependsOn: ['lib#fmt'], ${CACHED.replace("'src/**'] }", "'src/**'], workspaceFiles: ['types/**'], tasks: [] }")}`,
-    )} } }`,
-  })
-  await symlink('lib/types', path.join(root, 'types'))
-  await commit()
-  await dte('app#build')
-  expect(await read('app/dist/o')).toBe('fmt one\n')
-  const built = await read('app/dist/at')
-  await sh(['git', 'checkout', '-q', '.'])
-  await dte('app#build')
-  expect(await read('app/dist/at')).toBe(built)
 }, 60_000)

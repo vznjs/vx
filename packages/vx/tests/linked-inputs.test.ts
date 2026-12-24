@@ -962,6 +962,22 @@ describe('a link into another project keys as the link', () => {
     TIMEOUT,
   )
 
+  // Nothing writes it: refused as if it were to come, a run that passed failed.
+  it(
+    'passes where nothing lies behind it and the declaring task only reads there',
+    async () => {
+      const b = await assets(`'src/**/*.ts', 'assets/**'`, ', tasks: []')
+      await rm(path.join(root, 'packages', 'a', 'assets'), { recursive: true })
+      await writeFile(
+        path.join(b, 'vx.config.mjs'),
+        `export default { tasks: { build: { dependsOn: ['a#typecheck'], exec: { command: 'echo > out.txt' }, inputs: { files: ['src/**'], tasks: [] }, outputs: { files: ['out.txt'] }, cache: true } } }`,
+      )
+      commit('gone')
+      expect((await all())['b#build'], said.join('')).toBe('success')
+    },
+    TIMEOUT,
+  )
+
   it(
     'runs again on an edit behind it once a reached task declares the target',
     async () => {

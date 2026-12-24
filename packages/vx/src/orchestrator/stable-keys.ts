@@ -168,7 +168,7 @@ export function foldersAbove(p: string): string[] {
 }
 
 /** The leading folder or file of each positive glob, per brace alternative. */
-const headsOf = (globs: readonly string[] | undefined): string[] =>
+export const headsOf = (globs: readonly string[] | undefined): string[] =>
   (globs ?? [])
     .filter((g) => !g.startsWith('!'))
     .flatMap((g) => braceAlternatives(g).map(literalPrefix))
@@ -827,7 +827,6 @@ export function gatedOutputs(
       if (!glob.startsWith('!'))
         for (const alt of braceAlternatives(glob)) po.add(alt, literalPrefix(alt))
   }
-  if (outputsOf.size === 0) return out
   // Most projects take back the same outputs with the same entries: asked once.
   const taken = new Map<string, boolean>()
   const takenBack = (o: string, back: readonly string[]): boolean => {
@@ -862,15 +861,20 @@ export function gatedOutputs(
     if (rootedOutputs === undefined) {
       rootedOutputs = new ProjectOutputs()
       for (const m of nodes.values()) {
-        const files = m.config.outputs?.files
-        if (files === undefined || files.length === 0) continue
         const rel = relPosix(workspaceRoot, m.projectDir)
-        for (const glob of files.flatMap(outputAlternatives)) {
+        for (const glob of (m.config.outputs?.files ?? []).flatMap(outputAlternatives)) {
           if (glob.startsWith('!')) continue
           const rooted = rel === '' ? glob : `${rel}/${glob}`
           if (owner.has(rooted)) continue
           owner.set(rooted, { projectDir: m.projectDir, glob })
           rootedOutputs.add(rooted, literalPrefix(rooted))
+        }
+        // A root output too: unasked, a reader of a root `dist` git ignores had
+        // git list the whole repository after each build that wrote there.
+        for (const glob of (m.config.outputs?.workspaceFiles ?? []).flatMap(outputAlternatives)) {
+          if (glob.startsWith('!') || owner.has(glob)) continue
+          owner.set(glob, { projectDir: workspaceRoot, glob })
+          rootedOutputs.add(glob, literalPrefix(glob))
         }
       }
     }
@@ -893,9 +897,12 @@ export function askIgnoredOutputs(
   workspaceRoot: string,
   nodes: ReadonlyMap<string, TaskNode>,
 ): (files: GitFilesCache, git: GitEnumeration) => Promise<void> {
-  if (gated.size === 0) return async () => {}
+  const later = (files: GitFilesCache): void => {
+    files.namedDirs = () => namedDirs(nodes, workspaceRoot)
+  }
+  if (gated.size === 0) return async (files) => later(files)
   const paths = [...gated.keys()].flatMap((g) => (ignoreProbes(g) ?? []).flatMap((a) => a.paths))
-  if (paths.length === 0) return async () => {}
+  if (paths.length === 0) return async (files) => later(files)
   const dirs = namedDirs(nodes, workspaceRoot)
   // The run's own listing, where it covers every path asked.
   const enumeration = Promise.withResolvers<GitEnumeration>()
@@ -915,6 +922,7 @@ export function askIgnoredOutputs(
               : { hit: await checkIgnore(workspaceRoot, paths, tracked), dirs: [] },
         )
   return async (files, git) => {
+    later(files)
     enumeration.resolve(git)
     const { hit, dirs: answered } = await asked
     files.ignoredOutputs = wholeIgnored(gated.keys(), hit, (g) => {

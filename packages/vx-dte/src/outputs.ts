@@ -6,6 +6,7 @@ import { realpathSync } from 'node:fs'
 import { chmod, lstat, readdir, realpath, rm, rmdir, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { clearsDir, outputDirPrefixes, restorableOutput } from '@vzn/vx'
+import { fixedHead } from './declared.js'
 
 /**
  * Undefined for a path that is not there; any other error is thrown. Read as
@@ -286,6 +287,40 @@ export function pastLinks(root: string): (file: string) => string | undefined {
     const real = dir === '.' ? undefined : realDir(dir)
     return real === undefined ? undefined : `${real}/${path.posix.basename(file)}`
   }
+}
+
+/**
+ * `names`, a file below a link the outputs are declared through (`dist/**`,
+ * `dist -> build`) told by where it lies too: git and a key list it there.
+ */
+export function namesPastLinks(
+  root: string,
+  project: string,
+  outputs: { readonly files: readonly string[]; readonly workspaceFiles: readonly string[] },
+): (file: string) => boolean {
+  const named = names(project, outputs)
+  const realRoot = realOf(root)
+  /** Where each folder globs start in lies, and as it is declared. */
+  const linked = new Map<string, string>()
+  for (const [dir, globs] of [
+    [project, outputs.files],
+    ['', outputs.workspaceFiles],
+  ] as const)
+    for (const g of globs) {
+      const head = fixedHead(g)
+      if (head === '' || realRoot === undefined) continue
+      const spelled = path.posix.join(dir, head)
+      const real = realOf(path.join(root, spelled))
+      if (real === undefined || real === path.join(realRoot, spelled)) continue
+      const lies = path.relative(realRoot, real)
+      if (lies !== '' && !lies.startsWith('..')) linked.set(lies, spelled)
+    }
+  return (file) =>
+    named(file) ||
+    [...linked].some(
+      ([lies, spelled]) =>
+        (file === lies || file.startsWith(`${lies}/`)) && named(spelled + file.slice(lies.length)),
+    )
 }
 
 export const realOf = (p: string): string | undefined => {

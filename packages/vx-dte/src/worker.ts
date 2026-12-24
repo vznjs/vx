@@ -49,6 +49,7 @@ import {
 import {
   leftUnder,
   names,
+  namesPastLinks,
   outputFiles,
   pruneDirs,
   realOf,
@@ -290,6 +291,12 @@ async function serve(
         .catch(() => new Map<string, Stamp>()),
     )
   }
+  /** What each task restored here declares: its entry may lay files over committed ones. */
+  const restored = new Map<string, Pick<RunOrder, 'project' | 'outputs'>>()
+  /** Those being laid now: a file there is still to come from the entry. */
+  const laying = new Map<string, Pick<RunOrder, 'project' | 'outputs'>>()
+  /** Tracked files each task's run here removed: its dependants find them gone as it left them. */
+  const goneBy = new Map<string, ReadonlySet<string>>()
   /** Tracked files this checkout holds otherwise than the commit. */
   const edits = shared(() => changedTracked(opts.root, base.commit))
   const committedIn = new Map<string, readonly string[]>()
@@ -705,9 +712,11 @@ async function serve(
         ...m.named.workspaceFiles.map((g) => [fixedHead(g), ''] as const),
       ].flatMap(([h, dir]) => (h === '' ? [] : [path.posix.join(dir, h)])),
     )
+    await askNewIgnored(m.task, heads)
     for (const head of heads) {
       // Installed, it is the machine's, and thousands of files.
-      if (git.has(head) || trackedDirs.has(head) || /(^|\/)node_modules(\/|$)/.test(head)) continue
+      if (git.has(head) || /(^|\/)node_modules(\/|$)/.test(head)) continue
+      if (trackedDirs.has(head) && newIgnored.get(head) !== true) continue
       const st = statAt(path.join(opts.root, head))
       if (st === undefined) continue
       if (!st.isDirectory()) found.add(head)
@@ -751,6 +760,38 @@ async function serve(
     return out
   }
   let linked: Promise<string[]> | undefined
+
+  /** Where the commands that ran here may write, and which tasks' they were. */
+  const wroteIn = new Map<string, Set<string>>()
+  const noteWrites = (at: string | undefined, task: string): void => {
+    if (at !== undefined) wroteIn.set(at, (wroteIn.get(at) ?? new Set()).add(task))
+  }
+  /** Of folders git tracks a file in (`gen/.gitkeep`) and another task may write in: whether it ignores a new file there. */
+  const newIgnored = new Map<string, boolean>()
+  const askNewIgnored = async (task: string, heads: ReadonlySet<string>): Promise<void> => {
+    const ask = [...heads].filter(
+      (h) =>
+        trackedDirs.has(h) &&
+        !newIgnored.has(h) &&
+        [...wroteIn].some(([at, by]) => writesIn(at, h) && (by.size > 1 || !by.has(task))),
+    )
+    if (ask.length === 0 || (await answerNewIgnored(ask)) || ask.length === 1) return
+    // One past a link, which git refuses, fails them all.
+    await Promise.all(ask.map((h) => answerNewIgnored([h])))
+  }
+  const answerNewIgnored = async (ask: readonly string[]): Promise<boolean> => {
+    const p = Bun.spawn(['git', 'check-ignore', '-z', '--stdin'], {
+      cwd: opts.root,
+      stdin: new Blob([ask.map((h) => `${h}/${NEW_NAME}\0`).join('')]),
+      stdout: 'pipe',
+      stderr: 'ignore',
+    })
+    const [out, exit] = await Promise.all([new Response(p.stdout).text(), p.exited])
+    if (exit !== 0 && exit !== 1) return false
+    const hit = new Set(out.split('\0'))
+    for (const h of ask) newIgnored.set(h, hit.has(`${h}/${NEW_NAME}`))
+    return true
+  }
 
   /** The folders git tracks a file under. */
   const trackedDirs = new Set<string>()
@@ -888,6 +929,7 @@ async function serve(
               // Not before its turn: one laid earlier would spare what an older run left there.
               holds.set(d.key, names(d.project, d.outputs))
               if (d.removed !== undefined) removes.set(d.key, d.removed)
+              laying.set(d.task, { project: d.project, outputs: d.outputs })
               await clearFor(d)
               // A committed or upstream's file its run removed: this checkout has
               // it still, and it may stand where the entry holds another kind.
@@ -902,7 +944,10 @@ async function serve(
               `${d.task}'s entry ${d.key}, as the run has it, is in no cache this worker reads`,
             )
           lay(d.task, d.project, d.outputs)
+          goneBy.set(d.task, new Set(d.removed))
+          restored.set(d.task, { project: d.project, outputs: d.outputs })
         })
+        .finally(() => void laying.delete(d.task))
       present.set(d.key, got)
       all.set(d.key, got)
       // quiet: awaited below, where its error is the task's fault
@@ -956,6 +1001,15 @@ async function serve(
         return at === undefined ? [] : [names(at.project, at.outputs)]
       }),
     ]
+    /** The same by where each output lies, for one declared through a link (`dist -> build`). */
+    const upstreamPastLinks = (): ((file: string) => boolean)[] =>
+      [
+        ...m.deps,
+        ...(m.made ?? []).flatMap((id) => {
+          const at = placed.get(id)
+          return at === undefined ? [] : [at]
+        }),
+      ].map((d) => namesPastLinks(opts.root, d.project, d.outputs))
     // Its last run here (a retry, a copy made again) left its committed
     // outputs as it wrote them: this one starts from the commit's, as the first did.
     if (again) await putBack(opts.root, base.commit, committedOf(m, upstream))
@@ -1092,6 +1146,8 @@ async function serve(
         c.met = true
     }
     commands.add(command)
+    noteWrites(command.writes, m.task)
+    for (const sv of m.servers ?? []) noteWrites(sv.cwd, sv.task)
     undo.set(m.task, () => undone(m, upstream, found))
     // A write's ctime is the kernel's last tick, up to 10 ms back.
     const ranFrom = Date.now() - 10
@@ -1259,13 +1315,17 @@ async function serve(
       ...added.filter((f) => f === '.' || (since(f) && keyedFiles.input(m, f, 'untracked'))),
       // Named in its inputs, ignored by git, made by no task it depends on:
       // the run's machine, where it is absent, took the key without it.
-      ...(await unlisted(m, [own, ...upstream])),
+      ...(await unlisted(m, [own, ...upstream, ...upstreamPastLinks()])),
       // Committed, and left off the run's disk by its sparse checkout: the same.
       ...(await unkeyedHere(m)).filter((f) => !own(f)),
     ])
     const at = stampsOf(opts.root, raw)
     const changed = [...raw].filter(
-      (f) => !lies.some((was) => was.has(f) && sameStamp(was.get(f)!, at.get(f))),
+      (f) =>
+        !lies.some((was) => was.has(f) && sameStamp(was.get(f)!, at.get(f))) &&
+        // Gone, as an upstream's run left it here or its entry had it.
+        (at.has(f) ||
+          ![...m.deps.map((d) => d.task), ...(m.made ?? [])].some((id) => goneBy.get(id)?.has(f))),
     )
     // Nor is a dependency's output another task, or this one, changed here
     // the one its key names: core's `upstreamOutputsHeld`, for a run here.
@@ -1309,6 +1369,7 @@ async function serve(
     const removed = [...found.keys(), ...mine]
       .filter((f) => !now.has(f))
       .map((f) => path.relative(opts.root, f))
+    goneBy.set(m.task, new Set(removed))
     // A committed file reached through a linked output directory (`dist ->
     // build`): no key names it (git lists `build/logo.txt`), so an entry
     // holding it replayed the old bytes over a newer commit. Core saves no
@@ -1319,11 +1380,16 @@ async function serve(
     let unkeyed = false
     /** Whether another task's output lies in `f` as that task left it, or is still to: the run has it from there. */
     const anothers = async (f: string): Promise<boolean> => {
-      for (const [id, d] of placed) {
+      for (const [id, d] of [...laying, ...placed, ...restored]) {
         if (id === m.task || !names(d.project, d.outputs)(f)) continue
         const lay = await lie.get(id)
         const was = lay?.get(f)
-        if (lay === undefined || (was && sameStamp(was, stampsOf(opts.root, [f]).get(f))))
+        const is = stampsOf(opts.root, [f]).get(f)
+        if (
+          laying.has(id) ||
+          lay === undefined ||
+          (was ? sameStamp(was, is) : !is && goneBy.get(id)?.has(f) === true)
+        )
           return true
       }
       return false
@@ -1559,6 +1625,8 @@ interface Mark {
 
 /** How often the run queue is read: a test shard's spawns come and go within a second. */
 const CROWD_EVERY_MS = 200
+/** A name no ignore rule names, standing for a file a task may create. */
+const NEW_NAME = '__vx_probe__'
 /** A task's dependencies downloaded at once, as core's `cache.concurrency.download` at its least. */
 const DOWNLOADS_AT_ONCE = 64
 /** The share of the CPUs' time busy at which a Mac may be crowded. */
