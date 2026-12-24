@@ -468,7 +468,7 @@ add` under a clean filter (`core.autocrlf=true`, a `text` rule)
     elsewhere in the workspace or outside it, but an `inputs.files` link
     is never followed into another project. When a task its key folds
     (`dependsOn`, as `inputs.tasks` selects) declares the target there in
-    its `inputs.files` or `outputs`,
+    its `inputs.files` or `outputs` (a generator elsewhere, in `outputs.workspaceFiles`),
     the link keys its target string alone and a linked
     directory's walk skips that project: what the task reads there
     reaches its key as that task's input keys. Otherwise the run

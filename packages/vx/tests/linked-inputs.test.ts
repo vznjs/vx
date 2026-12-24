@@ -702,6 +702,82 @@ describe("a link to the task's own outputs keys as the link", () => {
     TIMEOUT,
   )
 
+  it(
+    "a link to a folder of a library another project's generator fills is saved, then hit",
+    async () => {
+      const gen = (tasks: string): string => `export default { tasks: { ${tasks} } }`
+      await addProject(root, 'tools', {
+        config: gen(
+          `gen: { exec: { command: 'mkdir -p ../lib/gen && cat seed.txt > ../lib/gen/g.txt' }, inputs: { files: ['seed.txt'] }, outputs: { files: [], workspaceFiles: ['packages/lib/gen/**'] }, cache: true }`,
+        ),
+        files: { 'seed.txt': 'S1\n' },
+      })
+      await addProject(root, 'lib', {
+        config: gen(
+          `build: { exec: { command: 'true' }, inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true }`,
+        ),
+        files: { '.gitignore': 'gen\n' },
+      })
+      const at = async (deps: string): Promise<void> => {
+        app = await addProject(root, 'a', {
+          config: gen(
+            `build: { ${deps} exec: { command: 'cat src/www/g.txt > out.txt' }, inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true }`,
+          ),
+        })
+      }
+      await at("dependsOn: ['tools#gen'],")
+      await mkdir(path.join(app, 'src'), { recursive: true })
+      await symlink('../../lib/gen', path.join(app, 'src', 'www'))
+      commit('fixture')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      expect(statusOf(await build()), said.join('')).toBe('cache-hit')
+      await writeFile(path.join(root, 'packages', 'tools', 'seed.txt'), 'S2\n')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      expect(await out()).toBe('S2\n')
+      // No task its key folds writes there: an edit would move no key.
+      await at('')
+      await build()
+      expect(said.join('')).toContain('a link into the project lib')
+    },
+    TIMEOUT,
+  )
+
+  // No key holds an installed file: taken for one, an edit to it replayed the old output.
+  for (const [what, glob, target, read] of [
+    ['a file', "'packages/lib/**/*.js'", 'node_modules/dep/index.js', 'src/dep'],
+    [
+      'a folder',
+      "'packages/lib/**', '!packages/lib/vx.config.mjs', '!packages/lib/package.json'",
+      'node_modules/dep',
+      'src/dep/index.js',
+    ],
+  ] as const)
+    it(
+      `a link to ${what} a library installed is no output of a generator elsewhere`,
+      async () => {
+        await addProject(root, 'tools', {
+          config: `export default { tasks: { gen: { exec: { command: 'mkdir -p ../lib/gen && echo 1 > ../lib/gen/g.js' }, inputs: { files: ['*.txt'] }, outputs: { files: [], workspaceFiles: [${glob}], clean: false }, cache: true } } }`,
+        })
+        const lib = await addProject(root, 'lib', {
+          config: `export default { tasks: {} }`,
+          files: { 'node_modules/dep/index.js': 'V1\n' },
+        })
+        await project(
+          read,
+          `dependsOn: ['tools#gen'], inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true,`,
+        )
+        await symlink(
+          path.relative(path.join(app, 'src'), path.join(lib, target)),
+          path.join(app, 'src', 'dep'),
+        )
+        await writeFile(path.join(root, '.gitignore'), '.vx/cache/\nout.txt\nnode_modules\ngen\n')
+        commit('fixture')
+        await build()
+        expect(said.join('')).toContain('a link into the project lib')
+      },
+      TIMEOUT,
+    )
+
   // Its key does not fold a#gen's, so the bytes behind the link key instead.
   it(
     'a link to the outputs of a task it depends on but does not fold keys their bytes',
