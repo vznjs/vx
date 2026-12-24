@@ -313,6 +313,8 @@ export async function wrapSandboxedCommand(
   committed?: ReadonlyMap<string, string | undefined> | undefined
   /** The write grants staged (`stagedOutputs`): the task may remove these, no other grant. */
   staged: readonly string[]
+  /** Where write grants spelled through a link were mounted (`withLinkedWrites`). */
+  linkMounts: readonly string[]
   /** The mandatory write denies under the write grants (`mandatoryDenyHits`). */
   kept: readonly string[]
   /** `allow.writeRoot`: what the root lacked and SRT's masks would have held (`plantedAtRoot`). */
@@ -847,6 +849,7 @@ async function wrapIn(
     live: viewed.live,
     ...(staged.restore === undefined ? {} : { unstage: staged.restore }),
     staged: staged.dirs,
+    linkMounts: writesLaid.map(([, at]) => at),
     committed,
     freed,
     kept,
@@ -1496,6 +1499,7 @@ async function attemptDenials(
           scratch,
           [...new Set(prepared.wrap.staged.map((d) => path.dirname(d)))],
           writes.plain,
+          prepared.wrap.linkMounts,
         )
       : []
   const inGit = (p: string): boolean =>
@@ -1511,6 +1515,7 @@ async function attemptDenials(
                 prepared.readJudged,
                 prepared.wrap.live,
                 prepared.startedAt,
+                prepared.wrap.linkMounts,
               ).catch(() => [])
             : []),
           ...refused,

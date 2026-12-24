@@ -519,6 +519,7 @@ export function parseStraceViolations(
   widened?,
   live?, // the folders a read pattern bound whole: a file made there later is reported when read
   startedAt?, // a file born since is the task's own: `ignore` may name it
+  mounts?, // as `refusedWrites` takes it
 ): Promise<SandboxViolation[]> // widened: `widenedEntries` at task start; with neither, no read parse. Judges each distinct call once and yields every 500: a worker's heartbeat is not held
 export function reportableViolations(
   violations: readonly SandboxViolation[],
@@ -544,6 +545,7 @@ export function refusedWrites(
   unheld?: readonly string[], // the globs of `scratch` no bind holds: a write under one is refused, reported at once
   stages?: readonly string[], // the folders a stage is bound over: a write under one is gone with it
   plain?: ReadonlySet<number>, // the records whose path went through no link at the call: a link there now came later
+  mounts?: readonly string[], // where write grants spelled through a link were mounted: a path that stays in one is through no hidden link
 ): SandboxViolation[]
 // the writes refused past the wall, as paths: a failed task's hint
 export function refusedWritesOutside(violations, opts: { within; linked?; config; skip }): string[]
@@ -1274,7 +1276,11 @@ granted by where it lands, and failed with no line; with nothing granted
 the fix named `build/`, which still left `dist` out. The fix now spells
 the grant through the link (`dist/`), which binds at both spellings. A write through a hidden link to a file (`out.txt -> build/out.txt`) is granted as the link itself, which vx lays as a link. A
 link a grant names is laid, and a grant spelled through one (`gen/sub/`) lays what it names
-(`laidLinks`), so a path through it is not hidden (2026-12-12).
+(`laidLinks`), so a path through it is not hidden (2026-12-12). A write
+grant is mounted where it is spelled: with `via/` granted over `via ->
+dist -> real` the task meets no `dist`, so a path that stays in the mount
+is through no hidden link (`staysIn`). One a link leads out of it is
+judged hop by hop, as any other.
 
 A GLOB grant is expanded on Linux to its hits, each bound, and bwrap binds
 a link by its target: `read: ['*']` over `shared -> ../b/src` bound
