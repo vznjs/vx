@@ -1111,9 +1111,12 @@ export class KeyedTasks {
   ): Promise<string[]> {
     const saves = this.savedHere.filter((s) => isIn(s.hash))
     if (saves.length === 0) return []
+    const watch = run.fingerprintWatch
     // Another branch's install, put back by now, is no proof either.
-    const switched = run.gitFilesCache?.switchedSince(run.runStartedAtMs, run.workspaceRoot)
-    if ((await run.fingerprintWatch?.holds(switched)) === false) return []
+    if (watch !== undefined)
+      watch.switched =
+        run.gitFilesCache?.switchedSince(run.runStartedAtMs, run.workspaceRoot) === true
+    if ((await watch?.holds()) === false) return []
     const under = this.closureOf(saves, (node) => this.folded(node))
     // A dependency folder a task built meanwhile, under a key that took its old files.
     const left = new Set(await run.fingerprintWatch?.movedBuilt(saves.map((s) => s.args.node)))

@@ -108,15 +108,19 @@ export class FingerprintWatch {
     return moved
   }
 
+  /** Whether git switched branches since the run began, for `holds`: an extra put back by now is no proof either. */
+  switched = false
+
   /**
    * Whether every one still holds what the run read, asked while it goes: one
    * that does not is `movedOutside`'s to find at the end, as if never asked.
    */
-  async holds(switched = false): Promise<boolean> {
+  async holds(): Promise<boolean> {
     if (this.movedFiles !== undefined) return false
     const { pending } = this
-    if ((this.movedOutside() ?? (await this.movedExtrasBut(() => false, switched))) === undefined)
-      return true
+    const extras = (): Promise<readonly string[] | undefined> =>
+      this.movedExtrasBut(() => false, this.switched)
+    if ((this.movedOutside() ?? (await extras())) === undefined) return true
     this.movedFiles = undefined
     this.said = false
     // Not `true`: the next save would take it for a task's own write, and the end look drop nothing.

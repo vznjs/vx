@@ -187,6 +187,10 @@ export type SaveArgs = {
   inputComponents?: readonly TaskInputRow[] // entry_inputs rows, written in the save's transaction
 }
 
+export class OutputMovedError extends Error {
+  readonly file: string // absolute: it changed before its save had it, so nothing built on it is saved either
+}
+
 // `restoreOutputs` found no artifact where the probe found one, or a
 // corrupt one (A-52): a MISS (execute-task.ts runs the task).
 export class ArtifactVanishedError extends Error {

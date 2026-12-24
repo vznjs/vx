@@ -141,7 +141,9 @@ it("a lockfile another branch brought, seen while the run goes, is still the end
   const back = watch()
   await Bun.sleep(20)
   await writeFile(file, bytes)
-  expect(await back.holds(true)).toBe(false)
+  back.switched = true
+  expect(await back.holds()).toBe(false)
+  back.switched = false
   expect(await back.holds()).toBe(true)
 })
 
