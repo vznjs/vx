@@ -419,8 +419,14 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
     const seen = new Map(mayHold.map((abs) => [abs, idOf(abs)]))
     // Saved while the restore ran, which takes a second over 4,000 files: the user's, as one saved right after it.
     const kept = new Set<string>()
+    const git = args.run.gitFilesCache
     const savedOver = (abs: string): boolean => {
-      if (!seen.has(abs) || idOf(abs) === seen.get(abs)) return false
+      const now = idOf(abs)
+      if (!seen.has(abs) || now === seen.get(abs)) return false
+      // Gone, it stays so where git took it away (a `git merge`): the restore itself
+      // clears what blocks it, and an `rm -rf dist` is what a hit puts back.
+      if (now === undefined && indexTaken(git) === undefined && git?.droppedSince(abs) !== true)
+        return false
       kept.add(abs)
       return true
     }
@@ -1017,6 +1023,17 @@ export function noteUpstreams(args: ExecuteArgs): void {
   // A hit restored before its dependencies ended has none of them yet.
   const there = args.upstream.filter((o) => (o as TaskOutcome | undefined) !== undefined)
   for (const o of expandGroupUpstream(there)) seen.set(o.node.id, o)
+}
+
+/** An older lock is one a killed git left: no checkout goes on under it. */
+const INDEX_LOCK_LEFT_MS = 60_000
+
+/** The git command that holds the index's lock now (`indexLocked`). */
+export function indexTaken(
+  git: GitFilesCache | undefined,
+): { at: number; until: number } | undefined {
+  const locked = git?.indexLocked()
+  return locked === undefined || Date.now() - locked.at > INDEX_LOCK_LEFT_MS ? undefined : locked
 }
 
 /**

@@ -849,10 +849,12 @@ async function copyTree(
     const leaves = sorted.filter((d, i) => !sorted[i + 1]?.startsWith(`${d}/`))
     if (leaves.length === 1) await mkdir(leaves[0]!, { recursive: true })
     else await Promise.all(leaves.map((d) => mkdir(d, { recursive: true })))
+    // Removed since the restore's first look (a `git merge`): it stays gone.
+    const goneSince = (rel: string): boolean => dated.savedOver?.(placeOf(rel)) === true
     // Every copy settles before a failure is handled, or one would write again
     // after the cleanup. A link is undated, as the extractor lays it.
     const copyOne = async (r: OutputFileRow): Promise<void> => {
-      if (replaced.has(r.path) && keptAsIs(r)) return
+      if (replaced.has(r.path) ? keptAsIs(r) : goneSince(r.path)) return
       const to = target(r.path)
       const n = await copy(to, r.path).catch(written(r.path))
       if (n !== r.size)
@@ -881,7 +883,9 @@ async function copyTree(
       }
     }
     await settleEach(files, copyOne)
-    const laid = links.filter(([rel]) => !keptLinks.has(rel))
+    const laid = links.filter(
+      ([rel]) => !keptLinks.has(rel) && (replaced.has(rel) || !goneSince(rel)),
+    )
     await settleEach(laid, ([rel, to]) => symlink(to, target(rel)).catch(written(rel)))
     if (src.swapped()) throw new ArtifactVanishedError(hash)
     landing = true

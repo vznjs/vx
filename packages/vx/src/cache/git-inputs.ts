@@ -1075,6 +1075,16 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     return true
   }
 
+  /** Whether git's index, written since the listing, names `abs` no more. */
+  droppedSince(abs: string): boolean {
+    const { listedIndex, top } = this
+    if (top === null || listedIndex === undefined) return false
+    if (indexStampOf(listedIndex.file) === listedIndex.stamp) return false
+    this.trackedNow.lookedMs = -Infinity
+    // From the top: its own folder may be gone with it.
+    return !this.trackedSince(top)(abs)
+  }
+
   /**
    * Whether git's index names a file under `dir` that the listing does not: a
    * `git pull` during a run brings one, and the clean before a task still

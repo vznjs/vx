@@ -674,6 +674,24 @@ describe('a file the walk found absent', () => {
     expect(await readdir(path.join(into, 'dist'))).toEqual(['out.txt'])
     cache.close()
   })
+  it('stays gone where it was removed since the caller looked', async () => {
+    const cache = new Cache(cacheDir)
+    await save(cache, 'k-gone', 'cached')
+    const into = await mkdtemp(path.join(root, 'r-'))
+    await mkdir(path.join(into, 'dist'))
+    const out = path.join(into, 'dist', 'out.txt')
+    const restore = (gone: boolean) =>
+      cache.restoreOutputs('k-gone', into, undefined, {
+        files: ['dist/**'],
+        workspaceFiles: [],
+        savedOver: (abs) => gone && abs === out,
+      })
+    await restore(true)
+    expect(await readdir(path.join(into, 'dist'))).toEqual([])
+    await restore(false)
+    expect(await readFile(out, 'utf8')).toBe('cached')
+    cache.close()
+  })
   it('stays so when the archive is unpacked, and each file replaced is told', async () => {
     const cache = new Cache(cacheDir, undefined, undefined, undefined, undefined, undefined, {
       embeddings: 32 * 1024,
