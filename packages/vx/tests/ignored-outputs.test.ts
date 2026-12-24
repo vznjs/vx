@@ -406,3 +406,55 @@ it('a task of the root package keeps no key waiting for a root dist it does not 
   expect(await upfront('scripts/**')).not.toBeNull()
   expect(await upfront('dist/index.html')).not.toBeNull()
 })
+
+// Any key that leaves a dependency out made every root output count as read:
+// packages building into one root `dist` were fetched layer by layer.
+it('a key that only fetches waits for a root output where its task names one', async () => {
+  const root = await makeWorkspace({ prefix: 'vx-root-out-' })
+  try {
+    for (const [name, before] of [
+      ['a', ''],
+      ['b', 'a'],
+      ['c', 'b'],
+    ] as const)
+      await addProject(root, name, {
+        config: `export default { tasks: {
+          build: {
+            dependsOn: ${JSON.stringify(before === '' ? [] : [`${before}#build`])},
+            exec: { command: 'mkdir -p ../../out/${name} && cp src/a.txt ../../out/${name}/' },
+            inputs: { files: ['src/**'] }, cache: true,
+            outputs: { files: [], workspaceFiles: ['out/${name}/**'] },
+          },
+          test: {
+            dependsOn: ['build'], exec: { command: 'cat ../../out/${name}/a.txt' }, cache: true,
+            inputs: { files: ['src/**'], workspaceFiles: ['out/${name}/**'], tasks: [] },
+            outputs: { files: [] },
+          },
+        } }`,
+        files: { 'src/a.txt': name },
+      })
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n')
+    gitInit(root)
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'init')
+    const prepared = await prepareRun({ cwd: root, tasks: ['build', 'test'], log: silent }, silent)
+    const keyed = async (fetchOnly: boolean): Promise<string[]> =>
+      (
+        await deriveStableKeys({
+          ...prepared,
+          claimedFiles: prepared.fingerprintWatch.names,
+          fetchOnly,
+        })
+      )
+        .map((k) => k.node.id)
+        .sort()
+    try {
+      expect(await keyed(true)).toEqual(['a#build', 'b#build', 'c#build'])
+      expect(await keyed(false)).toEqual(['a#build'])
+    } finally {
+      prepared.cache.close()
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}, 30_000)
