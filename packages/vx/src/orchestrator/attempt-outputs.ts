@@ -32,7 +32,6 @@ import {
   recordedByGit,
   stagedOnly,
   writtenByGit,
-  type GitFilesCache,
 } from '../cache/index.js'
 import {
   fileDigest,
@@ -103,6 +102,7 @@ import { FoundOutputs, renamed } from './found-outputs.js'
 import {
   entriesHold,
   heldAbove,
+  indexTaken,
   globsHold,
   ranBefore,
   wroteBefore,
@@ -168,13 +168,6 @@ export interface OwnOutputs {
 
 /** How long a save waits for the git command that is putting its outputs back. */
 const INDEX_WAIT_MS = 5_000
-/** An older lock is one a killed git left: no checkout goes on under it. */
-const INDEX_LOCK_LEFT_MS = 60_000
-
-function indexTaken(git: GitFilesCache | undefined): { at: number; until: number } | undefined {
-  const locked = git?.indexLocked()
-  return locked === undefined || Date.now() - locked.at > INDEX_LOCK_LEFT_MS ? undefined : locked
-}
 
 /** Whether a link or a file stands where `abs`, below `root`, has a folder; `seen`: each folder's answer. */
 function wayBlocked(root: string, abs: string, seen: Map<string, boolean>): boolean {

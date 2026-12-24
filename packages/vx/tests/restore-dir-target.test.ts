@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it } from 'bun:test'
 import { extractArtifactStream, packArtifact } from '../src/cache/archive.js'
 import { summarized } from './helpers/parity.js'
 import { streamOf } from './helpers/stream.js'
-import { makeWorkspace } from './helpers/workspace.js'
+import { gitInitCommit, makeWorkspace } from './helpers/workspace.js'
 
 let root: string
 let proj: string
@@ -79,3 +79,27 @@ it.each([
   },
   60_000,
 )
+
+// No version of the committed file: taken for one a `git merge` removed since,
+// the hit left the file out.
+it('a committed page comes back on a hit where an empty folder took its place', async () => {
+  rmSync(root, { recursive: true })
+  root = await makeWorkspace({ prefix: 'vx-restore-dir-target-' })
+  writeFileSync(path.join(root, 'in'), 'one')
+  writeFileSync(
+    path.join(root, 'vx.config.mjs'),
+    `export default { name: 'r', tasks: { build: {
+       exec: { command: 'mkdir -p dist && cp in dist/a && cp in dist/b' },
+       inputs: { files: ['in'] }, outputs: { files: ['dist/**'] }, cache: true } } }\n`,
+  )
+  expect((await summarized(root, ['build'])).code).toBe(0)
+  gitInitCommit(root)
+  // The first is built, for what stands there, and the second a hit.
+  for (const inside of ['by hand', undefined]) {
+    rmSync(path.join(root, 'dist/a'))
+    mkdirSync(path.join(root, 'dist/a'))
+    if (inside !== undefined) writeFileSync(path.join(root, 'dist/a/x'), inside)
+    expect((await summarized(root, ['build'])).code).toBe(0)
+  }
+  expect(readFileSync(path.join(root, 'dist/a'), 'utf8')).toBe('one')
+})
