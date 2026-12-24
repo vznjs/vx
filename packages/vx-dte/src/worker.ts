@@ -202,6 +202,7 @@ async function serve(
   // Made before its servers are heard of: `onServer` reads the meters below.
   const rt = workerRuntime({
     root: opts.root,
+    tasks: () => [...restored, ...placed].map(([task, d]) => ({ task, ...d })),
     onServer: (id, pid) => {
       if (pid === undefined) {
         serverTrees.drop(id)

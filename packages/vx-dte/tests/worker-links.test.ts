@@ -199,3 +199,20 @@ it('builds an app from the last of two tasks that fill one committed folder', as
     expect(await readFile(at('app/out/2'), 'utf8')).toBe('new')
   })
 }, 60_000)
+
+// Its files went into the link's entry, which put them back over every later build of them.
+it('refuses an output that is a link into another task’s, as one machine does', async () => {
+  const gen = task('mkdir -p gen && cat src/x > gen/x', CACHED.replace('dist', 'gen'))
+  const link = task(
+    'rm -f current && ln -s gen current',
+    "dependsOn: ['gen'], inputs: { files: ['vx.config.mjs'], tasks: [] }, outputs: { files: ['current'] }, cache: true",
+  )
+  await workspace({
+    '.gitignore': 'gen\ncurrent\n.vx/cache\n',
+    'lib/src/x': 'one\n',
+    'lib/vx.config.mjs': `export default { name: 'lib', tasks: { gen: ${gen}, link: ${link} } }`,
+  })
+  await expect(dte('lib#link')).rejects.toThrow(
+    'so the output "current" lands at "gen", inside lib#gen\'s "gen/**"',
+  )
+}, 60_000)

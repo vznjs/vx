@@ -4589,6 +4589,14 @@ function · `src/orchestrator/worker-runtime.ts`
 export function workerRuntime(opts: {
   readonly root: string
   readonly onServer?: (taskId: string, pid: number | undefined) => void
+  readonly tasks?: () => Iterable<{
+    readonly task: string
+    readonly project: string
+    readonly outputs: {
+      readonly files: readonly string[]
+      readonly workspaceFiles: readonly string[]
+    }
+  }>
 }): WorkerRuntime
 ```
 

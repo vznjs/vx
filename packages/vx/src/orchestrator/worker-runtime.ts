@@ -4,7 +4,12 @@
 
 import path from 'node:path'
 import type { SandboxConfig, TaskConfig } from '../config.js'
-import { answerRuntime, declaresInput, namedOutright } from '../cache/index.js'
+import {
+  answerRuntime,
+  declaresInput,
+  namedOutright,
+  setLinkedOutputClash,
+} from '../cache/index.js'
 import {
   BoundedCapture,
   sampleTrees,
@@ -14,6 +19,7 @@ import {
   type ReadableOutputs,
   type TreeUsage,
 } from '../exec/index.js'
+import { outputsOverlap } from '../graph/index.js'
 import {
   commandWriteReach,
   dependencyReads,
@@ -23,7 +29,7 @@ import {
   sweepMadeFolders,
   type WriteReach,
 } from '../sandbox/index.js'
-import { relPosix } from '../util/index.js'
+import { relPosix, rootedGlob } from '../util/index.js'
 import { localFloor, type LocalFloor } from './local-floor.js'
 
 /** A task's `exec.sandbox` as a worker receives it: built into walls on this machine. */
@@ -108,7 +114,36 @@ export function workerRuntime(opts: {
   readonly root: string
   /** `onServer` hears each server's pid as it spawns, and `undefined` as it stops. */
   readonly onServer?: (taskId: string, pid: number | undefined) => void
+  /**
+   * The tasks whose outputs lie here, `project` workspace-relative: an output
+   * that is a link into another's is refused, as where the graph is built.
+   */
+  readonly tasks?: () => Iterable<{
+    readonly task: string
+    readonly project: string
+    readonly outputs: {
+      readonly files: readonly string[]
+      readonly workspaceFiles: readonly string[]
+    }
+  }>
 }): WorkerRuntime {
+  const { root, tasks } = opts
+  if (tasks !== undefined)
+    setLinkedOutputClash(root, {
+      tasks: (projectDir) =>
+        [...tasks()]
+          .filter((t) => path.join(root, t.project) === projectDir)
+          .map((t) => ({ id: t.task, files: t.outputs.files })),
+      everyTask: () =>
+        [...tasks()].map((t) => ({
+          id: t.task,
+          files: [
+            ...t.outputs.files.map((g) => rootedGlob(t.project, g)),
+            ...t.outputs.workspaceFiles,
+          ],
+        })),
+      overlap: outputsOverlap,
+    })
   // Made at the first task or sandbox list: arming the sandbox is not free.
   let floor: LocalFloor | undefined
   const floorFor = (sandboxes: readonly SandboxConfig[] = []): LocalFloor =>

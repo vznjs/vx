@@ -2634,6 +2634,7 @@ export interface WorkerRuntime {
 export function workerRuntime(opts: {
   root: string
   onServer?: (taskId: string, pid: number | undefined) => void
+  tasks?: () => Iterable<{ task; project; outputs }>
 }): WorkerRuntime
 ```
 
@@ -2645,14 +2646,15 @@ export function workerRuntime(opts: {
   children, and a Ctrl-C took 7.6 s (B-55). A sandboxed request asks
   again after its own awaits (the runtime, the tracer probe, the wrap),
   just before the spawn: a stop landing there ran the task (B-72). Internal, not on `@vzn/vx`.
-- `workerRuntime({ root, onServer })` — runs a task another machine
+- `workerRuntime({ root, onServer, tasks })` — runs a task another machine
   placed as the local floor would: `prepare` builds its sandbox here
   (walls, real paths, the folders its grants bind) from the config the task carries,
   before anything lists the tree; `run` runs it on the floor with both
   streams in one bounded capture, in written order; `sweep` removes each
   bind the task never wrote. `probe` answers a runtime probe once per
   (dir, command), `sample` reads process trees. The floor and its sandbox arm on
-  the first task or `rearm`.
+  the first task or `rearm`. `tasks` names the tasks whose outputs lie here:
+  an output that is a link into another's is refused, as where the graph is built.
 - `isLocalExecutor(executor)` — whether it is core's own, by identity (a
   plugin may name its executor 'local'): core bounds a plugin's
   `execute` after the request's abort, never the local one's (H-14).
