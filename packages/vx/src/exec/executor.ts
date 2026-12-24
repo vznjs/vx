@@ -10,6 +10,7 @@
 // In `exec/` so the contract depends only on process primitives: the boundary
 // matrix forbids `exec` → `cache`, so sandbox baselines arrive pre-resolved.
 
+import path from 'node:path'
 import type { CaptureConfig, RunResult } from './runner.js'
 import { thrownMessage, UserError } from '../util/index.js'
 import type { Inline } from '../util/index.js'
@@ -1061,9 +1062,9 @@ export function assertExecuteResult(
   const changed = r['changed']
   if (
     changed !== undefined &&
-    (!Array.isArray(changed) || changed.some((f) => typeof f !== 'string'))
+    (!Array.isArray(changed) || changed.some((f) => typeof f !== 'string' || path.isAbsolute(f)))
   )
-    fail('changed is not an array of paths')
+    fail('changed is not an array of paths relative to the workspace root')
 }
 
 /**

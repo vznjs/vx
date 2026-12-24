@@ -25,7 +25,9 @@ try {
   }
   const { migrateCmd } = await import('./migrate.js')
   process.exitCode = await migrateCmd(process.argv.slice(2))
-} catch (err) {
+} catch (thrown) {
+  // A full disk or a read-only folder; by namespace, as `ui` is below.
+  const err = (core as Partial<typeof core>).fsRefusal?.(thrown) ?? thrown
   // `ui` by namespace: a core older than it has none, and its refusal
   // still reaches the reader.
   const ui = (core as Partial<typeof core>).ui

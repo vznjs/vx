@@ -985,7 +985,7 @@ vx asks `executor(ctx)` once per run. Per task, the first executor whose `accept
 | `outputs` | where they are: `disk` (default), `deferred` with `materialize()`, or `trailing` with `landed` |
 | `outputsMissing` | for `remote`: the declared outputs that matched nothing after exit 0. vx fails the task and names them |
 | `outputsMissingFacts` | why they matched nothing, as the disk where it ran shows it |
-| `changed` | files the command changed where it ran, which this disk cannot see |
+| `changed` | files the command changed where it ran, which this disk cannot see: paths from the workspace root (`packages/a/src/x.ts`). A full path is refused |
 | `replayed` | nothing ran: the result came from the executor's own store. `ranMs` is how long the command once took |
 | `deadServers` | for `servers`: each server that failed where it ran, as `{ taskId, exitCode, began }` |
 | `where`, `machine` | which machine ran it, and its `cores`, `memoryBytes` and `cpuShare` |
@@ -1170,7 +1170,7 @@ The `cache(ctx)` hook gets:
 | `workspaceRoot`, `cacheDir`, `warn` | as above |
 | `scope` | the run's cache scope (`'acme/web:feat-x'`), or `undefined` |
 | `refs` | the refs the run reads, in order: its branch, the branch it merges into, the default branch |
-| `lent()` | the token a run lent your remote, on a machine running its tasks; `undefined` elsewhere. Read it per request |
+| `lent?.()` | the token a run lent your remote, on a machine running its tasks. Absent elsewhere. Read it per request |
 
 `get`'s `body` is read once into the local cache: a `fetch` Response, `new Response(stream)` or `new Blob([bytes])`. A body that errors before its end stores nothing.
 

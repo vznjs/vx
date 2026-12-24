@@ -6,7 +6,7 @@
 import path from 'node:path'
 import { settingEnv } from '../settings.js'
 import { VERSION } from '../version.js'
-import fs from 'node:fs'
+import fs, { readdirSync } from 'node:fs'
 import {
   affectedChanges,
   type AffectedChanges,
@@ -34,6 +34,7 @@ import {
   workspaceFilesReachInto,
 } from '../cache/index.js'
 import {
+  braceAlternatives,
   isUserError,
   listed,
   literalPath,
@@ -41,7 +42,9 @@ import {
   maskedCommand,
   maskedLine,
   nearest,
+  normalizeGlob,
   printable,
+  realpathOf,
   relPosix,
   UserError,
 } from '../util/index.js'
@@ -71,7 +74,8 @@ import type { SparseLeft } from '../orchestrator/index.js'
 import { workspaceRunner } from './upgrade.js'
 
 /**
- * The links among the paths a task's inputs name without a wildcard, those git
+ * The links a task's inputs reach: each folder a pattern names on its way to
+ * its first wildcard, and all below that in a folder git ignores. Only those git
  * ignores when `ignored` (its listing, a folder with its `/`) is known.
  */
 function ignoredLinkInputs(
@@ -81,12 +85,13 @@ function ignoredLinkInputs(
 ): string[] {
   const unseen = ignored === undefined ? undefined : new Set(ignored)
   const isIgnored = (rel: string): boolean => {
-    if (unseen === undefined || unseen.has(rel)) return true
+    if (unseen === undefined || unseen.has(rel) || unseen.has(`${rel}/`)) return true
     for (let i = rel.indexOf('/'); i > 0; i = rel.indexOf('/', i + 1))
       if (unseen.has(rel.slice(0, i + 1))) return true
     return false
   }
   const named = new Set<string>()
+  const wild = new Set<string>()
   for (const { dir, config } of projects) {
     const at = relPosix(root, dir)
     for (const { inputs } of Object.values(config.tasks ?? {})) {
@@ -95,14 +100,60 @@ function ignoredLinkInputs(
         ['', inputs?.workspaceFiles],
       ] as const)
         for (const glob of globs ?? []) {
-          const literal = glob.startsWith('!') ? null : literalPath(glob)
-          if (literal !== null) named.add(path.posix.join(base, literal).replace(/\/$/, ''))
+          if (glob.startsWith('!')) continue
+          for (const alt of braceAlternatives(glob).map(normalizeGlob)) {
+            let rel = base
+            let whole = true
+            for (const part of alt.split('/')) {
+              const literal = literalPath(part)
+              if (literal === null) {
+                whole = false
+                break
+              }
+              if (literal === '') continue
+              rel = path.posix.join(rel, literal)
+              named.add(rel)
+            }
+            if (!whole) wild.add(rel)
+          }
         }
     }
   }
-  return [...named].filter(
-    (rel) => isIgnored(rel) && lstatOrAbsent(path.join(root, rel))?.isSymbolicLink() === true,
+  const links = new Set(
+    [...named].filter(
+      (rel) => isIgnored(rel) && lstatOrAbsent(path.join(root, rel))?.isSymbolicLink() === true,
+    ),
   )
+  // Of a folder git lists, its own listing names the links.
+  const top = realpathOf(root)
+  if (unseen !== undefined)
+    for (const rel of wild) {
+      if (rel === '' || !isIgnored(rel) || links.has(rel)) continue
+      for (const link of linksIn(path.join(root, rel))) {
+        // One to a path git ignores (`dist/latest -> a.txt`) selects as little as that path.
+        let target: string | undefined
+        try {
+          target = relPosix(top, realpathOf(link))
+        } catch {}
+        if (target === undefined || !isIgnored(target)) links.add(relPosix(root, link))
+      }
+    }
+  return [...links]
+}
+
+/** The links below `dir`, none followed; none where it cannot be listed. */
+function* linksIn(dir: string): Generator<string> {
+  let entries
+  try {
+    entries = readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return
+  }
+  for (const e of entries) {
+    const at = path.join(dir, e.name)
+    if (e.isSymbolicLink()) yield at
+    else if (e.isDirectory()) yield* linksIn(at)
+  }
 }
 
 /**

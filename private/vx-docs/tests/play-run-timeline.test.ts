@@ -91,7 +91,7 @@ describe('run timeline model', () => {
 
   it('names the flags the controls stand for', () => {
     expect(commandLine({ concurrency: 3, failFast: true })).toBe(
-      'vx run build test lint --concurrency 3 --fail-fast',
+      'vx run build test lint --all --concurrency 3 --fail-fast',
     )
   })
 })

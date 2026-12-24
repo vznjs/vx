@@ -271,15 +271,15 @@ vx-graph-story {
 
 @media (max-width: 32rem) {
   .vx-story .st-steps {
-    display: grid;
-    grid-auto-columns: minmax(0, 1fr);
-    grid-auto-flow: column;
+    display: flex;
+    flex-wrap: wrap;
     width: 100%;
     gap: 0.25rem;
   }
   .vx-story .st-step {
+    flex: 1 1 auto;
     justify-content: center;
-    padding: 0.35rem 0;
+    padding: 0.35rem 0.25rem;
     font-size: 12px;
   }
   .vx-story .st-step .n {

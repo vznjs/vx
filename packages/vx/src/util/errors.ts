@@ -245,6 +245,16 @@ export function fsRefusalHint(err: NodeJS.ErrnoException): string {
 }
 
 /**
+ * A file system refusal as the one line a verb ends with, for a tool with an
+ * entry of its own (`vx-migrate`); undefined for any other error.
+ */
+export function fsRefusal(err: unknown): UserError | undefined {
+  return isFsRefusal(err)
+    ? new UserError(`${err.message} — ${fsRefusalHint(err)}`, errorCode(err))
+    : undefined
+}
+
+/**
  * A spawn that could not run at all — Bun throws `ENOENT` ("Executable not
  * found in $PATH") synchronously from `Bun.spawn` and `Bun.spawnSync` alike.
  * Every git call site tells it from a git that ran and failed, because the
