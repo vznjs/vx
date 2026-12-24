@@ -26,6 +26,7 @@ const HEAVY = [
   'landings',
   'worker-inputs',
   'worker-keys',
+  'worker-links',
   'worker-saves',
   'worker-starts',
 ]

@@ -168,7 +168,7 @@ export function foldersAbove(p: string): string[] {
 }
 
 /** The leading folder or file of each positive glob, per brace alternative. */
-const headsOf = (globs: readonly string[] | undefined): string[] =>
+export const headsOf = (globs: readonly string[] | undefined): string[] =>
   (globs ?? [])
     .filter((g) => !g.startsWith('!'))
     .flatMap((g) => braceAlternatives(g).map(literalPrefix))

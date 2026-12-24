@@ -4930,7 +4930,12 @@ export function trailable(
   nodes: ReadonlyMap<string, TaskNode>,
   upfront: (id: string) => boolean, // its key is already taken
   remote: (id: string) => boolean, // it is placed on another machine
+  late?: LateKeys, // what keys still to be taken may read
 ): Set<string>
+export function lateKeys(
+  workspaceRoot: string,
+  listed: ListedAtStart | undefined, // links, loose files, ignored paths
+): LateKeys | undefined
 export class TrailingOutputs {
   readonly lost: { id: string; message: string }[]
   add(id: string, landed: Promise<void>): void
@@ -4945,6 +4950,10 @@ export class TrailingOutputs {
   still takes a key from files, and none adding to its outputs
   (`exclusiveOutputs: false`: its save lands first). Only under
   `--cache-download=all`.
+- A key still to be taken holds up only the tasks whose files it may read
+  (`lateKeys`), judged by the folders its globs start in. It holds up all of
+  them with a command's answer in it, a link or an ignored path in those
+  folders, or no answer from git.
 - A cached one is saved from this disk once its files are here
   (`cached-task.ts`): the verdict is taken before it ends and again
   after they land. Its dependants do not wait (the scheduler's `trails`);

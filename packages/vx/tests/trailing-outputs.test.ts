@@ -3,11 +3,13 @@
 // at once, and the run ends only with every file here. Asked only of a task
 // nothing on this machine reads before then (`trailable`).
 import { existsSync, readFileSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'bun:test'
+import type { ListedAtStart } from '../src/cache/index.js'
 import type { TaskNode } from '../src/graph/index.js'
-import { trailable, TrailingOutputs } from '../src/orchestrator/trailing-outputs.js'
+import { lateKeys, trailable, TrailingOutputs } from '../src/orchestrator/trailing-outputs.js'
 import { localWorkspaceSource } from './helpers/local-workspace.js'
 import { pluginSource } from './helpers/plugin.js'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
@@ -18,9 +20,10 @@ const node = (id: string, deps: string[], config: object): [string, TaskNode] =>
 ]
 const cmd = { exec: { command: 'x' } }
 
+const all = () => true
+const none = () => false
+
 describe('trailable', () => {
-  const all = () => true
-  const none = () => false
   it('is an uncached task on another machine whose dependants read nothing here', () => {
     const nodes = new Map([
       node('make', [], cmd),
@@ -62,6 +65,85 @@ describe('trailable', () => {
   })
 })
 
+// A key taken while another task's files land must read none of them: half
+// landed, or the last build's still there, they would name an old result.
+describe('trailable below a key still to be taken', () => {
+  const git: ListedAtStart = { links: [], loose: [], ignored: ['lib/dist/', 'app/node_modules/'] }
+  /** Which of `lib#make`, `lib#gen` and `lib#root` may trail below `app#use`, with `inputs`. */
+  const trail = (
+    inputs: object,
+    listed: ListedAtStart | undefined = git,
+    root = '/ws',
+  ): string[] => {
+    const of = (id: string, deps: string[], config: object): [string, TaskNode] => {
+      const projectName = id.slice(0, id.indexOf('#'))
+      const projectDir = path.join(root, projectName)
+      return [id, { id, projectName, projectDir, deps, config } as unknown as TaskNode]
+    }
+    const nodes = new Map([
+      of('lib#make', [], { ...cmd, outputs: { files: ['dist/**'] } }),
+      of('lib#gen', ['lib#make'], { ...cmd, outputs: { files: ['gen/**'] } }),
+      of('lib#root', ['lib#gen'], { ...cmd, outputs: { workspaceFiles: ['site/lib/**'] } }),
+      of('app#use', ['lib#root'], { exec: { command: 'x', persistent: {} }, inputs }),
+    ])
+    return [...trailable(nodes, none, all, lateKeys(root, listed))].map((id) => id.slice(4)).sort()
+  }
+  const every = ['gen', 'make', 'root']
+
+  it('is every task whose files that key can’t read', () => {
+    expect(trail({ files: ['src/**', 'package.json', '!src/x'] })).toEqual(every)
+    expect(trail({ files: ['{src,test}/**'], env: ['CI'], tasks: [] })).toEqual(every)
+    expect(trail({ files: [], workspaceFiles: ['a.json', 'libs/**'] })).toEqual(every)
+  })
+  it('is no task whose files it may read, and the others still', () => {
+    for (const [globs, left] of [
+      [['lib/gen/**'], ['make', 'root']],
+      [['lib/gen/a/b'], ['make', 'root']],
+      [['lib/{src,gen}/v'], ['make', 'root']],
+      [['site/*/v'], ['gen', 'make']],
+      [['site'], ['gen', 'make']],
+    ] as const)
+      expect([globs, trail({ files: [], workspaceFiles: globs })]).toEqual([globs, [...left]])
+    // An ignored folder lies under these: no telling what they read.
+    for (const globs of [['**/*.ts'], ['*/gen/v'], ['**', '!lib/**'], ['lib/**']])
+      expect([globs, trail({ files: [], workspaceFiles: globs })]).toEqual([globs, []])
+  })
+  it('is none where the key holds a command’s answer', () => {
+    expect(trail({ files: ['src/**'], runtime: ['node --version'] })).toEqual([])
+    expect(trail({ files: ['src/**'], workspaceRuntime: ['cat v'] })).toEqual([])
+  })
+  it('is none where git lists a link or ignores a path in, over or at a folder it names', () => {
+    for (const at of ['app/src/lnk', 'app/src', 'app']) {
+      expect([at, trail({ files: ['src/**'] }, { ...git, links: [at] })]).toEqual([at, []])
+      expect([at, trail({ files: ['src/**'] }, { ...git, ignored: [at] })]).toEqual([at, []])
+      expect([at, trail({ files: ['src/**'] }, { ...git, ignored: [`${at}/`] })]).toEqual([at, []])
+    }
+    // CONTROL: one elsewhere in the project is not read.
+    expect(trail({ files: ['src/**'] }, { ...git, links: ['app/docs', 'app/src2'] })).toEqual(every)
+  })
+  it('is no task that declares its files through a link', () => {
+    expect(trail({ files: ['src/**'] }, { ...git, links: ['lib/gen'] })).toEqual(['make', 'root'])
+  })
+  it('is none that key reads through a link git does not track', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'vx-late-'))
+    try {
+      await mkdir(path.join(root, 'app/src'), { recursive: true })
+      await writeFile(path.join(root, 'app/src/new'), '')
+      await symlink('../../lib/dist', path.join(root, 'app/src/lnk'))
+      const loose = ['app/src/new']
+      expect(trail({ files: ['src/**'] }, { ...git, loose }, root)).toEqual(every)
+      const linked = { ...git, loose: [...loose, 'app/src/lnk'] }
+      expect(trail({ files: ['src/**'] }, linked, root)).toEqual([])
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+  it('is none where git did not say what it lists', () => {
+    expect(trail({ files: ['src/**'] }, { ...git, loose: undefined })).toEqual([])
+    expect(lateKeys('/ws', undefined)).toBeUndefined()
+  })
+})
+
 describe('TrailingOutputs', () => {
   it('settles once each is here, and names the lost', async () => {
     const t = new TrailingOutputs()
@@ -76,11 +158,14 @@ describe('TrailingOutputs', () => {
   })
 })
 
-for (const mode of ['trails', 'local dependant', 'lost'] as const) {
+for (const mode of ['trails', 'key apart', 'ignored link', 'local dependant', 'lost'] as const) {
   it(
     {
       trails:
         'a dependant on another machine starts before the files are here, and the run waits for them',
+      'key apart':
+        'a dependant whose key is still to be taken, from other files, starts before they are here',
+      'ignored link': 'a dependant whose key reads them through a link git ignores waits for them',
       'local dependant':
         'CONTROL: with a dependant that runs here, the task is asked for its files first',
       lost: 'files that never come fail the run',
@@ -93,12 +178,13 @@ for (const mode of ['trails', 'local dependant', 'lost'] as const) {
   name: 'far',
   capabilities: { remote: true },
   execute: async (req) => {
-    const { appendFileSync, writeFileSync } = await import('node:fs')
+    const { appendFileSync, mkdirSync, writeFileSync } = await import('node:fs')
     appendFileSync(${JSON.stringify(said)}, req.taskId + ' ' + (req.download ?? 'eager') + '\\n')
     const done = { exitCode: 0, durationMs: 1, stdout: '', stderr: '', violations: [] }
     if (!req.taskId.endsWith('#make')) return done
     const land = () => {
-      writeFileSync(req.cwd + '/made.txt', 'M')
+      mkdirSync(req.cwd + '/out', { recursive: true })
+      writeFileSync(req.cwd + '/out/made.txt', 'M')
       appendFileSync(${JSON.stringify(said)}, 'landed\\n')
     }
     if (req.download !== 'trailing') return land(), done
@@ -113,12 +199,18 @@ for (const mode of ['trails', 'local dependant', 'lost'] as const) {
           localWorkspaceSource([pluginSource('org/far', far)]),
         )
         await addProject(root, 'tools', {
-          config: `export default { tasks: { make: { exec: { command: 'true' } } } }`,
+          config: `export default { tasks: { make: { exec: { command: 'true' }${mode === 'ignored link' ? ", outputs: { files: ['out/**'] }" : ''} } } }`,
         })
         const here = mode === 'local dependant' ? `, remote: false` : ''
         await addProject(root, 'app', {
-          config: `export default { tasks: { use: { exec: { command: 'true'${here} }, dependsOn: ['tools#make'] } } }`,
+          config:
+            mode === 'key apart' || mode === 'ignored link'
+              ? `export default { tasks: { prep: { exec: { command: 'true' }, inputs: { files: ['src/**'] } }, use: { exec: { command: 'true' }, dependsOn: ['prep', 'tools#make'], inputs: { files: ['${mode === 'key apart' ? 'src' : 'lnk'}/**'] }, outputs: { files: [] }, cache: true } } }`
+              : `export default { tasks: { use: { exec: { command: 'true'${here} }, dependsOn: ['tools#make'] } } }`,
+          files: { 'src/a': 'a', '.gitignore': 'lnk\n' },
         })
+        if (mode === 'ignored link')
+          await symlink('../tools/out', path.join(root, 'packages/app/lnk'))
         const p = Bun.spawnSync({
           cmd: [
             process.execPath,
@@ -133,14 +225,20 @@ for (const mode of ['trails', 'local dependant', 'lost'] as const) {
           env: { ...process.env, NO_COLOR: '1', CI: '' },
         })
         const out = p.stdout.toString() + p.stderr.toString()
-        const lines = readFileSync(said, 'utf8').trim().split('\n')
-        const made = existsSync(path.join(root, 'packages/tools/made.txt'))
-        if (mode === 'trails') {
+        const lines = readFileSync(said, 'utf8')
+          .trim()
+          .split('\n')
+          .filter((l) => !l.startsWith('app#prep'))
+        const made = existsSync(path.join(root, 'packages/tools/out/made.txt'))
+        if (mode === 'trails' || mode === 'key apart') {
           expect([p.exitCode, out]).toEqual([0, expect.any(String)])
           expect([lines, made]).toEqual([
             ['tools#make trailing', 'app#use trailing', 'landed'],
             true,
           ])
+        } else if (mode === 'ignored link') {
+          expect([p.exitCode, out]).toEqual([0, expect.any(String)])
+          expect(lines).toEqual(['tools#make eager', 'landed', 'app#use trailing'])
         } else if (mode === 'local dependant') {
           expect([p.exitCode, out]).toEqual([0, expect.any(String)])
           expect(lines).toEqual(['tools#make eager', 'landed'])

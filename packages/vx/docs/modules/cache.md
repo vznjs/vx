@@ -268,7 +268,7 @@ export type Reached = Map<string, { readonly ctimeMs: number; readonly dev: numb
 
 // The links a link's target passes through, itself left out: a watch hears
 // one of them repointed.
-export function linkHops(link: string): Generator<{ at: string; target: string; st: Stats }>
+export function linkHops(link: string): Generator<{ at: string; target: string; st: Stats }, string>
 
 // Set as a run builds its graph: each project, and each task's projectDir
 // and deps, so `behindLink` knows a link's task and the projects its
@@ -2205,10 +2205,17 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   configValue(key: string): string | null | undefined // undefined: not read, ask git
   enumeratedAtMs: number | undefined // the enumeration's start: what `oidsFor` says is true as of then
   ignoredOutputs: ReadonlySet<string> // declared outputs (root-relative) git ignores whole, asked once per run (`orchestrator.md`)
+  listedAtStart: ListedAtStart | undefined // what git listed as the run began, for `lateKeys`
   readerLinks: ReadonlyMap<string, string> // each link a `workspaceFiles` reader may meet a dependency's outputs through, and what it names
   setIgnored(root: string, paths: readonly string[]): void // what `status --ignored=matching` named
   newFilesIgnored(dir: string): boolean // an ignored path lies under dir and git ignores a new file there (asked once per dir; a normalized dir under the root is relative as its rest, no path.relative; the first spawn asks every dir above an ignored path, up to 256; none for a dir `answerNewFilesIgnored` answered)
   answerNewFilesIgnored(dirs: readonly string[], ignored: (dir: string) => boolean): void // git's answer for root-relative dirs, asked beside the enumeration (`askIgnoredOutputs`); held until the next enumeration
+}
+
+export interface ListedAtStart {
+  links: readonly string[] // the tracked links
+  loose: readonly string[] | undefined // the untracked and edited files; undefined when git did not say
+  ignored: readonly string[] // the ignored paths, a folder with its `/`
 }
 
 export interface GitEnumeration {

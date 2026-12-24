@@ -61,7 +61,7 @@ import { encodeOutputLog } from './output-log.js'
 import { keepKeyRowsOf, setRunTimeout, workspaceCleanOf } from './task-hash.js'
 import { markSecretRows, sayUnmatchedInputs } from './miss-inputs.js'
 import { resolveDownloadModes } from './download-policy.js'
-import { trailable, TrailingOutputs } from './trailing-outputs.js'
+import { lateKeys, trailable, TrailingOutputs } from './trailing-outputs.js'
 import {
   deadServerBehind,
   declaredTask,
@@ -1684,7 +1684,11 @@ async function runOnBus(
                 shortCircuit.preProbed.has(id) ||
                 shortCircuit.uncachedKeys.has(id) ||
                 shortCircuit.remoteAsk.has(id),
-              (id) => placements.executors.get(id)?.capabilities?.remote === true,
+              // A server its machine starts reads nothing here.
+              (id) =>
+                placements.executors.get(id)?.capabilities?.remote === true ||
+                placements.carried.has(id),
+              lateKeys(workspaceRoot, gitFilesCache.listedAtStart),
             ),
           }
         : {}),
