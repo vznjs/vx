@@ -43,6 +43,26 @@ for (const [what, stage, undo] of [
     TIMEOUT,
   )
 
+it(
+  'a build stashed for a run of the older source is a hit once popped',
+  async () => {
+    // Writes the file whole, as a generator does.
+    await adder('', 'cat src/a.txt > out/list')
+    build()
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'built')
+    build()
+    await Bun.write(at('src/a.txt'), 'b\n')
+    build()
+    git(root, 'stash', '-q')
+    expect(build()).toMatch(HIT)
+    git(root, 'stash', 'pop', '-q')
+    expect(await list()).toBe('b')
+    expect(build()).toMatch(HIT)
+  },
+  TIMEOUT,
+)
+
 for (const [what, attr] of [
   ['line ends', 'text eol=crlf'],
   ['a filter', 'filter=up'],

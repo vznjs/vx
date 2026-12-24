@@ -59,7 +59,6 @@ import {
   cleanStill,
   dropRunning,
   noteAt,
-  noteOfOthers,
   noteCommitted,
   type OwnStart,
   ownStart,
@@ -465,7 +464,15 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         const outside = (node.outsideAdders ?? [])
           .filter((a) => a.config.cache === true)
           .map((a) => entriesHold(args, a))
-        const theirs = (abs: string): boolean => outside.some((holds) => holds(abs))
+        let theirs = (abs: string): boolean => outside.some((holds) => holds(abs))
+        const poppedTo = (root: string, rels: readonly string[]): void => {
+          const pages = pagesOfPopped(
+            args,
+            rels.map((r) => path.join(root, r)),
+          )
+          const before = theirs
+          if (pages !== undefined) theirs = (abs) => before(abs) || pages(abs)
+        }
         sweepRestoreTemps(node.projectDir, outputs, cleanArgs.committed)
         sweepRestoreTemps(args.run.workspaceRoot, wsOutputs, wsCleanArgs.committed)
         if (outputs.length > 0) {
@@ -477,6 +484,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
             relPosix(node.projectDir, f),
           )
           respell(node.projectDir, foundRels, heldRels)
+          poppedTo(node.projectDir, foundRels)
           const blocking = inTheWay(foundRels, heldRels)
           staleRels = notHeld(foundRels, heldRels).filter(
             (f) => !blocking.has(f) && !theirs(path.join(node.projectDir, f)),
@@ -500,6 +508,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
             relPosix(args.run.workspaceRoot, f),
           )
           respell(args.run.workspaceRoot, foundWsRels, heldWsRels)
+          poppedTo(args.run.workspaceRoot, foundWsRels)
           const blocking = inTheWay(foundWsRels, heldWsRels)
           staleWsRels = notHeld(foundWsRels, heldWsRels).filter(
             (f) => !blocking.has(f) && !theirs(path.join(args.run.workspaceRoot, f)),
@@ -580,10 +589,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
           const st = lstatOrAbsent(abs)
           if (st === undefined || kept.has(abs)) return []
           if (identityOf(st) !== at) return [{ abs, start, left: 'laid' as const }]
-          // Left as it lay: a note of other bytes, from another branch, says nothing of it.
-          return noteOfOthers(args.run.workspaceRoot, abs)
-            ? [{ abs, start, left: 'laid' as const, seen: '' }]
-            : []
+          return []
         }),
         args.run.gitFilesCache,
         taskPolicy(args).clearsAlone,
@@ -900,6 +906,27 @@ function changedSince(args: ExecuteArgs, files: readonly string[]): string | und
     const was = git.cleanAtListing(abs)!
     return now.has(abs) && now.get(abs) !== was.slice(was.indexOf(':') + 1)
   })
+}
+
+/**
+ * Whose of `found` a dependant in this run keeps, where its tool's committed
+ * record there is one popped from a stash, or started from one: its command
+ * goes on from that, and it names each page an entry of its holds.
+ */
+function pagesOfPopped(
+  args: ExecuteArgs,
+  found: readonly string[],
+): ((abs: string) => boolean) | undefined {
+  const { gitFilesCache: git, cache, workspaceRoot, overlapping } = args.run
+  const keepers = (overlapping?.get(args.node.id) ?? []).filter(
+    (a) => a.config.cache === true && a.config.outputs?.clean === false,
+  )
+  if (git === undefined || git.stagedOids.size === 0 || keepers.length === 0) return undefined
+  const names = keepers.map((a) => entriesHold(args, a, false))
+  const pages = (abs: string): boolean => names.some((holds) => holds(abs))
+  const changed = found.filter((abs) => git.stagedOids.has(abs) && pages(abs))
+  const held = heldStarts(git, cache.memo, workspaceRoot, changed)
+  return changed.some((abs) => held.get(abs) !== git.stagedOids.get(abs)) ? pages : undefined
 }
 
 /**
@@ -1319,6 +1346,30 @@ export function notePreRun(args: ExecuteArgs, stamps: ReadonlyMap<string, Output
   let byTask = preRunOf.get(args.run)
   if (byTask === undefined) preRunOf.set(args.run, (byTask = new Map()))
   byTask.set(args.node.id, stamps)
+}
+
+/**
+ * Whether a file an entry of a task adding to this one's outputs names lies as
+ * it did before the command (git, a stash or a restore laid it since).
+ */
+export function leftForAdders(args: ExecuteArgs): (abs: string) => boolean {
+  const pre = preRunOf.get(args.run)?.get(args.node.id)
+  const names = (args.run.overlapping?.get(args.node.id) ?? [])
+    .filter((a) => a.config.cache === true)
+    .map((a) => entriesHold(args, a, false))
+  if (pre === undefined || names.length === 0) return () => false
+  return (abs) => {
+    const was = pre.get(abs)
+    const st = was === undefined ? undefined : lstatOrAbsent(abs)
+    return (
+      st !== undefined &&
+      st.size === was!.size &&
+      st.mtimeMs === was!.mtimeMs &&
+      st.ino === was!.ino &&
+      st.ctimeMs === was!.ctimeMs &&
+      names.some((holds) => holds(abs))
+    )
+  }
 }
 
 /** Whether `outputs`, a task's in `projectDir`, name a file (absolute). */

@@ -1244,8 +1244,12 @@ async function heldOutputs(
         !(left ??= leftAlone(args.workspaceRoot, args.node.id) ?? new Set()).has(
           relPosix(args.workspaceRoot, abs),
         )
-      )
+      ) {
+        // A page is gone and its source is not: git's version of it goes back, with
+        // the record that is of it.
+        if (goneStarts(args) !== undefined && goneSources(args).length === 0) break
         return undefined
+      }
   // A person deleted a source and its page, and the source is back: git's version
   // of a tool's record would name that page as built. It starts from what lies there.
   if (
@@ -1297,10 +1301,14 @@ export const keepsFolder = (abs: string, oid: string): boolean =>
  * starts from that, as in a clean checkout. Keyed without them the build was
  * saved under a key no later run asks, and the next one built again.
  */
-function goneStarts(args: ComputeHashArgs): ReadonlyMap<string, string> | undefined {
+function goneStarts(
+  args: ComputeHashArgs,
+  uncached = false,
+): ReadonlyMap<string, string> | undefined {
   const run = args.gitFilesCache
   const { config } = args.node
-  if (run === undefined || run.stagedOids.size === 0 || config.cache !== true) return undefined
+  if (run === undefined || run.stagedOids.size === 0) return undefined
+  if (config.cache !== true && !uncached) return undefined
   if (config.outputs === undefined || config.exec === undefined) return undefined
   const gone = goneFrom(run).files
   if (gone.length === 0) return undefined
@@ -1331,11 +1339,14 @@ function goneStarts(args: ComputeHashArgs): ReadonlyMap<string, string> | undefi
   const fromNothing =
     !beside && !keeps && !shared && !wipedSince(root, id) && [...(mine?.keys() ?? [])].every(under)
   // What it wrote last is gone too, though `dist` is there: another step filled it since.
+  // Not one a task it shares the folder with removed, as its source went.
   const partGone =
     shared &&
     [...(mine?.keys() ?? [])].some(
       (abs) =>
-        heldStat(abs) === undefined && !removedLast(root, id, abs) && wroteLast(root, id, abs),
+        heldStat(abs) === undefined &&
+        ![id, ...others].some((o) => removedLast(root, o, abs)) &&
+        wroteLast(root, id, abs),
     )
   const held = new Map<string, string>()
   for (const [abs, oid] of mine ?? []) {
@@ -1393,6 +1404,8 @@ export function pageStaysGone(
   held: ReadonlyMap<string, string>,
   /** The tasks that add to its outputs. */
   adders: readonly TaskNode[],
+  /** It is not in this run, which so lays no page of its. */
+  outside = false,
 ): boolean {
   const { node, workspaceRoot, gitFilesCache: run } = args
   if (run === undefined) return false
@@ -1401,7 +1414,10 @@ export function pageStaysGone(
   const { config, projectDir } = node
   const mine = committedOutputOids(config, projectDir, workspaceRoot, gone, run.stagedOids, true)
   // One a task's own pass removed has no source: a record that names it is right.
-  const tasks = [node.id, ...(node.addsToOutputsOf ?? []), ...adders.map((a) => a.id)]
+  // An uncached one's comes back with its source, and no start of it is laid
+  // (`goneStarts`).
+  const own = config.cache === true && !outside ? [node.id] : []
+  const tasks = [...own, ...(node.addsToOutputsOf ?? []), ...adders.map((a) => a.id)]
   return [...(mine?.keys() ?? [])].some(
     (abs) =>
       !held.has(abs) &&
@@ -1491,9 +1507,13 @@ export async function heldOutputsUnkeyed(
   args: ComputeHashArgs,
 ): Promise<ReadonlyMap<string, string> | undefined> {
   const staged = args.gitFilesCache?.stagedOids
-  return staged === undefined || staged.size === 0
-    ? undefined
-    : heldOutputs(args, changedNames(staged))
+  if (staged === undefined || staged.size === 0) return undefined
+  const held = await heldOutputs(args, changedNames(staged))
+  if (args.node.config.cache === true) return held
+  // A page its last pass removed goes back with its source, and the record that names it.
+  if (!cameBack(args.workspaceRoot, args.node.id, args.gitFilesCache)) return held
+  const gone = goneStarts(args, true)
+  return gone === undefined ? held : new Map([...gone, ...(held ?? [])])
 }
 
 /**

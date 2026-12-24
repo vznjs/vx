@@ -72,7 +72,6 @@ import {
   leftAlone,
   noteAt,
   noteOfBytes,
-  followNote,
   noteCommitted,
   dropRunning,
   noteLeftAlone,
@@ -106,6 +105,7 @@ import {
   notUpstreams,
   ranAbove,
   heldByAdders,
+  leftForAdders,
   notePreRun,
   ownLeftovers,
   sweptAway,
@@ -332,16 +332,36 @@ export class OutputGuard {
     if (keepOutputs && attempt === 1 && held !== undefined && !additionsTaken(args))
       if (
         (await this.fromEdit(held)) ||
+        // Of a record popped from a stash too: it names no page its tool removed.
+        // With no source gone, a page missing beside it is one to build again.
+        (goneSources({ node, ...args.run }).length > 0 &&
+          [...held.keys()].every((abs) => heldStat(abs) === undefined) &&
+          (await this.strayRecord(held))) ||
         pageStaysGone({ node, ...args.run }, held, args.run.overlapping?.get(node.id) ?? [])
       ) {
         asIsHere = held
         held = undefined
         leftAsIs.set(args.run, (leftAsIs.get(args.run) ?? new Set()).add(node.id))
       }
+    // Nor does the clean of a task before it lay the record.
+    if (!keepOutputs && attempt === 1 && held !== undefined) {
+      const outside = node.outsideAdders ?? []
+      for (const a of [...(args.run.overlapping?.get(node.id) ?? []), ...outside]) {
+        if (a.config.cache !== true || a.config.outputs?.clean !== false) continue
+        // One not in this run lays no page with it: committed so, it named one that isn't there.
+        if (!pageStaysGone({ node: a, ...args.run }, held, [], outside.includes(a))) continue
+        // One of this task's own that that one wrote again is laid as ever.
+        const own = entriesHold(args, node, false)
+        const names = entriesHold(args, a, false)
+        held = new Map([...held].filter(([f]) => own(f) || !names(f) || heldStat(f) === undefined))
+      }
+    }
     // Nor does one that adds to such a task's lay a page that task went on from.
     const asIs = leftAsIs.get(args.run)
     if (asIs !== undefined && node.addsToOutputsOf?.some((id) => asIs.has(id)) === true)
       held = held && new Map([...held].filter(([abs]) => heldStat(abs) === undefined))
+    if (attempt === 1 && keepOutputs && (node.outputsAddedToBy?.length ?? 0) > 0)
+      this.popped = await this.strayRecord(held)
     const stamps = additive && (write || cleans)
     const lies = attempt === 1 && cleans && !additive && (await this.asItLies(held))
     if (lies) await this.noteLain()
@@ -356,7 +376,7 @@ export class OutputGuard {
         // tells of the last build's, and it would write only what changed.
         (held?.size ?? 0) === 0 &&
         !leftHalfWay(args) &&
-        !this.fileGone() &&
+        !(this.fileGone() && !((await this.strayRecord(held)) && this.goneFromGit())) &&
         !(await this.halfGone()) &&
         ((await this.strayRecord(held)) || !(await this.unknownFound())) &&
         !(await this.cutShort(held))
@@ -368,6 +388,7 @@ export class OutputGuard {
     if (attempt > 1) this.putBackFound()
     // An additive task leaves what the tasks it adds to laid: their work.
     const laid = additive ? this.laidAbove() : undefined
+    const known = held
     if (held !== undefined && laid !== undefined)
       // What is not there no task laid, whatever its globs say.
       held = new Map([...held].filter(([f]) => !laid(f) || heldStat(f) === undefined))
@@ -375,7 +396,7 @@ export class OutputGuard {
     // over nothing a task before this one laid.
     if (asIsHere !== undefined && laid !== undefined)
       this.starting = new Map([...asIsHere].filter(([f]) => !laid(f)))
-    const spared = cleans && !additionsTaken(args) ? await this.sparedPages(held) : undefined
+    const spared = cleans && !additionsTaken(args) ? await this.sparedPages(held, known) : undefined
     // Nor does git's version go over one: this task's entry names each that git
     // holds, whoever wrote it.
     if (spared !== undefined && held !== undefined)
@@ -397,7 +418,7 @@ export class OutputGuard {
       )
     }
     if (attempt === 1 && cleans) await this.clearLaterWriters()
-    if (stamps && attempt === 1) await this.clearEarlierRun(held)
+    if (stamps && attempt === 1) await this.clearEarlierRun(held, spared?.page)
     if (stamps && outputs.length > 0) {
       const endStamp = span('miss: stamp outputs')
       if (this.stampedBefore === undefined) {
@@ -617,6 +638,8 @@ export class OutputGuard {
     return { some, absent }
   }
 
+  /** Whether a record popped from a stash lay there as the first attempt began (`strayRecord`). */
+  private popped = false
   /** The pages the clean left for a dependant (`sparedPages`), by change time. */
   private readonly spared = new Map<string, number | undefined>()
 
@@ -635,13 +658,15 @@ export class OutputGuard {
    */
   private async sparedPages(
     held?: ReadonlyMap<string, string>,
+    /** `held`, with those that a task before this one laid: none of them is a stray. */
+    known = held,
   ): Promise<{ page: (f: string) => boolean; named: (f: string) => boolean } | undefined> {
     const { node, run } = this.args
     const adders = (run.overlapping?.get(node.id) ?? []).filter(
       (a) => a.config.outputs?.clean === false,
     )
     if (adders.length === 0) return undefined
-    if (!(held !== undefined && (await this.fromEdit(held))) && !(await this.strayRecord(held)))
+    if (!(held !== undefined && (await this.fromEdit(held))) && !(await this.strayRecord(known)))
       return undefined
     const own = entriesHold(this.args, node, false)
     const theirs = adders.map((a) => entriesHold(this.args, a, false))
@@ -820,20 +845,39 @@ export class OutputGuard {
     })
   }
 
+  /**
+   * Whether git holds each file the last entry has and the folder misses: one
+   * deleted before a `git stash`, gone again with the pop that brought back the
+   * tool's record, which so names none of them.
+   */
+  private goneFromGit(): boolean {
+    const staged = this.args.run.gitFilesCache?.stagedOids
+    return staged !== undefined && this.missing().every((abs) => staged.has(abs))
+  }
+
   /** `halfGone` of a task that adds to another's outputs: that one's restore took some of its files. */
   private partGone(left = lastOwnFiles(this.args)): boolean {
+    // With neither a note nor an entry nothing tells what there was.
+    if (left === undefined && lastHere(this.args).length === 0)
+      return this.args.node.config.cache === true
+    return this.missing(left).length > 0
+  }
+
+  /** The files (absolute) the last run or hit here left, or else its entry names, that are not there. */
+  private missing(left = lastOwnFiles(this.args)): string[] {
     const { node, run } = this.args
     // What the last run or hit here left says it outright.
-    if (left !== undefined) return [...left].some((f) => lstatOrAbsent(f) === undefined)
+    if (left !== undefined) return [...left].filter((f) => lstatOrAbsent(f) === undefined)
     const last = lastHere(this.args)[0]
-    if (last === undefined) return node.config.cache === true
+    if (last === undefined) return []
     const rows = run.cache.memo.loadOutputFilesBatch([last]).get(last) ?? []
-    return rows.some((r) => {
-      const at = r.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
-        ? path.join(run.workspaceRoot, r.path.slice(WORKSPACE_OUTPUT_PREFIX.length))
-        : path.join(node.projectDir, r.path)
-      return lstatOrAbsent(at) === undefined
-    })
+    return rows
+      .map((r) =>
+        r.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
+          ? path.join(run.workspaceRoot, r.path.slice(WORKSPACE_OUTPUT_PREFIX.length))
+          : path.join(node.projectDir, r.path),
+      )
+      .filter((at) => lstatOrAbsent(at) === undefined)
   }
 
   /**
@@ -975,7 +1019,7 @@ export class OutputGuard {
       if (laid?.(abs) === true && noteAt(run.workspaceRoot, abs, st) === undefined) {
         this.passedBy.set(abs, identityOf(st))
         // Of the same bytes and a new date (`git stash pop`), its doubt is that task's still.
-        const oid = git.cleanAtListing(abs) ?? git.stagedOid(abs)
+        const oid = git.cleanAtListing(abs) ?? git.stagedOid(abs) ?? now.get(abs)
         if (noteOfBytes(run.workspaceRoot, abs, oid) !== undefined)
           this.noted.add(relPosix(run.workspaceRoot, abs))
         if (oid !== undefined && (await run.cache.memo.hashFile(abs).catch(() => null)) === oid)
@@ -1130,8 +1174,6 @@ export class OutputGuard {
           judged.set(abs, { id: identityOf(now), ...bytes })
           if (!drifts) seen = { seen: identityOf(now) }
         }
-        // The sandbox's own link moved its change time: the note on it holds still.
-        if (was !== undefined && identityOf(was) !== identityOf(now)) followNote(root, abs, was)
         // An entry's stamp says only that a run saved it, not whose it is.
         if (own !== undefined && noteAt(root, abs, now) === undefined)
           wrote.push({ abs, start: own, left: true, ...seen })
@@ -1414,9 +1456,22 @@ export class OutputGuard {
     const under = run.laterWriters!.under(node.id)
     const above = heldAbove(this.args, under)
     const kept = keptAbove(this.args, under)
-    const stays = (abs: string): boolean => above.has(abs) || kept(abs)
+    const adders = [node, ...(run.overlapping?.get(node.id) ?? [])]
     for (const w of later) {
       if ((w.config.outputs?.clean ?? run.cleanOutputs ?? true) === false) continue
+      // One a task between them keeps, and has no need to write: its tool's record
+      // names it still.
+      const between = adders
+        .filter(
+          (a) =>
+            a.id !== w.id &&
+            a.config.cache === true &&
+            a.config.outputs?.clean === false &&
+            w.addsToOutputsOf?.includes(a.id) === true,
+        )
+        .map((a) => entriesHold(this.args, a, false))
+      const stays = (abs: string): boolean =>
+        above.has(abs) || kept(abs) || between.some((holds) => holds(abs))
       const left = ownLeftovers(
         {
           cache: run.cache,
@@ -1458,7 +1513,11 @@ export class OutputGuard {
    * task's clean does. What its upstreams hold stays, and all of it where the
    * task keeps its outputs whole.
    */
-  private async clearEarlierRun(held?: ReadonlyMap<string, string>): Promise<void> {
+  private async clearEarlierRun(
+    held?: ReadonlyMap<string, string>,
+    /** A page its dependant's record names still (`sparedPages`). */
+    spared: (abs: string) => boolean = () => false,
+  ): Promise<void> {
     const { args, cleanArgs, wsCleanArgs } = this
     const { node, run } = args
     const { outputs, wsOutputs, keepOutputs } = this.policy
@@ -1491,7 +1550,7 @@ export class OutputGuard {
     }
     if (outputs.length > 0) {
       const rels = (await resolveOutputs(cleanArgs))
-        .filter((f) => !owned(f))
+        .filter((f) => !owned(f) && !spared(f))
         .map((f) => relPosix(node.projectDir, f))
       if (rels.length > 0)
         await cleanOutputPaths({
@@ -1504,7 +1563,7 @@ export class OutputGuard {
     }
     if (wsOutputs.length > 0) {
       const rels = (await resolveWorkspaceOutputs(wsCleanArgs))
-        .filter((f) => !owned(f))
+        .filter((f) => !owned(f) && !spared(f))
         .map((f) => relPosix(run.workspaceRoot, f))
       if (rels.length > 0)
         await cleanOutputPaths({
@@ -1588,7 +1647,9 @@ export class OutputGuard {
       const [files, wsFiles] = [await this.outputsNow(), await this.wsOutputsNow()]
       // One a dependant wrote again is still this task's: an entry of its own names it.
       const ours = entriesHold(this.args, this.args.node, false)
-      const added = (f: string): boolean => theirs(f) && !ours(f)
+      // One popped with the record that names it is in step with that.
+      const found = this.popped ? () => false : leftForAdders(this.args)
+      const added = (f: string): boolean => !ours(f) && (theirs(f) || found(f))
       if (files.some(added)) mine.ownOutputFiles = files.filter((f) => !added(f))
       if (wsFiles.some(added)) mine.ownWsOutputFiles = wsFiles.filter((f) => !added(f))
       return mine

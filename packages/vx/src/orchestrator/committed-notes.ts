@@ -273,6 +273,19 @@ export function followNote(root: string, abs: string, was: Parameters<typeof ide
   }
 }
 
+/** `note` names the file as it is now, where the file still holds the note's bytes. */
+function redate(root: string, rel: string, note: Note): void {
+  const abs = path.join(root, rel)
+  const st = lstatOrAbsent(abs)
+  if (st === undefined || note.at === identityOf(st)) return
+  try {
+    if (note.bytes !== bytesOf(abs)) return
+    writeFileSync(noteOf(root, rel), JSON.stringify({ ...note, at: identityOf(st) }))
+  } catch {
+    // A tree vx cannot write.
+  }
+}
+
 /** The note on `abs`, whose bytes it holds again (`git stash pop`), where git still holds what the note says. */
 export function noteOfBytes(root: string, abs: string, oid: string | undefined): Note | undefined {
   const rel = relPosix(root, abs)
@@ -284,12 +297,6 @@ export function noteOfBytes(root: string, abs: string, oid: string | undefined):
   } catch {
     return undefined
   }
-}
-
-/** Whether the note on `abs` is of other bytes than it holds: a version of another branch, say. */
-export function noteOfOthers(root: string, abs: string): boolean {
-  const note = read(root, relPosix(root, abs))
-  return note !== undefined && note.bytes !== bytesOf(abs)
 }
 
 /** Notes that `files` (absolute), as they are now, were left by a task that started from `start` (absent: git's). */
@@ -968,7 +975,13 @@ export function noteLeftAlone(
   const users: { abs: string; start?: OwnStart; left: true; made?: Made | undefined }[] = []
   for (const rel of rels) {
     const note = read(root, rel)
-    if (note === undefined || note.left === true) continue
+    if (note === undefined) continue
+    if (note.left === true) {
+      // Laid again by vx, or linked by the sandbox: its bytes are still the ones
+      // noted, and the next run would take the new times for a user's save.
+      redate(root, rel, note)
+      continue
+    }
     if (note.unsure !== undefined && others.has(rel)) continue
     const abs = path.join(root, rel)
     const st = lstatOrAbsent(abs)
