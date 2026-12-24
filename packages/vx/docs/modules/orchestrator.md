@@ -3239,7 +3239,8 @@ export function openRemotes(
    unless a plugin fills the `project` stage, or the default `build`.
 3. **Package + task structure** — `buildPackageGraph`,
    `computeNestedProjectDirs` (once for the key, and once more with the
-   nested workspaces the lock records, `discoveryOf(...).walls`, for the
+   nested workspaces (`discoveryOf(...).walls`, which the lock records, and
+   the git worktrees inside the checkout, `worktreesUnder`), for the
    output readers: `outputWallsOf(nestedDirsByProject)` returns it, the
    map itself when there is none), `expandRequested` (plus
    `unresolvedRequests`, the same predicate run in reverse to name the

@@ -79,6 +79,7 @@ export {
   restorableOutput,
   restorableOutputDir,
   projectFoldersOf,
+  setNestedWorktrees,
   setProjectRels,
   treeRoot,
   firstThree,

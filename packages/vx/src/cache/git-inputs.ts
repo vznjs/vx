@@ -277,6 +277,37 @@ export interface RepoFacts {
   gitDir: string
 }
 
+/**
+ * The other worktrees of this repository that lie under `root` and `holds` a
+ * workspace of their own, absolute. git ignores them as a rule
+ * (`.claude/worktrees/x`), so `vx lock` records none.
+ */
+export function worktreesUnder(root: string, holds: (dir: string) => boolean): string[] {
+  const facts = repoFacts(root)
+  if (facts === null) return []
+  const at = path.join(path.resolve(root, facts.commonDir), 'worktrees')
+  let names: string[]
+  try {
+    names = readdirSync(at)
+  } catch {
+    // quiet: none was ever added
+    return []
+  }
+  return names.flatMap((name) => {
+    try {
+      const link = readFileSync(path.join(at, name, 'gitdir'), 'utf8').trim()
+      // Relative with `worktree.useRelativePaths`.
+      const real = realpathSync(path.dirname(path.resolve(at, name, link)))
+      const rel = path.relative(realpathSync(root), real)
+      const outside = rel === '' || rel === '..' || rel.startsWith('../')
+      return outside || !holds(path.join(real, facts.prefix)) ? [] : [path.join(root, rel)]
+    } catch {
+      // quiet: its folder is gone, and git prunes it
+      return []
+    }
+  })
+}
+
 const repoFactsMemo = new Map<string, RepoFacts>()
 
 /**

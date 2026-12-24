@@ -13,6 +13,7 @@ import {
   owedIfStranded,
   relPosix,
   restorableOutput,
+  setNestedWorktrees,
   setProjectRels,
   rootedGlob,
   type SecretBroker,
@@ -38,6 +39,7 @@ import {
   applyGitEnumeration,
   gitPathspecs,
   rootOutputHeads,
+  committedPackages,
   MAX_SCOPED_PATHSPECS,
   startGitEnumeration,
   checkBlobSizes,
@@ -50,6 +52,7 @@ import { clockDir, measureFsClockLag } from '../memo/index.js'
 import {
   buildPackageGraph,
   computeNestedProjectDirs,
+  workspaceMembers,
   findWorkspaceRoot,
   configuredBaseBranch,
   DEPENDENCIES_LOCK_NAME,
@@ -119,6 +122,7 @@ import { createHashCache, type HashCache, setUnkeyedWriters } from './task-hash.
 import { type Logger, warnOf } from '../report/index.js'
 import type { CoreRunOptions, RunOptions } from './options.js'
 import { resolveSetting, runRules, settingEnv } from '../settings.js'
+import { worktreeWalls } from './worktree-walls.js'
 
 export interface PreparedRun {
   workspaceRoot: string
@@ -356,10 +360,8 @@ export async function prepareRunLocked(
       [...nodes.values()].some((n) => (n.config.outputs?.workspaceFiles?.length ?? 0) > 0)
         ? (await load.everyProject()).projects
         : load.projects
-    setProjectRels(
-      workspaceRoot,
-      [...everyLoaded.values()].map((p) => relPosix(workspaceRoot, p.dir)),
-    )
+    const projectRels = [...everyLoaded.values()].map((p) => relPosix(workspaceRoot, p.dir))
+    setProjectRels(workspaceRoot, projectRels)
     setLinkedOutputClash(workspaceRoot, {
       tasks: (projectDir) => {
         for (const p of load.projects.values()) {
@@ -386,6 +388,13 @@ export async function prepareRunLocked(
     })
     setUnkeyedWriters(hashCache, unkeyedWriters(nodes, workspaceRoot))
     const git = await enumerateGit(options, ws, store, asked, graph, hashCache, countDependents)
+    const kept = committedPackages(
+      [...nodes.values()].map((n) => n.config),
+      workspaceRoot,
+      git.gitFilesCache,
+      workspaceMembers,
+    )
+    if (kept.length > 0) setProjectRels(workspaceRoot, [...projectRels, ...kept])
     const { keyOnly, excluded } = await applyKeyStages(
       options,
       log,
@@ -732,7 +741,12 @@ async function judgeRequests(options: CoreRunOptions, ws: Workspace, scope: Scop
   // its files under its default `build`, so a parent's glob that folded or
   // cleaned them crossed a boundary.
   const nestedDirsByProject = computeNestedProjectDirs(projectMetas)
-  const nestedWorkspaces = discoveryOf(projectMetas).walls ?? []
+  const worktrees = worktreeWalls(ws.workspaceRoot)
+  const nestedWorkspaces = [...(discoveryOf(projectMetas).walls ?? []), ...worktrees]
+  setNestedWorktrees(
+    ws.workspaceRoot,
+    worktrees.map((dir) => relPosix(ws.workspaceRoot, dir)),
+  )
   if (nestedWorkspaces.length > 0)
     outputWalls.set(nestedDirsByProject, computeNestedProjectDirs(projectMetas, nestedWorkspaces))
 
