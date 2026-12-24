@@ -536,3 +536,32 @@ n=$(for f in a b; do echo "$f $(cat $1/$f)"; done)
   },
   TIMEOUT,
 )
+
+// Its pages lie in the committed `dist` as they should, and the first task's
+// entry holds them: with no file of its own, it was saved in no run.
+it(
+  'a task that finds its pages of a committed dist right is a hit from then on',
+  async () => {
+    const copy = (f: string) =>
+      `exec: { command: 'mkdir -p dist; cmp -s src/${f} dist/${f} || cp src/${f} dist/${f}; echo ran-${f}' }, cache: true, outputs: { files: ['dist/**'] }, inputs: { files: ['src/${f}'] }`
+    await setUp(`{ one: { ${copy('one')} }, build: { ${copy('two')}, dependsOn: ['one'] } }`)
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    await mkdir(path.join(app, 'dist'))
+    for (const f of ['one', 'two']) await writeFile(path.join(app, 'dist', f), 'v1\n')
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    expect(await run()).not.toContain('not saved')
+    expect(await run()).not.toContain('↑')
+    // CONTROL: the entry with no file of its own stands for no other build.
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await run()
+    expect([dist(), holds('two')]).toEqual([['one', 'two'], 'v1'])
+    await src('two', 'v2')
+    await run()
+    expect(holds('two')).toBe('v2')
+    await src('two', 'v1')
+    await run()
+    expect(holds('two')).toBe('v1')
+  },
+  TIMEOUT,
+)

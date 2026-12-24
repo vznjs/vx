@@ -269,6 +269,8 @@ export function noteCommitted(
   files: readonly {
     abs: string
     start?: OwnStart | undefined
+    /** Git's version its command started from, where it had no other start: its index may be another now. */
+    git?: string | undefined
     unsure?: Note['unsure']
     /** Not written by a command now: `true` where one ran and left it alone, `'laid'` by a hit. */
     left?: true | 'laid'
@@ -281,7 +283,7 @@ export function noteCommitted(
   try {
     mkdirSync(dirOf(root), { recursive: true })
     const known = (f: (typeof files)[number]): string | undefined =>
-      f.start?.git ?? git?.stagedOids.get(f.abs) ?? git?.cleanAtListing(f.abs)
+      f.start?.git ?? f.git ?? git?.stagedOids.get(f.abs) ?? git?.cleanAtListing(f.abs)
     const oids = indexOids(
       root,
       files.filter((f) => known(f) === undefined).map((f) => f.abs),

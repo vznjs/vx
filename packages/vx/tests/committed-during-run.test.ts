@@ -1,0 +1,112 @@
+// A committed output, or one a tool keeps, while something else happens to it:
+// text unstaged under the command, a retry, a folder deleted between two runs.
+
+import { mkdir, readFile, rm } from 'node:fs/promises'
+import { existsSync, readdirSync } from 'node:fs'
+import { expect, it } from 'bun:test'
+import { at, freshEach, HIT, root, TIMEOUT } from './helpers/committed-adder.js'
+import { writeLocalWorkspace } from './helpers/local-workspace.js'
+import { vxSync } from './helpers/vx.js'
+import { git } from './helpers/workspace.js'
+
+freshEach()
+
+async function setUp(task: string, files: Record<string, string>): Promise<void> {
+  await Bun.write(at('vx.config.mjs'), `export default { tasks: { build: ${task} } }`)
+  for (const [f, text] of Object.entries(files)) await Bun.write(at(f), text)
+  await writeLocalWorkspace(root)
+  git(root, 'add', '-A')
+  git(root, 'commit', '-q', '-m', 'fixture')
+}
+const build = (code = 0): string => {
+  const r = vxSync(root, ['run', 'build'])
+  expect(r.code, r.text).toBe(code)
+  return r.text
+}
+const text = (f: string): Promise<string> => readFile(at(f), 'utf8')
+
+it(
+  'text unstaged while the command ran starts the next one',
+  async () => {
+    await setUp(
+      `{ exec: { command: 'cat src/a >> out/page; [ ! -e .t ] || { rm .t; git restore --staged .; }' },
+         inputs: { files: ['src/**'] }, outputs: { files: ['out/**'] } }`,
+      { 'src/a': 'a\n', 'out/page': 'old text\n' },
+    )
+    build()
+    await Bun.write(at('out/page'), 'new text\n')
+    git(root, 'add', '-A')
+    build()
+    build()
+    for (const next of ['b\n', 'c\n']) {
+      await Bun.write(at('src/a'), next)
+      await Bun.write(at('.t'), '')
+      build()
+      expect(await text('out/page')).toBe(`new text\n${next}`)
+    }
+  },
+  TIMEOUT,
+)
+
+it(
+  'a second try of an uncached task that keeps its outputs starts from the committed file',
+  async () => {
+    await setUp(
+      `{ exec: { command: 'echo one >> out/list; [ -e .t ] || { touch .t; exit 1; }', retries: 1 },
+         outputs: { files: ['out/**'], clean: false } }`,
+      { 'out/list': 'head\n' },
+    )
+    build()
+    expect(await text('out/list')).toBe('head\none\n')
+  },
+  TIMEOUT,
+)
+
+it(
+  'an uncached task whose folder went beside its record starts from nothing',
+  async () => {
+    await setUp(
+      `{ exec: { command: 'mkdir -p dist; touch .tinfo; for f in $(ls src); do cmp -s src/$f .t$f || { cp src/$f dist/$f; cp src/$f .t$f; }; done' },
+         outputs: { files: ['dist/**', '.t*'], clean: false } }`,
+      { 'src/p': 'p\n', 'src/q': 'q\n', '.gitignore': '.vx/cache/\n.t*\ndist\n' },
+    )
+    build()
+    await rm(at('dist'), { recursive: true })
+    await Bun.write(at('src/p'), 'p2\n')
+    build()
+    expect(readdirSync(at('dist')).toSorted()).toEqual(['p', 'q'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a second try starts from the committed folder a failed one made a file of',
+  async () => {
+    await setUp(
+      `{ exec: { command: '[ -e .t ] || { touch .t; rm -rf out/sub; echo x > out/sub; exit 1; }; cat src/a >> out/sub/list', retries: 1 },
+         inputs: { files: ['src/**'] }, outputs: { files: ['out/**'], clean: false }, cache: true }`,
+      { 'src/a': 'a\n', 'out/sub/list': 'head\n' },
+    )
+    build()
+    expect(await text('out/sub/list')).toBe('head\na\n')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a folder moved away and back while the command read it is no build of its key',
+  async () => {
+    await setUp(
+      `{ exec: { command: '[ -e .t ] || { touch .t; mv src .tsrc; mv .tnew src; }; mkdir -p out; cp src/a out/a; [ ! -e .tsrc ] || { mv src .tnew; mv .tsrc src; }' },
+         inputs: { files: ['src/**'] }, outputs: { files: ['out/**'] }, cache: true }`,
+      { 'src/a': 'a\n', '.gitignore': '.vx/cache/\n.t*\nout\n' },
+    )
+    await mkdir(at('.tnew'))
+    await Bun.write(at('.tnew/a'), 'other\n')
+    build()
+    expect(build()).not.toMatch(HIT)
+    expect(await text('out/a')).toBe('a\n')
+    expect(existsSync(at('.tsrc'))).toBe(false)
+  },
+  TIMEOUT,
+)

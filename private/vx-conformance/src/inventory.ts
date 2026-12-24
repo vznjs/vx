@@ -68,6 +68,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'cleaned-tracked-reader',
     'cli-task-names',
     'committed-case',
+    'committed-during-run',
     'committed-git',
     'committed-git-during',
     'committed-notes',
@@ -1556,6 +1557,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'workspace-files-shared-memo',
     'workspace-output-config',
     'written-rows',
+    'written-while-clearing',
     'zstd-frames',
     // private/: never shipped
     'vx-bench/ab',

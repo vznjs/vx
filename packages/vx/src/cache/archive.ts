@@ -1350,7 +1350,10 @@ function usageOf(raw: unknown): ExecUsage | undefined {
  * it gives the files it writes: `at` (`DeclaredOutputs.datedAt`), or now.
  */
 export class Dated extends Map<string, number> {
-  constructor(readonly at: number | undefined) {
+  constructor(
+    readonly at: number | undefined,
+    readonly savedOver?: (abs: string) => boolean,
+  ) {
     super()
   }
 }

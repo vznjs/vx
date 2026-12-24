@@ -358,3 +358,21 @@ for (const flag of ['--no-cache', '--exclude-dependencies'])
     },
     TIMEOUT,
   )
+
+it(
+  'an old page of an uncached later task is in no entry made after vx cache clean',
+  async () => {
+    await setUp(`{ gen: ${task('js', "inputs: { files: ['src/**', 'inc.mjs'] },")},
+      build: { dependsOn: ['gen'], exec: { command: 'echo page > dist/$(cat page).html' },
+        inputs: { files: ['page'] }, outputs: { files: ['dist/*.html'] }, cache: false } }`)
+    await writeFile(path.join(app, 'page'), 'old')
+    await run()
+    await vx(root, ['cache', 'clean'])
+    await writeFile(path.join(app, 'page'), 'new')
+    await src('one', 'v2')
+    await run()
+    await fresh()
+    expect(dist()).toEqual(['new.html', 'one.js', 'two.js'])
+  },
+  TIMEOUT,
+)

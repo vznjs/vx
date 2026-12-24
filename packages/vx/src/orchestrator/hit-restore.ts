@@ -53,6 +53,7 @@ import {
 import type { ExecuteArgs } from './execute-task.js'
 import {
   identityOf,
+  savedSince,
   isFileOrLink,
   keepUnsure,
   cleanStill,
@@ -399,10 +400,23 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
     const heldWsRels = hit.outputFiles
       .filter((p) => p.startsWith(WORKSPACE_OUTPUT_PREFIX))
       .map((p) => p.slice(WORKSPACE_OUTPUT_PREFIX.length))
-    const changed = changedSince(args, [
+    const mayHold = [
       ...heldRels.map((r) => path.join(node.projectDir, r)).filter(cleanArgs.committed),
       ...heldWsRels.map((r) => path.join(args.run.workspaceRoot, r)).filter(wsCleanArgs.committed),
-    ])
+    ]
+    const idOf = (abs: string): string | undefined => {
+      const st = lstatOrAbsent(abs)
+      return st === undefined ? undefined : identityOf(st)
+    }
+    const seen = new Map(mayHold.map((abs) => [abs, idOf(abs)]))
+    // Saved while the restore ran, which takes a second over 4,000 files: the user's, as one saved right after it.
+    const kept = new Set<string>()
+    const savedOver = (abs: string): boolean => {
+      if (!seen.has(abs) || idOf(abs) === seen.get(abs)) return false
+      kept.add(abs)
+      return true
+    }
+    const changed = changedSince(args, mayHold)
     if (changed !== undefined)
       throw new ArtifactVanishedError(
         hash,
@@ -544,13 +558,17 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         workspaceFiles: wsOutputs,
         ...(absent !== undefined ? { absent } : {}),
         ...dated,
+        savedOver,
       })
       noteCommitted(
         args.run.workspaceRoot,
         committedAt.flatMap(({ abs, at, start }) => {
           const st = lstatOrAbsent(abs)
-          return st !== undefined && identityOf(st) !== at
-            ? [{ abs, start, left: 'laid' as const }]
+          if (st === undefined || kept.has(abs)) return []
+          if (identityOf(st) !== at) return [{ abs, start, left: 'laid' as const }]
+          // Left as it lay: a note of other bytes, from another branch, says nothing of it.
+          return noteAt(args.run.workspaceRoot, abs, st) === undefined
+            ? [{ abs, start, left: 'laid' as const, seen: '' }]
             : []
         }),
         args.run.gitFilesCache,
@@ -818,6 +836,18 @@ function changedSince(args: ExecuteArgs, files: readonly string[]): string | und
   const { gitFilesCache: git, workspaceRoot } = args.run
   if (git === undefined) return undefined
   const theirs = wroteBefore(args)
+  // Edited before the run and saved once more since: the key names the first edit.
+  const again = files.find((abs) => {
+    if (git.cleanAtListing(abs) !== undefined) return false
+    const st = heldStat(abs)
+    return (
+      st !== undefined &&
+      st.ctimeMs >= args.run.runStartedAtMs &&
+      !theirs(st) &&
+      savedSince(workspaceRoot, abs)
+    )
+  })
+  if (again !== undefined) return again
   const touched = files.filter((abs) => {
     if (git.cleanAtListing(abs) === undefined) return false
     const st = heldStat(abs)

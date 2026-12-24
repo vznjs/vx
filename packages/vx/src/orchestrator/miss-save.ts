@@ -461,8 +461,14 @@ export async function saveMiss(
   // the folder left standing, and every later hit was up to date with none.
   // One look: the save's verdict and the `gone` it hands dependants agree.
   const missingNow = noFiles ? a.outputsMissing?.() : undefined
+  // One that adds to a folder other tasks fill, and had nothing to write there:
+  // the files lie there as theirs, whose entries its key folds. Refused, a tool
+  // that writes only what changed ran on every run over a committed `dist`.
+  const adds = a.ownOutputFiles !== undefined || a.ownWsOutputFiles !== undefined
   const empty =
-    noFiles && (tree.emptyDirs.length + wsTree.emptyDirs.length === 0 || missingNow === true)
+    noFiles &&
+    (missingNow === true ||
+      (tree.emptyDirs.length + wsTree.emptyDirs.length === 0 && !(adds && missingNow === false)))
   // A literal output the attempt found and the tree lacks was deleted as the
   // task ended: the entry would hold the others alone, up to date on every
   // hit. Judged on the tree the save packs, not a second look at the disk

@@ -114,7 +114,9 @@ import {
   additionsTaken,
   lastEnded,
   lastOwnFiles,
+  lastGlobs,
   leftHalfWay,
+  noteGlobs,
   noteOwnFiles,
   tookFiles,
 } from './kept-notes.js'
@@ -374,7 +376,7 @@ export class OutputGuard {
         cleanArgs.committed,
         this.committedBefore,
       )
-    } else if (keepOutputs && write && outputs.length > 0) {
+    } else if (keepOutputs && (write || cleans) && outputs.length > 0) {
       this.committedBefore = this.checkCommitted(
         node.projectDir,
         retryCanFollow
@@ -420,7 +422,7 @@ export class OutputGuard {
         wsCleanArgs.committed,
         this.wsCommittedBefore,
       )
-    } else if (keepOutputs && write && wsOutputs.length > 0) {
+    } else if (keepOutputs && (write || cleans) && wsOutputs.length > 0) {
       this.wsCommittedBefore = this.checkCommitted(
         args.run.workspaceRoot,
         retryCanFollow
@@ -459,6 +461,30 @@ export class OutputGuard {
    * under is one the task does not write.
    */
   private async halfGone(): Promise<boolean> {
+    const { some, absent } = await this.globsNow()
+    if (some.length === 0 || absent.length === 0) return false
+    if (this.args.node.config.cache !== true) {
+      const last = lastGlobs(this.args)
+      return absent.some((g) => last.includes(String(g.ws) + g.glob))
+    }
+    const { cache } = this.args.run
+    const last = taskEntryHashes(cache, this.args.node.id)[0]
+    if (last === undefined) return true
+    const rows = cache.memo.loadOutputFilesBatch([last]).get(last) ?? []
+    return absent.some(({ glob, ws }) => {
+      const under = outputMatcher([glob])
+      return rows.some((r) => {
+        const root = r.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
+        return root === ws && under(root ? r.path.slice(WORKSPACE_OUTPUT_PREFIX.length) : r.path)
+      })
+    })
+  }
+
+  /** Which globs of the outputs find a file now, and which none; neither of a single one. */
+  private async globsNow(): Promise<{
+    some: { glob: string; ws: boolean }[]
+    absent: { glob: string; ws: boolean }[]
+  }> {
     const { outputs, wsOutputs } = this.policy
     const sides = [
       { globs: outputs, ws: false },
@@ -468,30 +494,18 @@ export class OutputGuard {
       nots: globs.filter((g) => g.startsWith('!')),
       wanted: globs.filter((g) => !g.startsWith('!')),
     }))
-    if (sides[0]!.wanted.length + sides[1]!.wanted.length < 2) return false
     const absent: { glob: string; ws: boolean }[] = []
-    let some = false
+    const some: { glob: string; ws: boolean }[] = []
+    if (sides[0]!.wanted.length + sides[1]!.wanted.length < 2) return { some, absent }
     for (const { ws, nots, wanted } of sides)
       for (const glob of wanted) {
         const files = ws
           ? await resolveWorkspaceOutputs({ ...this.wsCleanArgs, outputs: [glob, ...nots] })
           : await resolveOutputs({ ...this.cleanArgs, outputs: [glob, ...nots] })
-        if (files.length > 0) some = true
-        else absent.push({ glob, ws })
+        const to = files.length > 0 ? some : absent
+        to.push({ glob, ws })
       }
-    if (!some || absent.length === 0) return false
-    const { cache } = this.args.run
-    const last = taskEntryHashes(cache, this.args.node.id)[0]
-    // An uncached task has none ever: nothing says it writes what is not there.
-    if (last === undefined) return this.args.node.config.cache === true
-    const rows = cache.memo.loadOutputFilesBatch([last]).get(last) ?? []
-    return absent.some(({ glob, ws }) => {
-      const under = outputMatcher([glob])
-      return rows.some((r) => {
-        const root = r.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
-        return root === ws && under(root ? r.path.slice(WORKSPACE_OUTPUT_PREFIX.length) : r.path)
-      })
-    })
+    return { some, absent }
   }
 
   /**
@@ -543,12 +557,12 @@ export class OutputGuard {
     const ours = (f: string): boolean => inEntry(f) || left?.has(f) === true
     const rewritten = (f: string): boolean => adds.some((names) => names(f))
     const added = (f: string): boolean => rewritten(f) && !ours(f)
-    // Nothing noted here yet: an uncached one's files stay, nothing tells whose they are.
+    // Nothing noted here yet: nothing tells whose the files are.
     if (
       endedMs === Number.NEGATIVE_INFINITY ||
       (left === undefined && taskEntryHashes(run.cache, node.id).length === 0)
     )
-      return theirs.length === adders.length
+      return true
     if (!files.every(rewritten) || !wsFiles.every(rewritten)) return true
     const rels = files.filter(added).map((f) => relPosix(node.projectDir, f))
     const wsRels = wsFiles.filter(added).map((f) => relPosix(run.workspaceRoot, f))
@@ -891,6 +905,14 @@ export class OutputGuard {
   async noteLeft(passed: boolean): Promise<void> {
     if (passed && this.policy.keepOutputs)
       noteWiped(this.args.run.workspaceRoot, this.args.node.id, false)
+    if (passed && this.policy.keepOutputs && this.args.node.config.cache !== true) {
+      const { some } = await this.globsNow()
+      if (some.length > 0)
+        noteGlobs(
+          this.args,
+          some.map((g) => String(g.ws) + g.glob),
+        )
+    }
     this.lookAtIndex()
     const { starts } = this
     if (starts === undefined || starts.size + this.passedBy.size === 0) return
@@ -903,7 +925,7 @@ export class OutputGuard {
     const judged = new Map<string, { id: string; bytes?: string | undefined }>()
     this.judged = judged
     const drifts = timesMayMove(root)
-    for (const [abs, { at, was, own, git }] of starts) {
+    for (const [abs, { at, was, own, git, now: asked }] of starts) {
       const st = heldStat(abs)
       if (st === undefined) {
         const again = at !== undefined || removedLast(root, this.args.node.id, abs)
@@ -954,6 +976,8 @@ export class OutputGuard {
         wrote.push({
           abs,
           start: own,
+          // Unstaged while the command ran, git's index holds `HEAD`'s again.
+          git: own === undefined ? (asked ?? git) : undefined,
           ...seen,
           unsure: before === undefined ? 'new' : before.has(relPosix(root, abs)) || undefined,
         })
@@ -1198,7 +1222,7 @@ export class OutputGuard {
       (held?.size ?? 0) === 0 &&
       !leftHalfWay(args) &&
       !additionsTaken(args) &&
-      !this.partGone() &&
+      !(node.config.cache === true ? this.partGone() : await this.halfGone()) &&
       !(await this.cutShort())
     )
       return
@@ -1661,20 +1685,24 @@ export class OutputGuard {
         rewritten(abs) ||
         noUpstreams(abs),
       wasLeft: (abs, was) =>
-        sweptAway(args, abs) ||
-        rewritten(abs) ||
-        rowsAt(abs).some(([, row]) => {
-          // `isOutputsCurrent`'s proof, on the stamp: a link's row holds no mtime.
-          const stamped = (row as OutputFileRow & { stampMtimeMs?: number }).stampMtimeMs
-          return (
-            row.mode !== LINK_MODE &&
-            !row.path.endsWith('/') &&
-            was.size === row.size &&
-            Math.abs(was.mtimeMs - (stamped ?? row.mtimeMs)) < 1 &&
-            was.ino === row.ino &&
-            Math.floor(was.ctimeMs) === row.ctimeMs
-          )
-        }),
+        // A hit takes no committed file away, whoever wrote it. Run on another
+        // machine, the task has no `starts` to say so.
+        (this.removedBefore.has(abs) ||
+          !(this.cleanArgs.committed(abs) || this.wsCleanArgs.committed(abs))) &&
+        (sweptAway(args, abs) ||
+          rewritten(abs) ||
+          rowsAt(abs).some(([, row]) => {
+            // `isOutputsCurrent`'s proof, on the stamp: a link's row holds no mtime.
+            const stamped = (row as OutputFileRow & { stampMtimeMs?: number }).stampMtimeMs
+            return (
+              row.mode !== LINK_MODE &&
+              !row.path.endsWith('/') &&
+              was.size === row.size &&
+              Math.abs(was.mtimeMs - (stamped ?? row.mtimeMs)) < 1 &&
+              was.ino === row.ino &&
+              Math.floor(was.ctimeMs) === row.ctimeMs
+            )
+          })),
     }
   }
 

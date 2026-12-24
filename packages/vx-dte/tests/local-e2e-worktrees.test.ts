@@ -576,6 +576,45 @@ export default { name: 'ad', tasks: {
   ])
 }, 60_000)
 
+// The second task of a committed `dist` removes the page of a deleted source.
+// A worker's build of it was saved, and every hit left the page there.
+it('saves no build of a worker that removed a committed page of a shared dist', async () => {
+  const ws = path.join(root, '.vx/workspace.mjs')
+  const text = await readFile(ws, 'utf8')
+  const rules = 'export default { run: { rules: { exclusiveOutputs: false } },'
+  await writeFile(ws, text.replace('export default {', rules))
+  const git = (...a: string[]) =>
+    Bun.spawnSync(['git', '-c', 'user.email=t@vx.local', '-c', 'user.name=t', ...a], { cwd: root })
+  const page = (kind: string, more = '') => `${kind}: { ${more} exec: { command:
+    'mkdir -p dist; for f in ${kind}/*; do cp $f dist/$(basename $f).${kind}; done; for o in dist/*.${kind}; do [ -f ${kind}/$(basename $o .${kind}) ] || rm $o; done' },
+    inputs: { files: ['${kind}/**'] }, outputs: { files: ['dist/**'] }, cache: true }`
+  await commitProject(
+    'cd',
+    `export default { name: 'cd', tasks: { ${page('js')}, ${page('css', "dependsOn: ['js'],")} } }`,
+    {
+      '.gitignore': '',
+      'js/a': '1\n',
+      'css/a': '1\n',
+      'css/b': '1\n',
+      'dist/a.js': '1\n',
+      'dist/a.css': '1\n',
+      'dist/b.css': '1\n',
+    },
+  )
+  const run = (id: string) => {
+    const r = vx(['run', 'cd#css'], id)
+    expect([r.exitCode, r.stdout.toString() + r.stderr.toString()]).toEqual([0, expect.any(String)])
+  }
+  run('cd-1')
+  await rm(path.join(root, 'cd/css/b'))
+  git('commit', '-qam', 'no b')
+  run('cd-2')
+  // Another checkout of this commit has the page.
+  git('checkout', '-q', '--', 'cd/dist')
+  run('cd-3')
+  expect((await readdir(path.join(root, 'cd/dist'))).toSorted()).toEqual(['a.css', 'a.js'])
+}, 60_000)
+
 /** Project `dir` of `config`, its other `files` and a `.gitignore` of `dist`, committed. */
 
 // A run whose vx was killed never closed: its worktrees stay until the next

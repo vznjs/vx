@@ -106,6 +106,7 @@ export class FoundOutputs {
           ? path.join(this.stage(), `replaced-${String(this.asides++)}`)
           : undefined
       if (kept !== undefined) copyFileSync(f, kept, constants.COPYFILE_FICLONE)
+      this.makeWay(path.dirname(f))
       rmSync(f, { recursive: true, force: true })
       mkdirSync(path.dirname(f), { recursive: true })
       if (copy.link !== undefined) {
@@ -122,6 +123,16 @@ export class FoundOutputs {
       else this.replaced.set(f, { at: kept, left: now })
     }
     return out
+  }
+
+  /** Removes a file a failed attempt put in the place of `dir`, or of a folder above it. */
+  private makeWay(dir: string): void {
+    for (let at = dir; at.length > this.workspaceRoot.length; at = path.dirname(at)) {
+      const st = lstatOrAbsent(at)
+      if (st === undefined) continue
+      if (st.isFile()) rmSync(at)
+      return
+    }
   }
 
   /** `files` hold their start again, laid by vx after `putBack`: no attempt wrote them. */

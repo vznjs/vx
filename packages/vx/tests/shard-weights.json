@@ -131,6 +131,7 @@
   "colors.test.ts": 4,
   "command-windows-scale.test.ts": 337,
   "committed-case.test.ts": 21,
+  "committed-during-run.test.ts": 9000,
   "committed-git-during.test.ts": 45000,
   "committed-git.test.ts": 45000,
   "committed-notes.test.ts": 23115,
@@ -969,5 +970,6 @@
   "write-file-signal.test.ts": 133,
   "write-through-link.test.ts": 1284,
   "written-rows.test.ts": 987,
+  "written-while-clearing.test.ts": 60,
   "zstd-frames.test.ts": 59
 }

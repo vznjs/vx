@@ -216,6 +216,11 @@ export interface DeclaredOutputs {
    * out newer than its dependant's, and `tsc -b` or make rebuilt it.
    */
   datedAt?: number
+  /**
+   * Asked right before a file (absolute path) is replaced: true where a user
+   * saved it since the caller looked, and it stays as it is.
+   */
+  savedOver?: (abs: string) => boolean
 }
 
 /** Metadata supplied at ingest time — values the artifact does not carry. */

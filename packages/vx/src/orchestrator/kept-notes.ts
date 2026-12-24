@@ -118,6 +118,21 @@ export function noteOwnFiles(args: ExecuteArgs, files: readonly string[]): void 
   ])
 }
 
+const globsOf = (args: ExecuteArgs): string => `${fileOf(args)}.globs`
+
+/** The output globs the last pass here of an uncached keeper left files under: no entry of it says so. */
+export function lastGlobs(args: ExecuteArgs): readonly string[] {
+  try {
+    return JSON.parse(readFileSync(globsOf(args), 'utf8')) as string[]
+  } catch {
+    return []
+  }
+}
+
+export function noteGlobs(args: ExecuteArgs, globs: readonly string[]): void {
+  writeNote(globsOf(args), [JSON.stringify(globs)])
+}
+
 function readNote(
   file: string,
 ): [sinceMs: number, key?: string | undefined, stopped?: string | undefined] {
