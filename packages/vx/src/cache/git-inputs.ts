@@ -2025,6 +2025,11 @@ export class GitFilesCache extends Map<string, readonly string[]> {
 
   /** What `dir` held when it was last listed, and when: names a write may have moved since. */
   lastListed(dir: string): { files: readonly string[]; atMs: number } | undefined {
+    // One that stands but was marked: a build that writes files git holds had
+    // git asked once per package on every fresh clone.
+    const files = this.get(dir)
+    const atMs = this.listedAt.get(dir) ?? this.enumeratedAtMs
+    if (files !== undefined && atMs !== undefined) return { files, atMs }
     return this.dropped.get(dir)
   }
 
