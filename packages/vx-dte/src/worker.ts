@@ -47,6 +47,7 @@ import {
   type WiredResult,
 } from './messages.js'
 import {
+  firstBehind,
   leftUnder,
   names,
   namesPastLinks,
@@ -202,6 +203,7 @@ async function serve(
   // Made before its servers are heard of: `onServer` reads the meters below.
   const rt = workerRuntime({
     root: opts.root,
+    tasks: () => [...restored, ...placed].map(([task, d]) => ({ task, ...d })),
     onServer: (id, pid) => {
       if (pid === undefined) {
         serverTrees.drop(id)
@@ -907,18 +909,19 @@ async function serve(
     let above: Promise<unknown> = Promise.resolve()
     const coming: Promise<unknown>[] = []
     const all = new Map<string, Promise<void>>()
-    for (const d of m.deps) {
+    // What each one laid now declares: it may lie over a later one here already.
+    const over: { at: number; held: (file: string) => boolean }[] = []
+    for (const [at, d] of m.deps.entries()) {
       const here = present.get(d.key)
-      if (here !== undefined) {
+      if (here !== undefined && over.length === 0) {
         all.set(d.key, here)
         above = Promise.allSettled([above, here])
         continue
       }
       const after = above
-      const room = coming[coming.length - DOWNLOADS_AT_ONCE]
-      const got = Promise.resolve(room)
-        .then(() =>
-          artifacts.restore(d.key, {
+      const restore = () =>
+        artifacts
+          .restore(d.key, {
             id: d.task,
             projectDir: path.join(opts.root, d.project),
             command: '',
@@ -936,22 +939,39 @@ async function serve(
               if (d.removed !== undefined)
                 await removeGone(opts.root, d.removed, names(d.project, d.outputs))
             },
-          }),
-        )
-        .then((log) => {
-          if (log === null)
-            throw new UserError(
-              `${d.task}'s entry ${d.key}, as the run has it, is in no cache this worker reads`,
-            )
-          lay(d.task, d.project, d.outputs)
-          goneBy.set(d.task, new Set(d.removed))
-          restored.set(d.task, { project: d.project, outputs: d.outputs })
+          })
+          .then((log) => {
+            if (log === null)
+              throw new UserError(
+                `${d.task}'s entry ${d.key}, as the run has it, is in no cache this worker reads`,
+              )
+            lay(d.task, d.project, d.outputs)
+            goneBy.set(d.task, new Set(d.removed))
+            restored.set(d.task, { project: d.project, outputs: d.outputs })
+          })
+          .finally(() => void laying.delete(d.task))
+      let got: Promise<void>
+      if (here === undefined) {
+        const room = coming[coming.length - DOWNLOADS_AT_ONCE]
+        got = Promise.resolve(room).then(restore)
+        over.push({ at, held: names(d.project, d.outputs) })
+      } else {
+        // One before it was asked for twice (its copy was not the run's) and is
+        // laid only now: over this one's files, the app read the older page.
+        got = Promise.all([here, after]).then(async () => {
+          const files = [...((await lie.get(d.task))?.keys() ?? [])]
+          const under = over.filter((o) => o.at < at)
+          if (!files.some((f) => under.some((o) => o.held(f)))) return
+          over.push({ at, held: names(d.project, d.outputs) })
+          await restore()
         })
-        .finally(() => void laying.delete(d.task))
+      }
       present.set(d.key, got)
       all.set(d.key, got)
       // quiet: awaited below, where its error is the task's fault
-      const settled = got.catch(() => void present.delete(d.key))
+      const settled = got.catch(() => {
+        if (present.get(d.key) === got) present.delete(d.key)
+      })
       coming.push(settled)
       above = settled
     }
@@ -1301,10 +1321,21 @@ async function serve(
     ])
     const since = (f: string): boolean =>
       !own(f) && !cachedDeps.some((of) => of(f)) && writtenSince(path.join(opts.root, f), ranFrom)
+    // `src/**/*.txt` names what lies behind a link made here, not the link.
+    const behind: string[] = []
+    if (m.key !== undefined)
+      for (const f of new Set([...left, ...added.filter(since)])) {
+        if (keyedFiles.input(m, f, 'untracked')) continue
+        const read = await firstBehind(opts.root, path.join(opts.root, f), (rel) =>
+          keyedFiles.input(m, `${f}/${rel}`, 'untracked'),
+        )
+        if (read !== undefined) behind.push(`${f}/${read}`)
+      }
     const raw = new Set([
       ...edited.filter((f) => f === '.' || !own(f)),
       ...strays,
       ...left,
+      ...behind,
       // Written and put back while it ran, as a `prepack` does its
       // `package.json`: git sees nothing, and the command may have read it.
       // Under `'mutable'` only another command's write counts.
@@ -1376,7 +1407,7 @@ async function serve(
     // such entry; nor does this.
     const linked = committed.filter((f) => !tracked.has(f))
     // One another task changed that nothing its key folds declares is not in it.
-    const ofIt = new Set([...strays, ...left, ...added, ...rebuilt, ...other])
+    const ofIt = new Set([...strays, ...left, ...behind, ...added, ...rebuilt, ...other])
     let unkeyed = false
     /** Whether another task's output lies in `f` as that task left it, or is still to: the run has it from there. */
     const anothers = async (f: string): Promise<boolean> => {
@@ -1545,6 +1576,7 @@ async function serve(
             await rt.rearm(m.sandboxes)
           }
           for (const t of m.tasks) {
+            if (t.projects !== undefined) rt.projects(t.projects)
             const sent = ahead.get(t.task)
             ahead.delete(t.task)
             const from = starting.get(t.task)

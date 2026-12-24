@@ -1689,6 +1689,7 @@ async function runOnBus(
                 placements.executors.get(id)?.capabilities?.remote === true ||
                 placements.carried.has(id),
               lateKeys(workspaceRoot, gitFilesCache.listedAtStart),
+              (id) => trailing.readLate.add(id),
             ),
           }
         : {}),
@@ -1719,6 +1720,7 @@ async function runOnBus(
         gitFilesCache,
         hashCache,
         probesAfterWrites: lateProbes,
+        trailing,
       },
       buildExecuteArgs,
     })
