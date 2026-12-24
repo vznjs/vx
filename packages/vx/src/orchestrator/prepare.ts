@@ -38,6 +38,7 @@ import {
   applyGitEnumeration,
   gitPathspecs,
   rootOutputHeads,
+  committedPackages,
   MAX_SCOPED_PATHSPECS,
   startGitEnumeration,
   checkBlobSizes,
@@ -356,10 +357,8 @@ export async function prepareRunLocked(
       [...nodes.values()].some((n) => (n.config.outputs?.workspaceFiles?.length ?? 0) > 0)
         ? (await load.everyProject()).projects
         : load.projects
-    setProjectRels(
-      workspaceRoot,
-      [...everyLoaded.values()].map((p) => relPosix(workspaceRoot, p.dir)),
-    )
+    const projectRels = [...everyLoaded.values()].map((p) => relPosix(workspaceRoot, p.dir))
+    setProjectRels(workspaceRoot, projectRels)
     setLinkedOutputClash(workspaceRoot, {
       tasks: (projectDir) => {
         for (const p of load.projects.values()) {
@@ -386,6 +385,12 @@ export async function prepareRunLocked(
     })
     setUnkeyedWriters(hashCache, unkeyedWriters(nodes, workspaceRoot))
     const git = await enumerateGit(options, ws, store, asked, graph, hashCache, countDependents)
+    const kept = committedPackages(
+      [...nodes.values()].map((n) => n.config),
+      workspaceRoot,
+      git.gitFilesCache,
+    )
+    if (kept.length > 0) setProjectRels(workspaceRoot, [...projectRels, ...kept])
     const { keyOnly, excluded } = await applyKeyStages(
       options,
       log,

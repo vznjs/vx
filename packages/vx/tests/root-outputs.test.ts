@@ -167,6 +167,47 @@ it(
   TIMEOUT,
 )
 
+// A generator that writes into a package kept in git with no `vx.config`: the
+// clean took the package's install with it, on every run and in silence.
+it(
+  'a root output over a committed package leaves what is installed there alone',
+  async () => {
+    root = await makeWorkspace({ prefix: 'vx-root-out-' })
+    const write = (dir: string) =>
+      `mkdir -p ../../${dir}/src && cp src/a.txt ../../${dir}/src/api.ts`
+    await addProject(root, 'gen', {
+      config: task(
+        `${write('sdks/one')} && ${write('sdks/two')} && ${write('out/app')} && mkdir -p ../../out/app/node_modules/dep && cp src/a.txt ../../out/app/node_modules/dep/index.js`,
+        `files: [], workspaceFiles: ['sdks/{one,two}/**', '!sdks/one/package.json', '!sdks/two/package.json', 'out/app/**']`,
+      ),
+      files: { 'src/a.txt': 'v1' },
+    })
+    const installed = ['one', 'two'].map((p) => `sdks/${p}/node_modules/dep/index.js`)
+    for (const p of ['one', 'two']) {
+      await mkdir(path.join(root, `sdks/${p}/node_modules/dep`), { recursive: true })
+      await put(`sdks/${p}/package.json`, `{"name":"${p}"}`)
+      await put(`sdks/${p}/node_modules/dep/index.js`, 'installed')
+    }
+    // A build kept in git, its packages too: those are the build's.
+    await mkdir(path.join(root, 'out/app/node_modules/dep'), { recursive: true })
+    await put('out/app/package.json', '{"name":"app"}')
+    await put('out/app/node_modules/dep/index.js', 'v0')
+    await put('.gitignore', '.vx/cache\nnode_modules\n!/out/app/node_modules\nsdks/*/src\n')
+    gitInitCommit(root)
+    vx('run', 'build')
+    expect(await Promise.all(installed.map(text))).toEqual(['installed', 'installed'])
+    expect(await text('out/app/node_modules/dep/index.js')).toBe('v1')
+    // From the cache, over a newer install.
+    await put(installed[0]!, 'newer')
+    await rm(path.join(root, 'sdks/one/src'), { recursive: true })
+    await rm(path.join(root, 'sdks/two/src'), { recursive: true })
+    expect(vx('run', 'build')).toContain('local 1↓')
+    expect(await Promise.all(installed.map(text))).toEqual(['newer', 'installed'])
+    expect(await text('sdks/one/src/api.ts')).toBe('v1')
+  },
+  TIMEOUT,
+)
+
 // `current -> rel/2` named as an output: the entry held a copy of the files
 // behind it, so going back to 1 left the link on a folder that was gone.
 it.each([

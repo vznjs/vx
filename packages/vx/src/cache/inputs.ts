@@ -430,6 +430,37 @@ export function rootOutputHeads(tasks: Iterable<TaskConfig>): string[] | undefin
   return [...heads]
 }
 
+/**
+ * The folders under the root outputs of `tasks` that hold a `package.json` git
+ * tracks: a package somebody keeps there, with or without a `vx.config`, so a
+ * `node_modules` in it is installed. Not one that lies in a `node_modules`,
+ * nor one whose own `node_modules` git tracks: those are a committed build's.
+ */
+export function committedPackages(
+  tasks: Iterable<TaskConfig>,
+  workspaceRoot: string,
+  git: GitFilesCache,
+): string[] {
+  const heads = rootOutputHeads(tasks)
+  if (heads?.length === 0) return []
+  const found = git.trackedUnder(
+    workspaceRoot,
+    heads,
+    `packages\0${heads?.join('\0') ?? ''}`,
+    (rel) => rel.endsWith('/package.json') || rel.includes('/node_modules/'),
+  )
+  const rels = found.map((f) => relPosix(workspaceRoot, f))
+  const built = new Set<string>()
+  for (const rel of rels) {
+    const at = rel.indexOf('/node_modules/')
+    if (at !== -1) built.add(rel.slice(0, at))
+  }
+  return rels.flatMap((rel) => {
+    const dir = rel.slice(0, -'/package.json'.length)
+    return rel.includes('/node_modules/') || built.has(dir) ? [] : [dir]
+  })
+}
+
 /** Everything below the git snapshot that decides `resolveFiles`' result. */
 function filesMemoKey(
   projectDir: string,
