@@ -34,6 +34,27 @@ it(
 )
 
 it(
+  'text saved while the first of two failing attempts runs is among the last versions too',
+  async () => {
+    await adder(
+      ', retries: 2',
+      'cat src/a.txt >> out/list; if [ -f .again ]; then rm .again; exit 1; fi; if [ -f .type ]; then mv .type .again; echo typed >> out/list; exit 1; fi',
+    )
+    build()
+    await Bun.write(at('src/a.txt'), 'b\n')
+    await Bun.write(at('.type'), '')
+    build()
+    expect(await list()).toBe('base b')
+    const dir = at('.vx/cache/committed/overwritten/out')
+    const kept = await Promise.all(
+      (await readdir(dir)).map((n) => readFile(path.join(dir, n), 'utf8')),
+    )
+    expect(kept.join('')).toContain('typed')
+  },
+  TIMEOUT,
+)
+
+it(
   'an edit not committed, saved again while an attempt fails, is there after the retry',
   async () => {
     await adder(

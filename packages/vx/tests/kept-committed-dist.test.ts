@@ -644,3 +644,24 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a task that lists a folder is saved where a build before it removed a page git has',
+  async () => {
+    await setUp(`{
+      gen: { exec: { command: 'cp src/* dist/; rm -f dist/old' }, inputs: { files: ['src/**'] },
+        outputs: { files: ['dist/**'], clean: false }, cache: true },
+      build: { dependsOn: ['gen'], exec: { command: 'mkdir -p gen; ls dist > gen/list' }, cache: true,
+        inputs: { files: [], workspaceFiles: ['packages/app/dist/**'], tasks: [] }, outputs: { files: ['gen/**'] } },
+    }`)
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\ngen\n')
+    await mkdir(path.join(app, 'dist'))
+    for (const f of ['one', 'two', 'old']) await writeFile(path.join(app, 'dist', f), 'v1\n')
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    const said = await run()
+    expect(said).toContain('it removed')
+    expect(said).not.toContain('changed after its key was taken')
+  },
+  TIMEOUT,
+)

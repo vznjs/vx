@@ -1377,11 +1377,7 @@ export class OutputGuard {
         `git put ${relPosix(this.args.run.workspaceRoot, back)} back while it ran (a checkout, a stash or a reset)`,
       )
     }
-    // A task that keeps its outputs whole has no such list, only what it found.
-    const found = [...(this.starts ?? [])].filter(([, { at }]) => at !== undefined).map(([f]) => f)
-    const gone = [...this.committedKept, ...found].find(
-      (f) => lstatOrAbsent(f) === undefined && !this.removedBefore.has(f),
-    )
+    const gone = this.markWent()[0]
     if (gone !== undefined) {
       // There as the command ended, or git is laying files: not the command's
       // doing (a clean in another terminal, a checkout that has yet to write it
@@ -1626,6 +1622,24 @@ export class OutputGuard {
       if (bytes === undefined || fileDigest(abs) !== bytes) return abs
     }
     return undefined
+  }
+
+  /**
+   * The committed files the command removed, marked changed: with
+   * `clean: false` no clear before it did, and a reader keyed next took git's.
+   */
+  markWent(): string[] {
+    // A task that keeps its outputs whole has no such list, only what it found.
+    const found = [...(this.starts ?? [])].filter(([, { at }]) => at !== undefined).map(([f]) => f)
+    const went = [...this.committedKept, ...found].filter(
+      (f) => lstatOrAbsent(f) === undefined && !this.removedBefore.has(f),
+    )
+    const { gitFilesCache, workspaceRoot } = this.args.run
+    gitFilesCache?.markWorkspaceOutputsChanged(
+      workspaceRoot,
+      went.map((f) => relPosix(workspaceRoot, f)),
+    )
+    return went
   }
 
   /** `redate` dates the outputs for vx (`backdateUnsaved`): no one wrote over them by it. */

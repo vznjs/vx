@@ -291,6 +291,7 @@ export async function applySave(
         (outputs.length > 0 || wsOutputs.length > 0)
       ) {
         try {
+          m.guard.markWent()
           const marked = await markWrittenOutputs({
             node,
             hash,
