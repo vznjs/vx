@@ -2066,8 +2066,8 @@ each path.
   `.claude/worktrees/feat`: no output glob from outside matches under it.
 - `**/gen/**` with another repository inside the checkout, such as a clone
   in `vendor/lib`: the `**` stops there, so the clean never deletes its
-  files. A submodule and a clone that holds a project of yours are not
-  others.
+  files.
+- A submodule, or a clone that holds a project of yours: `**` goes on in.
 - An outer input glob still matches inside a nested workspace, so an edit
   there re-keys the outer task.
 
