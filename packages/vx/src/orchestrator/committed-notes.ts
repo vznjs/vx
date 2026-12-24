@@ -282,6 +282,8 @@ export function noteCommitted(
     left?: true | 'laid'
     /** `ino:ctime` as it was judged: one saved over since holds a user's bytes, and gets no note. */
     seen?: string
+    /** Git laid another version of it while the command ran, which wrote on: that version is its start. */
+    moved?: boolean
   }[],
   git: GitFilesCache | undefined,
 ): void {
@@ -289,7 +291,9 @@ export function noteCommitted(
   try {
     mkdirSync(dirOf(root), { recursive: true })
     const known = (f: (typeof files)[number]): string | undefined =>
-      f.start?.git ?? f.git ?? git?.stagedOids.get(f.abs) ?? git?.cleanAtListing(f.abs)
+      f.moved === true
+        ? undefined
+        : (f.start?.git ?? f.git ?? git?.stagedOids.get(f.abs) ?? git?.cleanAtListing(f.abs))
     const oids = indexOids(
       root,
       files.filter((f) => known(f) === undefined).map((f) => f.abs),

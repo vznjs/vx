@@ -590,6 +590,48 @@ export function underHeads(
   snapshot: readonly string[],
   heads: readonly string[],
 ): readonly string[] {
+  const list = sortedOnce(snapshot)
+  const at = new Set<number>()
+  for (const head of heads) {
+    addAbove(list, head, at)
+    addExact(list, head, at)
+    // `/` sorts after `-` and `.`: `dir-x` lies between `dir` and `dir/a`.
+    const end = lowerBoundOf(list, `${head}0`)
+    for (let i = lowerBoundOf(list, `${head}/`); i < end; i++) at.add(i)
+  }
+  return picksOf(list, at)
+}
+
+/** The same for `starts` of any length (`scanPrefixes`): the paths that begin with one, and those above it. */
+export function startingWith(
+  snapshot: readonly string[],
+  starts: readonly string[],
+): readonly string[] {
+  const list = sortedOnce(snapshot)
+  const at = new Set<number>()
+  for (const start of starts) {
+    addAbove(list, start, at)
+    for (let i = lowerBoundOf(list, start); list[i]?.startsWith(start) === true; i++) at.add(i)
+  }
+  return picksOf(list, at)
+}
+
+function picksOf(list: readonly string[], at: ReadonlySet<number>): readonly string[] {
+  return [...at].sort((x, y) => x - y).map((i) => list[i]!)
+}
+
+function addExact(list: readonly string[], rel: string, at: Set<number>): void {
+  // A path listed twice (tracked and untracked spellings) is taken once each.
+  for (let i = lowerBoundOf(list, rel); list[i] === rel; i++) at.add(i)
+}
+
+/** The folders above `rel`: git lists a linked one as a path. */
+function addAbove(list: readonly string[], rel: string, at: Set<number>): void {
+  for (let i = rel.lastIndexOf('/'); i > 0; i = rel.lastIndexOf('/', i - 1))
+    addExact(list, rel.slice(0, i), at)
+}
+
+function sortedOnce(snapshot: readonly string[]): readonly string[] {
   let ordered = sortedMemo.get(snapshot)
   if (ordered === undefined) {
     let sorted = true
@@ -602,23 +644,7 @@ export function underHeads(
     ordered = sorted ? snapshot : [...snapshot].sort()
     sortedMemo.set(snapshot, ordered)
   }
-  const list = ordered
-  const lowerBound = (key: string): number => lowerBoundOf(list, key)
-  const at = new Set<number>()
-  const exact = (rel: string): void => {
-    let i = lowerBound(rel)
-    // A path listed twice (tracked and untracked spellings) is taken once each.
-    for (; list[i] === rel; i++) at.add(i)
-  }
-  for (const head of heads) {
-    for (let i = head.lastIndexOf('/'); i > 0; i = head.lastIndexOf('/', i - 1))
-      exact(head.slice(0, i))
-    exact(head)
-    // `/` sorts after `-` and `.`: `dir-x` lies between `dir` and `dir/a`.
-    const end = lowerBound(`${head}0`)
-    for (let i = lowerBound(`${head}/`); i < end; i++) at.add(i)
-  }
-  return [...at].sort((x, y) => x - y).map((i) => list[i]!)
+  return ordered
 }
 
 const sortedMemo = new WeakMap<readonly string[], readonly string[]>()
@@ -654,6 +680,13 @@ function ancestorDirs(
     }
   }
   return [...dirs]
+}
+
+const namesOf = new WeakMap<readonly string[], readonly string[]>()
+
+/** The first listing of the same names: what follows from names alone is remembered by it. */
+export function sameNames(listed: readonly string[]): readonly string[] {
+  return namesOf.get(listed) ?? listed
 }
 
 /** The first index of sorted `paths` not below `key`. */
@@ -1423,8 +1456,11 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     const written = [...this.rootWritten, rel]
     this.delete(root)
     // A list of its own: what is remembered by the old one names old bytes.
-    const names = [...listed]
-    if (sortedMemo.get(listed) === listed) sortedMemo.set(names, names)
+    // In order where that is known: an untracked file comes last in git's.
+    const ordered = sortedMemo.get(listed)
+    const names = [...(ordered ?? listed)]
+    if (ordered !== undefined) sortedMemo.set(names, names)
+    namesOf.set(names, sameNames(ordered ?? listed))
     this.set(root, names)
     if (pending !== undefined) this.changed.set(root, pending)
     this.rootListedAtMs = atMs
@@ -1594,7 +1630,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     snapshot: readonly string[],
     key: string,
     takes: (rel: string) => boolean,
-    heads?: readonly string[],
+    /** `WsPlan.scan`. */
+    scan: readonly string[] | null = null,
   ): string | undefined {
     if (this.get(root) !== snapshot) return
     // A marked path the declaration takes moved it, and its task lists the
@@ -1620,7 +1657,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     const now = Date.now()
     let joined = ''
     let refused = false
-    for (const rel of heads === undefined ? snapshot : underHeads(snapshot, heads)) {
+    for (const rel of scan === null ? snapshot : startingWith(snapshot, scan)) {
       if (!takes(rel)) continue
       let record = records.get(rel)
       if (record === undefined) {
@@ -1991,6 +2028,11 @@ export class GitFilesCache extends Map<string, readonly string[]> {
 
   /** What `dir` held when it was last listed, and when: names a write may have moved since. */
   lastListed(dir: string): { files: readonly string[]; atMs: number } | undefined {
+    // One that stands but was marked: a build that writes files git holds had
+    // git asked once per package on every fresh clone.
+    const files = this.get(dir)
+    const atMs = this.listedAt.get(dir) ?? this.enumeratedAtMs
+    if (files !== undefined && atMs !== undefined) return { files, atMs }
     return this.dropped.get(dir)
   }
 

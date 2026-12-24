@@ -359,3 +359,102 @@ it('a wildcard for root files keys up front beside an ignored dist', async () =>
   await writeFile(path.join(app, 'vx.config.mjs'), reader)
   await keyedTheSameAcrossTheBuild(root)
 })
+
+it('a wildcard for root files keys up front beside a dist that git lists', async () => {
+  for (const [out, wild] of [
+    ["files: ['dist/**']", '*.json'],
+    ["files: [], workspaceFiles: ['dist/app/**']", '*.json'],
+    ["files: [], workspaceFiles: ['made/x.json']", '*.json'],
+  ] as const) {
+    const { root, app } = await fixture({})
+    await writeFile(
+      path.join(app, 'vx.config.mjs'),
+      `export default { tasks: {
+  build: {
+    exec: { command: 'mkdir -p dist ../../dist/app ../../made; cp src/a.txt dist/a.txt; cp src/a.txt ../../dist/app/a.txt; cp src/a.txt ../../made/x.json' },
+    inputs: { files: ['src/**'] }, outputs: { ${out} }, cache: true,
+  },
+  test: {
+    dependsOn: ['build'],
+    exec: { command: 'true' },
+    inputs: { files: ['src/**'], workspaceFiles: ['${wild}'] }, outputs: { files: [] }, cache: true,
+  },
+} }`,
+    )
+    await keyedTheSameAcrossTheBuild(root)
+  }
+})
+
+// Its folder holds every package's folder of one root `dist`, which read as
+// "a task reads them all".
+it('a task of the root package keeps no key waiting for a root dist it does not name', async () => {
+  const upfront = async (reads: string): Promise<string | null> => {
+    const { root, app } = await fixture({})
+    await writeFile(
+      path.join(root, 'vx.config.mjs'),
+      `export default { tasks: { test: { exec: { command: 'true' }, inputs: { files: ['${reads}'] }, outputs: { files: [] }, cache: true } } }`,
+    )
+    await writeFile(
+      path.join(app, 'vx.config.mjs'),
+      `export default { tasks: {
+  build: { exec: { command: 'true' }, inputs: { files: ['src/**'] }, outputs: { files: [], workspaceFiles: ['dist/app/**'] }, cache: true },
+  test: { dependsOn: ['build'], exec: { command: 'true' }, inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true },
+} }`,
+    )
+    return upfrontKey(root)
+  }
+  expect(await upfront('scripts/**')).not.toBeNull()
+  expect(await upfront('dist/index.html')).not.toBeNull()
+})
+
+// Any key that leaves a dependency out made every root output count as read:
+// packages building into one root `dist` were fetched layer by layer.
+it('a key that only fetches waits for a root output where its task names one', async () => {
+  const root = await makeWorkspace({ prefix: 'vx-root-out-' })
+  try {
+    for (const [name, before] of [
+      ['a', ''],
+      ['b', 'a'],
+      ['c', 'b'],
+    ] as const)
+      await addProject(root, name, {
+        config: `export default { tasks: {
+          build: {
+            dependsOn: ${JSON.stringify(before === '' ? [] : [`${before}#build`])},
+            exec: { command: 'mkdir -p ../../out/${name} && cp src/a.txt ../../out/${name}/' },
+            inputs: { files: ['src/**'] }, cache: true,
+            outputs: { files: [], workspaceFiles: ['out/${name}/**'] },
+          },
+          test: {
+            dependsOn: ['build'], exec: { command: 'cat ../../out/${name}/a.txt' }, cache: true,
+            inputs: { files: ['src/**'], workspaceFiles: ['out/${name}/**'], tasks: [] },
+            outputs: { files: [] },
+          },
+        } }`,
+        files: { 'src/a.txt': name },
+      })
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n')
+    gitInit(root)
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'init')
+    const prepared = await prepareRun({ cwd: root, tasks: ['build', 'test'], log: silent }, silent)
+    const keyed = async (fetchOnly: boolean): Promise<string[]> =>
+      (
+        await deriveStableKeys({
+          ...prepared,
+          claimedFiles: prepared.fingerprintWatch.names,
+          fetchOnly,
+        })
+      )
+        .map((k) => k.node.id)
+        .sort()
+    try {
+      expect(await keyed(true)).toEqual(['a#build', 'b#build', 'c#build'])
+      expect(await keyed(false)).toEqual(['a#build'])
+    } finally {
+      prepared.cache.close()
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}, 30_000)

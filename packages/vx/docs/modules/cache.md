@@ -1486,6 +1486,7 @@ export function addedInput(
   listedAt: number, // ms epoch the listings are as old as
   quick?: boolean, // read only the listed directories that moved: no walk of unlisted ones
   skip?: (abs: string) => boolean, // a file that counts as no input
+  anyMove?: boolean, // name a folder that moved, though nothing in it is new
 ): string | undefined
 
 // One sweep's folder reads, shared by every addedInput call inside `fn`: each folder stat'd and listed once.
@@ -2185,7 +2186,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     snapshot: readonly string[],
     key: string,
     takes: (rel: string) => boolean,
-    heads?: readonly string[], // its entries' fixed heads: only paths at, under or above one are asked, found in a sorted copy when git listed untracked paths last
+    scan?: readonly string[] | null, // where its entries start: only paths that begin so, or above one, are asked, found in a sorted copy when git listed untracked paths last; null for anywhere
   ): string | undefined // filesDigest of the workspace paths a workspaceFiles declaration may take in
   statOf(abs: string): Stats | undefined // a path's lstat, once until a partition moves
   identityOf(abs: string): string | undefined // a file's key identity (`hashFile`'s answer), once until the run marks a write to it

@@ -77,14 +77,19 @@ import { inputStabilityOf } from './task-policy.js'
 interface OwnInputs {
   files: readonly string[]
   /** `quick`: only the listed folders that moved (cache.md's `addedInput`). */
-  added: (quick?: boolean, skip?: (abs: string) => boolean) => string | undefined
+  added: (quick?: boolean, skip?: (abs: string) => boolean, anyMove?: boolean) => string | undefined
   listings: readonly InputListing[]
   /** Whether a path is one of its own outputs, which its restore or clean writes. */
   output?: (abs: string) => boolean
 }
 
 /** A task's look for an input its key did not fold; `skip` names what counts as none (`addedInput`). */
-export type LookForAdded = (quick?: boolean, skip?: (abs: string) => boolean) => string | undefined
+export type LookForAdded = (
+  quick?: boolean,
+  skip?: (abs: string) => boolean,
+  /** Name a folder that moved, though nothing in it is new. */
+  anyMove?: boolean,
+) => string | undefined
 
 /** An input of `task` written since its key was taken. */
 export interface MovedInput {
@@ -330,7 +335,12 @@ export class KeyedTasks {
    * The input of `saved` that a writer out of contract added to a folder
    * `addedTo` left, before it was saved: a later one is in no bytes it kept.
    */
-  private addedLate(saved: Saved, looks: SharedLooks, reads: DirReads): string | undefined {
+  private addedLate(
+    saved: Saved,
+    looks: SharedLooks,
+    reads: DirReads,
+    anyMove = false,
+  ): string | undefined {
     const added = this.leftToEnd.get(saved.args.node.id)
     if (added === undefined) return undefined
     const { projectDir } = saved.args.node
@@ -339,7 +349,7 @@ export class KeyedTasks {
     try {
       return withDirReads(
         reads,
-        () => throughLooks(looks, projectDir, () => added(false, later)).found,
+        () => throughLooks(looks, projectDir, () => added(false, later, anyMove)).found,
       )
     } catch {
       return projectDir
@@ -1151,8 +1161,10 @@ export class KeyedTasks {
       }
     }
     const looks = new SharedLooks(() => false)
+    // A file may have come and gone, and git, which took it, says so only once
+    // it is done: the end look asks then.
     for (const saved of saves)
-      if (this.addedLate(saved, looks, reads) !== undefined) left.add(saved.args.node.id)
+      if (this.addedLate(saved, looks, reads, true) !== undefined) left.add(saved.args.node.id)
     const over = left.size === 0 ? undefined : this.builtOver(left)
     const above = new Set<string>()
     const unread = (id: string): void => this.above(id).forEach((up) => above.add(up))

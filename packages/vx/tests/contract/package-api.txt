@@ -168,7 +168,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     snapshot: readonly string[],
     key: string,
     takes: (rel: string) => boolean,
-    heads?: readonly string[],
+    scan: readonly string[] | null = null,
   ): string | undefined
     OidSlot,
     { digests: Map<string, string | undefined>; records: Map<string, string | null> }
@@ -1157,6 +1157,7 @@ export interface DeclaredOutputs {
   absent?: ReadonlySet<string>
   datedAt?: number
   savedOver?: (abs: string) => boolean
+  laid?: (abs: string) => void
 }
 == type DependencyReads (src/sandbox/types.ts)
 export interface DependencyReads {

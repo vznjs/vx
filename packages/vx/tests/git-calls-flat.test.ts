@@ -383,3 +383,27 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'generated files git holds are not listed again after their cached writer, new ones are',
+  async () => {
+    await packages(
+      () => `gen: { exec: { command: 'mkdir -p gen && cp src/* gen/' }, cache: true,
+        inputs: { files: ['src/**'] }, outputs: { files: ['gen/**'] } },
+        build: { exec: { command: 'mkdir -p dist && cat gen/* > dist/a.txt' }, cache: true,
+        dependsOn: ['gen'], inputs: { files: ['gen/**'], tasks: [] },
+        outputs: { files: ['dist/**'] } }`,
+    )
+    for (const name of PACKAGES) await put(`packages/${name}/gen/a.txt`, name)
+    await put('.gitignore', '.vx/cache\ndist\n')
+    gitInitCommit(root)
+    expect(relists((await run('ls-files', 'build')).calls)).toEqual([])
+    for (const name of PACKAGES) await put(`packages/${name}/src/a.txt`, `${name} edited`)
+    expect(relists((await run('ls-files', 'build')).calls)).toEqual([])
+    expect(await readFile(path.join(root, 'packages/b/dist/a.txt'), 'utf8')).toBe('b edited')
+    await put('packages/b/src/b.txt', ' more')
+    expect(relists((await run('ls-files', 'build')).calls)).toHaveLength(1)
+    expect(await readFile(path.join(root, 'packages/b/dist/a.txt'), 'utf8')).toBe('b edited more')
+  },
+  TIMEOUT,
+)
