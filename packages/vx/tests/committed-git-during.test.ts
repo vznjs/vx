@@ -5,6 +5,7 @@ import { lstatSync, readFileSync, rmSync, readdirSync } from 'node:fs'
 import { appendFile, readdir, readFile, rm, symlink } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it, spyOn } from 'bun:test'
+import { Cache } from '../src/cache/index.js'
 import { ofACommit, writeBlobsTo } from '../src/cache/git-inputs.js'
 import { OutputGuard } from '../src/orchestrator/attempt-outputs.js'
 import { identityOf } from '../src/orchestrator/committed-notes.js'
@@ -800,6 +801,40 @@ it(
     await Bun.write(at('.tgit'), '')
     expect(build()).not.toContain('not saved')
     expect(await list()).toBe('c')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page saved while a hit is laid beside it stays, also in the next run',
+  async () => {
+    await adder('', 'cat src/a.txt > out/list')
+    await Bun.write(at('out/guide'), 'guide\n')
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'guide')
+    const a = await Bun.file(at('src/a.txt')).text()
+    await Bun.write(at('src/a.txt'), 'bb\n')
+    build()
+    await Bun.write(at('src/a.txt'), a)
+    build()
+    await Bun.write(at('src/a.txt'), 'bb\n')
+    const { restoreOutputs } = Cache.prototype
+    const spy = spyOn(Cache.prototype, 'restoreOutputs').mockImplementation(async function (
+      this: Cache,
+      ...args
+    ) {
+      await restoreOutputs.apply(this, args)
+      await Bun.write(at('out/guide'), 'typed\n')
+    })
+    try {
+      await run({ cwd: root, tasks: ['build'], log: nullLogger })
+    } finally {
+      spy.mockRestore()
+    }
+    const guide = () => readFile(at('out/guide'), 'utf8')
+    expect([await list(), await guide()]).toEqual(['bb', 'typed\n'])
+    build()
+    expect(await guide()).toBe('typed\n')
   },
   TIMEOUT,
 )

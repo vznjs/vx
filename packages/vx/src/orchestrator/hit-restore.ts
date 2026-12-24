@@ -587,7 +587,8 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         args.run.workspaceRoot,
         committedAt.flatMap(({ abs, at, start }) => {
           const st = lstatOrAbsent(abs)
-          if (st === undefined || kept.has(abs)) return []
+          // One of the entry's bytes is not written: saved since, it is asked of here alone.
+          if (st === undefined || kept.has(abs) || savedOver(abs)) return []
           if (identityOf(st) !== at) return [{ abs, start, left: 'laid' as const }]
           return []
         }),
