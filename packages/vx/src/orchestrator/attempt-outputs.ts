@@ -470,6 +470,7 @@ export class OutputGuard {
       noteRunning(args.run.workspaceRoot, node.id, this.starts)
       this.watchIndex()
     }
+    if (attempt > 1) this.late = this.found.savedSince() ?? this.late
     // What a dependant adds here survives the clean: stamped once it is
     // done, a file this run then leaves as it was is told from one it wrote
     // (`upstreamUnsure`).

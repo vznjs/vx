@@ -152,6 +152,34 @@ it(
   TIMEOUT,
 )
 
+it(
+  'text saved in a committed output between two failed tries is where the last one starts from',
+  async () => {
+    await adder(
+      ', retries: 2',
+      'cat src/a.txt >> out/list; if [ -f .tfail ]; then mv .tfail .again; exit 1; fi; if [ -f .again ]; then rm .again; echo junk > out/list; exit 1; fi',
+    )
+    build()
+    await Bun.write(at('src/a.txt'), 'b\n')
+    await Bun.write(at('.tfail'), '')
+    const guard = OutputGuard.prototype as unknown as { putBackFound(): void }
+    const { putBackFound } = guard
+    let times = 0
+    const back = spyOn(guard, 'putBackFound').mockImplementation(function (this: OutputGuard) {
+      putBackFound.call(this)
+      if (++times === 1) appendFileSync(at('out/list'), 'mine\n')
+    })
+    try {
+      await run({ cwd: root, tasks: ['build'], log: nullLogger })
+      expect(back).toHaveBeenCalledTimes(2)
+    } finally {
+      back.mockRestore()
+    }
+    expect(await list()).toBe('base mine b')
+  },
+  TIMEOUT,
+)
+
 it('a committed output saved over since vx judged it gets no note', async () => {
   await adder()
   const abs = at('out/list')

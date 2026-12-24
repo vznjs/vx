@@ -56,6 +56,23 @@ export class FoundOutputs {
 
   constructor(private readonly workspaceRoot: string) {}
 
+  /**
+   * Before a retry's command: a file that no longer holds what was put back was
+   * saved by a user since, and is put back so after this attempt. Answers one.
+   */
+  savedSince(): string | undefined {
+    let saved: string | undefined
+    for (const [f, copy] of this.copies) {
+      const st = lstatOrAbsent(f)
+      if (st?.isFile() !== true || copy.at === undefined || sameBytes(f, copy)) continue
+      const at = path.join(this.stage(), `saved-${String(this.asides++)}`)
+      copyFileSync(f, at, constants.COPYFILE_FICLONE)
+      this.copies.set(f, { mode: st.mode, atime: st.atime, mtime: st.mtime, at })
+      saved = f
+    }
+    return saved
+  }
+
   /** Copies `files` aside, sharing their blocks where the disk can. */
   keep(files: Iterable<string>): void {
     for (const f of files) {
