@@ -339,10 +339,16 @@ export function upstreamAt(
   workspaceRoot: string,
 ): (abs: string) => boolean {
   if (upstream.length === 0) return () => false
-  const ups = new Set(upstream.map(toRealPath))
-  const root = toRealPath(workspaceRoot)
-  const owners = ownersIn(others, { project: root, root })
-  return (abs) => isUnderAny(abs, ups) && (others.length === 0 || owners.ofDependency(abs))
+  // Resolved for the first path asked: a run with nothing refused asks none.
+  let ups: Set<string> | undefined
+  let owners: Owners | undefined
+  const ownersHere = (): Owners => {
+    const root = toRealPath(workspaceRoot)
+    return (owners ??= ownersIn(others, { project: root, root }))
+  }
+  return (abs) =>
+    isUnderAny(abs, (ups ??= new Set(upstream.map(toRealPath)))) &&
+    (others.length === 0 || ownersHere().ofDependency(abs))
 }
 
 export function othersOutputsAt(

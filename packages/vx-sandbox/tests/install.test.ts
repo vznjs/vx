@@ -40,6 +40,7 @@ function machine(
       restricted: () => false,
       print: () => {},
       prove: async () => undefined,
+      sleep: async () => {},
       ...o,
       has: (b) => bins.has(b),
       sh: async (argv) => {
@@ -81,7 +82,7 @@ it('installs from apt by sudo and keeps the packages', async () => {
   const apt = m.ran.filter((c) => c.includes('apt-get'))
   expect(apt[0]).toStartWith('sudo apt-get update')
   expect(apt.slice(1)).toEqual([
-    `sudo apt-get install -y -o Dir::Cache::Archives=${m.debs} -o APT::Keep-Downloaded-Packages=true bash bubblewrap socat strace ripgrep`,
+    `sudo apt-get install -y -o DPkg::Lock::Timeout=300 -o Dir::Cache::Archives=${m.debs} -o APT::Keep-Downloaded-Packages=true bash bubblewrap socat strace ripgrep`,
   ])
   expect(m.ran.at(-1)).toBe(PROBE)
 })
@@ -124,6 +125,29 @@ it('a failed step names it as run, sudo included', async () => {
   expect(go).rejects.toThrow(`\`sudo rm -rf ${debs}\` exited 1`)
 })
 
+// Ubuntu updating itself after a boot holds apt's lists for a while.
+it('tries the index again while something else holds it, a few times only', async () => {
+  const go = async (busy: number) => {
+    let updates = 0
+    const slept: number[] = []
+    const code = await setup({
+      debs: tmp('vx-setup-'),
+      platform: 'linux',
+      root: true,
+      restricted: () => false,
+      print: () => {},
+      prove: async () => undefined,
+      has: (b) => b === 'apt-get',
+      sleep: async (ms) => void slept.push(ms),
+      sh: async (argv) => (argv[1] === 'update' && ++updates <= busy ? 100 : 0),
+    }).catch((err: Error) => err.message)
+    return { code, updates, slept }
+  }
+  expect(await go(2)).toEqual({ code: 0, updates: 3, slept: [5000, 10000] })
+  const never = await go(Infinity)
+  expect([never.updates, String(never.code)]).toEqual([5, expect.stringContaining('exited 100')])
+})
+
 it('installs the kept packages with no index fetch, as root without sudo', async () => {
   const m = machine({ bins: ['bash', 'sudo', 'apt-get'], root: true })
   for (const p of KEPT) writeFileSync(path.join(m.debs, `${p}.deb`), '')
@@ -134,6 +158,8 @@ it('installs the kept packages with no index fetch, as root without sudo', async
       'apt-get',
       'install',
       '-y',
+      '-o',
+      'DPkg::Lock::Timeout=300',
       '--no-download',
       ...KEPT.map((p) => path.join(m.debs, `${p}.deb`)),
     ].toSorted(),
@@ -149,7 +175,7 @@ it('fetches anew when the kept packages leave a binary missing', async () => {
   writeFileSync(path.join(m.debs, 'bubblewrap.deb'), '')
   expect(await m.go()).toBe(0)
   expect(m.ran.slice(0, 2)).toEqual([
-    `apt-get install -y --no-download ${path.join(m.debs, 'bubblewrap.deb')}`,
+    `apt-get install -y -o DPkg::Lock::Timeout=300 --no-download ${path.join(m.debs, 'bubblewrap.deb')}`,
     `rm -rf ${m.debs}`,
   ])
   expect(m.ran.some((c) => c.startsWith('apt-get update'))).toBe(true)
@@ -160,7 +186,7 @@ it('fetches anew when the kept packages do not install', async () => {
   writeFileSync(path.join(m.debs, 'bubblewrap.deb'), '')
   await m.go()
   expect(m.ran.slice(0, 2)).toEqual([
-    `sudo apt-get install -y --no-download ${path.join(m.debs, 'bubblewrap.deb')}`,
+    `sudo apt-get install -y -o DPkg::Lock::Timeout=300 --no-download ${path.join(m.debs, 'bubblewrap.deb')}`,
     `sudo rm -rf ${m.debs}`,
   ])
   expect(m.ran.some((c) => c.startsWith('sudo apt-get update'))).toBe(true)

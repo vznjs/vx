@@ -3,7 +3,15 @@
 // (bwrap cannot bind a path that does not exist). Shared by the cached path
 // (through the executor) and the persistent path (spawned in execute-task).
 
-import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, statSync } from 'node:fs'
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readlinkSync,
+  statSync,
+  type Stats,
+} from 'node:fs'
 import { lstat, mkdir, readdir, realpath, stat } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import path from 'node:path'
@@ -41,6 +49,7 @@ const {
   nameDir,
   grantPrefix,
   lstatOrAbsent,
+  realPathOnce,
   statOrAbsent,
   madeFolders,
   relPosix,
@@ -342,7 +351,10 @@ export async function sandboxRequestFor(
     for (const dir of new Set([...links.keyedGranted, ...byGrant]))
       reached.push({ dir, nested: nestedOf(dir).map(toRealPath) })
   }
-  const depFolderLinks = folderLinks(dependencyOutputs)
+  // Both ask of links: a path that is its own real path meets none.
+  const depReal = realPathOnce()
+  const depLinked = dependencyOutputs.filter((p) => depReal(p) !== p)
+  const depFolderLinks = folderLinks(depLinked)
   const laidAt = new Set(depFolderLinks.map((l) => l.at))
   const depBinds = dependencyOutputs.filter((p) => !laidAt.has(p))
   const depDirs = [...links.granted.flatMap((g) => punchWalls(g, linkedWalls)), ...depBinds]
@@ -422,9 +434,13 @@ export async function sandboxRequestFor(
     .filter((d) => granted.has(d) && (named.includes(d) || folders.has(d)))
     .map(toRealPath)
   if (startsWithout.length > 0) config = { ...config, startsWithout }
-  const depLinks = [...dependencyReadLinks(depBinds, workspaceRoot), ...depFolderLinks].filter(
-    (l) => !config.linkedReads?.some((o) => o.at === l.at),
-  )
+  const depLinks = [
+    ...dependencyReadLinks(
+      depLinked.filter((p) => !laidAt.has(p)),
+      workspaceRoot,
+    ),
+    ...depFolderLinks,
+  ].filter((l) => !config.linkedReads?.some((o) => o.at === l.at))
   if (depLinks.length > 0)
     config = { ...config, linkedReads: [...(config.linkedReads ?? []), ...depLinks] }
   // A linked worktree's `.git` is a file naming its git dir outside the
@@ -490,7 +506,7 @@ export async function sandboxRequestFor(
     reportLinked: [
       ...links.withheld.map((w) => w.dir),
       ...linkedWalls,
-      ...dependencyReported.map(toRealPath),
+      ...dependencyReported.map((p) => (depReal(p) === p ? p : toRealPath(p))),
     ],
     config,
     ...(keyed === undefined
@@ -542,19 +558,24 @@ export async function dependencyReads(
       [workspaceRoot, outputs.workspaceFiles ?? [], 'workspace'],
     ] as const
     for (const [base, globs, scope] of scopes) {
-      const isOutput = restorableOutput(globs, scope)
       let real: string | undefined
+      let match: ((rel: string) => boolean) | undefined
+      const isOutput = (rel: string): boolean => (match ??= restorableOutput(globs, scope))(rel)
       const links: OutputLinks = { isOutput, home: () => (real ??= toRealPath(base)) }
+      const takesBack = globs.some((g) => g.startsWith('!'))
       for (const glob of globs) {
         if (glob.startsWith('!')) continue
         const head = grantPrefix(glob)
+        // Every file there is an output: no walk of a dependency's whole
+        // `dist`, asked by each task behind it.
+        const all = scope === 'project' && !takesBack && wholeFolder(glob, head)
         if (head === '' || head === '.') {
           const hits = new Bun.Glob(scannable(glob)).scan({ cwd: base, onlyFiles: true, dot: true })
           for await (const f of hits) if (isOutput(f)) add(path.join(base, f))
           continue
         }
         const abs = path.join(base, head)
-        const found = await outputBinds(abs, head, links, base)
+        const found = await outputBinds(abs, head, links, base, all)
         if (found === undefined) continue
         found.binds.forEach(add)
         if (found.dir) reported.add(abs)
@@ -571,6 +592,11 @@ export async function dependencyReads(
     )
   }
   return { reads: [...reads], reported: [...reported] }
+}
+
+/** `dist`, `dist/**`: all of a folder no output list leaves a file out of (`OUTPUT_NEVER`). */
+function wholeFolder(glob: string, head: string): boolean {
+  return (glob === head || glob === `${head}/**`) && !/^\.(?:git|vx)(?:\/|$)/i.test(head)
 }
 
 /**
@@ -606,11 +632,20 @@ async function outputBinds(
   rel: string,
   links: OutputLinks,
   base: string,
+  /** Every file under it is an output (`wholeFolder`). */
+  all: boolean,
 ): Promise<{ binds: string[]; whole: boolean; dir: boolean } | undefined> {
   const { isOutput } = links
-  const st = await lstat(abs).catch(() => undefined)
-  if (st === undefined) return undefined
-  if (st.isDirectory()) return { ...outputDirBinds(abs, rel, links), dir: true }
+  let st: Stats
+  try {
+    st = lstatSync(abs)
+  } catch {
+    return undefined
+  }
+  if (st.isDirectory())
+    return all
+      ? { binds: [abs], whole: true, dir: true }
+      : { ...outputDirBinds(abs, rel, links), dir: true }
   if (st.isSymbolicLink() && (await linkedDirIn(abs, base))) {
     const real = toRealPath(abs)
     const found = outputDirBinds(abs, rel, { ...links, head: { real, rel } })

@@ -25,6 +25,8 @@ export interface SetupOptions {
   readonly prove?: Prove
   /** Whether the kernel lets a program make user namespaces only under an AppArmor profile. */
   readonly restricted?: () => boolean
+  /** Waits before another try, while something else holds apt's lists. */
+  readonly sleep?: (ms: number) => Promise<unknown>
 }
 
 export declare function setup(o: SetupOptions): Promise<number>

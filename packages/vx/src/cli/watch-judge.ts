@@ -221,6 +221,11 @@ export interface JudgeContext {
   input?(abs: string): boolean
 }
 
+/** Runs in a row that find an input in another state and put back, before it is taken for a tool's write. */
+const TRIED_RUNS = 4
+/** No person undoes an edit faster (ms); a tool's half-written file stands for less. */
+const TRY_MS = 200
+
 export class ChangeJudge {
   // Paths that fired since the last judgement, first label wins. The state
   // check runs when the timer fires, on SETTLED state: per event it is wrong on
@@ -302,6 +307,10 @@ export class ChangeJudge {
   private readonly dirs = new Map<string, string>()
   /** Inputs seen in a state other than the judged one while the cycle ran, a command of it under way. */
   private readonly movedMidCycle = new Set<string>()
+  /** Those of them, no server's and no task's output, with when they were first in another state. */
+  private readonly tried = new Map<string, number>()
+  /** For how many runs in a row each was (`tried`). */
+  private triedRuns = new Map<string, number>()
   /** Files git came to track after the arm (`tracked`). */
   private readonly trackedSince = new Set<string>()
 
@@ -387,10 +396,16 @@ export class ChangeJudge {
         c.to === Infinity &&
         typeof was === 'bigint' &&
         this.ctx.input?.(abs) === true &&
-        settledState(abs) !== was &&
-        !this.serverMayHaveWritten(abs)
-      )
+        settledState(abs) !== was
+      ) {
         this.movedMidCycle.add(abs)
+        if (
+          !this.tried.has(abs) &&
+          !this.serverMayHaveWritten(abs) &&
+          this.ctx.declaredOutput?.(abs) !== true
+        )
+          this.tried.set(abs, t)
+      }
       if (was !== undefined && was >= 0n) this.outputWritten(abs, was)
       return
     }
@@ -466,10 +481,10 @@ export class ChangeJudge {
    * and each move started the next cycle, forever (~9 a second). The
    * first move still starts one: an editor's save over a formatter's write
    * settles to the state judged before the run, and only that cycle formats
-   * it. A user's edit put back inside the second run's command is the gap,
-   * as any write inside a command's window is (`sawEvent`). An input seen in
-   * another state while the run was under way counts too: a task that failed
-   * or saves nothing never re-checks what it read.
+   * it. An input seen in another state while the run was under way counts
+   * too: a task that failed or saves nothing never re-checks what it read.
+   * One that stood so for `TRY_MS` is more likely a person's try, undone again,
+   * than a tool's half-written file, so its chain goes on to `TRIED_RUNS`.
    */
   drifted(reported: readonly (string | null)[]): void {
     const before = this.driftedLast
@@ -478,12 +493,19 @@ export class ChangeJudge {
     for (const abs of this.movedMidCycle)
       if (this.lastState.get(abs) === settledState(abs)) moved.add(abs)
     this.movedMidCycle.clear()
+    const runs = new Map<string, number>()
+    for (const [abs, since] of this.tried)
+      if (moved.has(abs) && !modifiedBefore(abs, since + TRY_MS))
+        runs.set(abs, (this.triedRuns.get(abs) ?? 0) + 1)
+    this.tried.clear()
+    this.triedRuns = runs
     const unseen: (string | null)[] = []
     const ended: string[] = []
     for (const abs of moved) {
       if (abs !== null) {
         const was = this.lastState.get(abs)
-        if (before.has(abs) && was !== undefined && was === settledState(abs)) {
+        const tried = (runs.get(abs) ?? TRIED_RUNS) < TRIED_RUNS
+        if (before.has(abs) && !tried && was !== undefined && was === settledState(abs)) {
           // The run's line said the next cycle runs on it; none does.
           if (!this.noticed.has(abs)) {
             this.noticed.add(abs)
