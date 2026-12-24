@@ -79,7 +79,7 @@ describe.skipIf(!available || Bun.which('curl') === null)(
         })
         const r = await clientRun()
         expectOk(r, fixture)
-        expect(fixture.log.join('\n')).toContain('hi-from-server')
+        expect(fixture.log.join('')).toContain('hi-from-server')
       },
       TIMEOUT,
     )
@@ -93,7 +93,7 @@ describe.skipIf(!available || Bun.which('curl') === null)(
         })
         const r = await clientRun()
         expectOk(r, fixture)
-        expect(fixture.log.join('\n')).toContain('hi-from-server')
+        expect(fixture.log.join('')).toContain('hi-from-server')
       },
       TIMEOUT,
     )
