@@ -183,6 +183,8 @@ describe('package boundaries', () => {
       'executorFallback',
       'exitSignal',
       'findWorkspaceRoot',
+      // Widened 2026-12-24: `@vzn/vx-migrate` says a full disk in core's one line.
+      'fsRefusal',
       // Widened 2026-12-05: vx-migrate writes no `!` beside a glob it cancels,
       // asking vx lock's own rule.
       'globTakenBack',

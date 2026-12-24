@@ -1073,6 +1073,30 @@ describe('migrateScripts', () => {
     ])
   })
 
+  it('passes a variable of the shell that a script names', () => {
+    // `BUMP=minor vx run release` released a patch, green: `${BUMP:-patch}` saw no BUMP.
+    const p = project(
+      {
+        release: 'npm version ${BUMP:-patch} && echo "it\'s $TAG on $CI"',
+        prebuild: 'echo $STAGE',
+        build: 'tsc',
+        own: 'export X=1; for t in a b; do echo $t $X; done; read -r l; echo $l',
+        quoted: "node -e 'console.log(`$A`)' \\$B $1 $$ $?",
+        both: 'echo $npm_package_name $TAG',
+      },
+      { name: 'app', version: '1.0.0' },
+    )
+    expect(
+      Object.fromEntries((p?.tasks ?? []).map((t) => [t.name, (t.task as any).exec.env])),
+    ).toEqual({
+      release: { passThrough: ['BUMP', 'TAG'] },
+      build: { passThrough: ['STAGE'] },
+      own: undefined,
+      quoted: undefined,
+      both: { passThrough: ['TAG'], define: { npm_package_name: { raw: 'pkg.name' } } },
+    })
+  })
+
   it('a script reading $npm_package_* gets it defined, from the manifest (D-34)', () => {
     // npm, pnpm, bun and yarn set these for a script and vx sets none: the
     // migrated `echo $npm_package_version` printed an empty string.
@@ -2523,7 +2547,7 @@ describe('vx init on a workspace with no scripts', () => {
     try {
       const notes = async (): Promise<string[]> =>
         row((await vx(root, ['init', '--dry'])).out, 'note').filter(
-          (l) => !l.startsWith('each script'),
+          (l) => !l.startsWith('each script') && !l.startsWith('a task gets only'),
         )
       expect(await notes()).toEqual([
         'the workspace globs ("packages/*") match no package.json: add a package under one, or fix the glob',
