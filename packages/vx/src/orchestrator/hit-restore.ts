@@ -66,12 +66,13 @@ import {
   unvouched,
   settleUnsure,
   noteWiped,
+  noteGone,
 } from './committed-notes.js'
-import { noteKept, tookFiles } from './kept-notes.js'
+import { noteKept, noteOwnFiles, tookFiles } from './kept-notes.js'
 import { laidRows } from './laid-rows.js'
 import { entryHolds, isAddersMark, markAdders } from './miss-save.js'
 import { decodeOutputLog } from './output-log.js'
-import { heldStarts, heldStat } from './task-hash.js'
+import { goneSources, heldStarts, heldStat } from './task-hash.js'
 import { taskPolicy } from './task-policy.js'
 import { expandGroupUpstream } from './upstream.js'
 
@@ -585,7 +586,10 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
             : []
         }),
         args.run.gitFilesCache,
+        taskPolicy(args).clearsAlone,
       )
+      if (committedAt.length > 0)
+        noteGone(args.run.workspaceRoot, node.id, goneSources({ node, ...args.run }))
       if (committedAt.length > 0)
         dropRunning(
           args.run.workspaceRoot,
@@ -705,6 +709,19 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         ...(leftovers?.wsRels ?? []),
       ])
     }
+  }
+  // What lies here is this entry's now, not the last command's.
+  if (!skipRestore && anyOutputs && node.config.outputs?.clean === false) {
+    const { cache, workspaceRoot } = args.run
+    const rows = cache.memo.loadOutputFilesBatch([hash]).get(hash) ?? []
+    noteOwnFiles(
+      args,
+      rows.map((r) =>
+        r.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
+          ? path.join(workspaceRoot, r.path.slice(WORKSPACE_OUTPUT_PREFIX.length))
+          : path.join(node.projectDir, r.path),
+      ),
+    )
   }
   return hitOutcome(restore, !skipRestore && anyOutputs)
 }

@@ -685,3 +685,96 @@ for (const [what, command] of [
     },
     TIMEOUT,
   )
+
+it(
+  'a page taken from another branch right after the command wrote it is not saved',
+  async () => {
+    // The command stands in for the user who runs git before it ends.
+    await adder(
+      '',
+      'cat src/a.txt > .t1; mv .t1 out/list; sleep 0.1; if [ -f .tgit ]; then rm .tgit; git checkout -q other -- out/list; fi',
+    )
+    git(root, 'branch', 'other')
+    build()
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'built')
+    await Bun.write(at('src/a.txt'), 'b\n')
+    await Bun.write(at('.tgit'), '')
+    expect(build()).toContain('not saved')
+    expect(await list()).toBe('base')
+    build()
+    expect(await list()).toBe('b')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page git puts back while an uncached task that keeps its folder runs is in no entry above it',
+  async () => {
+    // The command of `gen` stands in for the user who runs git before it ends.
+    const mine = `inputs: { files: ['src/a.txt'] }, outputs: { files: ['out/**'], clean: false }`
+    await writeLocalWorkspace(root)
+    await Bun.write(
+      at('vx.config.mjs'),
+      `export default { tasks: {
+         gen: { exec: { command: 'cat src/a.txt > out/list; sleep 0.1; if [ -f .tgit ]; then rm .tgit; git checkout -q -- out; fi' }, ${mine} },
+         build: { dependsOn: ['gen'], exec: { command: 'mkdir -p app; cat out/list > app/list' },
+           inputs: { files: ['src/b.txt'] }, outputs: { files: ['app/**'] }, cache: true } } }`,
+    )
+    for (const [f, text] of [
+      ['src/a.txt', 'b'],
+      ['src/b.txt', 'b'],
+      ['out/list', 'a'],
+    ] as const)
+      await Bun.write(at(f), `${text}\n`)
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'built')
+    await Bun.write(at('.tgit'), '')
+    expect(build()).toContain('nothing built on it is saved')
+    build()
+    expect(await readFile(at('app/list'), 'utf8')).toBe('b\n')
+  },
+  TIMEOUT,
+)
+
+it(
+  'text taken from another branch as the first of two tasks in a page ends stays',
+  async () => {
+    // Each task keeps the hand-written line and writes its own. The first one's
+    // command stands in for the user who runs git before it ends.
+    const line = (name: string, more = '') =>
+      `cat out/list > .t1; grep -v ^${name} .t1 > out/list; echo ${name} $(cat src/${name}) >> out/list${more}`
+    const outputs = `outputs: { files: ['out/**'] }, cache: true`
+    const took = '; sleep 0.1; if [ -f .tgit ]; then rm .tgit; git checkout -q other -- out; fi'
+    await writeLocalWorkspace(root)
+    await Bun.write(
+      at('.vx/workspace.ts'),
+      'export default { plugins: [], run: { rules: { exclusiveOutputs: false } } }\n',
+    )
+    await Bun.write(
+      at('vx.config.mjs'),
+      `export default { tasks: {
+         gen: { exec: { command: '${line('gen', took)}' }, inputs: { files: ['src/gen'] }, ${outputs} },
+         build: { dependsOn: ['gen'], exec: { command: '${line('toc')}' }, inputs: { files: ['src/toc'] }, ${outputs} } } }`,
+    )
+    await Bun.write(at('src/gen'), 'a\n')
+    await Bun.write(at('src/toc'), 'a\n')
+    await Bun.write(at('out/list'), 'theirs\n')
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'theirs')
+    git(root, 'branch', 'other')
+    await Bun.write(at('out/list'), 'mine\n')
+    build()
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'mine')
+    build()
+    await Bun.write(at('src/gen'), 'b\n')
+    await Bun.write(at('.tgit'), '')
+    expect(build()).toContain('not saved')
+    for (const _ of [1, 2]) {
+      build()
+      expect(await list()).toBe('theirs gen b toc a')
+    }
+  },
+  TIMEOUT,
+)

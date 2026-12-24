@@ -7,6 +7,7 @@ import {
   leftAlone,
   notedCommitted,
   removedLast,
+  cameBack,
   wipedSince,
   wroteLast,
 } from './committed-notes.js'
@@ -1230,11 +1231,30 @@ async function heldOutputs(
   // a tool that keeps its outputs finds all as they are, or its record names
   // pages of another version than the ones laid. So does one that adds to its.
   const { config, addsToOutputsOf: above } = args.node
+  let left: ReadonlySet<string> | undefined
   const keeps = (o: TaskOutcome): boolean =>
     above!.includes(o.node.id) && o.node.config.outputs?.clean === false
   if (config.outputs?.clean === false || (above !== undefined && upstreamOf(args).some(keeps)))
     for (const abs of found.keys())
-      if (!held.has(abs) && !run.isFiltered(abs) && heldStat(abs) !== undefined) return undefined
+      if (
+        !held.has(abs) &&
+        !run.isFiltered(abs) &&
+        heldStat(abs) !== undefined &&
+        // A page of theirs, which this task never writes, is no pass's of it.
+        !(left ??= leftAlone(args.workspaceRoot, args.node.id) ?? new Set()).has(
+          relPosix(args.workspaceRoot, abs),
+        )
+      )
+        return undefined
+  // A person deleted a source and its page, and the source is back: git's version
+  // of a tool's record would name that page as built. It starts from what lies there.
+  if (
+    (above?.length ?? 0) === 0 &&
+    (args.node.outputsAddedToBy?.length ?? 0) === 0 &&
+    cameBack(args.workspaceRoot, args.node.id) &&
+    pageStaysGone(args, goneStarts(args) ?? new Map(), [])
+  )
+    return undefined
   return held.size > 0 ? held : undefined
 }
 
@@ -1351,6 +1371,20 @@ function goneStarts(args: ComputeHashArgs): ReadonlyMap<string, string> | undefi
   )
     for (const [abs, oid] of held) if (!keepsFolder(abs, oid)) held.delete(abs)
   return held.size > 0 ? held : undefined
+}
+
+/** The committed files gone from the task's project, its outputs aside. */
+export function goneSources({
+  node,
+  workspaceRoot,
+  gitFilesCache: run,
+}: Pick<ComputeHashArgs, 'node' | 'workspaceRoot' | 'gitFilesCache'>): readonly string[] {
+  if (run === undefined) return []
+  const { config, projectDir } = node
+  const gone = goneFrom(run).files.filter((f) => f.startsWith(projectDir + path.sep))
+  if (gone.length === 0) return gone
+  const mine = committedOutputOids(config, projectDir, workspaceRoot, gone, run.stagedOids, true)
+  return gone.filter((f) => mine?.has(f) !== true && heldStat(f) === undefined)
 }
 
 /** Whether a committed output of the task's is gone that `held` doesn't lay back. */

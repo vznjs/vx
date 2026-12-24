@@ -235,4 +235,49 @@ describe('outputs.clean', () => {
     },
     TIMEOUT,
   )
+
+  // The newest entry was not what lay there: a hit had laid an older one, or a
+  // `--no-cache` run had saved none.
+  it(
+    'a file gone after a hit or an unsaved run makes a task that keeps its outputs start clean',
+    async () => {
+      const dir = await addProject(f.root, 'app', {
+        files: { 'src/a': '1' },
+        config: task(
+          'mkdir -p dist/state; for s in src/*; do n=$(basename $s); cmp -s $s dist/state/$n || { cp $s dist/$n.js; cp $s dist/state/$n; }; done; for s in dist/state/*; do n=$(basename $s); [ -e src/$n ] || rm $s dist/$n.js; done',
+          ', clean: false',
+        ),
+      })
+      const page = path.join(dir, 'dist/b.js')
+      const src = (name: string, body: string) => writeFile(path.join(dir, 'src', name), body)
+      await src('b', '1')
+      await build()
+      await rm(path.join(dir, 'src/b'))
+      await build()
+      await src('a', '2')
+      await build()
+      await src('a', '1')
+      await src('b', '1')
+      expect(await build()).toBe('cache-hit')
+      await rm(page)
+      await src('a', '3')
+      expect(await build()).toBe('success')
+      expect(existsSync(page)).toBe(true)
+
+      await rm(path.join(dir, 'src/b'))
+      await build()
+      await src('b', '1')
+      await run({
+        cwd: f.root,
+        tasks: ['build'],
+        log: silentLogger(f),
+        cacheFlags: { noCache: true },
+      })
+      await rm(page)
+      await src('a', '4')
+      expect(await build()).toBe('success')
+      expect(existsSync(page)).toBe(true)
+    },
+    TIMEOUT,
+  )
 })

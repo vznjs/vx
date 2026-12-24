@@ -124,3 +124,91 @@ for (const [what, repo, glob] of [
     },
     TIMEOUT,
   )
+
+/** The submodule package `a`, whose branch `other` adds a page to its `dist`. */
+async function withBranch(command: string, more = ''): Promise<void> {
+  const config = pkg['vx.config.mjs']
+    .replace('mkdir -p dist && cp src/x dist/x', command)
+    .replace('exec: {', `${more} exec: { retries: 1,`)
+  await repoAt('packages/a', { ...pkg, 'vx.config.mjs': config, 'dist/x': 'x\n' })
+  const a = at('packages/a')
+  git(a, 'checkout', '-q', '-b', 'other')
+  await Bun.write(at('packages/a/dist/new.txt'), 'new\n')
+  git(a, 'add', '-A')
+  git(a, 'commit', '-q', '-m', 'page')
+  git(a, 'checkout', '-q', '-')
+}
+
+it(
+  'a page git brings into a submodule while its task waits stays',
+  async () => {
+    await withBranch('cp src/x dist/x', `dependsOn: ['b#build'],`)
+    await Bun.write(at('packages/b/package.json'), '{"name":"b"}')
+    await Bun.write(
+      at('packages/b/vx.config.mjs'),
+      `export default { tasks: { build: { exec: { command: 'git -C ../a merge -q other' } } } }`,
+    )
+    await commitAll()
+    await Bun.write(at('packages/a/src/x'), 'y\n')
+    run('build', '--all')
+    expect(await read('packages/a/dist/new.txt')).toBe('new\n')
+    expect(await read('packages/a/dist/x')).toBe('y\n')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page git brings into a submodule during a failed attempt stays',
+  async () => {
+    await withBranch(
+      'cp src/x dist/x; if [ ! -e ../../tried ]; then touch ../../tried; git merge -q other; exit 1; fi',
+    )
+    await commitAll()
+    await Bun.write(at('packages/a/src/x'), 'y\n')
+    // As for any package: a retry would undo what git brought.
+    const r = vxSync(root, ['run', 'a#build'])
+    expect(r.out).toContain('is not retried: git changed packages/a/dist/new.txt')
+    expect(await read('packages/a/dist/new.txt')).toBe('new\n')
+    run('a#build')
+    expect(await read('packages/a/dist/new.txt')).toBe('new\n')
+    expect(await read('packages/a/dist/x')).toBe('y\n')
+  },
+  TIMEOUT,
+)
+
+it(
+  "git's old page, laid over the build's in a submodule, is not saved",
+  async () => {
+    await withBranch(
+      'cp src/x dist/x; if [ ! -e ../../tried ]; then touch ../../tried; git checkout -q -- dist; fi',
+    )
+    await commitAll()
+    await Bun.write(at('packages/a/src/x'), 'y\n')
+    expect(run('a#build')).toMatch(/1 not saved/)
+    run('a#build')
+    expect(await read('packages/a/dist/x')).toBe('y\n')
+  },
+  TIMEOUT,
+)
+
+it(
+  "git's old page, laid over the build's under a root output in a submodule, is not saved",
+  async () => {
+    await repoAt('docs', { 'api.md': 'x\n' })
+    await Bun.write(at('packages/a/package.json'), '{"name":"a"}')
+    await Bun.write(at('packages/a/src/x'), 'x\n')
+    await Bun.write(
+      at('packages/a/vx.config.mjs'),
+      task(
+        'cp src/x ../../docs/api.md; if [ ! -e ../../tried ]; then touch ../../tried; git -C ../../docs checkout -q -- .; fi',
+        `{ files: [], workspaceFiles: ['docs/**'] }`,
+      ),
+    )
+    await commitAll()
+    await Bun.write(at('packages/a/src/x'), 'y\n')
+    expect(run('a#build')).toMatch(/1 not saved/)
+    run('a#build')
+    expect(await read('docs/api.md')).toBe('y\n')
+  },
+  TIMEOUT,
+)

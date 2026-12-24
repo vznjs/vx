@@ -372,15 +372,14 @@ it(
       expect(await list()).toBe(`base ${next}`)
       expect(await versions()).toContain(`base\nmine\n${v}\n`)
     }
-    // The last five, however many builds, one of each. `1` is written over
-    // again after `5`, so `2` is the oldest when `6` comes.
+    // Each build's, one of each: a page's last ones are not used up by five builds.
     for (const v of ['1', '2', '3', '4', '5', '1', '6', 'end']) {
       await Bun.write(at('src/a.txt'), `${v}\n`)
       build('--force')
       build('--force')
     }
-    expect((await versions()).sort()).toEqual(
-      ['1', '4', '5', '6', 'end'].map((v) => `base\n${v}\n`),
+    expect(await versions()).toEqual(
+      expect.arrayContaining(['1', '2', '3', '4', '5', '6', 'end'].map((v) => `base\n${v}\n`)),
     )
   },
   TIMEOUT,
@@ -491,6 +490,28 @@ it(
     await Bun.write(at('src/a.txt'), 'a\n')
     expect(build()).toMatch(HIT)
     expect(await list()).toBe('a')
+  },
+  TIMEOUT,
+)
+
+it(
+  'eight more saves of a source leave the version with the text saved beside the command',
+  async () => {
+    await adder('', '[ ! -e .tsave ] || echo mine >> out/list; cat src/a.txt >> out/list')
+    build()
+    await Bun.write(at('src/a.txt'), 'b\n')
+    await Bun.write(at('.tsave'), '')
+    build()
+    await rm(at('.tsave'))
+    for (const v of ['c', 'd', 'e', 'f', 'g', 'h', 'i', 'j']) {
+      await Bun.write(at('src/a.txt'), `${v}\n`)
+      build()
+    }
+    const dir = at('.vx/cache/committed/overwritten/out')
+    const kept = await Promise.all(
+      (await readdir(dir)).map((n) => readFile(path.join(dir, n), 'utf8')),
+    )
+    expect(kept.join('')).toContain('mine')
   },
   TIMEOUT,
 )

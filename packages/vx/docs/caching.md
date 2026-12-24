@@ -1519,10 +1519,12 @@ beside the older file.
 
 A line saved in a file the command itself writes, while it runs or while an
 attempt that a retry follows fails, is not told
-from its work, and the next build writes over it. So the last five versions
+from its work, and the next build writes over it. So the last versions
 that vx wrote over of each such file are kept under
-`.vx/cache/committed/overwritten/`: look there for a lost line. After a run that was killed
-(`kill -9`, out of memory), what such a file held is kept under
+`.vx/cache/committed/overwritten/`: look there for a lost line. It keeps up to
+200 versions, 1 MB of a file, or five where the task writes over 20 committed files.
+
+After a run that was killed (`kill -9`, out of memory), what such a file held is kept under
 `.vx/cache/committed/replaced/`, and the next run names it.
 
 When git puts a committed output back while its command runs

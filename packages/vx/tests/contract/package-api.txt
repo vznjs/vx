@@ -193,6 +193,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   ): void
   isFiltered(abs: string): boolean
   indexMoved(): boolean
+  nestedRepo(dir: string): string | undefined
+  watchNested(dir: string, workspaceRoot: string): boolean
   indexBegunAfter(st: Stats): boolean
   indexLocked(): { at: number; until: number } | undefined
   indexFile(): string | undefined
