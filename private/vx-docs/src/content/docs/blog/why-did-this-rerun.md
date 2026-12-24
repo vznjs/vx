@@ -74,7 +74,10 @@ of these exact sentences:
 | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
 | cache key changed: file packages/app/src/input.txt | the key moved; up to three components are named, then a count, and listed below |
 | cache key changed between the previous run and this one (inputs differ) | the key moved but neither entry kept its components (pruned, or a failed run saved none) |
-| never cached: its key includes a task that declares no `inputs`, so each run derives a new key               | declare `inputs` on the task it names                            |
+| cache key changed but input fingerprints are unavailable — … | the key moved, and one of the two entries kept nothing to compare; vx says why (`--no-cache`, a save withheld, a remote restore, pruned) |
+| cache key changed but no component-level difference was recorded | the key moved, and what both entries kept is the same |
+| never cached: this task declares no `inputs`, so each run derives a new key                                  | declare its `inputs`                                             |
+| never cached: its key includes …, which declares no `inputs`, so each run derives a new key                  | declare `inputs` on the task it names                            |
 | cache key unchanged — this run was served from cache, nothing re-ran                                       | it was a cache hit                                               |
 | cache key unchanged — the previous run on this key failed and saved nothing, so there was nothing to hit | a failure saves no entry |
 | cache key unchanged — the previous run on this key was aborted before it ended and saved nothing, so there was nothing to hit | a stop or `--fail-fast` killed it, so no entry was saved |

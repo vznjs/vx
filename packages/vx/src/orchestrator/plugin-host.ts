@@ -336,6 +336,8 @@ export async function applyGraphHooks(
   rules?: GraphRules,
   /** A run's graph: a hook that clears it is named. The lock's may be cleared. */
   refuseEmpty = false,
+  /** Every project of the workspace, for the check at the end. */
+  projects: Iterable<{ readonly dir: string }> = [],
 ): Promise<void> {
   let last: VxPlugin | undefined
   for (const plugin of plugins) {
@@ -362,7 +364,9 @@ export async function applyGraphHooks(
   // Unlocked, whatever the run's rules say: the lock checked the graph it
   // built, and a hook may edit a run's graph only (by what was asked, or
   // what it reads at run time). Paid only when a `graph` hook ran.
-  await safe(last, 'graph', () => checkGraph(nodes, ctx.workspaceRoot, { ...rules, locked: false }))
+  await safe(last, 'graph', () =>
+    checkGraph(nodes, ctx.workspaceRoot, { ...rules, locked: false }, { projects }),
+  )
 }
 
 /**

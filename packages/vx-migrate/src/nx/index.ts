@@ -429,7 +429,9 @@ async function nxReads(
     await yarnrcText(root),
     // Whether the manager runs a script's `pre` / `post` hooks (`runsScriptHooks`).
     ...(await Promise.all(
-      ['package.json', '.npmrc', 'pnpm-workspace.yaml'].map((f) => textOf(path.join(root, f))),
+      ['package.json', '.npmrc', '.yarnrc', 'pnpm-workspace.yaml'].map((f) =>
+        textOf(path.join(root, f)),
+      ),
     )),
     ...pnpmIncludeTexts(root),
     // Which root tsconfig every task keys (`rootTsConfig`), decided by

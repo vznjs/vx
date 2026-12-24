@@ -59,8 +59,7 @@ xychart-beta
 <small>1 orchestrator, 3 idle workers · 88-96 frames before, 24 up and 36 down after ([#4309](https://github.com/vznjs/vx/pull/4309))</small>
 
 When a socket closes, the relay drops its worker at once. A worker that
-goes quiet on an open socket is asked after 1.5 heartbeats. No answer,
-and it is lost in about 4 s.
+goes quiet on an open socket is lost after 4 heartbeats, 8 s.
 
 When the orchestrator's socket closes, every worker's closes too.
 
@@ -79,7 +78,7 @@ docker run -p 8080:8080 -e ALLOW=https://gitlab.com:group/app:.gitlab-ci.yml \
 ```
 
 The container is the same relay on Bun. CI builds the image and carries
-a run through it (`test.live`).
+a run through it (`test.docker`).
 
 [Relay README](https://github.com/vznjs/vx/tree/main/packages/vx-dte-server) ·
 more at [vznjs.github.io/vx](https://vznjs.github.io/vx/).

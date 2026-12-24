@@ -512,8 +512,9 @@ export class ChangeJudge {
         const was = this.lastState.get(abs)
         const tried = (runs.get(abs) ?? TRIED_RUNS) < TRIED_RUNS
         if (before.has(abs) && !tried && was !== undefined && was === settledState(abs)) {
-          // The run's line said the next cycle runs on it; none does.
-          if (!this.noticed.has(abs)) {
+          // The run's line said the next cycle runs on it; none does. Another
+          // task's declared output is no rewrite in place.
+          if (!this.noticed.has(abs) && this.ctx.declaredOutput?.(abs) !== true) {
             this.noticed.add(abs)
             ui.say(
               'info',

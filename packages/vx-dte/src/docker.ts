@@ -53,6 +53,11 @@ export function docker(options: DockerOptions): DteAdapter {
         return r.stdout.toString().trim()
       }
       const top = git('rev-parse', '--show-toplevel')
+      // A linked worktree's `.git` is a file naming a folder of the main
+      // checkout, which no container sees: that one is mounted for it.
+      const common = git('rev-parse', '--path-format=absolute', '--git-common-dir')
+      const linked = common !== path.join(top, '.git')
+      const src = linked ? '/src.git' : '/src'
       // The tracked files as the run saw them at its start, uncommitted
       // changes too: a clone holds only refs, so the commit is fetched by its id.
       const sha = a.commit
@@ -74,10 +79,10 @@ export function docker(options: DockerOptions): DteAdapter {
       const work = asUser ? '/tmp/work' : '/work'
       const script = [
         'set -e',
-        `git clone -q /src ${work}`,
+        `git clone -q ${src} ${work}`,
         `cd ${work}`,
         origin === '' ? 'git remote remove origin' : `git remote set-url origin ${quote(origin)}`,
-        `git fetch -q --upload-pack='git -c uploadpack.allowAnySHA1InWant=true upload-pack' /src ${sha}`,
+        `git fetch -q --upload-pack='git -c uploadpack.allowAnySHA1InWant=true upload-pack' ${src} ${sha}`,
         `git checkout -q --detach ${sha}`,
         // The snapshot's commit is no one's: a task that reads the commit id
         // gets the checkout's own, with the changed files showing as changed.
@@ -139,6 +144,7 @@ export function docker(options: DockerOptions): DteAdapter {
           ...(linux ? ['--network', 'host'] : []),
           '--volume',
           `${top}:/src:ro`,
+          ...(linked ? ['--volume', `${common}:${src}:ro`] : []),
           ...(asUser ? ['--user', `${uid}:${process.getgid?.() ?? uid}`] : []),
           ...mounts.flatMap((m) => [
             '--volume',

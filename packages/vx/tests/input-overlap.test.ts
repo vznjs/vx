@@ -16,6 +16,7 @@ import { planRun as corePlanRun } from '../src/orchestrator/index.js'
 import { type Logger } from '../src/report/index.js'
 import { planRun } from './helpers/orchestrator.js'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
+import { pluginSource } from './helpers/plugin.js'
 import { noticed } from './helpers/notice.js'
 import { BIN, vxSync } from './helpers/vx.js'
 import { cpuClock } from './helpers/cpu-clock.js'
@@ -477,6 +478,28 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
 })
 
 describe('vx lock passes what reads no other task’s outputs', () => {
+  // A project's `files` globs never cross into a project below it.
+  it("a root input inside a package that an outer project's wide output holds", () => {
+    const read = (glob: string, output: TaskConfig, dirs = { r: '.', o: 'packages/o' }) =>
+      refusal(
+        { r: { gen: output }, lib: { t: task([], []) }, app: { use: wsTask([glob], []) } },
+        undefined,
+        { lib: 'packages/o/lib', app: 'packages/app', ...dirs },
+      )
+    const wide = task(['src/**'], ['**/*.js'])
+    for (const glob of ['packages/o/lib/src/**', 'packages/o/lib/x.js', 'packages/o/lib/*.js'])
+      expect([glob, read(glob, wide), read(glob, wide, { r: 'packages/o', o: '' })]).toEqual([
+        glob,
+        null,
+        null,
+      ])
+    // CONTROL: one that starts above the package, or outside any, and a
+    // root-anchored output, which does reach in.
+    for (const glob of ['packages/o/**', 'packages/o/gen/a.js', 'packages/o/li*/x.js'])
+      expect(read(glob, wide)).toStartWith(`app#use reads "${glob}"`)
+    expect(read('packages/o/lib/x.js', wsTask([], ['packages/**/*.js']))).toStartWith('app#use')
+  })
+
   it('an input set whose `!` entry takes the output back', () => {
     expect(refusal(app({ build, test: task(['**', '!dist/**'], []) }))).toBeNull()
     expect(
@@ -751,6 +774,47 @@ describe('input overlaps end to end', () => {
         expect([files, lock.exitCode]).toEqual([files, 1])
         expect(lock.stderr.toString()).toContain('in inputs.workspaceFiles, which matches')
       }
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  // Every verb that builds the graph knows the packages, one with no config too.
+  it('a wide root output beside a read of a package with no config: lock, select and a graph plugin', async () => {
+    const root = await makeWorkspace({ prefix: 'vx-overlap-nested-' })
+    try {
+      const at = (name: string, text: string) => Bun.write(path.join(root, name), text)
+      await at(
+        'vx.config.mjs',
+        `export default { tasks: { gen: { exec: { command: 'true' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['**/*.js'] }, cache: true } } }`,
+      )
+      await at('packages/lib/package.json', '{"name":"lib"}')
+      await at('packages/lib/x.js', '1')
+      await addProject(root, 'app', {
+        config: `export default { tasks: { use: { exec: { command: 'true' }, dependsOn: [],
+          inputs: { files: [], workspaceFiles: ['packages/lib/x.js'] }, outputs: { files: [] }, cache: true } } }`,
+      })
+      const git = (...args: string[]) =>
+        Bun.spawnSync(['git', '-c', 'user.name=a', '-c', 'user.email=a@a', ...args], { cwd: root })
+      git('init', '-q')
+      const run = (...args: string[]) => {
+        const r = vxSync(root, args, { bin: BIN })
+        return [r.code, r.code === 0 ? '' : r.err]
+      }
+      expect(run('lock')).toEqual([0, ''])
+      git('add', '-A')
+      git('commit', '-qm', 'a')
+      await at('packages/lib/x.js', '2')
+      expect(run('show', 'use', '--affected=HEAD')).toEqual([0, ''])
+      const file = path.join(root, '.vx/workspace.mjs')
+      const plugins = await Bun.file(file).text()
+      await Bun.write(
+        file,
+        plugins.replace('plugins: [', `plugins: [${pluginSource('org/graph', '{ graph() {} }')}, `),
+      )
+      expect(run('lock')).toEqual([0, ''])
+      expect(run('run', 'app#use')).toEqual([0, ''])
     } finally {
       await rm(root, { recursive: true, force: true })
     }

@@ -712,7 +712,7 @@ export interface SummaryStats {
 
 // The cache bar segment a finished task fills before its remote traffic is weighed.
 export type CacheBucket =
-  'miss' | 'noCache' | 'upToDate' | 'restoredLocal' | 'restoredRemote' | 'saved'
+  'miss' | 'noCache' | 'upToDate' | 'restoredLocal' | 'restoredRemote' | 'saved' | 'notSaved'
 // A finished task's own bucket; none for a group, a skip, an abort or a failed restore.
 export function cacheBucketOf(o: TaskOutcome): CacheBucket | undefined
 

@@ -68,7 +68,7 @@ $ vx run build
 
   .vx/workspace.ts:4:3
   unknown field "concurrency"
-  allowed: baseBranch, cache, lock, plugins, run, watch
+  allowed: baseBranch, cache, history, inputs, lock, outputs, pipelines, plugins, run, watch
 
     2 |
     3 | export default defineWorkspace({
