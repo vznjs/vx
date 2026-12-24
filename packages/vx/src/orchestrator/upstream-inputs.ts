@@ -1657,10 +1657,12 @@ async function movedFile(
     // Git's list says what is a link: only a file it has no id for is asked.
     if (oidOf(f)?.startsWith('120000:') ?? isLink(f)) {
       const { id } = k.args.node
+      const { workspaceRoot } = k.args.run
       const laid = (dir: string, ms: number): boolean =>
         k.args.run.commandWindows?.writerDuring(
           id,
-          path.join(dir, '_'),
+          // As the run spells it, where the workspace is itself behind a link.
+          path.join(workspaceRoot, path.relative(toRealPath(workspaceRoot), dir), '_'),
           // vx dates the outputs once the command is over; a coarse clock lags its start.
           ms - 1000,
           ms + FS_CLOCK_TICK_MS,

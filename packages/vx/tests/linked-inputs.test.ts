@@ -1494,11 +1494,12 @@ function bound(
 // vx fills an uncached library's folder again on each run, so the folder's time
 // was always new, and everything above the package with the link ran each run.
 it.each([
-  ['the library', '../../lib/gen'],
-  ['a link at the root', '../../../gen'],
+  ['the library', '../../lib/gen', false],
+  ['a link at the root', '../../../gen', false],
+  ['the library, in a workspace behind a link', '../../lib/gen', true],
 ])(
   'a package over one that links to an uncached library, through %s, is built once',
-  async (_, to) => {
+  async (_, to, behind) => {
     const project = (name: string, command: string, more: string): Promise<string> =>
       addProject(root, name, {
         files: { own: name },
@@ -1517,9 +1518,11 @@ it.each([
     await symlink(to, path.join(ui, 'src/gen'))
     await symlink('packages/lib/gen', path.join(root, 'gen'))
     await writeFile(path.join(root, '.gitignore'), '.vx/cache/\nout.txt\npackages/lib/gen\n')
+    const cwd = behind ? path.join(root, 'here') : root
+    if (behind) await symlink('.', cwd)
     commit('all')
     const ran = async (): Promise<string[]> => {
-      const r = await run({ cwd: root, tasks: ['top#build'], log: logger })
+      const r = await run({ cwd, tasks: ['top#build'], log: logger })
       return r.outcomes.filter((o) => o.status === 'success').map((o) => o.node.projectName)
     }
     expect((await ran()).toSorted()).toEqual(['lib', 'top', 'ui'])
