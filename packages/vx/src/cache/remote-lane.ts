@@ -236,6 +236,20 @@ export class RemoteLane {
 
   /** The answer waited out for a server no connection had reached. */
   private unreached: Stalled | undefined
+  /**
+   * Downloads that got no answer, or no end to one, each begun after the one
+   * before had failed: past a second, the server is gone until one lands. Only
+   * where the user limits them (`fewAtOnce`): there each of the rest waited as
+   * long again, where 64 at once are soon through. All under way at once go silent in one short pause: they count once.
+   */
+  fewAtOnce = false
+  private silent: { count: number; at: number; err: Stalled } | undefined
+  /** A download begun at `begun` (`performance.now()`) failed with `err`, or ended well with none. */
+  wentSilent(begun: number, err?: unknown): void {
+    if (!(err instanceof Stalled)) this.silent = undefined
+    else if (this.silent === undefined || begun >= this.silent.at)
+      this.silent = { count: (this.silent?.count ?? 0) + 1, at: performance.now(), err }
+  }
 
   get read(): boolean {
     return this.resolved.read
@@ -368,6 +382,11 @@ export class RemoteLane {
       this.report('download', hash, this.unreached)
       return this.unreached
     }
+    if (!fresh && this.fewAtOnce && this.silent !== undefined && this.silent.count > 1) {
+      this.report('download', hash, this.silent.err)
+      return this.silent.err
+    }
+    const begun = performance.now()
     let result: unknown
     try {
       result = await this.bounded(
@@ -375,11 +394,13 @@ export class RemoteLane {
         this.asked('get', () => this.remote.get(hash)),
       )
     } catch (err) {
+      this.wentSilent(begun, err)
       this.report('download', hash, err)
       return err instanceof Stalled ? err : undefined
     }
     if (result === undefined) return undefined
     if (!result) {
+      this.wentSilent(begun)
       // Gone, whatever a probe said: the re-run's save uploads it.
       this.held.delete(hash)
       return null

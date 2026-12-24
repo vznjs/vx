@@ -594,7 +594,14 @@ export class LayeredCache implements CacheLayer {
   }
 
   /** `cache.concurrency.download`, when the user set one. */
-  downloadsAtOnce = Number.POSITIVE_INFINITY
+  private atOnce = Number.POSITIVE_INFINITY
+  get downloadsAtOnce(): number {
+    return this.atOnce
+  }
+  set downloadsAtOnce(limit: number) {
+    this.atOnce = limit
+    for (const lane of this.lanes) lane.fewAtOnce = limit !== Number.POSITIVE_INFINITY
+  }
   private pulling = 0
   /** Downloads past the limit, first come first served; each told whether it may start. */
   private readonly turns = new Map<string, (go: boolean) => void>()
@@ -706,6 +713,7 @@ export class LayeredCache implements CacheLayer {
       // Network bytes: a corrupt or truncated artifact is a miss, never a
       // crash. A corrupt local one is too (`Cache.restoreOutputs` drops it).
       lane.report('download', hash, err)
+      lane.wentSilent(fetchStart, err)
       // Bad bytes there: the re-run's save sends good ones over them.
       if (isCorruptArtifact(err)) lane.distrust(hash)
       return err instanceof Stalled ? 'stalled' : 'failed'
@@ -713,6 +721,7 @@ export class LayeredCache implements CacheLayer {
       // A `getSaved` pull beside this one is not in the map; another `get`'s is.
       if (this.downloads.get(hash) === dl) this.downloads.delete(hash)
     }
+    lane.wentSilent(fetchStart)
     this.remoteSourced.set(hash, Math.round(performance.now() - fetchStart))
     const bytes = remoteBody.body instanceof Blob ? remoteBody.body.size : dl.received
     this.local.downloads.count++
