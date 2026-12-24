@@ -1216,7 +1216,7 @@ export function dependsOnSiblingOutputs(
     // task's own globs; set them aside once.
     const own = node.config.outputs?.files ?? []
     if (own.length > 0 && sameProject.fetchOnly !== true) {
-      const others = [...outputs]
+      const others = outputs.filter((o) => !o.startsWith('!'))
       for (const g of own) {
         const i = others.indexOf(g)
         if (i !== -1) others.splice(i, 1)
@@ -1326,7 +1326,8 @@ function readsOutputOf(
   const key = `${readable.length}\0${back.join('\0')}`
   let heads = byBack.get(key)
   if (heads === undefined) {
-    const reach = back.length === 0 ? readable : readable.filter((o) => !outputTakenBack(o, back))
+    // A `!` output takes files away: it adds nothing a key could read.
+    const reach = readable.filter((o) => !o.startsWith('!') && !outputTakenBack(o, back))
     byBack.set(key, (heads = reach.map(literalPrefix)))
   }
   return heads.length > 0 && workspaceInputsReach(inputs, heads)
