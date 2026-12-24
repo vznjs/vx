@@ -1185,6 +1185,13 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
   const named: { holds: (abs: string) => boolean; d: TaskOutcome }[] = []
   for (const d of deps.values()) {
     const rows = d.hash === undefined ? undefined : (laid(d) ?? read.get(d.hash))
+    // A hit whose entry is here and holds no file laid none, whatever its globs name.
+    if (
+      isCacheHit(d.status) &&
+      (rows?.length ?? 0) === 0 &&
+      taskEntryHashes(args.run.cache, d.node.id).includes(d.hash!)
+    )
+      continue
     if (!hits.includes(d) || rows === undefined || rows.length === 0) {
       named.push({
         holds: globsHold(d.node.projectDir, args.run.workspaceRoot, d.node.config.outputs),

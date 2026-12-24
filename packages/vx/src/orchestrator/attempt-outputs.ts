@@ -1089,8 +1089,7 @@ export class OutputGuard {
       const back =
         keyed === undefined &&
         laid?.(abs) !== true &&
-        (st.ctimeMs >= run.runStartedAtMs ||
-          (git.cleanAtListing(abs) ?? git.stagedOid(abs)) === undefined) &&
+        st.ctimeMs >= run.runStartedAtMs &&
         noteAt(run.workspaceRoot, abs, st) === undefined
           ? noteOfBytes(
               run.workspaceRoot,

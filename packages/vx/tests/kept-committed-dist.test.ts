@@ -989,3 +989,34 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a new page stays in the second build where a task between two others writes nothing',
+  async () => {
+    const kept = (ext: string, more: string): string =>
+      task(ext, `${more} inputs: { files: ['${ext}/**'] },`)
+        .replaceAll('.rec-', 'dist/.rec-')
+        .replace(`dist/.rec-${ext}'`, `dist/.rec-${ext} ${ext}'`)
+    await setUp(`{
+      a: ${kept('a', '')},
+      m: { dependsOn: ['a'], exec: { command: 'true' }, inputs: { files: ['m/**'] }, outputs: { files: ['dist/**'], clean: false }, cache: true },
+      build: ${kept('d', "dependsOn: ['m'],")},
+    }`)
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    for (const f of ['a/x', 'm/x', 'd/x']) {
+      await mkdir(path.dirname(path.join(app, f)), { recursive: true })
+      await writeFile(path.join(app, f), 'v1')
+    }
+    await run()
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    await run()
+    await writeFile(path.join(app, 'd/new'), 'v1')
+    await rm(path.join(app, 'dist'), { recursive: true })
+    for (const _ of [1, 2, 3]) {
+      await run()
+      expect(dist().filter((f) => !f.startsWith('.'))).toEqual(['new.d', 'x.a', 'x.d'])
+    }
+  },
+  TIMEOUT,
+)
