@@ -137,7 +137,8 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
   it('passes a named file read from the root beside what a task generates', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'vx-literal-file-'))
     await Bun.write(path.join(root, 'c/src/index.ts'), '')
-    const dirs = { c: path.join(root, 'c'), g: path.join(root, 'g') }
+    await Bun.write(path.join(root, '[a]/src/index.ts'), '')
+    const dirs = { a: path.join(root, '[a]'), c: path.join(root, 'c'), g: path.join(root, 'g') }
     const read = (name: string, gen: TaskConfig, of: 'c' | 'g') =>
       refusal(
         { c: {}, g: {}, [of]: { gen }, r: { check: wsTask([name], []) } },
@@ -155,6 +156,17 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
       expect(read('c/src/none.ts', gen, of)).toMatch(/^r#check reads /)
     }
     expect(read('c/src/index.ts', wsTask([], ['c/src/**']), 'g')).toMatch(/^r#check reads /)
+    // A folder a glob spells escaped: its file is the one the output writes.
+    const inA = (out: string) =>
+      refusal(
+        { a: { check: task(['src/index.ts'], []) }, g: { gen: wsTask([], [out]) } },
+        undefined,
+        dirs,
+        root,
+      )
+    expect(inA('\\[a\\]/src/**/*.gen.ts')).toBeNull()
+    for (const out of ['src/**', 'src/index.ts', 'src/*.ts', 'src'])
+      expect(inA(`\\[a\\]/${out}`)).toMatch(/^a#check reads /)
     await rm(root, { recursive: true })
   })
 
@@ -184,6 +196,17 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
     // So does it beside an entry of its own.
     expect(asked('**', 'lib/a/**')).toContain('drop its "lib/a/**" and add "!lib/**" to app#test')
     expect(asked('{src/**,**}', '!lib/**')).toBeNull()
+    // `lib/keep` is a source the build hands back: never offered to drop.
+    const kept = (...inputs: string[]) =>
+      refusal(
+        app({
+          build: task(['x'], ['lib/**', '!lib/keep/**']),
+          test: task(inputs, [], { dependsOn: ['build'] }),
+        }),
+      )
+    expect(kept('{src,lib,lib/keep}/**')).toContain('Exclude it: drop its "lib/**", or leave')
+    expect(kept('{src,lib/keep}/**')).toBeNull()
+    expect(kept('**', 'lib/keep/**')).toContain('Exclude it: leave app#build out')
   })
 
   // `!dist/**` was named for an input `dist/**`, which that takes back whole:

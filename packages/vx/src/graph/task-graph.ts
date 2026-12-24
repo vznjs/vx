@@ -2817,15 +2817,21 @@ function readsOutputs(
     // `tsconfig.json` met `**\/dist`. A literal that is a file on disk
     // meets an output only where the output covers it.
     const file = namesFile(go)
+    const besideFile = (g: string): boolean => {
+      // Unescaped, as `outputCovers` and the disk take it: a folder may be `[a]`.
+      const name = named === undefined ? null : literalPath(g)
+      return (
+        name !== null &&
+        !outputCovers(go, name) &&
+        fileIn(memo, path.join(named!, at === '' ? name : name.slice(reader.rel!.length + 1)))
+      )
+    }
     const meets = (g: string): boolean =>
       outputsOverlap(g, go) &&
       // Nor does `**\/*.ts` read a `schema.json/` nobody writes.
       (!file || outputCovers(g, go) || readsUnder(g, go)) &&
       !outputTakenBack(g, writer.back ?? []) &&
-      (named === undefined ||
-        !isLiteralPattern(g.slice(at.length)) ||
-        outputCovers(go, g) ||
-        !fileIn(memo, path.join(named, g.slice(at.length))))
+      !besideFile(g)
     // Each brace alternative on its own, as the key walks them: `{dist,src}/**`
     // names the ignored `dist` as `dist/**` does, and `{tsconfig.json,package.json}`
     // is two files, not a pattern that may write in `**\/dist`.
@@ -2843,7 +2849,8 @@ function readsOutputs(
           : `${JSON.stringify(local(whole))} (its ${JSON.stringify(local(go))})`
       const out = at !== '' && mine.startsWith(at) ? mine.slice(at.length) : mine
       // An entry or alternative `!out` takes back whole is refused in turn:
-      // drop those too, or name only the other way out when that is this entry.
+      // drop those too, or name only the other way out when that is this entry,
+      // or a source the writer leaves alone (`['lib/**', '!lib/keep/**']`).
       const exclude = (r: string): string | undefined => {
         const add = `add ${JSON.stringify(`!${out}`)} to ${r}'s inputs.${field}`
         const gone = new Set(
@@ -2853,11 +2860,11 @@ function readsOutputs(
         )
         if (gone.size === 0) return add
         if (alternativesOf(gi).every((alt) => gone.has(alt))) return undefined
-        const names = [...gone].map((alt) => JSON.stringify(alt.slice(at.length)))
-        const drop = `drop its ${names.join(' and ')}`
-        return reader.globs.flatMap(parts).every((alt) => gone.has(alt))
-          ? drop
-          : `${drop} and ${add}`
+        const met = new Set(reader.globs.flatMap(parts))
+        const names = [...gone].filter((alt) => met.has(alt))
+        const drop = `drop its ${names.map((alt) => JSON.stringify(alt.slice(at.length))).join(' and ')}`
+        if ([...met].every((alt) => gone.has(alt))) return drop
+        return names.length === gone.size ? `${drop} and ${add}` : undefined
       }
       if (by === undefined) found.set(rooted, (by = new Map()))
       by.set(who, {
