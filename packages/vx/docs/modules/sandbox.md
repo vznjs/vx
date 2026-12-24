@@ -1502,7 +1502,8 @@ directory takes what the task made, changed or removed in the staged one
 folder while the task runs stays (2026-12-23). A file saved in place is one file for both, so that save
 counts as the task's: replaced after it, the saved one comes back, and
 one the task removed goes. A committed file (`committedOutputs`) that is
-another one on the host by then, after a `git pull`, stays too, over the
+another one on the host by then, after a `git pull`, stays too unless its
+text is git's as before, over the
 version the task wrote, and the task is not saved: its write had undone the
 pull on disk (2026-12-23). What others put there meanwhile stays on disk,
 until a hit or a run clears the outputs, and out of the task's entry (`foreignOutputs`): saved, each later

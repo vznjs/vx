@@ -1063,7 +1063,7 @@ type StageOpts = {
   /** Another task writes in them too: what is there is copied, not linked (`linkTree`). */
   shared?: boolean
   /** `ExecuteSandbox.committedOutputs`: one replaced on the host meanwhile stays (`settleInto`). */
-  committed?: ReadonlySet<string> | undefined
+  committed?: ReadonlyMap<string, string | undefined> | undefined
   /** Folders the command starts without, while empty (`startsWithout`). */
   without?: readonly string[] | undefined
   /** The task's directory, where `cwd` is another: the stage lies in its `.vx`, never one beside an output. */
@@ -1273,12 +1273,17 @@ function wroteIn(dir: string, laid: Laid): boolean {
   })
 }
 
-/** Whether the host's `at` is another file than the one laid in the stage as `from`. */
-function anotherNow(from: string, at: string, laid: Laid): boolean {
+/** Whether the host's `at` is another file than the one laid in the stage as `from`, with another text than git's `oid`. */
+function anotherNow(from: string, at: string, laid: Laid, oid: string | undefined): boolean {
   const host = laid.get(from)?.host
   const st = lstatOrAbsent(at)
   if (host === undefined || st === undefined) return false
-  return st.ino !== host.ino || st.birthtimeMs !== host.birthtimeMs
+  if (st.ino === host.ino && st.birthtimeMs === host.birthtimeMs) return false
+  if (oid === undefined || !st.isFile()) return true
+  // Written anew as it was (`git switch other && git switch -`): no one's text is lost.
+  const bytes = readFileSync(at)
+  const now = new Bun.CryptoHasher(oid.length === 64 ? 'sha256' : 'sha1')
+  return now.update(`blob ${bytes.length}\0`).update(bytes).digest('hex') !== oid
 }
 
 /** Removes from the host's `at` what the task removed from the stage's `from`: what lay there as it started, and nothing put there since, which `theirs` takes. A save in place goes with it: a task's own write before the removal looks the same. */
@@ -1320,7 +1325,7 @@ function settleInto(
   to: string,
   laid: Laid,
   theirs: string[],
-  committed?: ReadonlySet<string>,
+  committed?: ReadonlyMap<string, string | undefined>,
 ): void {
   // The task may have left either read-only (`chmod 555`), and its mode is an output's.
   const mode = lstatSync(from).mode & 0o7777
@@ -1349,7 +1354,8 @@ function settleInto(
       // A committed page is another file since (a `git pull`): the task wrote from
       // the one before, and its result would undo that. A file git does not hold
       // is the last writer's, as with no sandbox.
-      if (committed?.has(there) === true && anotherNow(at, there, laid)) theirs.push(there)
+      if (committed?.has(there) === true && anotherNow(at, there, laid, committed.get(there)))
+        theirs.push(there)
       else renameSync(at, there)
       continue
     }
@@ -1570,10 +1576,16 @@ export function withoutFolders(
     )
     if (over === -1) continue
     const own: number[] = []
+    const named: number[] = []
     const held = at.some((w, i) => {
       if (!path.isAbsolute(w)) return false
       if (w === d && at[i - 1] === '--bind' && at[i + 1] === d) return own.push(i - 1) === 0
       if (w === d && at[i - 2] === '--bind' && at[i - 1] === d) return false
+      // Named as an entry of a pattern (`*`, `globEntries`), not laid in it.
+      if (w === d && at[i - 1] === '--dir') {
+        if (i > over) named.push(...(at[i - 3] === '--perms' ? [i - 3, i - 2] : []), i - 1, i)
+        return false
+      }
       // Something else is laid in it, or over it after the bind.
       if (atOrUnder(w, d)) return true
       if (i <= over + 2 || !atOrUnder(d, w)) return false
@@ -1597,6 +1609,7 @@ export function withoutFolders(
         .add(i)
         .add(i + 1)
         .add(i + 2)
+    for (const i of named) drop.add(i)
   }
   let out = ''
   let last = 0

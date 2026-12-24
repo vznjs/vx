@@ -71,6 +71,9 @@ describe.skipIf(!available)('what vx makes for a write grant', () => {
     // The task replaces a folder that is there, a file granted beside it.
     ['rm -rf dist; cp -r public dist', ['dist/**'], ['dist/', 'log.txt'], 'index.html'],
     ['rm -rf dist; cp -r public dist', ['dist/**'], ['dist/', '*.log'], 'index.html'],
+    // The pattern names `dist` itself too.
+    ['rm -rf dist; cp -r public dist', ['dist/**'], ['dist/', '*'], 'index.html'],
+    ['cp -r public dist', ['dist'], ['dist/', 'dist*'], 'index.html'],
     ['mkdir t && cp public/index.html t/ && mv t dist', ['dist'], ['dist/', 't'], 'index.html'],
     // The outputs name what is in the folder: it stands, empty.
     ['cp public/index.html dist/', ['dist/**'], ['dist/'], 'index.html'],
@@ -276,10 +279,11 @@ describe.skipIf(!available || process.platform !== 'linux')(
     const waits = 'echo > up/1; while [ ! -e up/2 ]; do sleep 0.02; done'
 
     it.each([
-      ['', {}, false],
-      [' by a task with network', { network: ['localhost:45871'] }, false],
-      [' in a workspace reached through a link', {}, true],
-    ])('stays over a committed page the task wrote%s, which is not saved', async (_, net, by) => {
+      ['', {}, false, 'by a colleague\n'],
+      [' by a task with network', { network: ['localhost:45871'] }, false, 'by a colleague\n'],
+      [' in a workspace reached through a link', {}, true, 'by a colleague\n'],
+      [', unless it is the text it had', {}, false, 'by hand\n'],
+    ])('stays over a committed page the task wrote%s', async (_, net, by, text) => {
       const b = await box({ 'src/a': '1', 'up/x': '', 'dist/page': 'by hand\n' })
       const link = `${b.root}-link`
       symlinkSync(b.root, link)
@@ -289,7 +293,7 @@ describe.skipIf(!available || process.platform !== 'linux')(
       git('commit', '-qm', 'a')
       const pulled = (async () => {
         while (!existsSync(path.join(b.dir, 'up/1'))) await Bun.sleep(10)
-        writeFileSync(path.join(b.dir, 'new'), 'by a colleague\n')
+        writeFileSync(path.join(b.dir, 'new'), text)
         renameSync(path.join(b.dir, 'new'), path.join(b.dir, 'dist/page'))
         writeFileSync(path.join(b.dir, 'up/2'), '')
       })()
@@ -301,7 +305,11 @@ describe.skipIf(!available || process.platform !== 'linux')(
         )
         .finally(() => rm(link))
       await pulled
-      expect([r.status, b.read('dist/page')]).toEqual(['success', 'by a colleague\n'])
+      expect([r.status, b.read('dist/page')]).toEqual([
+        'success',
+        text === 'by hand\n' ? 'by hand, built\n' : text,
+      ])
+      if (text === 'by hand\n') return
       expect(r.said).toContain('dist/page was changed after')
       expect(r.said).toContain('is not saved')
     })

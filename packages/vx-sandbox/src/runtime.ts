@@ -310,7 +310,7 @@ export async function wrapSandboxedCommand(
   /** The folders `withoutFolders` freed: no link once the task ended (`noLinksAt`). */
   freed: readonly string[]
   /** `committedOutputs`, by their real paths. */
-  committed?: ReadonlySet<string> | undefined
+  committed?: ReadonlyMap<string, string | undefined> | undefined
   /** The write grants staged (`stagedOutputs`): the task may remove these, no other grant. */
   staged: readonly string[]
   /** The mandatory write denies under the write grants (`mandatoryDenyHits`). */
@@ -787,7 +787,7 @@ async function wrapIn(
   const committed =
     args.committedOutputs === undefined
       ? undefined
-      : new Set([...args.committedOutputs].map((p) => real(p)))
+      : new Map([...args.committedOutputs].map(([p, oid]) => [real(p), oid]))
   const staged = stagedEverywhere(wrapped, {
     cwd: baselines.cwd,
     allowRead: filesystem.allowRead!,

@@ -742,10 +742,10 @@ export class OutputGuard {
   }
 
   /** The committed outputs the command starts from (`ExecuteSandbox.committedOutputs`), where there are any. */
-  get committedOutputs(): ReadonlySet<string> | undefined {
+  get committedOutputs(): ReadonlyMap<string, string | undefined> | undefined {
     return this.starts === undefined || this.starts.size === 0
       ? undefined
-      : new Set(this.starts.keys())
+      : new Map([...this.starts].map(([abs, s]) => [abs, s.own === undefined ? s.git : undefined]))
   }
 
   /**

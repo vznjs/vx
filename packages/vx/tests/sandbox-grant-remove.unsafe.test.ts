@@ -99,7 +99,7 @@ describe.skipIf(process.platform !== 'linux')('staging an output directory', () 
   })
   afterEach(() => rm(dir, { recursive: true, force: true }))
   const dist = () => path.join(dir, 'app', 'dist')
-  const stage = (extra: string, committed?: ReadonlySet<string>) =>
+  const stage = (extra: string, committed?: ReadonlyMap<string, undefined>) =>
     stagedOutputs(`bwrap --tmpfs ${dir} --bind ${dist()} ${dist()}${extra} -- sh`, {
       cwd: path.join(dir, 'app'),
       allowRead: [],
@@ -313,7 +313,7 @@ describe.skipIf(process.platform !== 'linux')('staging an output directory', () 
     for (const f of ['api.md', 'guide/a.md', 'guide/b.md'] as const)
       put(path.join(dist(), f), old[f])
     symlinkSync(old.latest, path.join(dist(), 'latest'))
-    return stage('', new Set(committed.map((f) => path.join(dist(), f))))!
+    return stage('', new Map(committed.map((f) => [path.join(dist(), f), undefined])))!
   }
   type Edit = (d: string) => void
   it.each<[string, Edit, Edit, Record<string, string>]>([
