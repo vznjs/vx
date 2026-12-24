@@ -1651,12 +1651,12 @@ async function flaggedChanges(
   return out
 }
 
-/** The workspace's links `link` passes through, itself left out, as paths under `root`. */
+/** The workspace's links `link` passes through, itself left out, and where it ends, there or not: paths under `root`. */
 async function linksOnTheWay(
   root: string,
   link: string,
   targets: Map<string, Promise<string | null>>,
-): Promise<string[]> {
+): Promise<{ links: string[]; end: string | undefined }> {
   const out: string[] = []
   const under = (abs: string): string[] | null => {
     const rel = path.relative(root, abs).split(path.sep)
@@ -1679,11 +1679,11 @@ async function linksOnTheWay(
     const own = path.relative(root, next).split(path.sep).join('/')
     if (own !== link) out.push(own)
     const segs = under(path.resolve(path.dirname(next), to))
-    if (segs === null) return out
+    if (segs === null) return { links: out, end: undefined }
     at = root
     left = [...segs, ...left]
   }
-  return out
+  return { links: out, end: path.relative(root, at).split(path.sep).join('/') }
 }
 
 /** Every folder above `p`, the root as `''`. */
@@ -1695,7 +1695,7 @@ function* foldersAbove(p: string): Generator<string> {
 /**
  * The links whose target changed: a changed file or a directory holding one. A
  * target git cannot diff (outside the workspace, or ignored) changes every run,
- * since the key reads it anyway. A dangling link reads nothing.
+ * since the key reads it anyway.
  */
 async function linkedChanges(
   workspaceRoot: string,
@@ -1719,15 +1719,23 @@ async function linkedChanges(
       real = await realpath(path.join(workspaceRoot, link))
       dir = (await stat(real)).isDirectory()
     } catch (err) {
-      // Led nowhere: its own change is in the diff. A look the disk failed
-      // says nothing, so the link counts as changed, never as untouched.
+      // Leads nowhere: a change if what it led to went, or a link on the way
+      // moved. A look the disk failed says nothing, so the link counts as
+      // changed, never as untouched.
       const code = (err as NodeJS.ErrnoException).code
       if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'ELOOP') out.push(link)
+      else {
+        const { links: way, end } = await linksOnTheWay(realRoot, link, targets)
+        const folder = end !== undefined && changed.some((c) => c.startsWith(`${end}/`))
+        if (folder) dirs.add(link)
+        if (folder || (end !== undefined && moved.has(end)) || way.some((l) => moved.has(l)))
+          out.push(link)
+      }
       continue
     }
     if (dir) dirs.add(link)
     // A link on the way there moved: the same path is another file now.
-    if ((await linksOnTheWay(realRoot, link, targets)).some((l) => moved.has(l))) {
+    if ((await linksOnTheWay(realRoot, link, targets)).links.some((l) => moved.has(l))) {
       out.push(link)
       continue
     }

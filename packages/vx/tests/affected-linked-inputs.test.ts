@@ -96,6 +96,28 @@ describe('--affected and a symlinked input', () => {
     expect([c.paths.get('a'), c.paths.get('b')]).toEqual([['src/cfg'], ['src/y.txt']])
   })
 
+  // The link did not change, and its target is no longer there to look at.
+  it('a deleted or renamed target selects the link', async () => {
+    await symlink('../../../shared/x.txt', path.join(root, 'packages/a/src/x.txt'))
+    await symlink('../../../shared/d', path.join(root, 'packages/b/src/d'))
+    // CONTROL: led nowhere before.
+    await symlink('../../../shared/no.txt', path.join(root, 'packages/a/src/no.txt'))
+    commit()
+    const seen = async () => {
+      const c = await changes()
+      gitIn(root)('reset', '-q', '--hard')
+      return [c.paths.get('a'), c.paths.get('b')]
+    }
+    await rm(path.join(root, 'shared/x.txt'))
+    expect(await seen()).toEqual([['src/x.txt'], undefined])
+    gitIn(root)('mv', 'shared/x.txt', 'shared/z.txt')
+    expect(await seen()).toEqual([['src/x.txt'], undefined])
+    await rm(path.join(root, 'shared/d'), { recursive: true })
+    expect(await seen()).toEqual([undefined, ['src/d']])
+    gitIn(root)('mv', 'shared', 'moved')
+    expect(await seen()).toEqual([['src/x.txt'], ['src/d']])
+  })
+
   it('a link the disk refuses to follow counts as changed', async () => {
     // Any error but "leads nowhere": a name too long is one no user or disk changes.
     await symlink('n'.repeat(300), path.join(root, 'packages/a/src/y.txt'))
@@ -197,7 +219,16 @@ it('a run selects an edit behind a git-ignored link its inputs name', async () =
     await writeFile(path.join(root, `packages/${name}/made/own/a.txt`), 'A')
     await symlink('a.txt', path.join(root, `packages/${name}/made/own/latest`))
   }
-  await writeFile(path.join(root, '.gitignore'), 'made.txt\nmade/\n')
+  // A folder git does not ignore, holding ignored links alone, is read from disk too.
+  for (const [name, files] of [
+    ['l', "'only/**'"],
+    ['m', "'only/deep/*'"],
+  ] as const) {
+    await addProject(root, name, { config: config(files) })
+    await mkdir(path.join(root, `packages/${name}/only/deep`), { recursive: true })
+    await symlink('../../../../shared/d', path.join(root, `packages/${name}/only/deep/in`))
+  }
+  await writeFile(path.join(root, '.gitignore'), 'made.txt\nmade/\nin\n')
   await lock(root)
   commit()
   const affected = () => {
@@ -221,7 +252,7 @@ it('a run selects an edit behind a git-ignored link its inputs name', async () =
   expect(affected()).toEqual([])
   await writeFile(path.join(root, 'shared', 'd', 'y.txt'), 'Y2\n')
   // `f`, and `j` below, name a part of the folder behind the link: any edit there counts.
-  expect(affected()).toEqual(['f#build', 'g#build', 'h#build', 'j#build'])
+  expect(affected()).toEqual(['f#build', 'g#build', 'h#build', 'j#build', 'l#build', 'm#build'])
   gitIn(root)('checkout', '-q', '--', '.')
   await writeFile(path.join(root, 'shared', 'x.txt'), 'V2\n')
   expect(affected()).toEqual([
