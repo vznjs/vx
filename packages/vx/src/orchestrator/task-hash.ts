@@ -759,8 +759,10 @@ export async function movedInput(
     if (f.digest === ABSENT_INPUT) return f.path
     // An older file under a folder moved here, which no time of its own tells.
     const under = folderMovedMs(path.dirname(f.path), folders)
-    if (commandFrom !== undefined && under > commandFrom) return f.path
-    if (under >= f.since - racyWindowMs(under, FILE_HASH_RACY_MS)) suspects.push(f)
+    if (commandFrom !== undefined && under > commandFrom) {
+      if (byBytes?.(f.path, under) !== true) return f.path
+      suspects.push(f)
+    } else if (under >= f.since - racyWindowMs(under, FILE_HASH_RACY_MS)) suspects.push(f)
     if (commandFrom !== undefined && writtenDuring(ctimeMs, commandFrom, f.ctimeMs)) {
       const settled = maySettle(f.path, f.ctimeMs, ctimeMs) && alone?.(f.path, ctimeMs) !== false
       if (!settled && byBytes?.(f.path, ctimeMs) !== true) return f.path
@@ -795,7 +797,8 @@ export async function movedInput(
       return f.path
     }
     for (const [abs, st] of reached) {
-      if (folderMovedMs(path.dirname(abs), folders) > commandFrom!) return f.path
+      const under = folderMovedMs(path.dirname(abs), folders)
+      if (under > commandFrom! && byBytes?.(abs, under) !== true) return f.path
       if (
         !writtenDuring(st.ctimeMs, commandFrom!, f.behindCtimes?.get(abs)) ||
         networkDev(abs, st.dev, linkDev)
