@@ -1203,10 +1203,14 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     const stashed = wrote.some((m) => m.before === m.after)
     if (wrote.length < 2 && !stashed) return undefined
     const at = wrote.map((m) => m.atMs)
-    if (at.some((ms) => ms === undefined)) return { from: -Infinity, to: Infinity }
-    // Each is dated to the second, once its files are written.
+    // `GIT_COMMITTER_DATE` dates a move too: one outside the run says nothing.
+    const now = Date.now()
+    if (at.some((ms) => ms === undefined || ms < sinceMs - 1000 || ms > now))
+      return { from: -Infinity, to: Infinity }
+    // Dated to the second, once its files are written, which takes a large
+    // checkout seconds.
     const ms = at as number[]
-    return { from: Math.min(...ms) - 1000, to: stashed ? Infinity : Math.max(...ms) + 1000 }
+    return { from: Math.min(...ms) - 5000, to: stashed ? Infinity : Math.max(...ms) + 1000 }
   }
 
   /**

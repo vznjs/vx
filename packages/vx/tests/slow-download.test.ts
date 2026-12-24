@@ -199,3 +199,20 @@ it(
   },
   TIMEOUT,
 )
+
+it('a remote that rejects with nothing at all is a miss', async () => {
+  const fx = await makeWorkspace('vx-reject-nothing-')
+  try {
+    await addProject(fx.root, 'app', { files: { 'src/in.txt': '0' }, config: CFG })
+    const remoteCache: RemoteCacheLayer = {
+      endpoint: `mem://${fx.root}`,
+      has: async () => null,
+      get: () => Promise.reject(undefined),
+      put: async () => {},
+    }
+    const r = await run({ cwd: fx.root, tasks: ['build'], log: silentLogger(fx), remoteCache })
+    expect(r.outcomes.map((o) => o.status)).toEqual(['success'])
+  } finally {
+    await rm(fx.root, { recursive: true, force: true })
+  }
+})

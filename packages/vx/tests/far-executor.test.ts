@@ -63,8 +63,9 @@ const far: Far = async (req) => {
     violations: [],
   }
   const materialize = async (): Promise<void> => {
-    if (existsSync(path.join(machine, rel, 'dist')))
-      cpSync(path.join(machine, rel, 'dist'), path.join(req.cwd, 'dist'), { recursive: true })
+    for (const out of ['dist', 'sdk/dist'])
+      if (existsSync(path.join(machine, rel, out)))
+        cpSync(path.join(machine, rel, out), path.join(req.cwd, out), { recursive: true })
   }
   if (req.remoteOnly === true) return done
   if (req.download === 'deferred') return { ...done, outputs: { kind: 'deferred', materialize } }
@@ -486,4 +487,23 @@ it('a task run here below a remote-only one is not saved', async () => {
   )
   await vx(['a#local'])
   expect((await vx(['a#local'])).of['a#local']).toBe('success')
+})
+
+// What a task makes in a clone is its output, what a person puts there later is not.
+it('a file typed into a clone after a far task wrote there stays', async () => {
+  const gen = `{ exec: { command: 'mkdir -p dist sdk/dist; cp src/a dist/a; cp src/a sdk/dist/a' },
+    inputs: { files: ['src/**'] }, outputs: { files: ['**/dist/**'] }, cache: true }`
+  await workspace(
+    { app: `gen: ${gen}` },
+    { files: { 'app/src/a': '1', 'app/.gitignore': 'sdk\n' } },
+  )
+  await Bun.write(path.join(root, 'app/sdk/readme'), 'x')
+  Bun.spawnSync(['git', 'init', '-q'], { cwd: path.join(root, 'app/sdk') })
+  await vx(['app#gen'])
+  expect(read('app/sdk/dist/a')).toBe('1')
+  await Bun.sleep(20)
+  await Bun.write(path.join(root, 'app/sdk/dist/own'), 'by hand')
+  await Bun.write(path.join(root, 'app/src/a'), '2')
+  await vx(['app#gen'])
+  expect([read('app/sdk/dist/a'), read('app/sdk/dist/own')]).toEqual(['2', 'by hand'])
 })

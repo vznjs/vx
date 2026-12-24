@@ -578,7 +578,7 @@ async function runAttempt(
     })
     .finally(() => {
       closeWindow()
-      // From elsewhere, files land after the command is over.
+      // From elsewhere, files land after the command is over (`runMiss`).
       if (!refused && isLocalExecutor(args.executor)) m.guard.writing(false)
       signal.settle()
       stream.flushMasked()

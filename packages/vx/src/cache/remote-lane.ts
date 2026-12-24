@@ -213,7 +213,7 @@ export class RemoteLane {
 
   private noAnswer(err: unknown): void {
     if (this.reached || this.endpoint === undefined || err instanceof BrokeOff) return
-    const { code } = err as { code?: unknown }
+    const code = (err as { code?: unknown } | null | undefined)?.code
     if (err instanceof Stalled || code === 'ECONNREFUSED' || code === 'ConnectionRefused')
       outOfReach.set(this.endpoint, performance.now() + OUT_OF_REACH_MS)
   }

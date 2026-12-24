@@ -407,10 +407,13 @@ async function runMiss(
     }
   }
   if (isLocalExecutor(args.executor)) await noteKept(args, hash)
+  // Its files land after its command is over.
+  const farAway = !isLocalExecutor(args.executor)
   let ran: Awaited<ReturnType<typeof runAttempts>>
   try {
     ran = await runAttempts(m, wallclockStartNs, back?.soFar)
   } catch (err) {
+    if (farAway) m.guard.writing(false)
     // The try here after a failed one far away starts from the same copies.
     if (!(err instanceof GivenBack && (err.soFar?.attempt ?? 0) > 0)) {
       m.guard.unwatch()
@@ -418,7 +421,7 @@ async function runMiss(
     }
     throw err
   }
-  m.guard.dropFound(!isLocalExecutor(args.executor))
+  m.guard.dropFound(farAway)
   const passed = 'exitCode' in ran && ran.exitCode === 0
   const outs = 'outcome' in ran ? undefined : ran.result.outputs
   // Files still on their way are judged once here: before, the last build's
@@ -426,9 +429,13 @@ async function runMiss(
   const landed =
     outs?.kind === 'trailing'
       ? outs.landed
-          .finally(() => m.guard.noteLeft(passed))
+          .finally(() => {
+            if (farAway) m.guard.writing(false)
+            return m.guard.noteLeft(passed)
+          })
           .then(() => (policy.save ? undefined : backdateUnsaved(m)))
       : undefined
+  if (landed === undefined && farAway) m.guard.writing(false)
   if (landed === undefined) await m.guard.noteLeft(passed)
   // A throw before anything waits for it is said by its waiter, not by the process.
   landed?.catch(() => {})

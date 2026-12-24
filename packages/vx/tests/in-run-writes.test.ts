@@ -1436,6 +1436,12 @@ describe('a runtime probe that reads an upstream output', () => {
 it.each([
   ['there and back', ['git checkout -q main', 'git checkout -q next'], '2', 'success'],
   ['stashed and popped', ['git stash -q', 'git stash pop -q'], '3', 'success'],
+  [
+    'there and back, each move dated long ago',
+    ['export GIT_COMMITTER_DATE=@1000000000 && git checkout -q main', 'git checkout -q next'],
+    '2',
+    'success',
+  ],
   // One move ends where the run's end asks again, and the pin is the same there.
   ['moved on once', ['git checkout -q same', ':'], '2', 'cache-hit'],
 ])(
