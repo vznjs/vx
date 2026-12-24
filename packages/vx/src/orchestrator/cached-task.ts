@@ -385,8 +385,11 @@ async function runMiss(
   // only for one that may save. Each start looks at every task under it that
   // no save found unmoved, so a run that saves nothing was tasks².
   const writes = args.run.cachePolicy ?? FULL_CACHE_POLICY
+  // One over a task whose key names other bytes saves nothing, nor does any
+  // task above it: after an edit of a shared file every start looked.
   const seen =
     keyedTasks !== undefined &&
+    policy.unkeyedUpstream === undefined &&
     (policy.save ||
       (wantsFacts && (writes.localWrite || writes.remoteWrite) && keyedTasks.isUnderSave(node.id)))
       ? await keyedTasks.starting(args)

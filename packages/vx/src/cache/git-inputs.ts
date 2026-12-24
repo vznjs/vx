@@ -682,6 +682,13 @@ function ancestorDirs(
   return [...dirs]
 }
 
+const namesOf = new WeakMap<readonly string[], readonly string[]>()
+
+/** The first listing of the same names: what follows from names alone is remembered by it. */
+export function sameNames(listed: readonly string[]): readonly string[] {
+  return namesOf.get(listed) ?? listed
+}
+
 /** The first index of sorted `paths` not below `key`. */
 export function lowerBoundOf(paths: readonly string[], key: string): number {
   let lo = 0
@@ -1449,8 +1456,11 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     const written = [...this.rootWritten, rel]
     this.delete(root)
     // A list of its own: what is remembered by the old one names old bytes.
-    const names = [...listed]
-    if (sortedMemo.get(listed) === listed) sortedMemo.set(names, names)
+    // In order where that is known: an untracked file comes last in git's.
+    const ordered = sortedMemo.get(listed)
+    const names = [...(ordered ?? listed)]
+    if (ordered !== undefined) sortedMemo.set(names, names)
+    namesOf.set(names, sameNames(ordered ?? listed))
     this.set(root, names)
     if (pending !== undefined) this.changed.set(root, pending)
     this.rootListedAtMs = atMs

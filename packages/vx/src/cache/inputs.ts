@@ -74,6 +74,7 @@ import {
   inOrder,
   listGitFiles,
   runGitLsFiles,
+  sameNames,
   startingWith,
   underHeads,
 } from './git-inputs.js'
@@ -2875,7 +2876,8 @@ function isDirectory(p: string): boolean {
 const sortedLists = new WeakMap<readonly string[], boolean>()
 
 /** Whether a listing is in code-unit order, looked at once: a binary search then answers for good. */
-function isSorted(files: readonly string[]): boolean {
+function isSorted(of: readonly string[]): boolean {
+  const files = sameNames(of)
   let yes = sortedLists.get(files)
   if (yes === undefined)
     sortedLists.set(files, (yes = files.every((f, i) => i === 0 || files[i - 1]! <= f)))
@@ -4050,7 +4052,8 @@ function reachOf(entries: readonly string[]): {
 
 /** Every directory holding a listed path, `''` for the root, once per listing. */
 const listedDirsMemo = new WeakMap<readonly string[], Set<string>>()
-function listedDirs(listed: readonly string[]): Set<string> {
+function listedDirs(of: readonly string[]): Set<string> {
+  const listed = sameNames(of)
   let dirs = listedDirsMemo.get(listed)
   if (dirs !== undefined) return dirs
   dirs = new Set([''])
@@ -4094,10 +4097,11 @@ const belowMemo = new Map<string, (rel: string) => boolean>()
  * their fixed prefixes. Asking each folder of the workspace was tasks x folders.
  */
 function reachedDirs(l: InputListing): readonly string[] {
-  let memo = reachedMemo.get(l.listed)
+  const listed = sameNames(l.listed)
+  let memo = reachedMemo.get(listed)
   if (memo === undefined) {
-    const known = listedDirs(l.listed)
-    reachedMemo.set(l.listed, (memo = { sorted: [...known].sort(), byEntries: new Map() }))
+    const known = listedDirs(listed)
+    reachedMemo.set(listed, (memo = { sorted: [...known].sort(), byEntries: new Map() }))
   }
   const { sorted, byEntries } = memo
   let dirs = byEntries.get(l.below)

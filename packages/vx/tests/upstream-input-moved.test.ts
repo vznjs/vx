@@ -8,8 +8,9 @@ import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, expect, it } from 'bun:test'
+import { afterEach, beforeEach, expect, it, spyOn } from 'bun:test'
 import type { RemoteCacheLayer } from '../src/cache/index.js'
+import { KeyedTasks } from '../src/orchestrator/upstream-inputs.js'
 import type { Logger } from '../src/report/index.js'
 import { run } from './helpers/orchestrator.js'
 import { addProject, git, makeWorkspace } from './helpers/workspace.js'
@@ -782,3 +783,35 @@ it.each([
   },
   30_000,
 )
+
+// Nothing above it is saved, so what lies under each task is nobody's to ask:
+// a shared file saved during a run of 800 packages took 8 s of CPU, not 3.6.
+it('a task over one whose input moved looks at nothing under it', async () => {
+  const task = (command: string, deps: string): string =>
+    `{ exec: { command: '${command}' }, dependsOn: [${deps}],
+      inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true }`
+  await addProject(root, 'lib', {
+    config: `export default { tasks: { build: ${task('echo b > src/a', '')} } }`,
+    files: { 'src/a': 'a\n' },
+  })
+  await addProject(root, 'app', {
+    config: `export default { tasks: { build: ${task('true', "'^build'")}, pack: ${task('true', "'build'")} } }`,
+    files: { 'src/a': 'x\n' },
+  })
+  const asked: string[] = []
+  const { starting } = KeyedTasks.prototype
+  const spy = spyOn(KeyedTasks.prototype, 'starting').mockImplementation(function (
+    this: KeyedTasks,
+    args,
+  ) {
+    asked.push(args.node.id)
+    return starting.call(this, args)
+  })
+  try {
+    const { outcomes } = await run({ cwd: root, tasks: ['pack'], log: logger })
+    expect(outcomes.map((o) => o.cache?.saved === true)).toEqual([false, false, false])
+  } finally {
+    spy.mockRestore()
+  }
+  expect(asked.map((id) => id.split('/').at(-1))).toEqual(['lib#build'])
+})
