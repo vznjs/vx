@@ -276,3 +276,37 @@ it('saves no build that linked a shared folder into its sources', async () => {
   await dte('app#build')
   expect(await read('app/dist/o')).toBe('two\n')
 }, 60_000)
+
+// The output was told as an undeclared change of the task, so no key that reads it was saved.
+it.each([
+  ['an uncached output declared through a link', 'lib#gen', ''],
+  [
+    'an uncached task after one whose output is declared through a link',
+    'lib#more',
+    ", cache: true, inputs: { files: ['schema'] }",
+  ],
+])(
+  'takes an app from the cache above %s',
+  async (_, dep, cache) => {
+    await workspace({
+      '.gitignore': 'app/dist\n.vx/cache\n',
+      'lib/schema': 'one\n',
+      'lib/vx.config.mjs': `export default { name: 'lib', tasks: { gen: ${task('mkdir -p build && cat schema > build/v', `outputs: { files: ['dist/**'] }${cache}`)}, more: ${task('mkdir -p other && cat schema > other/o', "dependsOn: ['gen'], outputs: { files: ['other/**'] }")} } }`,
+      'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
+        'mkdir -p dist && cat ../lib/dist/v > dist/o',
+        `dependsOn: ['${dep}'], inputs: { files: [], workspaceFiles: ['lib/dist/**'], tasks: [] }, outputs: { files: ['dist/**'] }, cache: true`,
+      )} } }`,
+    })
+    await symlink('build', path.join(root, 'lib/dist'))
+    await commit()
+    await dte('app#build')
+    expect(await read('app/dist/o')).toBe('one\n')
+    await sh(['git', 'clean', '-fdxq', '-e', '.vx/cache'])
+    expect(await dte('app#build')).toContain('restored-local')
+    await writeFile(path.join(root, 'lib/schema'), 'two\n')
+    await commit()
+    await dte('app#build')
+    expect(await read('app/dist/o')).toBe('two\n')
+  },
+  60_000,
+)
