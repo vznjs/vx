@@ -92,7 +92,7 @@ export async function saveVerdict(
   // make a target with its sources) passes next run as up to date over the
   // old bytes, and that run saves them. A re-check that found one dated
   // them already.
-  if (!check.unkeyed) await backdateUnsaved(m)
+  if (!check.unkeyed) await m.guard.whileDating(() => backdateUnsaved(m))
   // An uncached task saves nothing, but a dependant folding its key would
   // save what it built from a dependency's moved output (one with none
   // reads nothing after it). `severity: 'error'` fails either kind.

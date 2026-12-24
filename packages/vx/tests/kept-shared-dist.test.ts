@@ -803,3 +803,29 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'keeps a page away that is deleted after a failed build over an emptied dist was undone',
+  async () => {
+    await setUp(`{ build: { exec: { command: '! grep -q BAD src/one && mkdir -p dist && cp src/* dist/' },
+      inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'], clean: false }, cache: true } }`)
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    await mkdir(path.join(app, 'dist'))
+    for (const f of ['one', 'two', 'old']) await writeFile(path.join(app, 'dist', f), 'v1\n')
+    const git = gitIn(root)
+    git('add', '-A')
+    git('commit', '-qm', 'pages')
+    const run = async () => (await vx(root, ['run', 'packages/app#build'])).code
+    expect(await run()).toBe(0)
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await writeFile(path.join(app, 'src/one'), 'BAD\n')
+    expect(await run()).toBe(1)
+    git('checkout', '-q', '--', 'packages/app')
+    expect(await run()).toBe(0)
+    await rm(path.join(app, 'dist/old'))
+    await writeFile(path.join(app, 'src/one'), 'v2\n')
+    expect(await run()).toBe(0)
+    expect(readdirSync(path.join(app, 'dist')).toSorted()).toEqual(['one', 'two'])
+  },
+  TIMEOUT,
+)

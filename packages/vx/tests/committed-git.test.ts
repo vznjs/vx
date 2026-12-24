@@ -1202,3 +1202,63 @@ it('a committed output folder removed while git is asked for its files is made a
   })
   expect(readFileSync(at('out/page'), 'utf8')).toBe('page\n')
 })
+
+it(
+  "a committed output git wrote after vx looked, laid before the task's dependency is over, is a hit",
+  async () => {
+    await adder()
+    await Bun.write(
+      at('vx.config.mjs'),
+      `export default { tasks: {
+        check: { exec: { command: 'sleep 0.3; cat src/a.txt' }, inputs: { files: ['src/**'] },
+          outputs: { files: [] }, cache: true },
+        build: { dependsOn: ['check'], exec: { command: 'cat src/a.txt > out/list' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['out/list'] }, cache: true },
+      } }\n`,
+    )
+    build()
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'one')
+    build()
+    git(root, 'checkout', '-q', '-b', 'other')
+    await Bun.write(at('src/a.txt'), 'two\n')
+    build()
+    git(root, 'commit', '-q', '-a', '-m', 'two')
+    git(root, 'checkout', '-q', '-')
+    // The disk's clock ahead of vx's, as in a container on a laptop.
+    const now = Date.now
+    const behind = spyOn(Date, 'now').mockImplementation(() => now() - 60_000)
+    try {
+      const { outcomes } = await run({ cwd: root, tasks: ['build'], log: nullLogger })
+      expect(outcomes.map((o) => o.status)).toEqual(['cache-hit', 'cache-hit'])
+    } finally {
+      behind.mockRestore()
+    }
+    expect(await list()).toBe('a')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a task built on an uncached one that keeps its committed folder is saved',
+  async () => {
+    await adder()
+    await Bun.write(
+      at('vx.config.mjs'),
+      `export default { tasks: {
+        gen: { exec: { command: 'cat src/a.txt > out/.t; cat out/.t > out/list; rm out/.t' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['out/**'], clean: false } },
+        build: { dependsOn: ['gen'], exec: { command: 'mkdir -p .tdist; cat out/list > .tdist/o' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['.tdist/**'] }, cache: true },
+      } }\n`,
+    )
+    build()
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'built')
+    build()
+    const said = build()
+    expect(said).not.toContain('was changed while it ran')
+    expect(said).toMatch(HIT)
+  },
+  TIMEOUT,
+)

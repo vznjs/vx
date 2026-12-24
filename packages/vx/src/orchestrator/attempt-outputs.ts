@@ -224,7 +224,7 @@ export class OutputGuard {
   /** A committed file changed after the key was taken and before the command. */
   private late: string | undefined
   /** The committed files `noteLeft` judged, as it found them; `bytes` where times move by themselves (`timesMayMove`). */
-  private judged: ReadonlyMap<string, { id: string; bytes?: string | undefined }> = new Map()
+  private judged: Map<string, { id: string; bytes?: string | undefined }> = new Map()
   /** What someone wrote here while the command ran elsewhere (`keptEdit`): theirs, never noted as the task's. */
   private readonly keptEdits = new Set<string>()
   /** The ones of `held` that were not there (`goneStarts`), and one this command then did not write. */
@@ -1545,6 +1545,16 @@ export class OutputGuard {
       if (bytes === undefined || fileDigest(abs) !== bytes) return abs
     }
     return undefined
+  }
+
+  /** `redate` dates the outputs for vx (`backdateUnsaved`): no one wrote over them by it. */
+  async whileDating(redate: () => Promise<void>): Promise<void> {
+    this.late ??= this.writtenOver()
+    await redate()
+    for (const [abs, is] of this.judged) {
+      const st = heldStat(abs)
+      if (st !== undefined) this.judged.set(abs, { ...is, id: identityOf(st) })
+    }
   }
 
   /** `file` is what someone wrote here while the command ran elsewhere, not what it made. */

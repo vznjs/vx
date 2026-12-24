@@ -63,6 +63,7 @@ import {
   ownStart,
   unvouched,
   settleUnsure,
+  noteWiped,
 } from './committed-notes.js'
 import { noteKept, tookFiles } from './kept-notes.js'
 import { laidRows } from './laid-rows.js'
@@ -787,7 +788,8 @@ export function ranBefore(args: ExecuteArgs): RanBefore[] {
       })
     }
   }
-  visit(args.upstream)
+  // A hit laid before its dependencies are over has gaps here.
+  visit(args.upstream.filter((o) => (o as TaskOutcome | undefined) !== undefined))
   return out
 }
 
@@ -1423,6 +1425,9 @@ export function currentHit(restore: RestoreHitArgs): (() => TaskOutcome) | undef
 function hitOutcome(restore: RestoreHitArgs, restored: boolean): TaskOutcome {
   const { args, hash, hit, cacheOpStart, taskStartNs } = restore
   const { node, log } = args
+  // Its outputs are whole again: a page a person deletes later stays away.
+  if (node.config.outputs?.clean === false && hit.exitCode === 0)
+    noteWiped(args.run.workspaceRoot, node.id, false)
   // Read here, once: a local entry reads its log from the index on access.
   const stored =
     hit.exitCode === 0 && args.run.replayHeard?.(node) === false ? undefined : hit.stdout
