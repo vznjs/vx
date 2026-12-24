@@ -77,7 +77,7 @@ const NODE_PARTS = memoParts<TaskNode, HashCache>({
   orderOnly: (deps) => (deps ?? []).join('\u0001'),
   requested: (requested) => (requested ? '1' : '0'),
   config: (cfg, _node, hc) => hashTaskConfig(cfg, hc),
-  keyParts: (parts) => JSON.stringify(parts ?? []),
+  keyParts: (parts) => (parts === undefined ? '' : JSON.stringify(parts)),
   platform: (platform) => platform ?? '',
   addsToOutputsOf: (ids) => JSON.stringify(ids ?? []),
   outputsAddedToBy: (globs) => JSON.stringify(globs ?? []),
@@ -91,8 +91,8 @@ const NODE_PARTS = memoParts<TaskNode, HashCache>({
 })
 
 /**
- * Under a remembered graph: its token names every node's edges and config
- * (a `key` hook unsets it, `prepare`), so only what may differ under it.
+ * Under a remembered graph: its token names every node's edges and config, so
+ * only what may differ under it, a `key` hook's answers among them.
  */
 const NODE_PARTS_UNDER_GRAPH = NODE_PARTS.without([
   'projectName',
@@ -100,7 +100,6 @@ const NODE_PARTS_UNDER_GRAPH = NODE_PARTS.without([
   'deps',
   'orderOnly',
   'config',
-  'keyParts',
   'addsToOutputsOf',
   'outputsAddedToBy',
 ])

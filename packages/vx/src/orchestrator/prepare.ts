@@ -1302,8 +1302,9 @@ async function applyKeyStages(
     const w = walls.get(n.projectName)
     if (w !== undefined && w.length > 0) n.outputWalls = w
   }
-  // The nodes are what the graph token names only while nothing edited them.
-  if (hasGraphHook || hasHook(plugins, 'key') || excludes(options)) hashCache.graph = undefined
+  // The nodes are what the graph token names only while nothing edited them. A
+  // `key` hook adds parts alone, which the run's token names (`NODE_PARTS`).
+  if (hasGraphHook || excludes(options)) hashCache.graph = undefined
   let keyOnly: ReadonlyMap<string, TaskNode> = new Map()
   let excluded: ReadonlyMap<string, TaskOutcome> = new Map()
   const exclude = options.excludeDependencies

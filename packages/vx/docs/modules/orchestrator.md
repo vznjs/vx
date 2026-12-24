@@ -4549,10 +4549,13 @@ export function codeIdentity(): string
   variables), then per task its id,
   project, edges, `requested`, resolved config hash, plugin key parts,
   output adders and files token's hash (`cache.md`, the fold memo's), and the
-  declared env values. When the nodes are a remembered graph no plugin
+  declared env values. When the nodes are a remembered graph no `graph` plugin
   or flag edited (`hashCache.graph`, graph-memo.md), that graph's token
   stands for each task's project, edges, config and adders, and a task
-  adds only its id, `requested` and files token hash. A task that is
+  adds only its id, `requested`, plugin key parts and files token hash. A
+  `key` hook edits no node but for those parts; while one unset the graph,
+  each edit beside a lockfile plugin derived every key again (1,000
+  packages: 1.0 s instead of 0.83 s, 2026-12-24). A task that is
   keyless, declares `runtime` or `workspaceRuntime` inputs, or has no files
   token (an untrusted input, a folder git ignores that a declaration names) is
   `unvouched`: under a remembered graph it and what folds it are derived each

@@ -9,6 +9,8 @@ import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/pr
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
+import { localWorkspaceSource } from './helpers/local-workspace.js'
+import { pluginSource } from './helpers/plugin.js'
 import { gitIn, makeWorkspace } from './helpers/workspace.js'
 
 const BIN = path.resolve(import.meta.dir, 'helpers', 'vx-locked.ts')
@@ -191,6 +193,37 @@ it.each([
   },
   120_000,
 )
+
+// Every lockfile plugin has a `key` hook: with one declared an edit had every
+// key derived again, 1,000 packages 1.0 s instead of 0.83 s.
+it('beside a key hook an edit derives again only what it reaches, and a new answer moves the keys', async () => {
+  await writeFile(
+    path.join(root, '.vx/workspace.mjs'),
+    localWorkspaceSource(
+      [
+        pluginSource(
+          'answers',
+          "{ key: (task) => (task.projectName === 'a' ? { said: readFileSync('answer', 'utf8') } : undefined) }",
+        ),
+      ],
+      "import { readFileSync } from 'node:fs'\n",
+    ),
+  )
+  await writeFile(path.join(root, 'answer'), '1')
+  git('add', '-A')
+  git('commit', '-qm', 'plugin')
+  build()
+  build()
+  expect(await derived('b/src/x.txt', 'b2')).toBe(1)
+  expect(await runs()).toEqual(['a', 'b', 'b'])
+  await writeFile(path.join(root, 'answer'), '2')
+  build()
+  expect((await runs()).slice(3)).toEqual(['a', 'b'])
+  // Beside an edit too, which takes the other keys as remembered.
+  await writeFile(path.join(root, 'answer'), '3')
+  await derived('b/src/x.txt', 'b3')
+  expect((await runs()).slice(5)).toEqual(['a', 'b'])
+}, 120_000)
 
 // An optional folder or file one package lacks (`public/**`, `.env.local`) had
 // every key of the run derived again: 1,000 packages 0.52 s instead of 0.45 s.
