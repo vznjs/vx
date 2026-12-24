@@ -39,6 +39,7 @@ import type { PackageMeta } from './packages.js'
 import { relPosix } from './paths.js'
 import {
   foldScriptHooks,
+  pnpmSynced,
   type Owner,
   ownerOf,
   readsLifecycleEvent,
@@ -972,6 +973,7 @@ export function migrateScripts(
   const root = metas.length > 1 ? workspaceRootOf(metas) : undefined
   const notes: string[] = []
   const lifecycleBuilds: [string, string, string][] = []
+  const syncedExecs: [Record<string, unknown>, string][] = []
   // The rest check the whole workspace (`lint: oxlint.`, `test: vitest`): `vx run
   // lint` found no project in remix, wagmi or element-plus. Such a script maps
   // onto the root, when it has no config of its own and no member declares the task, so `--all` never
@@ -1203,7 +1205,8 @@ export function migrateScripts(
 
       const todos: string[] = []
       const own = berry ? berryRun(scripts[name] as string) : (scripts[name] as string)
-      const delegate = delegatedScript(own)
+      const synced = pnpmSynced(name, meta.dir, hookMemo)
+      const delegate = synced === undefined ? delegatedScript(own) : null
       // `npm run pack` runs `prepack` too, as pnpm, Yarn 1 and Bun do: a script
       // named for a verb folds its hooks like any other.
       const hook = (h: string): boolean => has(h) && runsHook(hooksBy, h, scripts[name] as string)
@@ -1229,7 +1232,7 @@ export function migrateScripts(
         name,
         filesRead(meta.dir).has('npm_lifecycle_event'),
       )
-      if (hooks.length > 0) {
+      if (hooks.length > 0 && synced === undefined) {
         todos.push(
           `${hooksBy} ran ${hooks.map((h) => `\`${h}\``).join(' and ')} around this script without being asked; folded into the command in that order`,
         )
@@ -1291,7 +1294,7 @@ export function migrateScripts(
       for (const [from, on] of asked) waits(from, on)
       const loops = asked.some(([from, on]) => reaches(on, from))
       if (loops) for (const [from, on] of asked) edges.get(from)!.delete(on)
-      if (ownRuns.length > 0 && !loops) {
+      if (ownRuns.length > 0 && !loops && synced === undefined) {
         const list = ownRuns.map((r) => `\`${r}\``).join(', ')
         const keep = order.map(([t, before]) => `\`${before}\` to \`${t}\`'s dependsOn`)
         todos.push(
@@ -1305,8 +1308,9 @@ export function migrateScripts(
         )
       }
       const exec: Record<string, unknown> = { command }
+      if (synced !== undefined) syncedExecs.push([exec, synced])
       const npm = npmEnv(
-        command,
+        synced ?? command,
         name,
         hooks.length > 0,
         meta.packageJson,
@@ -1373,6 +1377,8 @@ export function migrateScripts(
   const lerna = metas.length === 1 ? lernaPackages(metas[0]!.dir) : undefined
   if (lerna !== undefined) notes.push(lernaNote(lerna))
   rootBinBuilds(projects, metas, root?.packageJson ?? outside)
+  // Once the script's own words are read.
+  for (const [exec, run] of syncedExecs) exec['command'] = run
   breakBuildCycles(projects, metas)
   pruneOrphanPersistentNotes(projects, PERSISTENT_TODO)
   return {

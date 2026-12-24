@@ -31,13 +31,14 @@ import { withoutTakenBackBut } from '../glob-grammar.js'
 import { manifestGraph, type ManifestGraph } from '../manifest-graph.js'
 import { guardOutputs, mapRunCommands, NX_ENV_READY, shellQuote } from '../nx-command.js'
 import {
+  pnpmSynced,
   npmConfigVars,
   npmVarsNamed,
   type Owner,
+  runByManager,
   runsScriptHooks,
   scriptCommand,
   yarnPnp,
-  yarnRun,
 } from '../script-command.js'
 import {
   ownFileTakeBacks,
@@ -323,6 +324,8 @@ type MapOpts = MapNxOptions & {
   /** The root TypeScript config Nx folds into every task's hash, if any. */
   readonly rootTsConfig: string | undefined
   readonly pnp: boolean
+  /** `pnpmSynced` of a script in a directory. */
+  readonly synced: (script: string, dir: string) => string | undefined
   /** The manager owning a directory, where it runs `pre` / `post` hooks; false where none (`runsScriptHooks`). */
   readonly hooks: (dir: string) => string | false
   /** Tasks per `syncGenerators` list, said once in the notes. */
@@ -422,6 +425,7 @@ export async function mapNxWorkspace(
       existsSync(path.join(root, f)),
     ),
     pnp: yarnPnp(root),
+    synced: (script, dir) => pnpmSynced(script, dir, hookMemo),
     hooks: (dir) => runsScriptHooks(dir, hookMemo) ?? false,
     syncTasks: new Map(),
     ignoredOutputs:
@@ -1037,6 +1041,7 @@ function buildTask(
     todos,
     dotenv,
     opts.pnp,
+    (script) => opts.synced(script, meta.dir),
     opts.hooks(meta.dir),
     meta.packageJson,
     opts.manifestField,
@@ -1229,8 +1234,8 @@ function buildTask(
   const exec: Record<string, unknown> = {
     command:
       ready?.all === undefined
-        ? mapped.command
-        : `nx-env ${ready.all.map((m) => `--ready-when ${shellQuote(m)}`).join(' ')} -- ${shellQuote(mapped.command)}`,
+        ? (mapped.runs ?? mapped.command)
+        : `nx-env ${ready.all.map((m) => `--ready-when ${shellQuote(m)}`).join(' ')} -- ${shellQuote(mapped.runs ?? mapped.command)}`,
   }
   // Nx's `{ env }` inputs are core's `inputs.env`, which passes what it keys.
   const env: Record<string, unknown> = {}
@@ -1572,6 +1577,8 @@ interface MappedCommand {
   /** The variables a run-commands `{args.x ?? env.NAME}` reads. */
   readonly envReads?: readonly string[] /** The command runs a package.json script by name (`yarn run x`): its body is in no key. */
   readonly runsScript?: boolean
+  /** What runs in place of `command`, whose text says what the task does (`pnpmSynced`). */
+  readonly runs?: string
 }
 
 /** A task's `.env` candidates, relative to the project dir, and whether git tracks one. */
@@ -1611,6 +1618,7 @@ function mapCommand(
   todos: string[],
   dotenv: TaskDotenv,
   pnp: boolean,
+  syncedRun: (script: string) => string | undefined,
   hooks: string | false,
   manifest: { readonly name?: unknown; readonly version?: unknown },
   manifestField: MapNxOptions['manifestField'],
@@ -1698,23 +1706,19 @@ function mapCommand(
         manifestField === undefined || filesRead.has('npm_lifecycle_event'),
       )
       // `yarn run <name>` sets its own.
-      const env =
-        command === yarnRun(script)
-          ? {}
-          : npmScriptEnv(
-              command,
-              script,
-              command !== body,
-              manifest,
-              manifestField,
-              todos,
-              filesRead,
-            )
+      const env = runByManager(command, script)
+        ? {}
+        : npmScriptEnv(command, script, command !== body, manifest, manifestField, todos, filesRead)
       const mapped = shell(guardOutputs(command, outputsOptions), undefined, {
         env,
         readyWhen: undefined,
       })
-      return command === yarnRun(script) ? { ...mapped, runsScript: true } : mapped
+      const synced = syncedRun(script)
+      if (synced !== undefined) {
+        const runs = shell(guardOutputs(synced, outputsOptions), undefined).command
+        return { ...mapped, env: {}, runs, runsScript: true }
+      }
+      return runByManager(command, script) ? { ...mapped, runsScript: true } : mapped
     }
     todos.push(
       body === undefined

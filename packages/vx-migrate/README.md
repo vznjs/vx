@@ -195,6 +195,7 @@ Rules:
 - A Yarn Plug'n'Play workspace (`.yarnrc.yml` with no `nodeLinker`, or `pnp`; or none, under `packageManager: yarn@4`) has no `node_modules`.
 - There a dependency resolves only through `.pnp.cjs`, and a bin only through yarn's shims.
 - So there every script runs as `yarn run <name>`, and a `nodeLinker` change maps afresh.
+- Under pnpm, a script `syncInjectedDepsAfterScripts` names runs as `pnpm run <name>`. After it pnpm copies the package into the projects that install it injected, and only pnpm does. The scripts mapper follows this too.
 - The same rules apply to `nx:run-script` below.
 
 </details>
