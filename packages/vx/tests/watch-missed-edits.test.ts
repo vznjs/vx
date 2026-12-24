@@ -163,6 +163,8 @@ export const slow = () => definePlugin(import.meta, { cache: () => ({
     await writeFile(path.join(app, 'src/a'), '3\n')
     await until(async () => (await count('build')) === 3, 'the build of the next save')
     expect(await count('put')).toBe(1)
+    // Its command has ended; stopped before its result is in, it saves nothing.
+    await until(() => w.out().split(/success .*app#build/).length === 4, 'its result')
     await writeFile(path.join(outside, 'land'), '')
     w.proc.kill('SIGTERM')
     await w.proc.exited
