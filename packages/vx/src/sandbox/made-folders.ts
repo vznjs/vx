@@ -35,6 +35,21 @@ export function namedTaskOutputs(
 }
 
 /**
+ * The folders a task's `workspaceFiles` name by all that is in them
+ * (`out/web/**`), absolute: a grant of one is a folder's, however spelled.
+ */
+export function namedOutputFolders(
+  workspaceRoot: string,
+  outputs: { readonly workspaceFiles?: readonly string[] } = {},
+): string[] {
+  const folders = (outputs.workspaceFiles ?? []).filter((f) => f.endsWith('/**'))
+  return namedOutputs(
+    workspaceRoot,
+    folders.map((f) => f.slice(0, -'/**'.length)),
+  )
+}
+
+/**
  * Removes the folders the task left as vx made them, at or under an output
  * the task names: a build that wrote nothing passed, and its empty `dist`
  * was saved. No other: a task beside may be bound to the same one.

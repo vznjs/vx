@@ -91,7 +91,6 @@ Grant a tool's libraries with it: `ldd $(command -v node)` lists them.
 <Deeper level="details" title="Common problems">
 
 - **`vx lock` says no plugin runs a sandbox.** A task sets `sandbox`, and no sandbox plugin is declared. Add `sandbox()` to `plugins` in `.vx/workspace.ts`.
-- **`File exists` or `Not a directory` from the task's own `mkdir`.** A write grant with no trailing slash is a file. Write `'coverage/'`.
 - **A file the task creates later is refused on Linux** ("Read-only file system") under a glob outside the project (`~/.cache/tool/*.log`). Grant its folder: `'~/.cache/tool/'`.
 - **`exit 127` under `hermetic: true`.** The tool's runtime or its libraries are outside the grants. Grant the runtime's folder and what `ldd` lists.
 - **`read packages/ui (linked at …/node_modules/@x/ui), and its key includes no task of packages/ui`.** The task imports a sibling its key never sees.

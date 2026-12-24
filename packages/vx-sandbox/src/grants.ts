@@ -343,6 +343,7 @@ export function resolveSandboxConfig(
   const linkedReads: Array<{ at: string; text: string }> = []
   const entries: string[] = []
   const heads = new Set<string>()
+  const readGlobs: string[] = []
   const foldersOnly: string[] = []
   const r: ResolvedSandboxConfig = {
     allowRead: expandGrants(
@@ -355,7 +356,7 @@ export function resolveSandboxConfig(
       }),
       walls,
       undefined,
-      undefined,
+      readGlobs,
       entries,
     ),
     allowWrite: expandGrants(
@@ -406,8 +407,20 @@ export function resolveSandboxConfig(
   for (const g of foldersOnly) writeGlobGivesFolders(g, projectDir)
   if (pending.length > 0) r.pendingWrites = pending
   if (globs.length > 0) r.writeGlobs = globs
+  // A read pattern's folder that is there while nothing in it matches: seen,
+  // empty, as it is once something does.
+  for (const h of heads)
+    if (
+      h !== projectDir &&
+      atOrUnder(h, projectDir) &&
+      !walls.some((w) => atOrUnder(h, w)) &&
+      ![...r.allowRead, ...entries].some((p) => atOrUnder(p, h)) &&
+      lstatOrAbsent(h)?.isDirectory() === true
+    )
+      entries.push(h)
   if (entries.length > 0) r.globEntries = [...new Set(entries)]
   if (heads.size > 0) r.readGlobHeads = [...heads]
+  if (readGlobs.length > 0) r.readGlobs = readGlobs
   if (linked.length > 0) r.linkedWrites = linked
   if (linkedReads.length > 0) r.linkedReads = linkedReads
   if (process.platform === 'darwin') {

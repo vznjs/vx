@@ -2068,6 +2068,7 @@ export interface OutputOwnerOf {
   readonly dependency?: boolean
   readonly folded?: true
   readonly unkeyed?: 'here' | 'upstream'
+  readonly adds?: true
   readonly via?: string
 }
 ```
@@ -2793,6 +2794,7 @@ export interface ResolvedSandboxConfig {
   pendingWrites?: readonly string[]
   writeGlobs?: readonly string[]
   globEntries?: readonly string[]
+  readGlobs?: readonly string[]
   readGlobHeads?: readonly string[]
   startsWithout?: readonly string[]
   linkedWrites?: readonly { readonly link: string; readonly target: string }[]
@@ -3637,6 +3639,7 @@ export interface SandboxRuntime {
     dependencyReported?: readonly string[],
     nestedOf?: (projectDir: string) => readonly string[],
     ignoredOf?: (projectDir: string) => Promise<readonly string[]>,
+    outputFolders?: readonly string[],
   ): Promise<SandboxRequest>
   dependencyReads(deps: readonly ReadableDep[], workspaceRoot: string): Promise<DependencyReads>
   runSandboxed(args: SandboxedRunArgs): Promise<SandboxedRunResult>
@@ -3726,6 +3729,7 @@ export interface SandboxViolation {
   opened?: 'read' | 'write'
   entry?: 'file' | 'dir' | 'missing'
   landed?: true
+  through?: true
   kept?: true
   ignorable?: readonly ('read' | 'write' | 'network' | 'systemInfo' | 'machLookup')[]
 }

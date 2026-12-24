@@ -508,6 +508,23 @@ describe('computeTaskHash over random resolved configs', () => {
     }
   })
 
+  it("the order of a sandbox's lists keeps the key", async () => {
+    const { c } = draws(0x0e4f, 1)[0]!
+    const boxed = (kind: string, name: string, list: (string | number)[]): Case => ({
+      ...c,
+      cfg: { ...c.cfg, exec: { ...c.cfg.exec!, sandbox: { [kind]: { [name]: list } } } },
+    })
+    for (const kind of ['allow', 'deny', 'ignore'])
+      for (const name of ['read', 'write', 'network']) {
+        const base = await key(boxed(kind, name, ['a', 'b']))
+        expect(await key(boxed(kind, name, ['b', 'a']))).toBe(base)
+        // CONTROL: a different list moves it.
+        expect(await key(boxed(kind, name, ['b']))).not.toBe(base)
+      }
+    const ports = (list: number[]) => key(boxed('allow', 'localBinding', list))
+    expect(await ports([80, 443])).toBe(await ports([443, 80]))
+  })
+
   it('package.json bytes no glob names never move the key: core keys no package file', async () => {
     const r = rng(0x9a9)
     const c = draws(0x9a9, 1)[0]!.c
