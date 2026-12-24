@@ -4526,6 +4526,7 @@ export function readRunDelta(
   args: RunKeysArgs,
   at: RunKeysAt,
 ): { derivation: RunDerivation; dirty: Set<string>; edited: boolean } | undefined
+export function stillNamed(args: RunKeysArgs, at: RunKeysAt): boolean
 export function writeRunDelta(args: RunKeysArgs, at: RunKeysAt, derivation: RunDerivation): void
 export function writeRunKeys(
   args: RunKeysArgs,
@@ -4591,6 +4592,10 @@ export function codeIdentity(): string
   dirty tasks are those whose files token moved, the unvouched, and every task folding
   one of theirs, and `rederiveKeys` (stable-keys.ts) derives just those,
   over their deps' keys, in the walk's order.
+
+- `stillNamed` — asked before either row is written: whether the tokens,
+  taken again, are the same. A file that came while the keys were derived is
+  in them, and deleted again it would name them.
 
 Group keys are not stored: execute-task derives them on demand.
 

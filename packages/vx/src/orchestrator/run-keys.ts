@@ -360,6 +360,17 @@ export function readRunDelta(
   }
 }
 
+/**
+ * Whether the tokens still name what they did: a file that came while the keys
+ * were derived is in them, and deleted again it would name them.
+ */
+export function stillNamed(args: RunKeysArgs, at: RunKeysAt): boolean {
+  const now = runKeysToken(args)
+  if (now === undefined || now.token !== at.token) return false
+  const files = now.delta?.().files
+  return [...(at.delta?.().files ?? [])].every(([id, token]) => files?.get(id) === token)
+}
+
 export function writeRunDelta(args: RunKeysArgs, at: RunKeysAt, derivation: RunDerivation): void {
   if (at.delta === undefined || args.hashCache.folds === undefined) return
   const { global, files } = at.delta()

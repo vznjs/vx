@@ -211,6 +211,43 @@ it('a folder or file a package lacks is remembered as absent, and seen once it i
   expect(await runs()).toEqual(['a', 'b', 'a', 'b', 'a', 'b'])
 }, 120_000)
 
+// `a`'s probe puts the file there after the token called it absent: the keys
+// taken with it were remembered as those without it, and a run after it went
+// restored the build made with it.
+it('a file that comes while the keys are taken is not remembered as absent', async () => {
+  const pkg = path.join(root, 'packages/c')
+  await mkdir(path.join(pkg, 'src'), { recursive: true })
+  await writeFile(path.join(pkg, 'package.json'), JSON.stringify({ name: 'c' }))
+  await writeFile(
+    path.join(pkg, 'vx.config.mjs'),
+    config('c')
+      .replace("['src/**']", "['src/**', '.env.local']")
+      .replace('cat src/x.txt', 'cat src/x.txt $(ls .env.local 2>/dev/null)'),
+  )
+  await writeFile(path.join(pkg, 'src/x.txt'), 'c1\n')
+  await writeFile(
+    path.join(root, 'packages/a/vx.config.mjs'),
+    config('a').replace(
+      'inputs: {',
+      "inputs: { runtime: ['if [ -f ../../flag ]; then echo K > ../c/.env.local; fi; echo 1'],",
+    ),
+  )
+  await writeFile(path.join(root, '.gitignore'), 'runs.log\nout.txt\nflag\n.env.local\n')
+  git('add', '-A')
+  git('commit', '-qm', 'more')
+  const out = (): Promise<string> => readFile(path.join(pkg, 'out.txt'), 'utf8')
+  build()
+  build()
+  await writeFile(path.join(root, 'flag'), '')
+  await writeFile(path.join(pkg, 'src/x.txt'), 'c2\n')
+  build()
+  expect(await out()).toBe('c2\nK\n')
+  await rm(path.join(root, 'flag'))
+  await rm(path.join(pkg, '.env.local'))
+  build()
+  expect(await out()).toBe('c2\n')
+}, 60_000)
+
 it('an edit to the code that keeps its size and mtime moves the code identity', async () => {
   // An npm tarball stamps every file 1985-10-26 and extraction keeps it, so
   // an upgrade that changed `<` to `>` left size and mtime alike: the run

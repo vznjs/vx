@@ -60,7 +60,14 @@ import {
   type StableKey,
   topoOrder,
 } from './stable-keys.js'
-import { readRunDelta, readRunKeys, runKeysToken, writeRunDelta, writeRunKeys } from './run-keys.js'
+import {
+  readRunDelta,
+  readRunKeys,
+  runKeysToken,
+  stillNamed,
+  writeRunDelta,
+  writeRunKeys,
+} from './run-keys.js'
 import { earlyHashCache, type HashCache, type UpfrontGroupKey } from './task-hash.js'
 import { getContext } from './remote-prefetch.js'
 
@@ -229,10 +236,11 @@ async function classify(args: ShortCircuitArgs): Promise<ShortCircuit> {
           uncached: [...uncachedKeys.keys()],
         }
       }
-      if (at !== undefined) {
+      // A task no token names is derived again next run whatever a row says of it.
+      const moved = at?.token !== undefined || delta?.edited !== false
+      if (at !== undefined && moved && stillNamed(args, at)) {
         writeRunKeys(args, at, { stableKeys, uncachedKeys })
-        // A task no token names is derived again next run whatever it says here.
-        if (delta?.edited !== false) writeRunDelta(args, at, derivation)
+        writeRunDelta(args, at, derivation)
       }
     }
   } catch {
