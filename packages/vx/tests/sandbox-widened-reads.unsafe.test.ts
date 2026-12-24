@@ -3,7 +3,7 @@
 // granted `write: ['out.txt']` read an undeclared `secret.txt` unreported,
 // and a cached run replayed its old bytes. Such a read is now reported
 // from the trace when it succeeds.
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { realpathSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -97,6 +97,26 @@ describe('deniedCalls › reads', () => {
     expect(seen(false)).toEqual([['readlink', 'gone', undefined, 'ENOENT']])
   })
 
+  // The kernel reads a program it starts, with no open of its own.
+  it('are the programs started too, in the folder they were started from', () => {
+    const calls = [
+      '10 execve("./gen", ["./gen", "x = -1 <unfinished"], 0x7ffc /* 5 vars */) = 0',
+      '10 chdir("sub") = 0',
+      '10 execve("split", ["split"], 0x7ffc /* 5 vars */ <unfinished ...>',
+      '10 <... execve resumed>) = 0',
+      '10 execve("gone", ["gone"], 0x7ffc /* 5 vars */) = -1 ENOENT (No such file or directory)',
+      '',
+    ].join('\n')
+    const seen = (reads: boolean) =>
+      deniedCalls(calls, '/ws', reads).map((c) => [c.syscall, c.rawPath, c.dir, c.errno])
+    expect(seen(true)).toEqual([
+      ['openat', './gen', undefined, ''],
+      ['openat', 'split', '/ws/sub', ''],
+      ['execve', 'gone', '/ws/sub', 'ENOENT'],
+    ])
+    expect(seen(false)).toEqual([['execve', 'gone', '/ws/sub', 'ENOENT']])
+  })
+
   it('CONTROL: are not asked for, and only the denial comes back', () => {
     expect(deniedCalls(trace, '/ws').map((c) => c.rawPath)).toEqual(['gone.txt'])
   })
@@ -143,6 +163,29 @@ describe.skipIf(!available || process.platform !== 'linux')(
         'as',
         [path.join(dir, 'proj', 'secret.txt')],
       ])
+    })
+
+    // Built anew, the next run replayed the old program's output.
+    it('is reported when it is a program the task runs, a script or compiled', async () => {
+      const proj = path.join(dir, 'proj')
+      await mkdir(path.join(proj, 'bin'), { recursive: true })
+      await copyFile(realpathSync('/bin/true'), path.join(proj, 'bin', 'gen'))
+      await writeFile(path.join(proj, 'bin', 'gen.sh'), '#!/bin/sh\n', { mode: 0o755 })
+      const gen = path.join(proj, 'bin', 'gen')
+      for (const [command, reported] of [
+        ['./bin/gen && touch out.txt', [gen]],
+        ['./bin/gen.sh && touch out.txt', [`${gen}.sh`]],
+        ['cp bin/gen out.txt', [gen]],
+        ['cat /bin/true > t && chmod +x t && ./t && rm t && touch out.txt', []],
+        ['./src || touch out.txt', []],
+      ] as const) {
+        const r = await run(command, ['out.txt'])
+        expect([command, r.exitCode, r.violations.map((v) => v.target)]).toEqual([
+          command,
+          0,
+          [...reported],
+        ])
+      }
     })
 
     // The raw `open` syscall, musl's open(): x64 has it, arm64 has none.

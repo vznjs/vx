@@ -94,6 +94,61 @@ describe.skipIf(process.platform !== 'linux' || !available)(
       TIMEOUT,
     )
 
+    // Told to depend on the task that runs after it, which `vx lock` refuses.
+    it(
+      "names no file the task keeps itself in a folder it shares, and another's still",
+      async () => {
+        const task = (own: string, dependsOn: string, reads = '') => `{
+          ${dependsOn}
+          exec: {
+            command: 'mkdir -p dist; cat dist/.rec-${own} ${reads} || true; date > dist/.rec-${own}',
+            sandbox: { allow: { read: ['.'], write: ['dist/'] } },
+          },
+          inputs: { files: ['src/**'] },
+          outputs: { files: ['dist/**'], clean: false },
+        }`
+        const at = path.join(fixture.root, '.vx/workspace.mjs')
+        const bare = await Bun.file(at).text()
+        const shared = bare.replace(
+          'export default {',
+          'export default { run: { rules: { exclusiveOutputs: false } },',
+        )
+        expect(shared).not.toBe(bare)
+        await Bun.write(at, shared)
+        await addProject(fixture.root, 'p', {
+          files: { 'src/a.txt': 'A\n', 'dist/.rec-js': '0', 'dist/.rec-css': '0' },
+          config: `export default { tasks: {
+            js: ${task('js', '')},
+            js2: ${task('js2', "dependsOn: ['js'],", 'dist/.rec-css')},
+            // Not its output: what it changes there, css made.
+            post: {
+              exec: {
+                command: 'mkdir -p out; cat dist/.rec-css > out/o; echo >> dist/.rec-css',
+                sandbox: { allow: { read: ['.'], write: ['dist/', 'out/'] } },
+              },
+              inputs: { files: ['src/**'] },
+              outputs: { files: ['out/**'] },
+            },
+            css: ${task('css', "dependsOn: ['js2'],")},
+          } }\n`,
+        })
+        const told = async (id: string) => {
+          const r = await run({
+            cwd: fixture.root,
+            tasks: [id],
+            log: collectingLogger(fixture),
+          })
+          expect(r.ok).toBe(true)
+          return r.outcomes.flatMap((o) => o.sandbox?.lines ?? []).join('\n')
+        }
+        const [js, js2] = [await told('p#js'), await told('p#js2')]
+        expect(await told('p#post')).toContain("declared output: dist/.rec-css (p#css's). If")
+        expect(js).not.toContain("another task's declared output")
+        expect(js2).toContain("declared output: dist/.rec-css (p#css's). If")
+      },
+      TIMEOUT,
+    )
+
     // Run before `build` had written it, the test failed `No such file`
     // and vx said nothing: the miss names the edge too.
     it(

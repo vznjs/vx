@@ -147,7 +147,7 @@ A task that starts its own server for a moment binds localhost freely on Linux. 
 
 <Deeper level="details" title="Rules for hosts">
 
-- A scheme, a path, a host with no dot, `*` or `*.com` in `allow.network` is refused by `vx lock`.
+- A scheme, a path, `*` or `*.com` in `allow.network` is refused by `vx lock`.
 - `network: true` reaches every host another task of the run lists, and none in a run that lists none.
 - A tool that looks a host up itself, past the proxy, fails with its own error, granted or not, and vx names no host.
 - Behind an HTTP proxy of your own (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`), granted hosts are reached through it. A SOCKS proxy is not used.

@@ -18,7 +18,8 @@
  *     <pid> openat(AT_FDCWD</its/cwd>, "<path>", O_RDONLY) = -1 ENOENT (x)
  *     <pid> chdir("/its/cwd") = 0
  *     <pid> access("<path>", F_OK) = -1 ENOENT (x)
- *   with <reads> 1, an open or readlink that will succeed, the path whole:
+ *   with <reads> 1, an open or readlink that will succeed, the path whole; a
+ *   program that will start is one too (the kernel reads it, with no open):
  *     <pid> openat(AT_FDCWD, "</abs/path>", O_RDONLY) = 3
  *   a call that writes, creates, removes, renames or changes a path, whole:
  *     W <call> "</abs/path>"
@@ -1115,6 +1116,12 @@ static int observe(int listener_, const struct notif *q, int reads) {
     puts_("L ");
     putq(abs1, n1);
     puts_("\n");
+  }
+  /* A compiled program the task ran was read unseen: rebuilt, the next run
+   * replayed the old one's output. A folder passes X_OK and runs nothing. */
+  if (reads && r == 0 && c->kind == EXEC) {
+    masked(pid, abs1, n1, 0);
+    if (opened_type != 0040000) c = find(NR_openat);
   }
   if (e == 0 && !(reads && c->kind == OPEN && r == 0)) return 0;
   /* A read that worked is named whole: there is no spelling to show. */

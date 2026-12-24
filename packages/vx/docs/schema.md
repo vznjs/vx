@@ -2610,8 +2610,12 @@ export default defineProject({
   missing (a mount needs something to bind), never the file.
 - `write: ['coverage/']` or `write: ['dist/**']`: a directory, made first
   when missing. `dist/.` names one too, as `dist/` does.
+- `write: ['dist/', 'dist/types/']`: the same as `dist/` alone, as is a file
+  or a pattern (`dist/*`) granted in it. The task makes `dist/types` itself.
 - `write: ['coverage']` works as well when the task makes the directory
   itself (`mkdir coverage`).
+- `write: ['../../out/web']`: name the folder in the outputs too
+  (`workspaceFiles: ['out/web/**']`), or all of `out` opens to the task.
 - `write: ['~/.config/tool/state.json']`: a file's folder is made when it
   is missing, in the project and outside it. The file is the task's to write.
 - `outputs: { files: ['dist'] }`: the command starts without `dist`, as it
@@ -2770,6 +2774,9 @@ list names)`, and the `fix:` line names `localhost:<port>`.
   by the operation the report names, with or without what it was on.
 - `ignore: { env: [] }` is refused: any other class name is.
 - An ignored touch is still refused; only the report leaves it out.
+- On Linux a file grant (`write: ['.cache']`) opens its folder. A file read
+  or changed there was not refused, so vx names it although it is ignored:
+  grant a folder instead, and the file is hidden.
 
 **Dependencies**
 
@@ -2887,14 +2894,16 @@ list names)`, and the `fix:` line names `localhost:<port>`.
   workspace's root project as well.
 - How: a directory grant the outputs claim whole (`dist` or `dist/**`, no
   `!dist/…`) is copied into `.vx/tmp/` as hard links (no bytes copied)
-  and mounted as the task's directory.
+  and mounted as the folder that holds it.
+- A folder deeper in the project or at the root works the same way:
+  `build/client/`, `../../out/web/`.
 - After the task, that copy replaces the host's. The host's directory is
   untouched meanwhile, so a concurrent task still reads it and a killed
   run loses nothing.
 - A file grant beside it (`write: ['dist/', '*.tsbuildinfo']`) mounts the
   task's directory itself, and the task may remove `dist` there too.
-- `write: ['.']`, a folder deeper in it (`src/generated/`), or no output
-  claiming the whole directory: mounted in place.
+- `write: ['.']`, or no output claiming the whole directory: mounted in
+  place.
 - There, remove the contents instead (`rm -rf src/generated/*`), or grant
   the folder above. A failed task names both.
 
