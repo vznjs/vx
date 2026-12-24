@@ -17,6 +17,8 @@ interface Window {
   cached: boolean
   from: number
   to: number
+  /** Its place in the order they opened. */
+  at: number
 }
 
 export interface CommandWindows {
@@ -83,7 +85,17 @@ const mayHaveWritten = (w: Window, file: string, from: number, to: number): bool
     inRoots(w, file))
 
 export function commandWindows(): CommandWindows {
-  const windows: Window[] = []
+  let opened = 0
+  // Every window by each folder its command may write under ('' for the whole
+  // workspace), so a file asks its own folders' only: a branch switch under
+  // `vx watch` asked each command of the round for each file restored.
+  const byRoot = new Map<string, Window[]>()
+  const reaching = (file: string): Window[] => {
+    const found = new Set(byRoot.get(''))
+    for (const w of byRoot.get(file) ?? []) found.add(w)
+    for (const d of chainOf(path.dirname(file))) for (const w of byRoot.get(d) ?? []) found.add(w)
+    return [...found].sort((a, b) => a.at - b.at)
+  }
   // By directory, so `reachedSince` asks a project's own, not the run's.
   const byDir = new Map<string, Reach>()
   // Each folder above a root output's: a project there holds the output.
@@ -122,8 +134,22 @@ export function commandWindows(): CommandWindows {
     open(id, projectDir, reach, roots = [], cached = false) {
       if (reach === 'none' && roots.length === 0) return () => {}
       for (const l of listeners) l(projectDir, reach, roots)
-      const w: Window = { id, projectDir, reach, roots, cached, from: Date.now(), to: Infinity }
-      windows.push(w)
+      const w: Window = {
+        id,
+        projectDir,
+        reach,
+        roots,
+        cached,
+        from: Date.now(),
+        to: Infinity,
+        at: opened++,
+      }
+      const own = reach === 'workspace' ? [''] : reach === 'project' ? [projectDir] : []
+      for (const dir of [...own, ...roots]) {
+        const there = byRoot.get(dir)
+        if (there === undefined) byRoot.set(dir, [w])
+        else there.push(w)
+      }
       const reached = new Set<Reach>()
       if (reach === 'workspace') reached.add(wide)
       else if (reach === 'project') reached.add(at(byDir, projectDir))
@@ -146,7 +172,7 @@ export function commandWindows(): CommandWindows {
     },
     writerDuring(self, file, from, to, asker) {
       let may: string | undefined
-      for (const w of windows) {
+      for (const w of reaching(file)) {
         if (w.id === self || w.id === asker || !mayHaveWritten(w, file, from, to)) continue
         // One that declares it, before a check that merely runs in that folder.
         if (inRoots(w, file)) return w.id
@@ -155,11 +181,11 @@ export function commandWindows(): CommandWindows {
       return may
     },
     onlyCachedDuring(file, from, to) {
-      return windows.every((w) => w.cached || !mayHaveWritten(w, file, from, to))
+      return reaching(file).every((w) => w.cached || !mayHaveWritten(w, file, from, to))
     },
     writersDuring(file, from, to) {
       const ids = new Set<string>()
-      for (const w of windows) if (mayHaveWritten(w, file, from, to)) ids.add(w.id)
+      for (const w of reaching(file)) if (mayHaveWritten(w, file, from, to)) ids.add(w.id)
       return [...ids]
     },
     reachedSince(dir, from, _to, anyRoots = false) {

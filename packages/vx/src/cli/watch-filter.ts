@@ -110,7 +110,27 @@ export function makeWatchIgnore(
       return [abs, outputMatcher(globs), containers, linkedContainers(abs, containers)] as const
     })
   })
-  const declaredAt = byDir(declared)
+  // By the folder each output's literal part names, not the one its globs are
+  // relative to: with `out/<package>/**` of every package at the root, each
+  // event asked every task.
+  let row = 0
+  const declaredAt = byDir(
+    [...outputs].flatMap(([dir, tasks]) => {
+      const abs = path.resolve(dir)
+      return tasks.flatMap((globs) => {
+        const of = declared[row++]!
+        return [...new Set(globs.filter((g) => !g.startsWith('!')).map(staticPrefix))].map(
+          (p) => [path.resolve(abs, p), of] as const,
+        )
+      })
+    }),
+  )
+  // Each output container and the folders above it, below its task's own.
+  const containerDirs = new Set<string>()
+  for (const [abs, , containers] of declared)
+    for (const c of containers)
+      for (let p = path.join(abs, c); p.length > abs.length; p = path.dirname(p))
+        containerDirs.add(p)
   const linkedOnes = declared.filter(([, , , linked]) => linked.length > 0)
   // A path some task takes as an INPUT is never an output to ignore, even when
   // another task declares it one: an in-place formatter declaring `src/**` hid
@@ -203,14 +223,14 @@ export function makeWatchIgnore(
     if (isInput(abs)) return false
     if (dir && (mayHoldInput(abs) || holdsTracked(abs))) return false
     if (isTracked(abs)) return false
-    for (const [dir, isOutput, containers] of declaredAt(abs)) {
+    if (containerDirs.has(abs)) return true
+    for (const [, [dir, isOutput]] of declaredAt(abs)) {
       if (!abs.startsWith(dir + path.sep)) continue
       const rel = abs
         .slice(dir.length + 1)
         .split(path.sep)
         .join('/')
       if (isOutput(rel)) return true
-      if (containers.some((c) => c === rel || c.startsWith(`${rel}/`))) return true
     }
     // `dist -> out` under `dist/**`: the clean, save and restore follow the
     // link, so a write in `out/` is the task's own. Heard there, or by the
