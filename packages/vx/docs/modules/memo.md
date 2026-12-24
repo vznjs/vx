@@ -358,14 +358,17 @@ export function notePacked(abs: string, key: string, digest: string): void
 The checks that ask whether a file moved go by its ctime, which no writer
 sets back. A hard link made or removed elsewhere moves it too and changes no
 byte: there the mtime and the folder's mtime answer. vx's own clears say when
-they ran (`removalStarted`), for a file left with one name again.
+they ran and which files had another name (`removalStarted`), for a file left
+with one name again. A renamed folder moves no time of the files in it, only
+its own ctime (`folderMovedMs`).
 
 ### Public surface
 
 ```ts
 export function writtenMs(file: string, st: Stats): number
 export function nameMoved(st: Stats): boolean
-export function removalStarted(): () => void // called once the files are gone
+export function folderMovedMs(dir: string, seen: Map<string, number>): number // a folder's last rename
+export function removalStarted(): Removal // `going(file)` before each goes, `ended()` once they are gone
 ```
 
 ### Tests

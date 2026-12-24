@@ -39,6 +39,7 @@ import {
 } from '../cache/index.js'
 import {
   FILE_HASH_RACY_MS,
+  folderMovedMs,
   bothClocksNow,
   FS_CLOCK_TICK_MS,
   LINK_MODE,
@@ -141,7 +142,7 @@ interface Keyed {
  */
 type CtimeOf = (file: string) => number | undefined
 
-const ctimeNow: CtimeOf = (file) => {
+const ctimeNow = (file: string): number | undefined => {
   let st
   try {
     st = lstatSync(file)
@@ -156,13 +157,15 @@ const ctimeNow: CtimeOf = (file) => {
   }
 }
 
-/** `ctimeNow`, each file asked once. */
+/** `ctimeNow`, or when a folder above was renamed if that is later; each asked once. */
 function ctimesOnce(): CtimeOf {
   const ctimes = new Map<string, number | undefined>()
+  const folders = new Map<string, number>()
   return (file) => {
     const had = ctimes.get(file)
     if (had !== undefined || ctimes.has(file)) return had
-    const c = ctimeNow(file)
+    const own = ctimeNow(file)
+    const c = own && Math.max(own, folderMovedMs(path.dirname(file), folders))
     ctimes.set(file, c)
     return c
   }
@@ -643,7 +646,7 @@ export class KeyedTasks {
   async movedFor(id: string, args: ExecuteArgs): Promise<MovedInput | undefined> {
     const k = this.keyed.get(id)
     if (k === undefined || k.args.node.config.exec?.persistent !== undefined) return undefined
-    return movedInputOf(k, args, ctimeNow)
+    return movedInputOf(k, args, ctimesOnce())
   }
 
   /**
@@ -807,7 +810,7 @@ export class KeyedTasks {
       const k = this.keyed.get(id)
       if (k === undefined || config.inputs === undefined || config.exec?.persistent !== undefined)
         continue
-      const sweep = movedSince(k, k.args, ctimeNow)
+      const sweep = movedSince(k, k.args, ctimesOnce())
       if ((typeof sweep === 'object' ? await sweep : sweep) !== undefined) moved.add(i)
     }
     if (moved.size === 0) return []

@@ -2509,6 +2509,7 @@ async function removeAll(
   try {
     if (files.length <= SYNC_CLEAN_MAX) {
       for (const f of files) {
+        removed.going(f)
         if (keepOpen && trashed(f)) continue
         try {
           rmSync(f, { force: true })
@@ -2524,23 +2525,24 @@ async function removeAll(
       return files
     }
     await Promise.all(
-      files.map((f) =>
-        rm(f, { force: true })
+      files.map((f) => {
+        removed.going(f)
+        return rm(f, { force: true })
           .catch((err: NodeJS.ErrnoException) => {
             if (!denied(err, f)) throw err
             return rm(f, { force: true })
           })
           .catch((err: NodeJS.ErrnoException) => {
             throw refused(f, err)
-          }),
-      ),
+          })
+      }),
     )
     return files
   } finally {
     if (!keepOpen) giveBack(reopened)
     if (keepOpen && trash !== undefined && trash.going.size > 0)
-      void Promise.all(trash.going).then(removed)
-    else removed()
+      void Promise.all(trash.going).then(removed.ended)
+    else removed.ended()
   }
 }
 
