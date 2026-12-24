@@ -1835,6 +1835,7 @@ export interface ComputeHashArgs {
   captureInto?: TaskInputComponent[] // filled at each fold site inside `cache.key()`; no effect on the hash
   probesAfterWrites?: ReadonlySet<string> // orchestrator.md: these tasks' probes are answered per task (`runtimeScope`)
   closure?: DependencyClosure // the run's: every task below, for an executor that ships them
+  trailing?: TrailingOutputs // files still on their way here: no key reads half of them
 }
 
 export async function computeTaskHash(args: ComputeHashArgs): Promise<string>
@@ -2628,12 +2629,14 @@ export interface WorkerRuntime {
   probe(command: string, dir: string, workspace: boolean, path?: string): Promise<string>
   sample(roots: readonly number[]): Promise<ReadonlyMap<number, TreeUsage>>
   rearm(sandboxes: readonly SandboxConfig[]): Promise<void>
+  projects(folders: readonly string[]): void
   stop(taskId: string): Promise<void>
   close(): Promise<void>
 }
 export function workerRuntime(opts: {
   root: string
   onServer?: (taskId: string, pid: number | undefined) => void
+  tasks?: () => Iterable<{ task; project; outputs }>
 }): WorkerRuntime
 ```
 
@@ -2645,14 +2648,17 @@ export function workerRuntime(opts: {
   children, and a Ctrl-C took 7.6 s (B-55). A sandboxed request asks
   again after its own awaits (the runtime, the tracer probe, the wrap),
   just before the spawn: a stop landing there ran the task (B-72). Internal, not on `@vzn/vx`.
-- `workerRuntime({ root, onServer })` — runs a task another machine
+- `workerRuntime({ root, onServer, tasks })` — runs a task another machine
   placed as the local floor would: `prepare` builds its sandbox here
   (walls, real paths, the folders its grants bind) from the config the task carries,
   before anything lists the tree; `run` runs it on the floor with both
   streams in one bounded capture, in written order; `sweep` removes each
   bind the task never wrote. `probe` answers a runtime probe once per
   (dir, command), `sample` reads process trees. The floor and its sandbox arm on
-  the first task or `rearm`.
+  the first task or `rearm`. `tasks` names the tasks whose outputs lie here:
+  an output that is a link into another's is refused, as where the graph is built.
+  `projects` names the folders that hold one (`projectFoldersOf`): a
+  `node_modules` there is installed, no output.
 - `isLocalExecutor(executor)` — whether it is core's own, by identity (a
   plugin may name its executor 'local'): core bounds a plugin's
   `execute` after the request's abort, never the local one's (H-14).
@@ -4931,6 +4937,7 @@ export function trailable(
   upfront: (id: string) => boolean, // its key is already taken
   remote: (id: string) => boolean, // it is placed on another machine
   late?: LateKeys, // what keys still to be taken may read
+  onRead?: (id: string) => void, // each task such a key may read outputs of
 ): Set<string>
 export function lateKeys(
   workspaceRoot: string,
@@ -4938,7 +4945,14 @@ export function lateKeys(
 ): LateKeys | undefined
 export class TrailingOutputs {
   readonly lost: { id: string; message: string }[]
+  readonly readLate: Set<string>
   add(id: string, landed: Promise<void>): void
+  settleBehindLinks(
+    n: TaskNode,
+    workspaceRoot: string,
+    ran: () => readonly { node: TaskNode }[],
+  ): Promise<void>
+  settleIfLink(files: () => Iterable<string>): Promise<void>
   settle(): Promise<void>
 }
 ```
@@ -4953,7 +4967,8 @@ export class TrailingOutputs {
 - A key still to be taken holds up only the tasks whose files it may read
   (`lateKeys`), judged by the folders its globs start in. It holds up all of
   them with a command's answer in it, a link or an ignored path in those
-  folders, or no answer from git.
+  folders, or no answer from git. A link a task made since is met as the
+  key is taken: it then waits for every file on its way.
 - A cached one is saved from this disk once its files are here
   (`cached-task.ts`): the verdict is taken before it ends and again
   after they land. Its dependants do not wait (the scheduler's `trails`);

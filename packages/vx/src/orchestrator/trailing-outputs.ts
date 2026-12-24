@@ -9,6 +9,7 @@ import path from 'node:path'
 import type { ListedAtStart } from '../cache/index.js'
 import { isGroupTask, type TaskNode } from '../graph/index.js'
 import { lstatOrAbsent, relPosix, thrownMessage } from '../util/index.js'
+import { outputsLeft } from './run-report.js'
 import { foldersAbove, headsOf } from './stable-keys.js'
 
 /** What keys still to be taken may read of the files that land meanwhile. */
@@ -18,6 +19,8 @@ export interface LateKeys {
   /** Of the others: whether one of `keyed` may read an output of the task asked of. */
   readonly readBy: (keyed: readonly TaskNode[]) => (n: TaskNode) => boolean
 }
+
+const isLink = (abs: string): boolean => lstatOrAbsent(abs)?.isSymbolicLink() === true
 
 /** Paths, and every folder above one. */
 class Places {
@@ -40,6 +43,12 @@ class Places {
   }
 }
 
+/** Where the globs `of` declares start, workspace-relative. */
+const rootHeads = (n: TaskNode, of: TaskNode['config']['outputs'], root: string): string[] => [
+  ...headsOf(of?.files).map((h) => relPosix(root, path.join(n.projectDir, h))),
+  ...headsOf(of?.workspaceFiles),
+]
+
 /**
  * Judged by the folders globs start in: half of what lands, or the last
  * build's, in a key would name an old result, so where they can't tell, it may
@@ -56,22 +65,20 @@ export function lateKeys(
   const places = (): { links: Places; unsure: Places } => {
     if (known !== undefined) return known
     known = { links: new Places(), unsure: new Places() }
-    const isLink = (f: string): boolean =>
+    const mayLink = (f: string): boolean =>
       lstatOrAbsent(path.join(workspaceRoot, f))?.isSymbolicLink() !== false
-    for (const f of [...links, ...loose.filter(isLink)]) {
+    for (const f of [...links, ...loose.filter(mayLink)]) {
       known.links.add(f)
       known.unsure.add(f)
     }
     for (const f of ignored) {
       known.unsure.add(f.endsWith('/') ? f.slice(0, -1) : f)
-      if (!f.endsWith('/') && isLink(f)) known.links.add(f)
+      if (!f.endsWith('/') && mayLink(f)) known.links.add(f)
     }
     return known
   }
-  const heads = (n: TaskNode, of: TaskNode['config']['outputs']): string[] => [
-    ...headsOf(of?.files).map((h) => relPosix(workspaceRoot, path.join(n.projectDir, h))),
-    ...headsOf(of?.workspaceFiles),
-  ]
+  const heads = (n: TaskNode, of: TaskNode['config']['outputs']): string[] =>
+    rootHeads(n, of, workspaceRoot)
   return {
     any: (n) => {
       const { inputs } = n.config
@@ -105,6 +112,8 @@ export function trailable(
   upfront: (id: string) => boolean,
   remote: (id: string) => boolean,
   late?: LateKeys,
+  /** Hears each task that does not trail as such a key may read its outputs. */
+  onRead?: (id: string) => void,
 ): Set<string> {
   const dependants = new Map<string, string[]>()
   for (const n of nodes.values())
@@ -153,12 +162,14 @@ export function trailable(
   const out = new Set<string>()
   for (const n of nodes.values()) {
     if (isGroupTask(n) || n.config.exec?.persistent !== undefined) continue
+    const readLate = read?.(n) === true
+    if (readLate) onRead?.(n.id)
     if (!remote(n.id)) continue
     // A dependant adds to its outputs (`exclusiveOutputs: false`): its save
     // must land before the dependant writes there, or the entry holds the
     // dependant's files.
     if ((n.outputsAddedToBy?.length ?? 0) > 0) continue
-    if (read?.(n) !== true && !readerBelow(n.id)) out.add(n.id)
+    if (!readLate && !readerBelow(n.id)) out.add(n.id)
   }
   return out
 }
@@ -168,6 +179,10 @@ export class TrailingOutputs {
   private readonly coming = new Map<string, Promise<void>>()
   /** Each task whose files did not come, with why. */
   readonly lost: { id: string; message: string }[] = []
+  /** The tasks a key still to be taken may read outputs of (`trailable`). */
+  readonly readLate = new Set<string>()
+  /** The links each of `readLate` left, once it ran. */
+  private readonly linksOf = new Map<string, Promise<string[]>>()
 
   add(id: string, landed: Promise<void>): void {
     const settled = landed.then(
@@ -180,6 +195,50 @@ export class TrailingOutputs {
       if (this.coming.get(id) === kept) this.coming.delete(id)
     })
     this.coming.set(id, kept)
+  }
+
+  /**
+   * Settled where the globs of `n` start behind a link, or may reach one that
+   * a task of `ran` made. `lateKeys` knew the links that lay there as the run
+   * began; one made since may lead into files still to come, and a glob whose
+   * wildcard covers it (`out/*\/x`) finds nothing there until they are here.
+   */
+  async settleBehindLinks(
+    n: TaskNode,
+    workspaceRoot: string,
+    ran: () => readonly { readonly node: TaskNode }[],
+  ): Promise<void> {
+    if (this.coming.size === 0) return
+    const { inputs } = n.config
+    const below = (root: string, globs: readonly string[] | undefined): string[] =>
+      headsOf(globs).flatMap((h) => foldersAbove(`${h}/`).map((f) => path.join(root, f)))
+    await this.settleIfLink(() => [
+      ...below(n.projectDir, inputs?.files),
+      ...below(workspaceRoot, inputs?.workspaceFiles),
+    ])
+    if (this.coming.size === 0 || this.readLate.size === 0) return
+    const made = new Places()
+    const links = ran()
+      .filter(({ node }) => this.readLate.has(node.id))
+      .map(({ node }) => {
+        let of = this.linksOf.get(node.id)
+        if (of === undefined)
+          this.linksOf.set(
+            node.id,
+            (of = outputsLeft(node, workspaceRoot, []).then((files) =>
+              files.filter((f) => isLink(path.join(workspaceRoot, f))),
+            )),
+          )
+        return of
+      })
+    for (const f of (await Promise.all(links)).flat()) made.add(f)
+    if (rootHeads(n, inputs, workspaceRoot).some((h) => made.meets(h))) await this.settle()
+  }
+
+  /** Settled where one of `files`, asked for only while some are coming, is a link: a key reads what lies behind it. */
+  async settleIfLink(files: () => Iterable<string>): Promise<void> {
+    if (this.coming.size === 0) return
+    for (const f of files()) if (isLink(f)) return this.settle()
   }
 
   /** Every file on its way is here, or lost: before this disk is written or read for a task. */

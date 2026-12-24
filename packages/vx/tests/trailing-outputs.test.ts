@@ -7,8 +7,9 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'bun:test'
-import type { ListedAtStart } from '../src/cache/index.js'
+import { Cache, type ListedAtStart } from '../src/cache/index.js'
 import type { TaskNode } from '../src/graph/index.js'
+import { computeTaskHash } from '../src/orchestrator/task-hash.js'
 import { lateKeys, trailable, TrailingOutputs } from '../src/orchestrator/trailing-outputs.js'
 import { localWorkspaceSource } from './helpers/local-workspace.js'
 import { pluginSource } from './helpers/plugin.js'
@@ -155,6 +156,82 @@ describe('TrailingOutputs', () => {
     t.add('b', Promise.reject(new Error('gone')))
     await t.settle()
     expect([here, t.lost]).toEqual([true, [{ id: 'b', message: 'gone' }]])
+  })
+})
+
+// `lateKeys` goes by the links git listed as the run began: a task then made
+// `out/current -> ../gen`, and the key folded `gen` before its files came, the
+// same for every source of them.
+describe('a key taken while files are still coming', () => {
+  const taken = async (glob: string): Promise<{ early: string; late: string; waited: boolean }> => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'vx-late-key-'))
+    Bun.spawnSync(['git', 'init', '-q'], { cwd: root })
+    await mkdir(path.join(root, 'out'))
+    await writeFile(path.join(root, 'out/page'), 'page')
+    await symlink('../gen', path.join(root, 'out/current'))
+    const cache = new Cache(path.join(root, '.vx-cache'))
+    const n: TaskNode = {
+      id: 'app#site',
+      projectName: 'app',
+      projectDir: root,
+      taskName: 'site',
+      config: { exec: { command: 'x' }, inputs: { files: [glob] }, outputs: { files: [] } },
+      deps: [],
+      requested: false,
+    }
+    const link: TaskNode = {
+      ...n,
+      id: 'app#link',
+      taskName: 'link',
+      config: { exec: { command: 'x' }, outputs: { files: ['out/**'] } },
+    }
+    const key = (trailing?: TrailingOutputs): Promise<string> =>
+      computeTaskHash({
+        node: n,
+        upstream: [{ node: link, status: 'success', exitCode: 0, durationMs: 0, hash: 'h' }],
+        workspaceRoot: root,
+        cache,
+        nestedProjectDirs: [],
+        trailing,
+      })
+    try {
+      let landed = false
+      const trailing = new TrailingOutputs()
+      trailable(
+        new Map([
+          [link.id, link],
+          [n.id, { ...n, deps: [link.id] }],
+        ]),
+        none,
+        all,
+        lateKeys(root, { links: [], loose: [], ignored: [] }),
+        (id) => trailing.readLate.add(id),
+      )
+      trailing.add(
+        'gen',
+        Bun.sleep(300).then(async () => {
+          await mkdir(path.join(root, 'gen'))
+          await writeFile(path.join(root, 'gen/x'), 'v2')
+          landed = true
+        }),
+      )
+      const early = await key(trailing)
+      const waited = landed
+      await trailing.settle()
+      return { early, late: await key(), waited }
+    } finally {
+      cache.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  }
+  for (const glob of ['out/**', 'out/current/**', 'out/current/x', 'out/*/x', 'out/**/x'])
+    it(`waits for them where ${glob} reads through a link the run made`, async () => {
+      const { early, late, waited } = await taken(glob)
+      expect([early, waited]).toEqual([late, true])
+    })
+  it('waits for none where it reads no link', async () => {
+    const { early, late, waited } = await taken('out/page')
+    expect([early, waited]).toEqual([late, false])
   })
 })
 

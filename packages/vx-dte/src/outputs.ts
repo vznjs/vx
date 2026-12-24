@@ -332,6 +332,57 @@ export const realOf = (p: string): string | undefined => {
   }
 }
 
+/** Folders core follows no link into. */
+const NOT_BEHIND = new Set(['.git', 'node_modules'])
+
+/** Folders listed outside the workspace: `away -> /` leads to the whole disk. */
+const OUTSIDE_MAX = 100
+/** Folders listed again under another name: links across many folders have no end. */
+const AGAIN_MAX = 1000
+
+/**
+ * The first file `wanted` takes behind `link`, relative to it, the links met
+ * there followed too; undefined where it is no link to a folder.
+ */
+export async function firstBehind(
+  root: string,
+  link: string,
+  wanted: (rel: string) => boolean,
+): Promise<string | undefined> {
+  const to = (await lstat(link).catch(absent))?.isSymbolicLink() === true ? realOf(link) : undefined
+  if (to === undefined) return undefined
+  const top = realOf(root)
+  const listed = new Set<string>()
+  let outside = 0
+  let again = 0
+  // `links`: the folders its links led to, one of which again is a loop. A
+  // folder two links lead to is asked of by each name.
+  const dirs = [{ real: to, rel: '', links: new Set([to]) }]
+  // Awaited folder by folder: a big one must not hold the worker's heartbeat.
+  for (const { real, rel, links } of dirs) {
+    if (real !== top && !real.startsWith(`${top}/`) && ++outside > OUTSIDE_MAX) continue
+    if (listed.has(real) && ++again > AGAIN_MAX) continue
+    listed.add(real)
+    const entries = await readdir(real, { withFileTypes: true }).catch(
+      // quiet: what this worker may not list, its command did not read
+      (err: NodeJS.ErrnoException) => (err.code === 'EACCES' ? undefined : absent(err)),
+    )
+    for (const e of entries ?? []) {
+      const at = rel === '' ? e.name : `${rel}/${e.name}`
+      const abs = path.join(real, e.name)
+      if (e.isDirectory()) {
+        if (!NOT_BEHIND.has(e.name)) dirs.push({ real: abs, rel: at, links })
+        continue
+      }
+      if (wanted(at)) return at
+      const on = e.isSymbolicLink() ? realOf(abs) : undefined
+      if (on !== undefined && !links.has(on))
+        dirs.push({ real: on, rel: at, links: new Set(links).add(on) })
+    }
+  }
+  return undefined
+}
+
 /** Whether declared outputs name `file` (workspace-relative), as `outputFiles` would find it. */
 export function names(
   project: string,

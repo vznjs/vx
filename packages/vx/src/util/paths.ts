@@ -688,9 +688,22 @@ export function setProjectRels(workspaceRoot: string, rels: readonly string[]): 
  * not take the whole folder (`tools/**\/*.js`), or a project lies at or below.
  */
 function mayHoldInstalled(g: string, base: string): boolean {
-  if (treeRoot(g) === undefined) return true
-  for (const holds of projectRels.values()) if (holds.has(base)) return true
+  return treeRoot(g) === undefined || holdsProject(base)
+}
+
+function holdsProject(folder: string): boolean {
+  for (const holds of projectRels.values()) if (holds.has(folder)) return true
   return false
+}
+
+/**
+ * The folders the root globs `globs` start in that hold a project: what
+ * another machine, which loads no projects, passes to `setProjectRels`.
+ */
+export function projectFoldersOf(globs: readonly string[]): string[] {
+  const { positive } = splitNegations(globs)
+  if (positive.length === 0) return []
+  return [...new Set(asTrees(positive).map(staticPrefix))].filter(holdsProject)
 }
 
 /** Whether a positive glob in `globs` names a `node_modules` directory. */
