@@ -2059,6 +2059,8 @@ each path.
 - `sub/` holding its own `.vx/workspace.*`: no outer output glob matches
   under it, so the clean never deletes its files. Nor under a git worktree
   that holds the workspace, such as `.claude/worktrees/feat`.
+- `outputs.workspaceFiles: ['examples/basic/src/api.ts']` starts inside the
+  nested workspace, so it is written, saved and restored there.
 - An outer input glob still matches inside a nested workspace, so an edit
   there re-keys the outer task.
 

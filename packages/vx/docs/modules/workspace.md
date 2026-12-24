@@ -2045,6 +2045,8 @@ export async function writeLockfile(root: string, lock: Lockfile): Promise<void>
 export function lockfileWrite(root: string, lock: Lockfile): PendingWrite
 // A lock's entries by directory from its bytes, each task in place; null when they do not parse
 export function lockEntries(bytes: Uint8Array | null): Record<string, unknown> | null
+// `nestedWorkspaces` of the lock on disk, for a worker, which plans nothing.
+export function lockedNestedWorkspaces(root: string): string[]
 export function frozenProjectConfigs(
   lock: Lockfile,
   metas: ReadonlyArray<{ name: string; dir: string; configPath: string }>,

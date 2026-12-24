@@ -656,10 +656,19 @@ export function outputExcluded(
 ): (rel: string) => boolean {
   const named = anyTaskGlob(scope === 'project' ? OUTPUT_NEVER : WORKSPACE_OUTPUT_NEVER)
   const nested = scope === 'project' ? [] : [...nestedRels.values()].flat()
+  // A glob that starts in one names it: a sync task writes `examples/basic/src/api.ts` on purpose.
+  const inside =
+    nested.length === 0
+      ? []
+      : asTrees(splitNegations(globs).positive)
+          .flatMap(braceAlternatives)
+          .filter((g) => nested.some((d) => `${staticPrefix(g)}/`.startsWith(d)))
+  const meant = anyTaskGlob(inside)
   const never =
     nested.length === 0
       ? named
-      : (rel: string): boolean => named(rel) || nested.some((d) => rel.startsWith(d))
+      : (rel: string): boolean =>
+          named(rel) || (nested.some((d) => rel.startsWith(d)) && !meant(rel))
   if (namesNodeModules(globs)) return never
   const installed = anyTaskGlob(['**/node_modules/**'])
   const owners = asTrees(splitNegations(globs).positive).flatMap((g) => {
@@ -677,8 +686,8 @@ const nestedRels = new Map<string, readonly string[]>()
 
 /**
  * Set as a run loads: each nested workspace's folder, relative to
- * `workspaceRoot`. No root output reaches into one: a `**` cleaned the files
- * of a worktree checked out inside this one.
+ * `workspaceRoot`. No root output that starts outside reaches into one: a `**`
+ * cleaned the files of a worktree checked out inside this one.
  */
 export function setNestedWorkspaces(workspaceRoot: string, rels: readonly string[]): void {
   if (rels.length === 0) nestedRels.delete(workspaceRoot)

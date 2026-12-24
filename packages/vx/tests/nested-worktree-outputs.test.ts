@@ -72,6 +72,31 @@ it.each([
 )
 
 it(
+  'a root output that starts inside a nested workspace is written there',
+  async () => {
+    await generator(`files: [], workspaceFiles: ['**/gen/**', 'examples/{demo,x}/api/**']`)
+    const config = path.join(root, 'vx.config.mjs')
+    const s = await readFile(config, 'utf8')
+    await writeFile(
+      config,
+      s.replace('mkdir -p', 'mkdir -p examples/demo/api && cp in examples/demo/api/t && mkdir -p'),
+    )
+    await put('examples/demo/.vx/workspace.mjs', 'export default {}\n')
+    await put('examples/demo/gen/own.ts', 'by hand')
+    vx('lock')
+    gitInitCommit(root)
+    vx('run', 'gen')
+    await put('in', 'two')
+    vx('run', 'gen')
+    await put('in', 'one')
+    expect(vx('run', 'gen')).toContain('local 1↓')
+    expect(await text('examples/demo/api/t')).toBe('one')
+    expect(await text('examples/demo/gen/own.ts')).toBe('by hand')
+  },
+  TIMEOUT,
+)
+
+it(
   'a workspace nested in this one keeps its files under a root output',
   async () => {
     await generator(`files: [], workspaceFiles: ['**/gen/**']`)
