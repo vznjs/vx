@@ -2967,7 +2967,7 @@ function ignoredReach(
   let memo = reachMemo.get(listed)
   if (memo === undefined) reachMemo.set(listed, (memo = new Map()))
   const key = named.join('\0')
-  const writes = ignoredIn?.cache?.undeclaredWrites ?? 0
+  const writes = ignoredIn?.cache?.undeclaredWrites ?? false
   const known = memo.get(key)
   let left = known?.writes === writes ? known.left : undefined
   if (left === undefined) {
@@ -2986,7 +2986,7 @@ function ignoredReach(
 
 const reachMemo = new WeakMap<
   readonly string[],
-  Map<string, { writes: number; left: readonly string[] }>
+  Map<string, { writes: boolean; left: readonly string[] }>
 >()
 // A declaration's plan is memoized, so its entries are reckoned once.
 const outrightMemo = new WeakMap<object, string[]>()

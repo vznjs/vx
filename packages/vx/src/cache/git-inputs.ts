@@ -1278,8 +1278,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    * but the files git lists, so naming it is asking for its ignored files
    * too. A pattern that ignores only some names (`*.generated.js` in a
    * listed `src`) answers false. Asked once per directory per enumeration,
-   * and only where status named an ignored path under it, or where a name came
-   * since a command wrote undeclared files (`cameInto`).
+   * and only where status named an ignored path under it, or once a command may
+   * have written undeclared files.
    */
   newFilesIgnored(dir: string): boolean {
     const ig = this.ignored
@@ -1318,7 +1318,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
         }
       }
       known = newFilesIgnoredIn(ig.root, [rel]).size > 0
-    } else if (!this.cameInto(dir)) return false
+    } else if (!this.undeclaredWrites) return false
     else {
       // On a fresh checkout nothing lies there as the run begins: the file a
       // generator then made was in no key, and the first build came back for good.
@@ -1326,11 +1326,10 @@ export class GitFilesCache extends Map<string, readonly string[]> {
         (d) => !ig.asked.has(d) && !d.startsWith('../'),
       )
       this.namedDirs = undefined
-      let hit = newFilesIgnoredIn(ig.root, dirs)
+      const hit = checkIgnoreSync(ig.root, dirs.map(freshProbe))
+      if (hit !== null) for (const d of dirs) ig.asked.set(d, hit.has(freshProbe(d)))
       // One it refuses, past a link, fails them all.
-      if (hit.size === 0 && dirs.length > 1) hit = newFilesIgnoredIn(ig.root, [rel])
-      else for (const d of dirs) ig.asked.set(d, hit.has(d))
-      known = hit.has(rel)
+      known = hit?.has(freshProbe(rel)) ?? newFilesIgnoredIn(ig.root, [rel]).size > 0
     }
     ig.asked.set(rel, known)
     return known
@@ -1339,19 +1338,9 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   /** Every folder the run's tasks name outright, root-relative: asked of git in one go. */
   namedDirs: (() => readonly string[]) | undefined
 
-  /** How often a command's undeclared writes dropped a listing: an answer from before one may not hold. */
-  get undeclaredWrites(): number {
-    return this.drops
-  }
-
-  /** Whether a name came to `dir` or left it since the enumeration, some command having written undeclared files. */
-  private cameInto(dir: string): boolean {
-    if (this.drops === 0) return false
-    const st = lstatOrAbsent(dir)
-    return (
-      st?.isDirectory() === true &&
-      st.ctimeMs >= (this.enumeratedAtMs ?? 0) - racyWindowMs(st.ctimeMs, FILE_HASH_RACY_MS)
-    )
+  /** Whether a command that may write undeclared files ran: an answer from before it may not hold. */
+  get undeclaredWrites(): boolean {
+    return this.drops > 0
   }
 
   /**

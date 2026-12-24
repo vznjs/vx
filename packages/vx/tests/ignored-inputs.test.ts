@@ -544,17 +544,17 @@ it(
 
 // On a fresh checkout the folder holds no ignored file as the run begins, so
 // one its generator then made was in no key: every later one got the first build.
-it(
-  'a file an undeclared generator makes beside a kept .gitkeep moves the key of its reader',
-  async () => {
+it.each(['gen', 'gen/sub'])(
+  'a file an undeclared generator makes in %s, kept by a .gitkeep, moves the key of its reader',
+  async (at) => {
     root = await workspace(
       {
-        gen: "{ exec: { command: 'cat ../../../$(basename $(cd ../.. && pwd))-said > gen/v' }, inputs: { files: ['src/**'] } }",
-        t: `{ dependsOn: ['gen'], exec: { command: 'mkdir -p dist && cat gen/v > dist/o' },
+        gen: `{ exec: { command: 'cat ../../../$(basename $(cd ../.. && pwd))-said > ${at}/v' }, inputs: { files: ['src/**'] } }`,
+        t: `{ dependsOn: ['gen'], exec: { command: 'mkdir -p dist && cat ${at}/v > dist/o' },
           inputs: { files: ['gen/**'] }, outputs: { files: ['dist/**'] }, cache: true }`,
       },
-      { 'gen/.gitkeep': '' },
-      '**/gen/*\n!**/gen/.gitkeep\ndist/\n',
+      { [`${at}/.gitkeep`]: '' },
+      '**/gen/**\n!**/gen/**/\n!.gitkeep\ndist/\n',
     )
     const said = path.join(path.dirname(root), `${path.basename(root)}-said`)
     try {
