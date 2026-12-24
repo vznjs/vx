@@ -81,6 +81,7 @@ export async function applyGraphStage(
     },
     args.rules,
     args.refuseEmpty,
+    args.projectMetas,
   )
   // The last stage that edits a task config is over: a plugin that kept a
   // node wrote its config after the key read it, and ran a command the key

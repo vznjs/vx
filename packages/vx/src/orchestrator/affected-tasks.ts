@@ -521,6 +521,7 @@ export async function affectedTaskProjects(args: {
     requested,
     workspaceRoot: args.workspaceRoot,
     rules: args.rules,
+    packages: args.projectMetas,
   })
   if (hasHook(args.plugins, 'graph')) await applyGraphStage(args.plugins, nodes, args)
   const kept = keptByAffected(

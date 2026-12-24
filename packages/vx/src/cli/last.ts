@@ -359,6 +359,7 @@ async function definitionsNow(
       requested: expandRequested([...names], [...projects.keys()], projects, isDefaultBuild),
       workspaceRoot: root,
       rules,
+      packages: metas,
     })
     if (hasHook(ws.plugins, 'graph'))
       await applyGraphStage(ws.plugins, nodes, {

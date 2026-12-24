@@ -501,6 +501,7 @@ async function audit(root: string, warn: (message: string) => void): Promise<Gra
         requested: expandRequested([...names], [...projects.keys()], projects, isDefaultBuild),
         workspaceRoot: root,
         rules,
+        packages: out.all,
         nestedProjects: new Map(
           [...computeNestedProjectDirs(out.all, nestedWorkspaces)].map(([name, dirs]) => [
             name,

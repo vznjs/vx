@@ -889,6 +889,7 @@ async function groupMembers(
       requested: [{ project, task }],
       workspaceRoot: root,
       rules: runRules((await at.workspace()).workspaceConfig),
+      packages: metas,
     })
     const kept = [...nodes.values()].filter(isGroupTask)
     return {
