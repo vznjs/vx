@@ -2838,10 +2838,10 @@ function readsOutputs(
         memo,
         path.join(named!, at === '' ? name : name.slice(reader.rel!.length + 1)),
       )
-      // Nothing there may be a file git ignores (`.env`), absent on CI alone:
-      // a lock taken beside it must pass there, so only an output that names
-      // it a folder meets it.
-      return there ?? !namesFolder(go, name)
+      // Nothing there may be a file git ignores (`.env`), absent on CI alone: a
+      // name with a dot is one, unless the output names it a folder. `gen` is
+      // the folder a build has yet to make.
+      return there ?? (/\.[^/]*$/.test(name) && !namesFolder(go, name))
     }
     const meets = (g: string): boolean =>
       outputsOverlap(g, go) &&

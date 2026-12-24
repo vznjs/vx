@@ -174,6 +174,8 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
       for (const out of [`${name}/**`, `${name}/a.js`, `**/${name}/**`, name])
         expect(gone(name, out)).toMatch(/^app#check reads /)
     expect(gone('A.app', '*.app/**')).toMatch(/^app#check reads /)
+    // The folder a build has yet to make: refused in a new clone as after it.
+    expect(gone('gen', '**/*.js')).toMatch(/^app#check reads /)
     await mkdir(path.join(root, 'gen'))
     const folder = app({ build: task(['src/**'], ['**/*.js']), check: task(['gen'], []) })
     expect(refusal(folder, undefined, { app: root }, root)).toMatch(/^app#check reads /)
