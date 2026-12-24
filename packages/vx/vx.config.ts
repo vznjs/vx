@@ -126,7 +126,8 @@ const shardTask = (i: number, n = SHARD_COUNT, flags = '') => ({
     // worker beside two others, and 120 s there about every second run
     // (shard 4 and shard 6, 2026-12-14). The run's 2 minutes is a hang guard
     // these pass by nature.
-    timeout: '3m',
+    // Three share a Mac's three cores: one took 168 to 178 s, and two passed 180 s (2026-12-24).
+    timeout: flags.includes('--platform') ? '5m' : '3m',
     ...(flags.includes('--platform') ? { platforms: MAC } : {}),
     env: {
       passThrough: [

@@ -63,7 +63,8 @@ it('asks for every build behind a generator before the first one is answered', a
     if (!task.endsWith('#build')) return
     asked.add(task)
     if (asked.size === names.length) all.resolve()
-    await Promise.race([all.promise, Bun.sleep(2_000)])
+    // Only a run that asks for one at a time waits it out: a busy machine took over 2 s.
+    await Promise.race([all.promise, Bun.sleep(5_000)])
     answeredAt ??= asked.size
   }
   let answeredAt: number | undefined
