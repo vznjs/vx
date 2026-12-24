@@ -509,7 +509,7 @@ Each field, its default, and what it does. "Also" lists its variable and flag.
 | `cache.artifactCeiling` | `'1GiB'` | The largest entry a remote stores or a hit unpacks. A bigger one stays on this machine, unless `cache.store.decompress` is false. Machines sharing a remote set the same value. Also: `VX_CACHE_ARTIFACT_CEILING`. |
 | `cache.store.embeddings` | `'32KiB'` | An entry up to this size lives inside the cache index. `false`: none does. Also: `VX_CACHE_STORE_EMBEDDINGS`. |
 | `cache.store.decompress` | `true` | Keep a larger entry as plain files, which a hit copies out. Off: one `.tar.zst`. Also: `VX_CACHE_STORE_DECOMPRESS`. |
-| `cache.concurrency.download` | min(96, max(cores × 3, 64)) | Remote downloads at once, ahead of the tasks that need them; a task the run reaches first downloads its own beside them. Also: `VX_CACHE_CONCURRENCY_DOWNLOAD`, `--cache-concurrency-download`. |
+| `cache.concurrency.download` | min(96, max(cores × 3, 64)) | Remote downloads at once. Without a limit of yours, a task the run reaches first downloads its own beside them. Also: `VX_CACHE_CONCURRENCY_DOWNLOAD`, `--cache-concurrency-download`. |
 | `cache.concurrency.upload` | min(96, max(cores × 3, 64)) | Uploads at once, per remote. Also: `VX_CACHE_CONCURRENCY_UPLOAD`, `--cache-concurrency-upload`. |
 | `cache.concurrency.restore` | twice `run.concurrency` | Local hits writing their outputs at once. Also: `VX_CACHE_CONCURRENCY_RESTORE`, `--cache-concurrency-restore`. |
 

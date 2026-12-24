@@ -811,7 +811,10 @@ async function runOnBus(
   } = prepared
   const maskInvocation = invocationMask(nodes.values())
   const concurrency = options.concurrency ?? machineParallelism()
-  if (prepared.cache instanceof LayeredCache) prepared.cache.places = concurrency
+  if (prepared.cache instanceof LayeredCache) {
+    prepared.cache.places = concurrency
+    prepared.cache.downloadsAtOnce = options.downloadConcurrency ?? Number.POSITIVE_INFINITY
+  }
   // An earlier cycle's servers: those this graph starts again unchanged stay
   // up; the rest go now, before anything binds their ports. A stop meanwhile
   // ends the run here, having run nothing.
@@ -1966,9 +1969,7 @@ async function runOnBus(
           return
         prepareKey(argsOf(node, keyUpstream(node, upstream), true, false))
       },
-      ...(cache instanceof LayeredCache
-        ? { lends: (lend) => void (cache.lend = lend), lendsAtOnce: options.downloadConcurrency }
-        : {}),
+      ...(cache instanceof LayeredCache ? { lends: (lend) => void (cache.lend = lend) } : {}),
       trails: (o) => trailingSaves.has(o.node.id),
       ...(hasPooledExecutor(executors) ? { poolOf: poolOfPlacement(placements) } : {}),
       ...(admit !== undefined ? { admit } : {}),

@@ -196,7 +196,7 @@ export const SETTINGS: readonly Setting[] = [
     path: 'cache.concurrency.download',
     kind: { type: 'int', min: 1 },
     default: 'min(96, max(cores × 3, 64))',
-    doc: 'Remote downloads at once, ahead of the tasks that need them; a task the run reaches first downloads its own beside them.',
+    doc: 'Remote downloads at once. Without a limit of yours, a task the run reaches first downloads its own beside them.',
     flag: { verb: 'run', name: '--cache-concurrency-download' },
   },
   {
