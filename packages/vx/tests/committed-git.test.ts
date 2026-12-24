@@ -687,3 +687,31 @@ for (const again of ['', ', retries: 1'])
     },
     TIMEOUT,
   )
+
+it('an uncached command that passed stays passed where its outputs cannot be listed', async () => {
+  await adder('', 'cat src/a.txt >> out/list', ', clean: false')
+  const config = at('vx.config.mjs')
+  await Bun.write(
+    config,
+    (await Bun.file(config).text())
+      .replace('cache: true', 'cache: false')
+      .replace("'out/**'", "'out/list', 'out/page'"),
+  )
+  const guard = OutputGuard.prototype as unknown as { noteLeft(passed: boolean): Promise<void> }
+  const { noteLeft } = guard
+  const looked = spyOn(guard, 'noteLeft').mockImplementation(async function (
+    this: OutputGuard,
+    passed: boolean,
+  ) {
+    ;(this as unknown as { globsNow(): Promise<never> }).globsNow = () =>
+      Promise.reject(Object.assign(new Error('EACCES: out'), { code: 'EACCES' }))
+    await noteLeft.call(this, passed)
+  })
+  try {
+    const { outcomes } = await run({ cwd: root, tasks: ['build'], log: nullLogger })
+    expect(looked).toHaveBeenCalled()
+    expect(outcomes.map((o) => o.status)).toEqual(['success'])
+  } finally {
+    looked.mockRestore()
+  }
+})

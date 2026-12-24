@@ -197,6 +197,8 @@ export class OutputGuard {
   private unsure: string | undefined
   /** Committed files a task before this one laid, with no note, as the command found them. */
   private readonly passedBy = new Map<string, string>()
+  /** Those of `passedBy` that held git's version: what the command started from. */
+  private readonly passedAsGits = new Set<string>()
   /** Those with a note, of the task that laid them: its doubt stands. */
   private readonly noted = new Set<string>()
   // The committed files under the outputs as the first attempt found them,
@@ -891,6 +893,8 @@ export class OutputGuard {
         const oid = git.cleanAtListing(abs) ?? git.stagedOid(abs)
         if (noteOfBytes(run.workspaceRoot, abs, oid) !== undefined)
           this.noted.add(relPosix(run.workspaceRoot, abs))
+        if (oid !== undefined && (await run.cache.memo.hashFile(abs).catch(() => null)) === oid)
+          this.passedAsGits.add(abs)
         continue
       }
       const theirNote = laid?.(abs) === true ? noteAt(run.workspaceRoot, abs, st) : undefined
@@ -972,7 +976,8 @@ export class OutputGuard {
     if (passed && this.policy.keepOutputs)
       noteWiped(this.args.run.workspaceRoot, this.args.node.id, false)
     if (passed && this.policy.keepOutputs && this.args.node.config.cache !== true) {
-      const { some } = await this.globsNow()
+      // One vx cannot list (an unreadable folder) is no fault of a command that passed.
+      const { some } = await this.globsNow().catch(() => ({ some: [] }))
       if (some.length > 0)
         noteGlobs(
           this.args,
@@ -1051,15 +1056,19 @@ export class OutputGuard {
     // Theirs, or a user's save beside this command: one its last pass left alone.
     for (const [abs, at] of this.passedBy) {
       const st = heldStat(abs)
-      if (st === undefined) continue
       const rel = relPosix(root, abs)
+      if (st === undefined) {
+        // A page of this task's own that the one before it laid: its source went.
+        removed.push(rel)
+        continue
+      }
       if (at === identityOf(st)) left.push(rel)
-      else if (before?.has(rel) === true)
+      else if (before?.has(rel) === true || this.passedAsGits.has(abs))
         wrote.push({
           abs,
           start: undefined,
           ...(drifts ? {} : { seen: identityOf(st) }),
-          unsure: true,
+          unsure: before === undefined ? 'new' : before.has(rel) || undefined,
         })
     }
     const moved = await this.movedUnder(wrote.filter((w) => w.left !== true).map((w) => w.abs))

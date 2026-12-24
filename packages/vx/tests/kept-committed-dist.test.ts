@@ -551,6 +551,22 @@ n=$(for f in a b c; do [ ! -e $1/$f ] || echo "$f $(cat $1/$f)"; done)
 }
 
 it(
+  'a page of a last step comes back to a committed dist with its source',
+  async () => {
+    await threeSteps('')
+    await run()
+    await rm(path.join(app, 'types/b'))
+    await run()
+    expect(dist()).not.toContain('b.types')
+    await text('types/b', 'v1')
+    await text('once-types', '')
+    await run()
+    expect(holds('b.types')).toBe('v1')
+  },
+  TIMEOUT,
+)
+
+it(
   'a build that fails after the shared committed dist was deleted lays no old page beside the new ones',
   async () => {
     await threeSteps()
