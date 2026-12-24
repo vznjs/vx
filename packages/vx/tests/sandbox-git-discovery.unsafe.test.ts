@@ -2,7 +2,7 @@
 // one: a sandboxed task granted the repository's `.git` read "not a git
 // repository … Stopping at filesystem boundary" (2026-10-03).
 import { realpathSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
@@ -45,6 +45,18 @@ describe.skipIf(!available || process.platform !== 'linux')('git in a sandboxed 
 
   it('finds the repository whose .git it is granted', async () => {
     expect(await said(`['.', '../../.git']`)).toEqual(['success', true])
+  })
+
+  it('finds it where .git is a link to a folder of another name', async () => {
+    const away = await mkdtemp(path.join(os.tmpdir(), 'vx-git-away-'))
+    try {
+      await rename(path.join(root, '.git'), path.join(away, 'gitdata'))
+      await symlink(path.join(away, 'gitdata'), path.join(root, '.git'))
+      expect(await said(`['.', '../../.git']`)).toEqual(['success', true])
+      expect(await said(`['.']`)).toEqual(['failed', false])
+    } finally {
+      await rm(away, { recursive: true, force: true })
+    }
   })
 
   it('CONTROL: a value the task sets wins', async () => {
