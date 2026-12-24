@@ -31,6 +31,7 @@ import {
   recordedByGit,
   stagedOnly,
   writtenByGit,
+  type GitFilesCache,
 } from '../cache/index.js'
 import {
   fileDigest,
@@ -128,6 +129,13 @@ export interface OwnOutputs {
 
 /** How long a save waits for the git command that is putting its outputs back. */
 const INDEX_WAIT_MS = 5_000
+/** An older lock is one a killed git left: no checkout goes on under it. */
+const INDEX_LOCK_LEFT_MS = 60_000
+
+function indexTaken(git: GitFilesCache | undefined): { at: number; until: number } | undefined {
+  const locked = git?.indexLocked()
+  return locked === undefined || Date.now() - locked.at > INDEX_LOCK_LEFT_MS ? undefined : locked
+}
 
 /** Whether a link or a file stands where `abs`, below `root`, has a folder; `seen`: each folder's answer. */
 function wayBlocked(root: string, abs: string, seen: Map<string, boolean>): boolean {
@@ -1256,9 +1264,11 @@ export class OutputGuard {
       (f) => lstatOrAbsent(f) === undefined && !this.removedBefore.has(f),
     )
     if (gone !== undefined) {
-      // Maybe not the command's doing (a clean in another terminal, a checkout
-      // that has yet to write it back): what is built on it is not saved either.
-      this.edited = gone
+      // There as the command ended, or git is laying files: not the command's
+      // doing (a clean in another terminal, a checkout that has yet to write it
+      // back), and what is built on it is not saved either.
+      if (this.judged.has(gone) || indexTaken(this.args.run.gitFilesCache) !== undefined)
+        this.edited = gone
       return this.unsaved(
         `it removed ${relPosix(this.args.run.workspaceRoot, gone)}, a committed file under its outputs, which no hit puts back`,
       )
@@ -1340,7 +1350,7 @@ export class OutputGuard {
   private async beingPutBack(): Promise<string | undefined> {
     const { gitFilesCache: git, cache } = this.args.run
     if (this.starts === undefined || this.starts.size === 0) return undefined
-    const locked = git?.indexLocked()
+    const locked = indexTaken(git)
     if (locked === undefined) return undefined
     let back: string | undefined
     for (const [abs, { at, git: held, now }] of this.starts) {

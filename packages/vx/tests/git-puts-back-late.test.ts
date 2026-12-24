@@ -6,7 +6,9 @@ import { rmSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { afterEach, expect, it, mock, spyOn } from 'bun:test'
 import { Cache } from '../src/cache/index.js'
+import { GitFilesCache } from '../src/cache/git-inputs.js'
 import { run } from '../src/index.js'
+import { OutputGuard } from '../src/orchestrator/attempt-outputs.js'
 import { adder, at, build, freshEach, HIT, list, root, TIMEOUT } from './helpers/committed-adder.js'
 import { writeLocalWorkspace } from './helpers/local-workspace.js'
 import { git } from './helpers/workspace.js'
@@ -128,27 +130,68 @@ for (const [who, act] of Object.entries(ACTS))
 it(
   'nothing is saved over a committed output that was gone when its save began',
   async () => {
-    // The commands stand in for `rm -rf out` in another terminal.
+    await two()
+    const own = OutputGuard.prototype.own
+    spyOn(OutputGuard.prototype, 'own').mockImplementation(async function (this: OutputGuard, key) {
+      ACTS['a clean removes']()
+      return own.call(this, key)
+    })
+    const first = await go()
+    expect(first.outcomes.map((o) => o.cache?.saved === true)).toEqual([false, false])
+    mock.restore()
+    await go()
+    expect([await list(), (await Bun.file(at('out/page')).text()).trim()]).toEqual(['b', 'b'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'what is built on a library that removes a page still in git is saved',
+  async () => {
     await adder()
-    const write = (lib: string): Promise<number> =>
-      Bun.write(
-        at('vx.config.mjs'),
-        `export default { tasks: {
-           lib: { exec: { command: 'cat src/a.txt > out/list; echo 2 > out/two; if [ -f .late ]; then ${lib}; fi' },
-             inputs: { files: ['src/**'] }, outputs: { files: ['out/**'] }, cache: true },
-           build: { dependsOn: ['lib'], exec: { command: 'mkdir -p made; cat out/* > made/app' },
-             inputs: { files: ['vx.config.mjs'] }, outputs: { files: ['made/**'] }, cache: true } } }`,
-      )
-    await write('rm out/two')
+    await Bun.write(
+      at('vx.config.mjs'),
+      `export default { tasks: {
+         lib: { exec: { command: 'rm -f out/*; cp src/* out/' },
+           inputs: { files: ['src/**'] }, outputs: { files: ['out/**'] }, cache: true },
+         build: { dependsOn: ['lib'], exec: { command: 'mkdir -p made; cat out/* > made/app' },
+           inputs: { files: ['vx.config.mjs'] }, outputs: { files: ['made/**'] }, cache: true } } }`,
+    )
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'made')
+    expect(build()).toMatch(/1↑|2↑/)
+    git(root, 'checkout', '-q', '--', 'out')
+    expect(build()).toMatch(HIT)
+  },
+  TIMEOUT,
+)
+
+it(
+  'a lock a killed git left keeps no build out of the cache once it is old',
+  async () => {
+    const page = (n: number): string =>
+      `t${n}: { exec: { command: 'head -n 1 src/a.txt > out/p${n}' },
+         inputs: { files: ['src/**'] }, outputs: { files: ['out/p${n}'] }, cache: true }`
+    await adder()
+    await Bun.write(
+      at('vx.config.mjs'),
+      `export default { tasks: { ${page(1)}, ${page(2)},
+         build: { dependsOn: ['t1', 't2'] } } }`,
+    )
     build()
     git(root, 'add', '-A')
     git(root, 'commit', '-q', '-m', 'built')
-    await Bun.write(at('src/a.txt'), 'b\n')
-    await Bun.write(at('.late'), '')
-    expect(build()).toContain('which its key no longer describes')
-    await rm(at('.late'))
-    build()
-    expect(await Bun.file(at('made/app')).text()).toBe('b\npage\n2\n')
+    await Bun.write(at('src/a.txt'), 'a\nmore\n')
+    await Bun.write(at('.git/index.lock'), '')
+    await Bun.sleep(30)
+    const begun = Date.now()
+    expect(build()).toContain('put out/p1 back while it ran')
+    spyOn(GitFilesCache.prototype, 'indexLocked').mockReturnValue({
+      at: begun - 70_000,
+      until: Number.POSITIVE_INFINITY,
+    })
+    const r = await run({ cwd: root, tasks: ['build'], log: quiet, handleSignals: false })
+    expect(r.outcomes.filter((o) => o.cache?.saved === true).length).toBe(2)
   },
   TIMEOUT,
 )
