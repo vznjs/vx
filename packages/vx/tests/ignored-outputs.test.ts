@@ -359,3 +359,50 @@ it('a wildcard for root files keys up front beside an ignored dist', async () =>
   await writeFile(path.join(app, 'vx.config.mjs'), reader)
   await keyedTheSameAcrossTheBuild(root)
 })
+
+it('a wildcard for root files keys up front beside a dist that git lists', async () => {
+  for (const [out, wild] of [
+    ["files: ['dist/**']", '*.json'],
+    ["files: [], workspaceFiles: ['dist/app/**']", '*.json'],
+    ["files: [], workspaceFiles: ['made/x.json']", '*.json'],
+  ] as const) {
+    const { root, app } = await fixture({})
+    await writeFile(
+      path.join(app, 'vx.config.mjs'),
+      `export default { tasks: {
+  build: {
+    exec: { command: 'mkdir -p dist ../../dist/app ../../made; cp src/a.txt dist/a.txt; cp src/a.txt ../../dist/app/a.txt; cp src/a.txt ../../made/x.json' },
+    inputs: { files: ['src/**'] }, outputs: { ${out} }, cache: true,
+  },
+  test: {
+    dependsOn: ['build'],
+    exec: { command: 'true' },
+    inputs: { files: ['src/**'], workspaceFiles: ['${wild}'] }, outputs: { files: [] }, cache: true,
+  },
+} }`,
+    )
+    await keyedTheSameAcrossTheBuild(root)
+  }
+})
+
+// Its folder holds every package's folder of one root `dist`, which read as
+// "a task reads them all".
+it('a task of the root package keeps no key waiting for a root dist it does not name', async () => {
+  const upfront = async (reads: string): Promise<string | null> => {
+    const { root, app } = await fixture({})
+    await writeFile(
+      path.join(root, 'vx.config.mjs'),
+      `export default { tasks: { test: { exec: { command: 'true' }, inputs: { files: ['${reads}'] }, outputs: { files: [] }, cache: true } } }`,
+    )
+    await writeFile(
+      path.join(app, 'vx.config.mjs'),
+      `export default { tasks: {
+  build: { exec: { command: 'true' }, inputs: { files: ['src/**'] }, outputs: { files: [], workspaceFiles: ['dist/app/**'] }, cache: true },
+  test: { dependsOn: ['build'], exec: { command: 'true' }, inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true },
+} }`,
+    )
+    return upfrontKey(root)
+  }
+  expect(await upfront('scripts/**')).not.toBeNull()
+  expect(await upfront('dist/index.html')).not.toBeNull()
+})

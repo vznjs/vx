@@ -336,8 +336,8 @@ export function namesThroughLinks(
 
 /**
  * Whether a task's root outputs may lie where any task of the graph reads or
- * writes: at, above or below a project's folder, a root input, a file a plugin
- * keys on, a link (`rootOutputLinks`) or another task's root output. Each
+ * writes: at, above or below a project's folder (of the root package, what its
+ * tasks name), a root input, a file a plugin keys on, a link (`rootOutputLinks`) or another task's root output. Each
  * package's own folder of one root `dist` is in no key, and a workspace of
  * them keyed every dependant late, its entry read one by one. Where a key
  * leaves a dependency out, every root output is taken as read: only a key
@@ -352,16 +352,30 @@ function rootOutputReach(
   const any = (outputs: readonly string[] | undefined): boolean => (outputs?.length ?? 0) > 0
   if (anyTaskFilter(nodes)) return any
   const read = new Set<string>([...args.claimedFiles, ...args.gitFilesCache.outputLinks])
+  // Whether a wildcard such as `*.json` reads what lies right at the root.
+  let atRoot = false
   for (const n of nodes.values()) {
     if (n.orderOnly !== undefined) return any
-    read.add(relPosix(workspaceRoot, n.projectDir))
-    for (const h of headsOf(n.config.inputs?.workspaceFiles)) read.add(h)
+    const project = relPosix(workspaceRoot, n.projectDir)
+    if (project !== '') read.add(project)
+    const globs = [
+      ...(n.config.inputs?.workspaceFiles ?? []),
+      // The root package's own folder holds every root output: what its tasks name there.
+      ...(project === ''
+        ? [...(n.config.inputs?.files ?? []), ...(n.config.outputs?.files ?? [])]
+        : []),
+    ]
+    for (const g of globs)
+      if (g.startsWith('!')) continue
+      else if (oneLevel(g)) atRoot = true
+      else for (const h of headsOf([g])) read.add(h)
   }
   if (read.has('') || read.has('.')) return any
   const above = new Set<string>()
   for (const p of [...read, ...writers.keys()]) for (const a of foldersAbove(p)) above.add(a)
   const free = (head: string): boolean =>
     head !== '' &&
+    !(atRoot && !head.includes('/')) &&
     writers.get(head) === 1 &&
     !read.has(head) &&
     !above.has(head) &&
@@ -1287,7 +1301,11 @@ export function workspaceInputsReach(
   for (const raw of workspaceFiles) {
     if (raw.startsWith('!')) continue
     const prefix = literalPrefix(raw)
-    if (prefix === '') return true
+    if (prefix === '') {
+      // `*.json` matches where it starts and in no folder below.
+      if (oneLevel(raw) && dirs.every((d) => d.includes('/'))) continue
+      return true
+    }
     for (const dir of dirs) {
       if (dir === '' || dir === '.') return true
       if (prefix === dir || prefix.startsWith(`${dir}/`) || dir.startsWith(`${prefix}/`))
@@ -1295,6 +1313,12 @@ export function workspaceInputsReach(
     }
   }
   return false
+}
+
+/** Whether a glob names files of one folder alone: a wildcard with no `/` and no `**`. */
+const oneLevel = (glob: string): boolean => {
+  const g = normalizeGlob(glob)
+  return !g.includes('/') && !g.includes('**') && !isLiteralPattern(g)
 }
 
 /** A glob's leading literal segments, `''` when its first holds a wildcard. */
