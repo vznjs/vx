@@ -65,7 +65,7 @@ import {
   leftUnder,
   names,
   outputFiles,
-  outputsPastLinks,
+  namesPastLinks,
   pastLinks,
   pruneDirs,
   removeGone,
@@ -594,13 +594,10 @@ export class Orchestrator extends RunReport<Worker> {
           return n === undefined || outs === undefined
             ? []
             : [
-                names(
-                  path.relative(this.o.root, n.projectDir),
-                  outputsPastLinks(this.o.root, path.relative(this.o.root, n.projectDir), {
-                    files: outs.files,
-                    workspaceFiles: outs.workspaceFiles ?? [],
-                  }),
-                ),
+                namesPastLinks(this.o.root, path.relative(this.o.root, n.projectDir), {
+                  files: outs.files,
+                  workspaceFiles: outs.workspaceFiles ?? [],
+                }),
               ]
         })).some((m) => m(file))
       // One named through a linked folder: git lists it where it lies.
@@ -2079,6 +2076,17 @@ export class Orchestrator extends RunReport<Worker> {
     return d ?? undefined
   }
 
+  /** Whether the key of `req` is known and names no file `of` declares. */
+  private keyNamesNone(req: ExecuteRequest, of: DepFiles | undefined): boolean {
+    if (of === undefined || req.inputs === undefined) return false
+    const has = namesPastLinks(this.o.root, of.project, of.outputs)
+    const past = (this.past ??= pastLinks(this.o.root))
+    return !req.inputs.files.some((f) => {
+      const real = has(f.path) ? undefined : past(f.path)
+      return real === undefined ? has(f.path) : has(real)
+    })
+  }
+
   private send(a: Worker, jobs: readonly Job[]): void {
     const nodes = this.o.nodes()
     const orders = jobs.map((job): { job: Job; order: RunOrder } => {
@@ -2092,13 +2100,14 @@ export class Orchestrator extends RunReport<Worker> {
         // files are not here, and one left by an earlier run is a stray.
         // Nor one whose files stay off this disk: its dependant's key read
         // the checkout's bytes, not the ones it left there.
-        const here =
-          // Its own copy, laid for its dependants there.
-          this.kept.get(id)?.workers.has(a.id) === true ||
-          (this.homes.has(id) &&
-            this.ranOn.get(id) === a.id &&
-            this.savedAs.has(id) &&
-            this.savedAs.get(id) === this.o.keyOf(id))
+        const kept = this.kept.get(id)?.workers.has(a.id) === true
+        const here = this.homes.has(id)
+          ? kept ||
+            (this.ranOn.get(id) === a.id &&
+              this.savedAs.has(id) &&
+              this.savedAs.get(id) === this.o.keyOf(id))
+          : // Its own copy there, none of whose files the key names.
+            kept && this.keyNamesNone(req, this.made(nodes, id))
         if (here && this.made(nodes, id) !== undefined) made.push(id)
         const d = this.dep(nodes, id)
         const key = this.savedAs.get(id) ?? this.upstreamKeys.get(id) ?? this.o.keyOf(id)

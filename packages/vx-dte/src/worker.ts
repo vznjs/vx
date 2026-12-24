@@ -49,7 +49,7 @@ import {
 import {
   leftUnder,
   names,
-  outputsPastLinks,
+  namesPastLinks,
   outputFiles,
   pruneDirs,
   realOf,
@@ -293,6 +293,8 @@ async function serve(
   }
   /** What each task restored here declares: its entry may lay files over committed ones. */
   const restored = new Map<string, Pick<RunOrder, 'project' | 'outputs'>>()
+  /** Those being laid now: a file there is still to come from the entry. */
+  const laying = new Map<string, Pick<RunOrder, 'project' | 'outputs'>>()
   /** Tracked files each task's run here removed: its dependants find them gone as it left them. */
   const goneBy = new Map<string, ReadonlySet<string>>()
   /** Tracked files this checkout holds otherwise than the commit. */
@@ -893,8 +895,7 @@ async function serve(
               // Not before its turn: one laid earlier would spare what an older run left there.
               holds.set(d.key, names(d.project, d.outputs))
               if (d.removed !== undefined) removes.set(d.key, d.removed)
-              restored.set(d.task, { project: d.project, outputs: d.outputs })
-              lie.delete(d.task)
+              laying.set(d.task, { project: d.project, outputs: d.outputs })
               await clearFor(d)
               // A committed or upstream's file its run removed: this checkout has
               // it still, and it may stand where the entry holds another kind.
@@ -910,7 +911,9 @@ async function serve(
             )
           lay(d.task, d.project, d.outputs)
           goneBy.set(d.task, new Set(d.removed))
+          restored.set(d.task, { project: d.project, outputs: d.outputs })
         })
+        .finally(() => void laying.delete(d.task))
       present.set(d.key, got)
       all.set(d.key, got)
       // quiet: awaited below, where its error is the task's fault
@@ -972,7 +975,7 @@ async function serve(
           const at = placed.get(id)
           return at === undefined ? [] : [at]
         }),
-      ].map((d) => names(d.project, outputsPastLinks(opts.root, d.project, d.outputs)))
+      ].map((d) => namesPastLinks(opts.root, d.project, d.outputs))
     // Its last run here (a retry, a copy made again) left its committed
     // outputs as it wrote them: this one starts from the commit's, as the first did.
     if (again) await putBack(opts.root, base.commit, committedOf(m, upstream))
@@ -1341,12 +1344,13 @@ async function serve(
     let unkeyed = false
     /** Whether another task's output lies in `f` as that task left it, or is still to: the run has it from there. */
     const anothers = async (f: string): Promise<boolean> => {
-      for (const [id, d] of [...placed, ...restored]) {
+      for (const [id, d] of [...laying, ...placed, ...restored]) {
         if (id === m.task || !names(d.project, d.outputs)(f)) continue
         const lay = await lie.get(id)
         const was = lay?.get(f)
         const is = stampsOf(opts.root, [f]).get(f)
         if (
+          laying.has(id) ||
           lay === undefined ||
           (was ? sameStamp(was, is) : !is && goneBy.get(id)?.has(f) === true)
         )

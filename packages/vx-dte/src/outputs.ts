@@ -6,6 +6,7 @@ import { realpathSync } from 'node:fs'
 import { chmod, lstat, readdir, realpath, rm, rmdir, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { clearsDir, outputDirPrefixes, restorableOutput } from '@vzn/vx'
+import { fixedHead } from './declared.js'
 
 /**
  * Undefined for a path that is not there; any other error is thrown. Read as
@@ -289,32 +290,37 @@ export function pastLinks(root: string): (file: string) => string | undefined {
 }
 
 /**
- * `outputs` of a task in `project` with each glob that starts below a link (`dist/**`, `dist -> build`)
- * named again where it lies: git and a key tell of a file there.
+ * `names`, a file below a link the outputs are declared through (`dist/**`,
+ * `dist -> build`) told by where it lies too: git and a key list it there.
  */
-export function outputsPastLinks(
+export function namesPastLinks(
   root: string,
   project: string,
   outputs: { readonly files: readonly string[]; readonly workspaceFiles: readonly string[] },
-): { files: string[]; workspaceFiles: string[] } {
+): (file: string) => boolean {
+  const named = names(project, outputs)
   const realRoot = realOf(root)
-  const lies = (dir: string, glob: string): string | undefined => {
-    const not = glob.startsWith('!') ? '!' : ''
-    const parts = path.posix.join(dir, glob.slice(not.length)).split('/')
-    const wild = parts.findIndex((p) => /[*?[\]{}\\]/.test(p))
-    const head = parts.slice(0, wild === -1 ? parts.length : wild)
-    const real = head.length === 0 ? undefined : realOf(path.join(root, ...head))
-    if (real === undefined || realRoot === undefined || real === path.join(realRoot, ...head))
-      return undefined
-    const rel = path.relative(realRoot, real)
-    if (rel === '' || rel.startsWith('..')) return undefined
-    return `${not}${[rel, ...parts.slice(head.length)].join('/')}`
-  }
-  const more = [
-    ...outputs.files.map((g) => lies(project, g)),
-    ...outputs.workspaceFiles.map((g) => lies('', g)),
-  ].filter((g) => g !== undefined)
-  return { files: [...outputs.files], workspaceFiles: [...outputs.workspaceFiles, ...more] }
+  /** Where each folder globs start in lies, and as it is declared. */
+  const linked = new Map<string, string>()
+  for (const [dir, globs] of [
+    [project, outputs.files],
+    ['', outputs.workspaceFiles],
+  ] as const)
+    for (const g of globs) {
+      const head = fixedHead(g)
+      if (head === '' || realRoot === undefined) continue
+      const spelled = path.posix.join(dir, head)
+      const real = realOf(path.join(root, spelled))
+      if (real === undefined || real === path.join(realRoot, spelled)) continue
+      const lies = path.relative(realRoot, real)
+      if (lies !== '' && !lies.startsWith('..')) linked.set(lies, spelled)
+    }
+  return (file) =>
+    named(file) ||
+    [...linked].some(
+      ([lies, spelled]) =>
+        (file === lies || file.startsWith(`${lies}/`)) && named(spelled + file.slice(lies.length)),
+    )
 }
 
 export const realOf = (p: string): string | undefined => {

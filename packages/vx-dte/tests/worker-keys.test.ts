@@ -4,6 +4,7 @@
 import { expect, it } from 'bun:test'
 import { readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { namesPastLinks } from '../src/outputs.js'
 import { CORE_BIN } from './local-e2e-fixture.js'
 import { CACHED, commit, dte, replayed, root, sh, task, workspace } from './worker-fixture.js'
 
@@ -320,4 +321,16 @@ it('builds and saves nothing of a task refused for a link into a project whose f
   await expect(dte('app#build')).rejects.toThrow(refused)
   await sh(['git', 'clean', '-fdXq', 'app', 'lib'])
   await expect(dte('app#build')).rejects.toThrow(refused)
+}, 60_000)
+
+it('tells an output declared through a link by where it lies, but none it excludes', async () => {
+  await workspace({ 'lib/gen/v': '', 'lib/gen/v.map': '' })
+  await symlink('gen', path.join(root, 'lib/dist'))
+  const has = namesPastLinks(root, 'lib', { files: ['dist/**', '!**/*.map'], workspaceFiles: [] })
+  expect(['dist/v', 'gen/v', 'gen/v.map', 'src/v'].map((f) => has(`lib/${f}`))).toEqual([
+    true,
+    true,
+    false,
+    false,
+  ])
 }, 60_000)

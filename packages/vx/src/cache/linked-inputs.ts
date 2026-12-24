@@ -457,12 +457,14 @@ function otherProject(
  * A task of the project at `dir`, reached by `dependsOn` alone, that
  * declares `rel`: the key would cover the link but for an `inputs.tasks`
  * that leaves it out, so "Depend on" would name an edge already there.
+ * With `written`, only one that declares it an output.
  */
 function cutDeclaring(
   bounds: LinkBounds,
   dir: string,
   rel: string,
   isDir: boolean,
+  written = false,
 ): string | undefined {
   const seen = new Set<string>([bounds.taskId])
   const stack = [...(bounds.run.task(bounds.taskId)?.order ?? [])]
@@ -472,7 +474,8 @@ function cutDeclaring(
     seen.add(id)
     const node = bounds.run.task(id)
     if (node === undefined) continue
-    const files = [spelled(node.config.inputs?.files), spelled(node.config.outputs?.files)]
+    const files = [spelled(node.config.outputs?.files)]
+    if (!written) files.push(spelled(node.config.inputs?.files))
     if (
       realOr(node.projectDir) === dir &&
       files.some((f) => covers({ task: id, field: 'inputs.files', files: f }, rel, isDir))
@@ -858,12 +861,12 @@ function refuseToCome(link: string, bounds: LinkBounds | undefined): void {
   const owner = ownerOf(bounds.projects, real)
   if (owner === undefined || owner.dir === bounds.own) return
   const rel = relPosix(owner.dir, real)
-  // Not there, it may come as a folder or as a file.
-  const kinds = [true, false]
+  // Not there, it may come as a file or as a folder.
+  const kinds = [false, true]
   const folded = reachOf(bounds.run, bounds.taskId).get(owner.dir) ?? []
   if (folded.some((d) => kinds.some((isDir) => covers(d, rel, isDir)))) return
-  for (const isDir of kinds)
-    if (cutDeclaring(bounds, owner.dir, rel, isDir) !== undefined) otherProject(bounds, real, isDir)
+  const isDir = kinds.find((d) => cutDeclaring(bounds, owner.dir, rel, d, true) !== undefined)
+  if (isDir !== undefined) otherProject(bounds, real, isDir)
 }
 
 async function follow(
