@@ -858,7 +858,8 @@ export class OutputGuard {
         at: identityOf(st),
         was: st,
         own,
-        git: git.stagedOid(abs) ?? git.cleanAtListing(abs),
+        // Restored by a hit since git last looked, it is in neither listing.
+        git: git.stagedOid(abs) ?? git.cleanAtListing(abs) ?? now.get(abs),
         born: st.birthtimeMs,
       })
     }

@@ -39,6 +39,36 @@ it(
 )
 
 it(
+  'a committed output vx restored, put back by git during the next build, is not saved',
+  async () => {
+    await adder(
+      '',
+      'mkdir -p out; cat src/a.txt > out/list; if [ -f .late ]; then unset GIT_DIR; git checkout -q -- out/list; fi',
+    )
+    git(root, 'rm', '-rq', 'out')
+    git(root, 'commit', '-qm', 'none built')
+    build()
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'built')
+    await rm(at('out'), { recursive: true })
+    expect(build()).toMatch(HIT)
+    await Bun.write(at('src/a.txt'), 'b\n')
+    await Bun.write(at('.late'), '')
+    build('--dry')
+    // git's listing does not vouch for a file vx restored a moment ago; how
+    // long after depends on the second.
+    spyOn(GitFilesCache.prototype, 'cleanAtListing').mockReturnValue(undefined)
+    const r = await run({ cwd: root, tasks: ['build'], log: quiet, handleSignals: false })
+    expect(r.outcomes.map((o) => [o.status, o.cache?.saved === true])).toEqual([['success', false]])
+    mock.restore()
+    await rm(at('.late'))
+    expect(build()).not.toMatch(HIT)
+    expect(await list()).toBe('b')
+  },
+  TIMEOUT,
+)
+
+it(
   'a build that writes its committed output alike is saved while a commit waits in its editor',
   async () => {
     // `git commit -a` has written its index to the lock, and holds it on.
