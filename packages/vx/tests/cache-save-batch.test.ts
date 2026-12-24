@@ -8,9 +8,11 @@ import { existsSync, readdirSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { Database } from 'bun:sqlite'
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { indexDb, Cache, taskEntryHashes } from '../src/cache/index.js'
 import { storeIndexOf } from '../src/cache/cache.js'
+import { createTables } from '../src/index-db/index.js'
 import { indexInBatch } from '../src/cache/save.js'
 
 let root: string
@@ -171,4 +173,17 @@ it("a task's own entries are found without reading every other task's", async ()
   )
   expect(plan).toHaveLength(1)
   cache.close()
+})
+
+it('a read-only store of before that index is opened without it', () => {
+  const db = new Database(':memory:')
+  createTables(db)
+  db.exec('DROP INDEX entries_task; PRAGMA query_only = ON')
+  expect(() => createTables(db)).not.toThrow()
+  db.close()
+  // CONTROL: one with no tables is not.
+  const bare = new Database(':memory:')
+  bare.exec('PRAGMA query_only = ON')
+  expect(() => createTables(bare)).toThrow('readonly')
+  bare.close()
 })
