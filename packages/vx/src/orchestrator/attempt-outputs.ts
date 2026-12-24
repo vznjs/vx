@@ -181,6 +181,16 @@ function wayBlocked(root: string, abs: string, seen: Map<string, boolean>): bool
   return is
 }
 
+/** The committed files the command found under its outputs. */
+function foundCommitted(
+  kept: readonly string[],
+  starts: ReadonlyMap<string, { readonly at?: string | undefined }> | undefined,
+): string[] {
+  // A task that keeps its outputs whole has no such list, only what it found.
+  const found = [...(starts ?? [])].filter(([, { at }]) => at !== undefined).map(([f]) => f)
+  return [...kept, ...found]
+}
+
 /** By run: the tasks whose command went on from what lay there, git's versions not laid. */
 const leftAsIs = new WeakMap<object, Set<string>>()
 
@@ -578,7 +588,9 @@ export class OutputGuard {
       noteRunning(args.run.workspaceRoot, node.id, this.starts)
       const ways = new Map<string, boolean>()
       this.inPlace = new Set(
-        this.foundCommitted().filter((f) => !wayBlocked(args.run.workspaceRoot, f, ways)),
+        foundCommitted(this.committedKept, this.starts).filter(
+          (f) => !wayBlocked(args.run.workspaceRoot, f, ways),
+        ),
       )
       this.watchIndex()
     }
@@ -2066,12 +2078,6 @@ export class OutputGuard {
     return undefined
   }
 
-  private foundCommitted(): string[] {
-    // A task that keeps its outputs whole has no such list, only what it found.
-    const found = [...(this.starts ?? [])].filter(([, { at }]) => at !== undefined).map(([f]) => f)
-    return [...this.committedKept, ...found]
-  }
-
   /**
    * The committed files the command removed, marked changed: with
    * `clean: false` no clear before it did, and a reader keyed next took git's.
@@ -2082,7 +2088,9 @@ export class OutputGuard {
     // A link where git holds the folder (`latest -> v2`) leads to another file: this one went.
     const gone = (f: string): boolean =>
       lstatOrAbsent(f) === undefined || (this.inPlace.has(f) && wayBlocked(workspaceRoot, f, ways))
-    const went = this.foundCommitted().filter((f) => gone(f) && !this.removedBefore.has(f))
+    const went = foundCommitted(this.committedKept, this.starts).filter(
+      (f) => gone(f) && !this.removedBefore.has(f),
+    )
     gitFilesCache?.markWorkspaceOutputsChanged(
       workspaceRoot,
       [
