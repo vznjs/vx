@@ -937,6 +937,7 @@ async function outputSavers(
 /**
  * `writers` less each file another task declares as its output: an uncached
  * task's is saved nowhere, yet is no more a stray write than a cached one's.
+ * A file its reader declares too is the reader's to fix.
  */
 async function undeclaredWrites(
   at: VerbWorkspace,
@@ -965,7 +966,10 @@ async function undeclaredWrites(
     // quiet: with no config to ask, every write is named, as it ran
     return writers
   }
-  return writers.filter((w) => !declared.some((d) => d.task !== w.taskId && d.holds(w.file)))
+  return writers.filter((w) => {
+    const owners = declared.filter((d) => d.holds(w.file)).map((d) => d.task)
+    return owners.length === 0 || owners.includes(w.taskId)
+  })
 }
 
 const WRITTEN_TODO =
