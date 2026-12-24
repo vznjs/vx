@@ -413,6 +413,12 @@ export class ChangeJudge {
     this.lastState.set(abs, UNSEEN)
   }
 
+  /** Whether a committed output waits to be judged: another vx may be writing it now. */
+  committedOutputWaits(): boolean {
+    for (const abs of this.pending.keys()) if (this.committedOutput(abs)) return true
+    return false
+  }
+
   private committedOutput(abs: string): boolean {
     return this.ctx.declaredOutput?.(abs) === true && this.tracked(abs)
   }

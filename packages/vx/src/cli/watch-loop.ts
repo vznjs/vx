@@ -19,6 +19,7 @@ import {
   runCore as runOrchestrator,
   type HeldPersistent,
   type CoreRunOptions,
+  otherRunEnds,
 } from '../orchestrator/index.js'
 import {
   type AffectedChanges,
@@ -349,6 +350,8 @@ class WatchLoop {
   /** The cycle in flight, so the stop path can wait for its teardown before resolving. */
   private inFlight: Promise<void> = Promise.resolve()
   private debounceTimer: ReturnType<typeof setTimeout> | null = null
+  /** The one wait for another vx's run (`othersDone`). */
+  private waitingForOthers: Promise<void> | undefined
   /** The last failed cycle's message (`ChangeJudge.failed`). */
   private lastFailure: string | undefined
   /** The failed cycle's next timed retry (`retryLater`), and the wait before the one after. */
@@ -757,12 +760,30 @@ class WatchLoop {
     this.debounceTimer = setTimeout(
       () => {
         this.debounceTimer = null
-        if (this.running) return
-        const first = changes.judge()
-        if (first !== undefined) void this.cycle(first)
+        void this.othersDone().then(() => {
+          // An edit heard while waiting has a timer of its own.
+          if (this.running || this.stop.aborted || this.debounceTimer !== null) return
+          const first = changes.judge()
+          if (first !== undefined) void this.cycle(first)
+        })
       },
       Math.min(wait, left),
     )
+  }
+
+  /**
+   * A committed output is judged by its bytes, so only once no other vx
+   * writes it; a cycle would wait for that run anyway. Read while a second
+   * watch built it, its half-way state was an edit here, and this one's
+   * there: the two built in turn for ever.
+   */
+  private async othersDone(): Promise<void> {
+    if (!this.changes.committedOutputWaits()) return
+    this.waitingForOthers ??= otherRunEnds(this.workspaceRoot, {
+      signal: this.stop,
+      wait: (line) => ui.say('info', line, 'out'),
+    }).finally(() => (this.waitingForOthers = undefined))
+    await this.waitingForOthers
   }
 
   /** A cycle failed: `start` on the mtime clock, its end now. */
@@ -908,6 +929,8 @@ class WatchLoop {
           continue
         }
         await Bun.sleep(debounceMs())
+        await this.othersDone()
+        if (this.stop.aborted) break
         label = nextLabel(changes.judge())
       }
     } finally {

@@ -131,6 +131,38 @@ describe('vx watch loop (e2e): undeclared outputs', () => {
     expect(await readFile(path.join(f.dir, 'docs', 'guide'), 'utf8')).toBe('mine\n')
   }, 40_000)
 
+  // Each watch judged the committed file while the other's run was half-way
+  // through it and built again, in turn, twice a second until one was stopped.
+  it('two watches over one uncached task that writes a committed file come to rest after an edit', async () => {
+    await writeFile(
+      path.join(f.dir, 'vx.config.mjs'),
+      `export default { tasks: { build: { exec: { command: 'sleep 0.3; cat src/a.txt > api && echo run >> ${f.log}' }, inputs: { files: ['src/**'] }, outputs: { files: ['api'] } } } }\n`,
+    )
+    await writeFile(path.join(f.dir, 'api'), 'a1\n')
+    const git = gitIn(f.root)
+    git('add', '-A')
+    git('commit', '-q', '-m', 'api')
+    f.watch = startWatch(f.root)
+    const w = f.watch
+    await until(() => w.out().includes('watching '), 'the watching marker')
+    const second = startWatch(f.root)
+    try {
+      await until(() => second.out().includes('watching '), 'the second watching marker')
+      await Bun.sleep(2 * SETTLE_MS)
+      const before = await executions(f.log)
+      await writeFile(path.join(f.dir, 'src', 'a.txt'), 'a2\n')
+      await until(async () => (await executions(f.log)) >= before + 2, 'a build by each watch')
+      await Bun.sleep(4 * SETTLE_MS)
+      const rested = await executions(f.log)
+      await Bun.sleep(3 * SETTLE_MS)
+      expect(await executions(f.log)).toBe(rested)
+      expect(await readFile(path.join(f.dir, 'api'), 'utf8')).toBe('a2\n')
+    } finally {
+      second.proc.kill('SIGTERM')
+      await second.proc.exited
+    }
+  }, 60_000)
+
   // Any write to an ignored file while a cycle ran was the run's own, so a
   // `.env.local` saved while the tests ran was never built. A cached task
   // declares what it writes; the log it does not costs one cycle, once.
