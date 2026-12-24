@@ -17,6 +17,7 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   realpathSync,
@@ -72,6 +73,7 @@ import {
   uninstall,
 } from './adopt.js'
 import { migrateTurbo, turboWorkspaceFields } from './migrate-turbo.js'
+import { tscTakesConfig } from './tsc-buildinfo.js'
 import { turboConfigFile } from './turbo/turbo-reads.js'
 import { lockfilePlugin } from './workspace-notes.js'
 import {
@@ -443,7 +445,11 @@ export async function migrateCmd(args: readonly string[]): Promise<number> {
     source,
     verb: 'vx-migrate',
     steps,
-    notes: [...unrun, ...(refused || bare || cacheNote === undefined ? [] : [cacheNote])],
+    notes: [
+      ...unrun,
+      ...takenNotes(root, metas, plan),
+      ...(refused || bare || cacheNote === undefined ? [] : [cacheNote]),
+    ],
     dry: parsed.dry,
     json: parsed.json === true,
     force: parsed.force,
@@ -899,7 +905,11 @@ async function scripts(
     plan,
     source: 'package.json scripts',
     verb: 'vx-migrate',
-    notes: [...noMembers, ...(await unreadWorkspaces(root, workspace.packageGlobs))],
+    notes: [
+      ...noMembers,
+      ...(await unreadWorkspaces(root, workspace.packageGlobs)),
+      ...takenNotes(root, metas, plan),
+    ],
     steps: installed,
     ...(unreached.length > 0
       ? { emptyReason: unreachedHint(unreached, root) }
@@ -929,6 +939,7 @@ function migrationMembers(metas: readonly PackageMeta[], plan: MigrationPlan): M
     dir: m.dir,
     configPath: m.configPath,
     esModule: m.packageJson.type === 'module',
+    compilesAll: configTaken(m).ts,
   }))
   const named = new Set(metas.map((m) => m.dir))
   for (const p of plan.projects) {
@@ -937,6 +948,33 @@ function migrationMembers(metas: readonly PackageMeta[], plan: MigrationPlan): M
     members.push({ name: p.name, dir: p.dir, configPath: null, esModule: esModuleAt(p.dir) })
   }
   return members
+}
+
+const configTaken = (m: PackageMeta): ReturnType<typeof tscTakesConfig> =>
+  tscTakesConfig(
+    (file) => (existsSync(file) ? readText(file) : null),
+    m.dir,
+    Object.values((m.packageJson as { scripts?: Record<string, unknown> }).scripts ?? {}).filter(
+      (s): s is string => typeof s === 'string',
+    ),
+    readdirSync(m.dir),
+  )
+
+/** The tsconfigs that compile the config under any name: only the repo can leave it out. */
+function takenNotes(root: string, metas: readonly PackageMeta[], plan: MigrationPlan): string[] {
+  const written = new Set(plan.projects.flatMap((p) => (p.tasks.length > 0 ? [p.dir] : [])))
+  return metas.flatMap((m) =>
+    written.has(m.dir)
+      ? configTaken(m).js.map(
+          ({ file, excludes }) =>
+            `${relPosix(root, path.join(m.dir, file))} compiles each file of its folder, vx.config.mjs too: add ${
+              excludes
+                ? '"vx.config.mjs" to its "exclude"'
+                : '"exclude": ["node_modules", "dist", "vx.config.mjs"] to it, with its own outDir for dist'
+            }`,
+        )
+      : [],
+  )
 }
 
 function esModuleAt(dir: string): boolean {

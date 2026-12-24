@@ -384,3 +384,100 @@ export function onceReader(): { read: ReadText; texts: Map<string, string | null
   }
   return { read, texts }
 }
+
+/** A tsconfig and each it extends, the ones that win first. */
+function chain(read: ReadText, file: string): [string, TsConfig][] {
+  const out: [string, TsConfig][] = []
+  const seen = new Set<string>()
+  const visit = (at: string): void => {
+    if (seen.has(at)) return
+    seen.add(at)
+    const cfg = parse(read, at)
+    if (cfg === null) return
+    out.push([at, cfg])
+    const exts = typeof cfg.extends === 'string' ? [cfg.extends] : cfg.extends
+    if (!Array.isArray(exts)) return
+    for (const e of [...exts].reverse()) {
+      const next = typeof e === 'string' ? extended(read, path.dirname(at), e) : null
+      if (next !== null) visit(next)
+    }
+  }
+  visit(file)
+  return out
+}
+
+/** Whether the tsconfig `file` names `target` as a source, and takes JavaScript too. */
+function takesIn(
+  read: ReadText,
+  file: string,
+  target: string,
+): { js: boolean; excludes: boolean } | null {
+  const cfgs = chain(read, file)
+  if (cfgs.length === 0) return null
+  const list = (key: 'files' | 'include' | 'exclude'): string[] | undefined => {
+    for (const [at, cfg] of cfgs) {
+      const v = (cfg as Record<string, unknown>)[key]
+      if (!Array.isArray(v)) continue
+      return v.flatMap((g) =>
+        typeof g !== 'string'
+          ? []
+          : [
+              g.startsWith('${configDir}')
+                ? path.join(path.dirname(file), g.slice('${configDir}'.length))
+                : path.resolve(path.dirname(at), g),
+            ],
+      )
+    }
+    return undefined
+  }
+  const named = (globs: readonly string[]): boolean =>
+    globs.some((g) => g === target || new Bun.Glob(g).match(target) || under(g, target))
+  const option = (key: string): unknown => {
+    for (const [, cfg] of cfgs) {
+      const v = (cfg.compilerOptions as Record<string, unknown> | undefined)?.[key]
+      if (v !== undefined) return v
+    }
+    return undefined
+  }
+  const include = list('include') ?? (list('files') === undefined ? [path.dirname(file)] : [])
+  const exclude = list('exclude')
+  if (!named(include) || named(exclude ?? [])) return null
+  return {
+    js: (option('allowJs') ?? option('checkJs')) === true,
+    excludes: exclude !== undefined,
+  }
+}
+
+/** tsc reads a folder's name as all it holds. */
+const under = (g: string, target: string): boolean =>
+  !/[*?]/.test(path.basename(g)) && new Bun.Glob(`${g}/**`).match(target)
+
+/**
+ * What a config written into the package `dir` meets there: a tsconfig its
+ * scripts compile with, or one kept for a build (`tsconfig.build.json`), with no
+ * `include` of its own compiles each file of the folder. `vx.config.ts` moved
+ * `dist/index.js` to `dist/src/index.js`, or failed the build outside `rootDir`.
+ */
+export function tscTakesConfig(
+  read: ReadText,
+  dir: string,
+  scripts: readonly string[],
+  names: readonly string[],
+): { ts: boolean; js: { file: string; excludes: boolean }[] } {
+  const files = new Map<string, Flags>()
+  for (const s of scripts)
+    for (const { file, flags } of tscProjects(read, dir, s))
+      if (path.dirname(file) === dir) files.set(file, flags)
+  for (const n of names)
+    if (/^tsconfig\..+\.json$/.test(n) && !files.has(path.join(dir, n)))
+      files.set(path.join(dir, n), {})
+  let ts = false
+  const js: { file: string; excludes: boolean }[] = []
+  for (const [file, flags] of files) {
+    if (projectOf(read, file, false, flags)?.noEmit !== false) continue
+    if (takesIn(read, file, path.join(dir, 'vx.config.ts')) !== null) ts = true
+    const mjs = takesIn(read, file, path.join(dir, 'vx.config.mjs'))
+    if (mjs?.js === true) js.push({ file: path.basename(file), excludes: mjs.excludes })
+  }
+  return { ts, js }
+}

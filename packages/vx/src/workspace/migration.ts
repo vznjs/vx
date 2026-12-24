@@ -188,6 +188,8 @@ export interface MigrationMember {
    * beside it and not, the config is written as `vx.config.mts`.
    */
   readonly esModule?: boolean
+  /** Whether a build of `dir` compiles each `.ts` in it: the config is written as `vx.config.mjs`. */
+  readonly compilesAll?: boolean
 }
 
 export interface ApplyMigrationArgs {
@@ -322,14 +324,22 @@ export async function writeMigration(
     throw new UserError(`nothing to migrate: ${args.emptyReason ?? `no tasks in ${source}`}`)
   }
 
-  const names = new Map(projects.map((p) => [p.dir, projectConfigName(p.dir, metas, format)]))
+  const compiled = new Set(metas.flatMap((m) => (m.compilesAll === true ? [m.dir] : [])))
+  const formatOf = (dir: string): MigrationFormat => (compiled.has(dir) ? 'mjs' : format)
+  const names = new Map(
+    projects.map((p) => [p.dir, projectConfigName(p.dir, metas, formatOf(p.dir))]),
+  )
   const files: { relPath: string; abs: string; contents: string }[] = []
   for (const p of projects) {
     const abs = path.join(p.dir, names.get(p.dir)!)
     files.push({
       relPath: relPosix(root, abs),
       abs,
-      contents: renderConfigFile(ownConfigNamed(p, names.get(p.dir)!, format), format, verb),
+      contents: renderConfigFile(
+        ownConfigNamed(p, names.get(p.dir)!, format),
+        formatOf(p.dir),
+        verb,
+      ),
     })
   }
   for (const f of plan.extraFiles) {

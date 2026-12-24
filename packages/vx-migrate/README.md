@@ -1430,7 +1430,8 @@ import type { ProjectConfig } from '@vzn/vx/config'
 
 - `--mjs` writes the same objects as `vx.config.mjs` and `.vx/workspace.mjs`, with no type import and no `satisfies`.
 - Why: a package whose own `tsconfig` includes every `.ts` under it compiles a `vx.config.ts` into its dist (TanStack/query's `tsc --build`).
-- An `.mjs` is outside that include.
+- An `.mjs` is outside that include. A package whose build compiles its whole folder gets `vx.config.mjs` without the flag.
+- With `allowJs` that build takes the `.mjs` too: a `note` names the tsconfig and the `exclude` to add.
 - A file it writes that `.gitignore` drops gets a `note:` naming it and the `!vx.config.mjs` line that keeps it.
 - Why: a commit would leave the file behind unnoticed. Example: vueuse ignores `packages/**/*.mjs`.
 - When a whole directory is ignored, the note names that directory instead.

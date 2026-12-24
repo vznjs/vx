@@ -805,6 +805,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'vx-migrate/adoption-task-names',
     'vx-migrate/cache-timeout-options',
     'vx-migrate/cache-url-at-call',
+    'vx-migrate/config-compiled',
     'vx-migrate/contract-cli',
     'vx-migrate/delegated-script-aliases',
     'vx-migrate/glob-grammar',
