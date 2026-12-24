@@ -1,7 +1,7 @@
 // What git does to a committed output around and during a run (a reset, a pull,
 // a checkout, a filter), and what a user saves at its edges, stays right.
 
-import { appendFileSync, existsSync, lstatSync, readFileSync, rmSync } from 'node:fs'
+import { appendFileSync, existsSync, lstatSync, readFileSync, rmSync, readdirSync } from 'node:fs'
 import { appendFile, chmod, readdir, readFile, rm, symlink } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it, spyOn } from 'bun:test'
@@ -1099,22 +1099,48 @@ it(
   TIMEOUT,
 )
 
-it(
-  'a committed output folder deleted in a fresh clone is built once',
-  async () => {
-    await adder('', 'mkdir -p out; cp src/a.txt out/page; cp src/a.txt out/list')
-    await Bun.write(at('src/a.txt'), 'b\n')
+it.each(['', ', clean: false'])(
+  "rm -rf of a committed dist takes a deleted source's page out for good%s",
+  async (kept) => {
+    await Bun.write(at('src/old'), 'old\n')
+    await adder('', 'mkdir -p out; cp src/* out/', kept)
     await rm(at('out'), { recursive: true })
     build()
-    expect(build()).toMatch(HIT)
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'built')
+    await rm(at('src/old'))
+    build()
+    await rm(at('out'), { recursive: true })
+    for (const text of [undefined, undefined, 'b\n', undefined]) {
+      if (text !== undefined) await Bun.write(at('src/a.txt'), text)
+      build()
+      expect(readdirSync(at('out'))).toEqual(['a.txt'])
+    }
   },
   TIMEOUT,
 )
 
 it(
-  'a build that turns a committed folder into a file is cached',
+  'a committed page nothing builds stays deleted beside a build that keeps its outputs',
   async () => {
-    await adder('', 'rm -rf out; mkdir out; cp src/a.txt out/pages')
+    await adder('', 'cp src/a.txt out/list', ', clean: false')
+    build()
+    await Bun.write(at('src/a.txt'), 'b\n')
+    build()
+    await rm(at('out/page'))
+    for (const text of [undefined, undefined, 'c\n']) {
+      if (text !== undefined) await Bun.write(at('src/a.txt'), text)
+      build()
+      expect(readdirSync(at('out'))).toEqual(['list'])
+    }
+  },
+  TIMEOUT,
+)
+
+it.each(['', ', clean: false'])(
+  'a build that turns a committed folder into a file is cached%s',
+  async (kept) => {
+    await adder('', 'rm -rf out; mkdir out; cp src/a.txt out/pages', kept)
     await rm(at('out/page'))
     await Bun.write(at('out/pages/old'), 'old\n')
     git(root, 'add', '-A')

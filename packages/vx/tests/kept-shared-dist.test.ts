@@ -20,13 +20,13 @@ afterEach(async () => {
 // As `tsc --incremental`: a record of what each output was built from, written
 // last; an output is written only where its source is not the record's.
 const INC = `import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-const [ext, rec] = process.argv.slice(2)
+const [ext, rec, from = 'src'] = process.argv.slice(2)
 const had = existsSync(rec) ? JSON.parse(readFileSync(rec, 'utf8')) : {}
 const now = {}
 const extra = existsSync('types') ? readFileSync('types/x', 'utf8') : ''
 mkdirSync('dist', { recursive: true })
-for (const f of readdirSync('src')) {
-  now[f] = readFileSync('src/' + f, 'utf8') + (ext === 'd' && f === 'one' ? extra : '')
+for (const f of readdirSync(from)) {
+  now[f] = readFileSync(from + '/' + f, 'utf8') + (ext === 'd' && f === 'one' ? extra : '')
   if (had[f] !== now[f]) writeFileSync('dist/' + f + '.' + ext, now[f])
   if (existsSync('die')) {
     const how = readFileSync('die', 'utf8').trim()
@@ -642,7 +642,6 @@ it(
 it.each([
   ['a new page', ['new', 'build', 'clean', 'build']],
   ['a new page beside a deleted source', ['new', 'build', 'gone', 'clean', 'build', 'build']],
-  ['a source that went with the folder', ['gone', 'wipe', 'build', 'back', 'build']],
 ])(
   'a committed folder two kept tasks share holds every page: %s',
   async (_, steps) => {
@@ -694,6 +693,84 @@ it(
     gitIn(root)('reset', '-q', 'HEAD~1')
     await run()
     expect([holds('one.js'), holds('three.js')]).toEqual(['v3', 'v1'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page of a committed folder comes back with its source after a stash and pop',
+  async () => {
+    await setUp(
+      `{ build: ${task('js', "inputs: { files: ['src/**'] },").replaceAll('.rec-', 'dist/.rec-')} }`,
+    )
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    await run()
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    await src('one', 'v2')
+    await run()
+    gitIn(root)('stash', '-q')
+    await run()
+    gitIn(root)('stash', 'pop', '-q')
+    await unlink(path.join(app, 'src/one'))
+    await run()
+    await src('one', 'v2')
+    await run()
+    expect(holds('one.js')).toBe('v2')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page a later kept task writes over stays new after a stash and pop',
+  async () => {
+    const kept = (ext: string, more: string): string =>
+      task(ext, more).replaceAll('.rec-', 'dist/.rec-')
+    await setUp(`{
+      js: ${kept('js', "inputs: { files: ['lib/**'] },").replace('dist/.rec-js', 'dist/.rec-js lib')},
+      build: ${kept('d', "dependsOn: ['js'], inputs: { files: ['src/**'] },").replace("' ", " && cp dist/a.js t && mv t dist/a.js' ")},
+    }`)
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    await mkdir(path.join(app, 'lib'))
+    await writeFile(path.join(app, 'lib/a'), 'v1')
+    await run()
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    await unlink(path.join(app, 'src/two'))
+    await run()
+    await writeFile(path.join(app, 'lib/a'), 'v2')
+    await run()
+    gitIn(root)('stash', '-q')
+    await run()
+    gitIn(root)('stash', 'pop', '-q')
+    await run()
+    expect(holds('a.js')).toBe('v2')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a new page of a folder two kept tasks share stays after stash -u, a build and a pop',
+  async () => {
+    const kept = (ext: string, more: string): string =>
+      task(ext, more).replaceAll('.rec-', 'dist/.rec-')
+    await setUp(`{
+      js: ${kept('js', "inputs: { files: ['lib/**'] },").replace('dist/.rec-js', 'dist/.rec-js lib')},
+      build: ${kept('d', "dependsOn: ['js'], inputs: { files: ['src/**'] },")},
+    }`)
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    await mkdir(path.join(app, 'lib'))
+    await writeFile(path.join(app, 'lib/a'), 'v1')
+    await run()
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    await src('three', 'v1')
+    await run()
+    gitIn(root)('stash', '-q', '-u')
+    await run()
+    gitIn(root)('stash', 'pop', '-q')
+    await run()
+    expect(holds('three.d')).toBe('v1')
   },
   TIMEOUT,
 )

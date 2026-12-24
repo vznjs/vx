@@ -76,6 +76,7 @@ import {
   dropRunning,
   noteLeftAlone,
   noteRemoved,
+  noteWiped,
   removedLast,
   noteRunning,
   hasStart,
@@ -118,7 +119,7 @@ import {
   tookFiles,
 } from './kept-notes.js'
 import { bracketLiteralHint } from './miss-save.js'
-import { heldBlobs, heldStat, wipedFolders } from './task-hash.js'
+import { heldBlobs, heldStat, outputFolders, wipedFolders } from './task-hash.js'
 import type { TaskPolicy } from './task-policy.js'
 
 /** The files a save stores as the task's own; absent fields mean all it declares. */
@@ -300,11 +301,13 @@ export class OutputGuard {
         !leftHalfWay(args) &&
         !this.fileGone() &&
         !(await this.halfGone()) &&
-        !(await this.unknownFound()) &&
+        ((await this.strayRecord(held)) || !(await this.unknownFound())) &&
         !(await this.cutShort(held))
       )
     this.committedKept = []
     this.starting = undefined
+    if (attempt === 1 && keepOutputs && this.wipedNow().any)
+      noteWiped(args.run.workspaceRoot, node.id, true)
     if (attempt > 1) this.putBackFound()
     // An additive task leaves what the tasks it adds to laid: their work.
     const laid = additive ? this.laidAbove() : undefined
@@ -315,7 +318,7 @@ export class OutputGuard {
       // The key folded what the command starts from (git's version, or an
       // edit of the user's), not the bytes an earlier build left: one that
       // reads or appends to them saves what a clean checkout builds.
-      if (!additive && !this.policy.keepOutputs) this.clearWay(held)
+      if (!additive) this.clearWay(held)
       const saved = this.writeStarts(held, attempt)
       if (saved.size > 0) {
         this.late = [...saved][0]
@@ -489,6 +492,18 @@ export class OutputGuard {
         return root === ws && under(root ? r.path.slice(WORKSPACE_OUTPUT_PREFIX.length) : r.path)
       })
     })
+  }
+
+  /**
+   * Whether a changed committed file lies there that no run is known to have
+   * left (popped from a stash): no clean takes it, and a tool's record would
+   * tell of files that went.
+   */
+  private async strayRecord(held?: ReadonlyMap<string, string>): Promise<boolean> {
+    const git = this.args.run.gitFilesCache
+    if (git === undefined || git.stagedOids.size === 0) return false
+    const stray = (f: string): boolean => git.stagedOids.has(f) && held?.has(f) !== true
+    return (await this.outputsNow()).some(stray) || (await this.wsOutputsNow()).some(stray)
   }
 
   /**
@@ -694,6 +709,24 @@ export class OutputGuard {
     }
   }
 
+  /** Which of its output folders were gone whole before any task ran, and whether another is there. */
+  private wipedNow(): { any: boolean; inWiped: (abs: string) => boolean; beside: boolean } {
+    const { node, run } = this.args
+    const { config, projectDir } = node
+    const root = run.workspaceRoot
+    const wiped =
+      run.gitFilesCache === undefined
+        ? []
+        : wipedFolders(run.gitFilesCache, config, projectDir, root)
+    const inWiped = (abs: string): boolean =>
+      wiped.some((dir) => abs === dir || abs.startsWith(dir + path.sep))
+    return {
+      any: wiped.length > 0,
+      inWiped,
+      beside: outputFolders(config, projectDir, root).some((at) => !inWiped(at)),
+    }
+  }
+
   /** Each of `held` (absolute path → its key part) as its command starts from it. */
   private writeStarts(held: ReadonlyMap<string, string>, attempt: number): ReadonlySet<string> {
     const { run } = this.args
@@ -716,17 +749,13 @@ export class OutputGuard {
     if (attempt === 1) {
       this.asked = keepUnsure(run, held.keys())
       // Of a folder that is gone whole, an incremental tool leaves what is laid and up to date.
-      const { config, id: taskId, projectDir } = this.args.node
-      const wiped =
-        run.gitFilesCache === undefined
-          ? []
-          : wipedFolders(run.gitFilesCache, config, projectDir, root)
+      const { id: taskId } = this.args.node
+      const { inWiped, beside } = this.wipedNow()
       for (const abs of held.keys())
         if (heldStat(abs) === undefined) {
           const before = removedLast(root, taskId, abs)
           if (before) this.removedBefore.add(abs)
-          const whole =
-            this.policy.keepOutputs || before || wiped.some((dir) => abs.startsWith(dir + path.sep))
+          const whole = this.policy.keepOutputs || (inWiped(abs) ? beside : before)
           ;(whole ? this.putBack : this.gone).add(abs)
         }
     }
@@ -857,6 +886,8 @@ export class OutputGuard {
    * left alone may be a user's save instead (`Note.unsure`).
    */
   async noteLeft(passed: boolean): Promise<void> {
+    if (passed && this.policy.keepOutputs)
+      noteWiped(this.args.run.workspaceRoot, this.args.node.id, false)
     this.lookAtIndex()
     const { starts } = this
     if (starts === undefined || starts.size + this.passedBy.size === 0) return
@@ -1181,6 +1212,7 @@ export class OutputGuard {
       upstreams(f) && !(unsure?.(f) === true && mine(f)) && !(named(f) && above?.(f) === true)
     // Cleared in part, a tool's state file stays and tells of files that went.
     if (keepOutputs) {
+      if (await this.strayRecord(held)) return
       const found = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
       if (found.some((f) => unsure?.(f) === true && !mine(f))) return
     }

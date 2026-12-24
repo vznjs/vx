@@ -41,6 +41,7 @@ const noteOf = (root: string, rel: string): string => path.join(dirOf(root), xxh
 const copyOf = (root: string, rel: string): string => `${noteOf(root, rel)}.start`
 const leftOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.left`
 const removedOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.removed`
+const wipedOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.wiped`
 
 /** The edit of a user a command started from: its identity as a key folds it, and what git held then. */
 export interface OwnStart {
@@ -344,6 +345,12 @@ function lostStart(root: string, f: NoteProbe): Pick<Note, 'start' | 'git'> | un
   if (kept === undefined) return { git: f.oid }
   if (isZeros(copyOf(root, f.rel))) return undefined
   return { start: { id: `kept ${kept}`, git: f.oid, kept } }
+}
+
+/** The start of the user's kept for `abs`, by the id it is keyed as. */
+export function keptStart(root: string, abs: string): string | undefined {
+  const kept = keptBytes(root, relPosix(root, abs))
+  return kept === undefined ? undefined : `kept ${kept}`
 }
 
 /** What says `f`'s bytes are a task's: a note on them, or a killed command that found others. */
@@ -730,6 +737,23 @@ export function wroteLast(root: string, taskId: string, abs: string): boolean {
   // Built from an edit of theirs: that one is gone with the file.
   if (note.start !== undefined) return false
   return leftAlone(root, taskId)?.has(rel) === false
+}
+
+/** Notes that `taskId`, which keeps its outputs, found them gone whole; `false`: it passed since. */
+export function noteWiped(root: string, taskId: string, wiped: boolean): void {
+  const file = wipedOf(root, taskId)
+  try {
+    if (!wiped) return rmSync(file, { force: true })
+    mkdirSync(path.dirname(file), { recursive: true })
+    writeFileSync(file, '')
+  } catch {
+    // A tree vx cannot write: a failed build's next one may lack what it left out.
+  }
+}
+
+/** Whether `taskId`'s outputs went whole and it has not passed since. */
+export function wipedSince(root: string, taskId: string): boolean {
+  return lstatOrAbsent(wipedOf(root, taskId)) !== undefined
 }
 
 /** Notes the committed outputs (workspace-relative) `taskId`'s pass removed, as their sources went. */

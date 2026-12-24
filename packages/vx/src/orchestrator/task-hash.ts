@@ -3,8 +3,10 @@ import path from 'node:path'
 import {
   identityOf,
   isFileOrLink,
+  keptStart,
   notedCommitted,
   removedLast,
+  wipedSince,
   wroteLast,
 } from './committed-notes.js'
 import type { InputStability, TaskConfig } from '../config.js'
@@ -1197,6 +1199,12 @@ async function heldOutputs(
   )
   if (found === undefined) return undefined
   const held = heldStarts(run, args.cache.memo, args.workspaceRoot, [...found.keys()])
+  // A file beside them that no run is known to have left (popped from a stash):
+  // a tool that keeps its outputs finds all as they are, or its record names
+  // pages of another version than the ones laid.
+  if (args.node.config.outputs?.clean === false)
+    for (const abs of found.keys())
+      if (!held.has(abs) && !run.isFiltered(abs) && heldStat(abs) !== undefined) return undefined
   return held.size > 0 ? held : undefined
 }
 
@@ -1251,27 +1259,37 @@ function goneStarts(args: ComputeHashArgs): ReadonlyMap<string, string> | undefi
   const others = [...(args.node.addsToOutputsOf ?? []), ...(args.node.outputsAddedToBy ?? [])]
   const shared = others.length > 0
   const keeps = config.outputs.clean === false
+  const half = keeps && wipedSince(root, id)
   const held = new Map<string, string>()
   for (const [abs, oid] of mine ?? []) {
     if (heldStat(abs) !== undefined) continue
+    // All of it is gone (`rm -rf dist`), as a person asks for who wants a deleted
+    // source's page out: only what the last pass wrote, or it would hit no more.
+    if (!beside && !keeps && !shared && under(abs)) {
+      if (wroteLast(root, id, abs) && !run.isFiltered(abs)) held.set(abs, oid)
+      continue
+    }
     const back =
       // Not where the shared folder went with it: the tool's record stays gone, and
       // the tool never removes a page it does not know.
       (removedLast(root, id, abs) && !(shared && !beside && under(abs))) ||
       (beside && under(abs)) ||
-      (!shared && (wroteLast(root, id, abs) || (under(abs) && !keeps)))
+      (!shared && wroteLast(root, id, abs))
     // Gone with its whole folder and not all this task's to lay: a tool's own
     // record there would name files that are not. It starts from nothing.
     if (!back && keeps && !beside && under(abs)) return undefined
-    // Any other: the record laid with it names each page git holds. Not one a
-    // task it shares the folder with removed: its source is gone.
-    const all = keeps && !others.some((o) => removedLast(root, o, abs))
-    if ((back || all) && !run.isFiltered(abs)) held.set(abs, oid)
+    // No pass since the folder was deleted: the record laid with it names each
+    // page git holds. Not one a task it shares the folder with removed.
+    if (!back && !(half && !others.some((o) => removedLast(root, o, abs)))) continue
+    // It may start from an edit of theirs (`git stash pop`), as this page then does.
+    const own = keeps ? keptStart(root, abs) : undefined
+    if (own !== undefined) held.set(abs, own)
+    else if (!run.isFiltered(abs)) held.set(abs, oid)
   }
   return held.size > 0 ? held : undefined
 }
 
-function outputFolders(config: TaskConfig, projectDir: string, root: string): string[] {
+export function outputFolders(config: TaskConfig, projectDir: string, root: string): string[] {
   const under = (globs: readonly string[] | undefined, base: string): string[] =>
     (globs ?? [])
       .filter((g) => !g.startsWith('!'))
