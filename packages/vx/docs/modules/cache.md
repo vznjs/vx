@@ -876,7 +876,7 @@ Outputs` additionally refuses when the archive cannot produce an output
 ### `CACHE_VERSION` / `SCHEMA_VERSION`
 
 `CACHE_VERSION` is currently `'vx-cache-v58'`; `SCHEMA_VERSION` is
-`'v63'`. Bump `CACHE_VERSION` when:
+`'v64'`. Bump `CACHE_VERSION` when:
 
 - A new field is added to the cache KEY derivation (folded inside
   `key()`).
@@ -2269,6 +2269,7 @@ export function writeBlobsTo(files: ReadonlyMap<string, string>, to: (abs: strin
 export function recordedByGit(
   workspaceRoot: string,
   files: Iterable<string>,
+  index?: string,
 ): Promise<Map<string, { oid: string; written: string; ctimeMs: number }>> // the version the index holds of each, with the ctime and inode of the file as git last wrote it or found it to hold that version
 export function liesAsRecorded(abs: string, written: string): boolean // whether the file on disk is still the one `recordedByGit` names
 export function stagedOnly(workspaceRoot: string, files: Iterable<string>): Set<string> // the ones whose staged version is in no commit checked out: a `git add` put it there

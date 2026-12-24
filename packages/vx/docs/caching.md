@@ -2549,7 +2549,7 @@ keep). The artifacts stay: each is indexed again from its own bytes
 when its task next asks for its key (below).
 
 ```sql
--- src/index-db/schema.ts (SCHEMA_VERSION = 'v63')
+-- src/index-db/schema.ts (SCHEMA_VERSION = 'v64')
 -- With a shared store, entries, entry_stdout, output_files, entry_inputs,
 -- store_meta, task_durations, task_outcomes, blob_sizes, plugin_blobs and remote_hits live in its store.db, attached as `store`; the rest is
 -- the workspace's cache.db. A named cache dir holds all of them.
@@ -2574,6 +2574,7 @@ CREATE TABLE entries (
   run_id       TEXT,              -- v54: the run that wrote it, so `vx last --log` shows a run's own output
   unswept      TEXT                -- v63: its run's root and start, until the run looked at what lies under it again
 );
+CREATE INDEX entries_task ON entries(project, task, created_at); -- v64: a task's own entries
 CREATE INDEX entries_unswept ON entries(hash) WHERE unswept IS NOT NULL;
 
 -- v29: stdout apart from its entry. An UPDATE rewrites a whole record, so
@@ -3225,6 +3226,9 @@ breaking footer).
   A task run on a pool saw only its direct dependencies' outputs and none of
   the sources its key folds, and some of its entries were built over an edit
   no key named. A v56 entry may be any of these.
+- **`SCHEMA_VERSION` v63 → v64** (2026-12-24), `CACHE_VERSION` unmoved:
+  an index finds a task's own entries. Builds that keep their outputs and
+  restores into a shared folder read every row before. The index resets once.
 - **`SCHEMA_VERSION` v62 → v63** (2026-12-23), `CACHE_VERSION` unmoved:
   `entries` gained `unswept`: each entry its run has not looked under since
   the save says so, not the run for all it saved, so a kill leaves only the

@@ -275,7 +275,7 @@ platform claim or a timed test, and add new lessons there.
 
 ## Live invariants (verify in source before quoting)
 
-- `CACHE_VERSION` `vx-cache-v58`, core `SCHEMA_VERSION` `v63`,
+- `CACHE_VERSION` `vx-cache-v58`, core `SCHEMA_VERSION` `v64`,
   `TELEMETRY_SCHEMA_VERSION` 5. Bump `CACHE_VERSION` when stored bytes are
   wrong under an unchanged key or the container changes; a key-derivation
   fix whose old key was already wrong is self-healing and does not bump.

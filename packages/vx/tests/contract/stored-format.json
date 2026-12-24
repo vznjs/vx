@@ -1,7 +1,9 @@
 {
   "index": {
-    "version": "v63",
+    "version": "v64",
     "layout": [
+      "CREATE INDEX entries_task ON entries(project, task, created_at)",
+      "",
       "CREATE INDEX entries_unswept ON entries(hash) WHERE unswept IS NOT NULL",
       "",
       "CREATE INDEX invocations_branch  ON invocations(branch)",

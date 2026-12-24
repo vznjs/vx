@@ -60,8 +60,7 @@ export const RUNS_VIEW = `CREATE TEMP VIEW IF NOT EXISTS runs AS
  * a statement; SQLite finds it in `main` or in `store`, whichever has it.
  */
 export function createTables(db: Database, store: 'main' | 'store' = 'main'): void {
-  try {
-    db.exec(`
+  db.exec(`
     -- The queryable index: command, exit_code, duration, size and
     -- timestamps; stdout in entry_stdout below.
     CREATE TABLE IF NOT EXISTS ${store}.entries (
@@ -85,6 +84,8 @@ export function createTables(db: Database, store: 'main' | 'store' = 'main'): vo
       -- (cache/unswept.ts): the run's root and start.
       unswept        TEXT
     );
+    -- A task's own entries (taskEntryHashes), of a store's tens of thousands.
+    CREATE INDEX IF NOT EXISTS ${store}.entries_task ON entries(project, task, created_at);
     CREATE INDEX IF NOT EXISTS ${store}.entries_unswept ON entries(hash) WHERE unswept IS NOT NULL;
     -- An entry's stdout, which the <hash>.tar.zst artifact also
     -- carries so it survives a remote round trip; a local hit replays it
@@ -500,20 +501,8 @@ export function createTables(db: Database, store: 'main' | 'store' = 'main'): vo
       seen_at     INTEGER NOT NULL
     );
     ${artifactTables(store)}
-    -- A task's own entries, newest first (taskEntryHashes): read by builds
-    -- and restores, a store holds tens of thousands of others. Last: a store
-    -- of before it that is read-only has all the rest, and is read without.
-    CREATE INDEX IF NOT EXISTS ${store}.entries_task ON entries(project, task, created_at);
   `)
-  } catch (err) {
-    const { code } = err as { code?: unknown }
-    if (code !== 'SQLITE_READONLY' || !hasTable(db, store, 'artifacts')) throw err
-  }
 }
-
-const hasTable = (db: Database, store: 'main' | 'store', name: string): boolean =>
-  db.prepare(`SELECT 1 FROM ${store}.sqlite_master WHERE type = 'table' AND name = ?`).get(name) !=
-  null
 
 /**
  * An artifact of at most `INLINE_MAX` compressed bytes lives here, its
@@ -610,7 +599,7 @@ export function pruneHistoryRows(db: Database, cutoff: number): number {
 
 // The index's schema. A mismatch drops and recreates the index: no
 // migrations, so any change to what it stores bumps this.
-export const SCHEMA_VERSION = 'v63'
+export const SCHEMA_VERSION = 'v64'
 
 /**
  * SQL predicate selecting `runs` rows that record an EXECUTION.
