@@ -104,12 +104,6 @@ packages/c#build hit-local aed9a2c6
 packages/a#build hit-local 823174d6
 ```
 
-```sh frame="terminal"
-$ bun scripts/plan.ts
-packages/c#build hit-local aed9a2c6
-packages/a#build hit-local 823174d6
-```
-
 <small>Demo workspace · vx `dbe4033` · 2026-10-23</small>
 
 `planRun()` tells you each task's cache status without running it.

@@ -62,8 +62,8 @@ $ cp node_modules/@vzn/vx/skills/vx/SKILL.md .claude/skills/vx/
 
 - **stdout always parses.** One JSON document. Notices go to stderr.
   Each shape has a schema in `node_modules/@vzn/vx/schemas/`.
-- **Flaky means flaky.** Only a retry pass, or one key that both failed
-  and passed ([flaky](../flaky-tasks/)).
+- **Flaky means flaky.** Only a retry pass, or one key that failed,
+  passed and failed again ([flaky](../flaky-tasks/)).
 - **A refusal is data:** one line with a stable code and a link to the
   fix ([refusals](../error-codes/)).
 

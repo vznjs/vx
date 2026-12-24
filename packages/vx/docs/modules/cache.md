@@ -305,7 +305,12 @@ export class Cache implements CacheLayer {
   get memo(): StoreMemo // the store's own memos over its index (memo.md); a layer's memo is this one
   // Not on the layer contract: what prune's orphan sweep would reap right
   // now — `vx info`'s `orphans` row.
-  orphanStats(): Promise<{ orphans: number; orphanBytes: number }>
+  orphanStats(): Promise<{
+    orphans: number
+    orphanBytes: number
+    missing: number // entries whose artifact is gone
+    missingBytes: number
+  }>
 }
 
 export interface PruneOptions {

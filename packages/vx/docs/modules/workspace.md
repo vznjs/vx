@@ -2035,9 +2035,9 @@ export const LOCK_INVALID = '.vx/projects.lock is invalid, run `vx lock`'
 // not have written? A run validates no entry, so it pays nothing for this.
 export function lockEntryBroken(root: string): boolean
 export async function readLockfile(root: string): Promise<Lockfile | null>
-// The dependencies lock read beside it, parsed on first ask; null without a lock.
+// The dependencies lock read beside it, parsed on first ask; undefined for a lock no read made.
 // Refuses a missing (`no .vx/dependencies.lock: run \`vx lock\``) or invalid one.
-export function lockedDependencies(lock: Lockfile | null): DependenciesLock | null
+export function lockedDependencies(lock: Lockfile): DependenciesLock | undefined
 // The digest of the bytes a read lock came from: what its configs are a function of.
 export function lockDigest(lock: Lockfile): string | undefined
 export async function writeLockfile(root: string, lock: Lockfile): Promise<void>
