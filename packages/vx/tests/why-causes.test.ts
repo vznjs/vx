@@ -280,6 +280,38 @@ describe('vx why — a dependency output the key hashes', () => {
     },
     TIMEOUT,
   )
+
+  // An uncached generator saves no entry to tell its outputs by.
+  it.each([
+    ['files', "files: ['out/**']"],
+    ['workspaceFiles', "files: [], workspaceFiles: ['packages/app/out/**']"],
+  ])(
+    'names no writer for a file an uncached task declares in outputs.%s',
+    async (_, outputs) => {
+      const root = await makeWorkspace()
+      const appDir = path.join(root, 'packages', 'app')
+      try {
+        await writeFile(path.join(appDir, 'src.txt'), '1\n')
+        await writeFile(
+          path.join(appDir, 'vx.config.mjs'),
+          `export default { tasks: {
+            gen: { exec: { command: 'mkdir -p out; cat src.txt > out/x; sleep 0.1' }, inputs: { files: ['src.txt'] }, outputs: { ${outputs} } },
+            test: { dependsOn: ['gen'], exec: { command: 'cat out/x > res.txt' }, inputs: { files: ['out/**'], tasks: [] }, outputs: { files: ['res.txt'] }, cache: true },
+          } }`,
+        )
+        await vx(root, ['run', 'app#test'])
+        await writeFile(path.join(appDir, 'src.txt'), '2\n')
+        await vx(root, ['run', 'app#test'])
+        const r = await vx(root, ['why', 'app#test'])
+        expect(r.out).toContain('cache key changed: file packages/app/out/x')
+        expect(r.out).not.toContain('Changed during a run')
+        expect(r.out).not.toContain('re-keys it every run')
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+    TIMEOUT,
+  )
 })
 
 describe('vx why — a committed output its own task rewrites', () => {

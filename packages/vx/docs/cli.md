@@ -6116,6 +6116,7 @@ a key that reads a dependency's outputs moves only when their bytes do.
   folds what git holds again.
 - An edit made outside a run, or after the asked run ended, names no
   task.
+- Nor does a file another task declares as its output, cached or not.
 - The history holds when tasks ran, not what they wrote. A hand edit
   made while another task ran names that task.
 

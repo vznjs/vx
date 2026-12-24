@@ -35,6 +35,10 @@ import {
   relPosix,
   splitTaskId,
   UserError,
+  anyTaskGlob,
+  asTrees,
+  rootedGlob,
+  splitNegations,
 } from '../util/index.js'
 import * as ui from '../ui/index.js'
 import type {
@@ -421,7 +425,7 @@ export async function whyCmd(args: readonly string[]): Promise<number> {
         ? await groupMembers(at, taskId)
         : { groups: new Map<string, string[]>(), noops: new Set<string>() }
     const roots = rootCauses(db, runId, taskId, diff.entries, groups)
-    const writers = inputWriters(
+    const wrote = inputWriters(
       db,
       runId,
       root,
@@ -430,6 +434,7 @@ export async function whyCmd(args: readonly string[]): Promise<number> {
       roots,
       await outputSavers(at, db, runId, [...diff.entries, ...roots.flatMap((r) => r.entries)]),
     )
+    const writers = wrote.length === 0 ? wrote : await undeclaredWrites(at, wrote)
 
     if (parsed.format === 'json') {
       // The note is the verdict the text prints: "(inputs differ)" is for a
@@ -927,6 +932,40 @@ async function outputSavers(
     else list.push(`${t.project}#${t.task}`)
   }
   return out
+}
+
+/**
+ * `writers` less each file another task declares as its output: an uncached
+ * task's is saved nowhere, yet is no more a stray write than a cached one's.
+ */
+async function undeclaredWrites(
+  at: VerbWorkspace,
+  writers: readonly InputWriter[],
+): Promise<readonly InputWriter[]> {
+  const declared: { task: string; holds: (file: string) => boolean }[] = []
+  try {
+    const projects = await loadCliProjects(at.root, await at.projects(), 'all', { closure: false })
+    for (const { name, dir, config } of projects.values()) {
+      const rel = relPosix(at.root, dir)
+      for (const [task, { outputs }] of Object.entries(config.tasks ?? {})) {
+        const files = splitNegations(outputs?.files ?? [])
+        const root = splitNegations(outputs?.workspaceFiles ?? [])
+        const under = (globs: readonly string[]) => globs.map((g) => rootedGlob(rel, g))
+        for (const [globs, back] of [
+          [under(files.positive), under(files.negative)],
+          [root.positive, root.negative],
+        ] as const) {
+          if (globs.length === 0) continue
+          const [some, none] = [anyTaskGlob(asTrees(globs)), anyTaskGlob(asTrees(back))]
+          declared.push({ task: `${name}#${task}`, holds: (file) => some(file) && !none(file) })
+        }
+      }
+    }
+  } catch {
+    // quiet: with no config to ask, every write is named, as it ran
+    return writers
+  }
+  return writers.filter((w) => !declared.some((d) => d.task !== w.taskId && d.holds(w.file)))
 }
 
 const WRITTEN_TODO =
