@@ -53,6 +53,14 @@ export async function saveVerdict(
   ran: Attempts,
   check: KeyCheck,
 ): Promise<SaveVerdict> {
+  try {
+    return await verdictOf(m, ran, check)
+  } finally {
+    m.guard.unwatch()
+  }
+}
+
+async function verdictOf(m: MissRun, ran: Attempts, check: KeyCheck): Promise<SaveVerdict> {
   const { args, policy, hash } = m
   const passed = ran.exitCode === 0
   if (passed && policy.save && (policy.deferred || ran.result.outputs?.kind === 'deferred')) {

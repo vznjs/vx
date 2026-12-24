@@ -83,6 +83,7 @@ function fake(f: Fake = {}): { m: MissRun; ran: Attempts; warned: string[] } {
     guard: {
       own: async () => ('own' in f ? f.own : {}),
       whileDating: (redate: () => Promise<void>) => redate(),
+      unwatch: () => {},
     },
     sandbox: {
       violations: [],

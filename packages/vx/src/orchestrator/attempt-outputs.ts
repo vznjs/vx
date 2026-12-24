@@ -6,7 +6,7 @@
 // the pass never wrote, if a literal path, fails it (`missingOutputs`).
 
 import path from 'node:path'
-import { copyFileSync, lstatSync, lutimesSync, readdirSync, rmSync } from 'node:fs'
+import { copyFileSync, lstatSync, lutimesSync, readdirSync, rmSync, type Stats } from 'node:fs'
 import {
   changedUnder,
   cleanOutputPaths,
@@ -120,6 +120,7 @@ import {
   noteOwnFiles,
   tookFiles,
 } from './kept-notes.js'
+import { IndexWatch } from './index-watch.js'
 import { bracketLiteralHint } from './miss-save.js'
 import { EMPTY_BLOB, heldBlobs, heldStat, outputFolders, wipedFolders } from './task-hash.js'
 import type { TaskPolicy } from './task-policy.js'
@@ -220,9 +221,8 @@ export class OutputGuard {
   private moved: string | undefined
   /** Ones git laid its own version of over a user's edit, while the command ran. */
   private readonly thrownAway = new Set<string>()
-  private looking: ReturnType<typeof setInterval> | undefined
-  /** Each time of git's index seen at rest, with the last look at it. */
-  private readonly looks: { at: number; index: number }[] = []
+  /** Tells what git wrote from what the command did, while it runs. */
+  private index: IndexWatch | undefined
   /** A committed file changed after the key was taken and before the command. */
   private late: string | undefined
   /** The committed files `noteLeft` judged, as it found them; `bytes` where times move by themselves (`timesMayMove`). */
@@ -913,7 +913,7 @@ export class OutputGuard {
           some.map((g) => String(g.ws) + g.glob),
         )
     }
-    this.lookAtIndex()
+    if (!passed) this.unwatch()
     const { starts } = this
     if (starts === undefined || starts.size + this.passedBy.size === 0) return
     const root = this.args.run.workspaceRoot
@@ -1036,7 +1036,6 @@ export class OutputGuard {
    * nothing says whether the pass wrote the file.
    */
   dropFound(elsewhere = false): void {
-    clearInterval(this.looking)
     const { run, node, log } = this.args
     const root = run.workspaceRoot
     const aside: string[] = []
@@ -1440,13 +1439,20 @@ export class OutputGuard {
     const { run } = this.args
     if (this.starts === undefined || run.gitFilesCache?.indexMoved() !== true) return undefined
     const asked = new Map<string, readonly string[] | undefined>()
+    const made = new Map<string, Stats>()
     for (const [abs, { at, git, now, born }] of this.starts) {
       const was = [git, now].filter((oid) => oid !== undefined)
       if (was.length === 0) continue
       const st = heldStat(abs)
-      if (st === undefined || identityOf(st) === at || this.writtenSinceGit(st)) continue
+      if (st === undefined || identityOf(st) === at) continue
       // Zero where the disk keeps no such time.
-      if (st.birthtimeMs === 0 || st.birthtimeMs !== born) asked.set(abs, was)
+      if (st.birthtimeMs !== 0 && st.birthtimeMs === born) continue
+      asked.set(abs, was)
+      made.set(abs, st)
+    }
+    if (made.size > 0 && this.index !== undefined) {
+      const may = await this.index.mayHaveMade(run.workspaceRoot, made)
+      for (const abs of made.keys()) if (!may.has(abs)) asked.delete(abs)
     }
     // Neither there nor in the index as the command started: a branch brought it.
     const git = run.gitFilesCache
@@ -1526,30 +1532,17 @@ export class OutputGuard {
     return out
   }
 
-  /**
-   * Looks at git's index while the command runs. `git status`, `git diff` and
-   * a commit record a file the command wrote with git's own bytes as a checkout
-   * does; a look between the two says that git had not written since the file.
-   */
   private watchIndex(): void {
-    clearInterval(this.looking)
-    if ((this.starts?.size ?? 0) === 0) return
-    this.looking = setInterval(() => this.lookAtIndex(), 250)
-    this.looking.unref()
+    this.unwatch()
+    const git = this.args.run.gitFilesCache
+    if (git === undefined || (this.starts?.size ?? 0) === 0) return
+    this.index = new IndexWatch(git)
+    this.index.start()
   }
 
-  private lookAtIndex(): void {
-    const at = Date.now()
-    const index = this.args.run.gitFilesCache?.indexAtRest()
-    if (index === undefined) return
-    const last = this.looks.at(-1)
-    if (last?.index === index) last.at = at
-    else this.looks.push({ at, index })
-  }
-
-  private writtenSinceGit(st: { ctimeMs: number }): boolean {
-    // The kernel's clock ticks up to 10 ms behind.
-    return this.looks.some(({ at, index }) => index < st.ctimeMs && st.ctimeMs < at - 10)
+  /** Whether its outputs are its own is judged: git's index is watched no longer. */
+  unwatch(): void {
+    this.index?.stop()
   }
 
   /** Whether the command itself runs `git add`: git came after the file, the second time in a row for one key. */

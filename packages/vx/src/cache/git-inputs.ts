@@ -1827,17 +1827,20 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     }
   }
 
+  /** Where git keeps the index this run was listed from. */
+  indexFile(): string | undefined {
+    return this.listedIndex?.file
+  }
+
   /**
-   * The index's own time (ms) while no git command holds its lock, else
-   * undefined. A checkout writes its files under that lock and dates the index
-   * after them: a file written after this time and before the look is not git's.
+   * The index as it lies: which one it is, and when (ms) git began it (0
+   * where the disk keeps no such time) and put it there.
    */
-  indexAtRest(): number | undefined {
-    if (this.listedIndex === undefined) return undefined
-    const { file } = this.listedIndex
-    // The lock first: a checkout that ends between the two looks shows its new time.
-    if (lstatOrAbsent(`${file}.lock`) !== undefined) return undefined
-    return lstatOrAbsent(file)?.mtimeMs
+  indexNow(): { id: string; from: number; to: number } | undefined {
+    const st = this.listedIndex === undefined ? undefined : lstatOrAbsent(this.listedIndex.file)
+    if (st === undefined) return undefined
+    const { ino, birthtimeMs: from, ctimeMs: to } = st
+    return { id: `${ino}:${from}:${to}`, from, to }
   }
 
   /**
@@ -4374,22 +4377,35 @@ function eachBlob(
   }
 }
 
+export interface Recorded {
+  oid: string
+  written: string
+  ctimeMs: number
+  mtimeMs: number
+  /** Its low 32 bits. */
+  ino: number
+}
+
 /**
  * What git's index says of `files` (absolute): the version, and the ctime and
  * inode of the file on disk as git last wrote it, or found it to hold that
- * version (`git status`, `git add`).
+ * version (`git status`, `git add`). `index`: another index file than git's own.
  */
 export async function recordedByGit(
   workspaceRoot: string,
   files: Iterable<string>,
-): Promise<Map<string, { oid: string; written: string; ctimeMs: number }>> {
-  const held = new Map<string, { oid: string; written: string; ctimeMs: number }>()
+  index?: string,
+): Promise<Map<string, Recorded>> {
+  const held = new Map<string, Recorded>()
   for (const [dir, group] of byRepo(workspaceRoot, files)) {
     let out: string
     try {
       const proc = Bun.spawn({
         cmd: gitOf(dir, group, 'ls-files', '-s', '-z', '--debug'),
-        env: listingEnv(dir, workspaceRoot),
+        env: {
+          ...listingEnv(dir, workspaceRoot),
+          ...(index === undefined ? {} : { GIT_INDEX_FILE: index }),
+        },
         cwd: dir,
         stdout: 'pipe',
         stderr: 'ignore',
@@ -4403,14 +4419,16 @@ export async function recordedByGit(
     const asked = new Map(group.map((f) => [relPosix(dir, f), f]))
     // `<mode> <oid> 0\t<path>\0  ctime: <s>:<ns>\n  mtime: …\n  dev: <n>\tino: <n>\n …`
     const entry =
-      /(\d{6}) ([0-9a-f]+) 0\t([^\0]+)\0 +ctime: (\d+):(\d+)\n[^\n]*\n +dev: \d+\tino: (\d+)\n/g
-    for (const [, mode, oid, rel, s, ns, ino] of out.matchAll(entry)) {
+      /(\d{6}) ([0-9a-f]+) 0\t([^\0]+)\0 +ctime: (\d+):(\d+)\n +mtime: (\d+):(\d+)\n +dev: \d+\tino: (\d+)\n/g
+    for (const [, mode, oid, rel, s, ns, ms, mns, ino] of out.matchAll(entry)) {
       const abs = asked.get(rel!)
       if (abs === undefined) continue
       held.set(abs, {
         oid: fileIdentity(mode!, oid!),
         written: `${s}:${ns}:${ino}`,
         ctimeMs: Number(s) * 1000 + Number(ns) / 1e6,
+        mtimeMs: Number(ms) * 1000 + Number(mns) / 1e6,
+        ino: Number(ino),
       })
     }
   }

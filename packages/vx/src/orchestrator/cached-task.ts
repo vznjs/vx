@@ -409,7 +409,10 @@ async function runMiss(
     ran = await runAttempts(m, wallclockStartNs, back?.soFar)
   } catch (err) {
     // The try here after a failed one far away starts from the same copies.
-    if (!(err instanceof GivenBack && (err.soFar?.attempt ?? 0) > 0)) m.guard.dropFound()
+    if (!(err instanceof GivenBack && (err.soFar?.attempt ?? 0) > 0)) {
+      m.guard.unwatch()
+      m.guard.dropFound()
+    }
     throw err
   }
   m.guard.dropFound(!isLocalExecutor(args.executor))

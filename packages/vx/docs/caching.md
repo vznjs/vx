@@ -1528,9 +1528,10 @@ that vx wrote over of each such file are kept under
 When git puts a committed output back while its command runs
 (`git checkout dist`, a stash or a reset in another terminal), the result is
 not saved: git's version is not what these sources make. Git's index tells
-which files git wrote; `git status` beside a build is told apart by when the
-index changed. A command that runs `git add` itself looks much the
-same: it is told by git coming after the file, twice in a row for one key.
+which files git wrote. A `git status` or `git add`, by the command or beside
+it, is told apart by when git held its index's lock. Where the system does not
+tell vx each change of the index (macOS), a command that stages its own output
+is saved once git came after the file twice in a row for one key.
 
 Git may also bring another version while the command runs (a branch switch, a
 pull) and the command writes on top of it. That result is not saved, and the

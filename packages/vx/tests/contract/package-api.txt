@@ -195,7 +195,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   indexMoved(): boolean
   indexBegunAfter(st: Stats): boolean
   indexLocked(): { at: number; until: number } | undefined
-  indexAtRest(): number | undefined
+  indexFile(): string | undefined
+  indexNow(): { id: string; from: number; to: number } | undefined
   cleanAtListing(abs: string): string | undefined
   noteClean(clean: (abs: string) => string | undefined): void
   oidsFor(projectDir: string): ReadonlyMap<string, string> | undefined
