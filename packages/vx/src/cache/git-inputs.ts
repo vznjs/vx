@@ -928,7 +928,10 @@ export class GitFilesCache extends Map<string, readonly string[]> {
 
   /** The gitlinks git listed, absolute: each holds a repository of its own. */
   private readonly gitlinks = new Set<string>()
-  private readonly nestedListed = new Set<string>()
+  /** The nested repositories listed, by the state of their index then. */
+  private readonly nestedListed = new Map<string, string | undefined>()
+  /** The files their index names only since it was first listed. */
+  private readonly nestedSince = new Set<string>()
 
   noteGitlinks(workspaceRoot: string, gitlinks: Iterable<string>): void {
     this.top = workspaceRoot
@@ -945,10 +948,14 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     for (const link of gitlinks) this.gitlinks.add(link)
   }
 
-  /** What the repository at `repo`, nested in the workspace's, tracks: its own git says, once. */
+  /** What the repository at `repo`, nested in the workspace's, tracks: its own git says, again once its index moved. */
   private listNested(repo: string): void {
-    if (this.nestedListed.has(repo)) return
-    this.nestedListed.add(repo)
+    const stamp = indexStampOf(path.join(gitFolderOf(repo), 'index'))
+    if (this.nestedListed.has(repo) && this.nestedListed.get(repo) === stamp) return
+    if (this.nestedListed.has(repo))
+      for (const abs of listTracked(repo, outsideRepoEnv()).files)
+        if (!this.isTracked(abs)) this.nestedSince.add(abs)
+    this.nestedListed.set(repo, stamp)
     this.listRepo(repo, [], outsideRepoEnv())
   }
 
@@ -968,6 +975,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    */
   committedIn(dir: string): (abs: string) => boolean {
     let listed = false
+    let repo: string | undefined
+    let lookedMs = 0
     const gitlinks = new Map<string, boolean>()
     const since = this.trackedSince(dir)
     return (abs) => {
@@ -978,9 +987,13 @@ export class GitFilesCache extends Map<string, readonly string[]> {
         // as committed and the clean deleted the submodule's committed
         // outputs. Its own git lists them. Looked for up to the workspace
         // root: a run of that one project lists no more than its folder.
-        const repo = this.top === null ? undefined : nestedRepoOf(dir, this.top)
-        if (repo !== undefined) this.listNested(repo)
-        else if (!this.covers(dir)) this.listRepo(dir, [dir])
+        repo = this.top === null ? undefined : nestedRepoOf(dir, this.top)
+        if (repo === undefined && !this.covers(dir)) this.listRepo(dir, [dir])
+      }
+      // A pull may bring files while its task waits; one look answers a burst.
+      if (repo !== undefined && performance.now() - lookedMs > 5) {
+        this.listNested(repo)
+        lookedMs = performance.now()
       }
       for (let p = abs; p.length > dir.length; p = path.dirname(p)) {
         if (!this.isTracked(p)) continue
@@ -1002,6 +1015,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
 
   /** Whether git tracks `abs` only since the listing: no key of this run names it. */
   broughtSince(abs: string): boolean {
+    if (this.nestedSince.has(abs)) return true
     if (!this.indexMoved()) return false
     for (let p = abs; p !== path.dirname(p); p = path.dirname(p))
       if (this.isTracked(p)) return false
@@ -1868,7 +1882,26 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   /** Whether git wrote its index since the listing, with nothing learned from it (`stagedOids` learns). */
   indexMoved(): boolean {
     const { listedIndex } = this
-    return listedIndex !== undefined && indexStampOf(listedIndex.file) !== listedIndex.stamp
+    if (listedIndex !== undefined && indexStampOf(listedIndex.file) !== listedIndex.stamp)
+      return true
+    for (const [file, stamp] of this.nestedIndexes) if (indexStampOf(file) !== stamp) return true
+    return false
+  }
+
+  /** The index of each repository below the workspace's (a submodule) that holds a task's outputs, as its first command began. */
+  private readonly nestedIndexes = new Map<string, string | undefined>()
+
+  /** The repository `dir` lies in, where it is one below the workspace's. */
+  nestedRepo(dir: string): string | undefined {
+    return this.top === null ? undefined : nestedRepoOf(dir, this.top)
+  }
+
+  /** `indexMoved` looks at the index of `dir`'s own repository too, where it has one. */
+  watchNested(dir: string, workspaceRoot: string): void {
+    const repo = nestedRepoOf(dir, workspaceRoot)
+    if (repo === undefined) return
+    const file = path.join(gitFolderOf(repo), 'index')
+    if (!this.nestedIndexes.has(file)) this.nestedIndexes.set(file, indexStampOf(file))
   }
 
   /**
@@ -2539,6 +2572,18 @@ function expandNestedRepos(
     for (const f of inner.undecodable) undecodable.push(`${nested}/${f}`)
   }
   return { files: out ?? files, undecodable }
+}
+
+/** Where the repository at `repo` keeps its index: its `.git`, or where that file points. */
+function gitFolderOf(repo: string): string {
+  const at = path.join(repo, '.git')
+  try {
+    const to = /^gitdir:\s*(.+)$/m.exec(readFileSync(at, 'utf8'))
+    if (to !== null) return path.resolve(repo, to[1]!.trim())
+  } catch {
+    // A folder.
+  }
+  return at
 }
 
 /** The repository nested below `workspaceRoot` that `dir` (absent or not) is or lies in: the nearest `.git`. */

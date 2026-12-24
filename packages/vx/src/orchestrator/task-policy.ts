@@ -44,6 +44,8 @@ export interface TaskPolicy {
   readonly additive: boolean
   /** `outputs.clean: false`: the first attempt finds its last outputs. */
   readonly keepOutputs: boolean
+  /** Its outputs are cleared before it runs, and no other task writes there. */
+  readonly clearsAlone: boolean
   readonly sandboxed: boolean
   /** `retries` set by the task or the run, an explicit 0 included. */
   readonly retriesSet: boolean
@@ -170,6 +172,7 @@ export function taskPolicy(args: ExecuteArgs): TaskPolicy {
   const remoteOff = (axis: 'remoteRead' | 'remoteWrite'): boolean =>
     cache.hasRemote === true && !policy[axis]
   const additive = (node.addsToOutputsOf?.length ?? 0) > 0
+  const keepOutputs = (cfgOut?.clean ?? args.run.cleanOutputs ?? true) === false
   const retriesSet = exec.retries !== undefined || args.run.retries !== undefined
   const maxAttempts = 1 + (exec.retries ?? args.run.retries ?? 0)
   return {
@@ -194,7 +197,8 @@ export function taskPolicy(args: ExecuteArgs): TaskPolicy {
     // `outputs.clean: false` leaves the outputs to the first attempt's
     // command and saves whatever they hold after it: the user opted out of
     // the clean-tree guarantee.
-    keepOutputs: (cfgOut?.clean ?? args.run.cleanOutputs ?? true) === false,
+    keepOutputs,
+    clearsAlone: !keepOutputs && !additive && (node.outputsAddedToBy?.length ?? 0) === 0,
     sandboxed: exec.sandbox !== undefined,
     retriesSet,
     maxAttempts,
