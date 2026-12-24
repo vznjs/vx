@@ -376,3 +376,115 @@ it(
   },
   TIMEOUT,
 )
+
+it.each([
+  ['vx cache clean', ''],
+  ['a first run with --no-cache', '--no-cache'],
+  ['a build outside vx', 'by hand'],
+])(
+  'an edit after %s leaves the other pages of a kept dist two tasks fill, and in the cache',
+  async (_, how) => {
+    await setUp(`{ gen: ${task('js', "inputs: { files: ['src/**', 'inc.mjs'] },").replace(", '.rec-js'", '')},
+      build: { dependsOn: ['gen'], exec: { command: 'cp page dist/index.html' },
+        inputs: { files: ['page'] }, outputs: { files: ['dist/*.html'] }, cache: true } }`)
+    await writeFile(path.join(app, 'page'), 'page')
+    if (how === 'by hand') {
+      const r = Bun.spawnSync([process.execPath, 'inc.mjs', 'js', '.rec-js'], { cwd: app })
+      expect(r.exitCode).toBe(0)
+    } else {
+      const r = await vx(root, ['run', 'packages/app#build', ...(how === '' ? [] : [how])])
+      expect(r.code, r.text).toBe(0)
+      if (how === '') await vx(root, ['cache', 'clean'])
+    }
+    for (const v of ['v2', 'v3']) {
+      await src('one', v)
+      await run()
+      expect(dist()).toEqual(['index.html', 'one.js', 'two.js'])
+      expect(holds('one.js')).toBe(v)
+    }
+    await fresh()
+    expect(dist()).toEqual(['index.html', 'one.js', 'two.js'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'an edit after a hit in a new checkout is saved, though an uncached later task added a page',
+  async () => {
+    await setUp(`{ gen: ${task('js', "inputs: { files: ['src/**', 'inc.mjs'] },")},
+      build: { dependsOn: ['gen'], exec: { command: 'echo page > dist/index.html' },
+        inputs: { files: ['page'] }, outputs: { files: ['dist/*.html'] }, cache: false } }`)
+    await run()
+    await rm(path.join(root, '.vx/cache/kept'), { recursive: true, force: true })
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await rm(path.join(app, '.rec-js'))
+    await run()
+    await src('one', 'v2')
+    expect(await run()).not.toContain('not saved')
+    expect(dist()).toEqual(['index.html', 'one.js', 'two.js'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'files a later task wrote again are in the next build once their own entry is gone',
+  async () => {
+    await setUp(`{ gen: ${task('js', "inputs: { files: ['src/**', 'inc.mjs'] },")},
+      build: { dependsOn: ['gen'], exec: { command: 'for f in dist/*.js; do echo signed >> $f; done' },
+        inputs: { files: [] }, outputs: { files: ['dist/**'] }, cache: true } }`)
+    await run()
+    const db = new Database(path.join(root, '.vx/cache/cache.db'))
+    expect(db.run("DELETE FROM entries WHERE task LIKE '%gen'").changes).toBe(1)
+    db.close()
+    await src('one', 'v2')
+    await run()
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await rm(path.join(app, '.rec-js'))
+    const r = await vx(root, ['run', 'packages/app#gen'])
+    expect(r.code, r.text).toBe(0)
+    expect(dist()).toEqual(['one.js', 'two.js'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'an edit after one --no-cache run leaves the pages a last task wrote again beside an uncached one',
+  async () => {
+    await setUp(`{ gen: ${task('js', "inputs: { files: ['src/**', 'inc.mjs'] },").replace(", '.rec-js'", '')},
+      page: { dependsOn: ['gen'], exec: { command: 'echo page > dist/index.html' },
+        inputs: { files: [] }, outputs: { files: ['dist/*.html'] } },
+      build: { dependsOn: ['page'], exec: { command: 'for f in dist/*.js; do grep -q signed $f || echo signed >> $f; done' },
+        inputs: { files: [] }, outputs: { files: ['dist/**'] }, cache: true } }`)
+    await run()
+    await src('new', 'v1')
+    const r = await vx(root, ['run', 'packages/app#build', '--no-cache'])
+    expect(r.code, r.text).toBe(0)
+    await src('one', 'v2')
+    await run()
+    const all = ['index.html', 'new.js', 'one.js', 'two.js']
+    expect(dist()).toEqual(all)
+    await fresh()
+    expect(dist()).toEqual(all)
+    for (const f of all.slice(1)) expect(holds(f).match(/signed/g)).toEqual(['signed'])
+  },
+  TIMEOUT,
+)
+
+it.each([true, false])(
+  'pages built outside vx stay once a later task wrote them again (cached: %p)',
+  async (cache) => {
+    await setUp(`{ gen: ${task('js', "inputs: { files: ['src/**', 'inc.mjs'] },")},
+      build: { dependsOn: ['gen'], exec: { command: 'for f in dist/*.js; do grep -q signed $f || echo signed >> $f; done' },
+        inputs: { files: [] }, outputs: { files: ['dist/**'] }, cache: ${cache} } }`)
+    const r = Bun.spawnSync([process.execPath, 'inc.mjs', 'js', '.rec-js'], { cwd: app })
+    expect(r.exitCode).toBe(0)
+    for (const v of ['v2', 'v3', 'v4']) {
+      await src('one', v)
+      await run()
+      expect(dist()).toEqual(['one.js', 'two.js'])
+    }
+    await fresh()
+    expect(dist()).toEqual(['one.js', 'two.js'])
+  },
+  TIMEOUT,
+)

@@ -280,6 +280,8 @@ export class OutputGuard {
   private deleted: string | undefined
   /** What lay in the outputs as a command started that they were not cleaned for (`asItLies`). */
   private readonly lain = new Map<string, string>()
+  /** Nothing noted who made `lain` (`unknownFound`). */
+  private unknown = false
   /** Copies made before the first attempt, unsaid (`Note.unsure`). */
   private asked: Unsure[] = []
   /** Copies of the files found, while `retries` can follow. */
@@ -759,9 +761,12 @@ export class OutputGuard {
     this.foundAt = new Map(all.map((f) => [f, lstatOrAbsent(f)?.ctimeMs]))
     const own = entriesHold(args, node)
     const theirs = adders.filter((a) => a.config.cache === true).map((a) => entriesHold(args, a))
+    const left = lastOwnFiles(args)
+    const saved = taskEntryHashes(run.cache, node.id).length > 0
     // A dependant's entry names this task's files too where it wrote them again:
-    // with none of its own left (evicted), nothing tells whose they are.
-    if (theirs.length > 0 && taskEntryHashes(run.cache, node.id).length === 0) return all.length > 0
+    // with none of its own left (evicted), its save would take them for the dependant's.
+    if (!saved && all.some((f) => left?.has(f) !== false && theirs.some((holds) => holds(f))))
+      return true
     const endedMs = lastEnded(args)
     const unknown = (committed: (f: string) => boolean) => (f: string) =>
       !own(f) &&
@@ -775,21 +780,27 @@ export class OutputGuard {
     const adds = adders.map((a) => globsHold(a.projectDir, run.workspaceRoot, a.config.outputs))
     // Named by an entry, or left by a run that saved none (`--no-cache`).
     const inEntry = entriesHold(args, node, false)
-    const left = lastOwnFiles(args)
     const ours = (f: string): boolean => inEntry(f) || left?.has(f) === true
     const rewritten = (f: string): boolean => adds.some((names) => names(f))
     const added = (f: string): boolean => rewritten(f) && !ours(f)
-    // Nothing noted here yet: nothing tells whose the files are.
-    if (
-      endedMs === Number.NEGATIVE_INFINITY ||
-      (left === undefined && taskEntryHashes(run.cache, node.id).length === 0)
-    )
-      return true
+    // Nothing noted here yet (built outside vx, or its cache is new): all stays, as
+    // under one task. A tool whose record lies elsewhere takes it for built.
+    if (left === undefined && !saved) {
+      // Whose a file a dependant names is, nothing tells: no entry is made of it.
+      this.unknown = true
+      for (const f of [...files, ...wsFiles].filter(rewritten)) {
+        const st = heldStat(f)
+        if (st !== undefined) this.lain.set(f, identityOf(st))
+      }
+      return false
+    }
+    if (endedMs === Number.NEGATIVE_INFINITY) return true
     if (!files.every(rewritten) || !wsFiles.every(rewritten)) return true
     // A dependant's page beside a record of its that this task's entry names too
     // (both lay in git): gone alone, its tool takes the page for built.
     const found = [...files, ...wsFiles]
-    if (found.some(added) && !found.every(added)) return true
+    // One its last run left is its own, though a dependant wrote it again.
+    if (found.some(added) && found.some((f) => !added(f) && left?.has(f) !== true)) return true
     const rels = files.filter(added).map((f) => relPosix(node.projectDir, f))
     const wsRels = wsFiles.filter(added).map((f) => relPosix(run.workspaceRoot, f))
     await cleanOutputPaths({
@@ -853,12 +864,19 @@ export class OutputGuard {
     } catch {
       return // The save refuses such outputs in its own words; a failed run keeps its own exit.
     }
+    const wrote = (f: string): boolean => foundAt.get(f) !== lstatOrAbsent(f)?.ctimeMs
+    const made = now.filter(wrote)
+    // Kept, with nothing noted: its own too, but for what only a dependant writes, one
+    // whose outputs name nothing this command wrote (`dist/*.html` beside pages in `.js`).
+    const others = !this.unknown
+      ? []
+      : (args.run.overlapping?.get(args.node.id) ?? [])
+          .map((a) => globsHold(a.projectDir, args.run.workspaceRoot, a.config.outputs))
+          .filter((names) => made.length > 0 && !made.some(names))
+    const kept = (f: string): boolean => this.unknown && !others.some((names) => names(f))
     noteOwnFiles(
       args,
-      now.filter(
-        (f) =>
-          before?.has(f) === true || inEntry(f) || foundAt.get(f) !== lstatOrAbsent(f)?.ctimeMs,
-      ),
+      now.filter((f) => before?.has(f) === true || inEntry(f) || wrote(f) || kept(f)),
     )
   }
 
@@ -1676,7 +1694,7 @@ export class OutputGuard {
     const lying = this.leftLying()
     if (lying !== undefined)
       return this.unsaved(
-        `${relPosix(this.args.run.workspaceRoot, lying)} is of an earlier build: the next one starts clean`,
+        `${relPosix(this.args.run.workspaceRoot, lying)} ${this.unknown ? 'was there before vx first built here' : 'is of an earlier build: the next one starts clean'}`,
       )
     if (this.edited !== undefined)
       return this.unsaved(
