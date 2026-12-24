@@ -219,6 +219,8 @@ export class OutputGuard {
           git?: string | undefined
           /** The same as the command starts, where git wrote its index since the listing. */
           now?: string | undefined
+          /** What git held as the task before this one, whose result it holds, began: git may have moved since. */
+          base?: string | undefined
           born?: number
         }
       >
@@ -890,7 +892,8 @@ export class OutputGuard {
           this.noted.add(relPosix(run.workspaceRoot, abs))
         continue
       }
-      if (laid?.(abs) === true) this.noted.add(relPosix(run.workspaceRoot, abs))
+      const theirNote = laid?.(abs) === true ? noteAt(run.workspaceRoot, abs, st) : undefined
+      if (theirNote !== undefined) this.noted.add(relPosix(run.workspaceRoot, abs))
       const keyed = laid?.(abs) === true ? undefined : held?.get(abs)
       // Laid just now, with its date: another one is of a save since, and the
       // command starts from that. Named by the key's start, the next run laid
@@ -933,6 +936,7 @@ export class OutputGuard {
         was: st,
         own,
         git: git.stagedOid(abs) ?? git.cleanAtListing(abs),
+        base: theirNote?.git,
         born: st.birthtimeMs,
       })
     }
@@ -986,7 +990,7 @@ export class OutputGuard {
     const judged = new Map<string, { id: string; bytes?: string | undefined }>()
     this.judged = judged
     const drifts = timesMayMove(root)
-    for (const [abs, { at, was, own, git, now: asked }] of starts) {
+    for (const [abs, { at, was, own, git, now: asked, base }] of starts) {
       const st = heldStat(abs)
       if (st === undefined) {
         const again = at !== undefined || removedLast(root, this.args.node.id, abs)
@@ -1038,7 +1042,7 @@ export class OutputGuard {
           abs,
           start: own,
           // Unstaged while the command ran, git's index holds `HEAD`'s again.
-          git: own === undefined ? (asked ?? git) : undefined,
+          git: own === undefined ? (base ?? asked ?? git) : undefined,
           ...seen,
           unsure: before === undefined ? 'new' : before.has(relPosix(root, abs)) || undefined,
         })
@@ -1792,6 +1796,9 @@ export class OutputGuard {
     const rels = added.map((f) => relPosix(root, f))
     if (rels.length > 0)
       await cleanOutputPaths({ projectDir: root, rels, outputs: outs, committed })
+    // A page git holds that was gone (`rm -rf dist`) and the failed attempt made:
+    // left there, a tool's record names pages the clean above took.
+    this.checkCommitted(root, rels, committed, before)
     return rels
   }
 }

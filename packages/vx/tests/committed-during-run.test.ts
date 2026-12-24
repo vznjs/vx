@@ -160,3 +160,32 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'text unstaged while the first of two tasks ran starts the next build of both',
+  async () => {
+    await setUp(
+      `{ dependsOn: ['gen'], exec: { command: 'echo end >> out/page' }, inputs: { files: ['src/**'] },
+         outputs: { files: ['out/**'] }, cache: true },
+       gen: { exec: { command: 'cat src/a >> out/page; [ ! -e .t ] || { rm .t; git restore --staged .; }' },
+         inputs: { files: ['src/**'] }, outputs: { files: ['out/**'] }, cache: true }`,
+      { 'src/a': 'a\n', 'out/page': 'old text\n' },
+    )
+    await Bun.write(
+      at('.vx/workspace.mjs'),
+      workspaceWith('run: { rules: { exclusiveOutputs: false } }'),
+    )
+    git(root, 'commit', '-q', '-a', '-m', 'rules')
+    build()
+    await Bun.write(at('out/page'), 'new text\n')
+    git(root, 'add', '-A')
+    build()
+    for (const next of ['b\n', 'c\n']) {
+      await Bun.write(at('src/a'), next)
+      await Bun.write(at('.t'), '')
+      build()
+      expect(await text('out/page')).toBe(`new text\n${next}end\n`)
+    }
+  },
+  TIMEOUT,
+)

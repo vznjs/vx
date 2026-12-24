@@ -494,34 +494,43 @@ it(
   TIMEOUT,
 )
 
+const text = (file: string, to: string) => writeFile(path.join(app, file), `${to}\n`)
+
+/** Three tools that fill one committed `dist` in turn, each with a record of its own there. */
+async function threeSteps(clean = ', clean: false'): Promise<void> {
+  const step = (name: string, after: string): string =>
+    `{ ${after} exec: { command: 'sh tool.sh ${name}', retries: 1 }, inputs: { files: ['${name}/**'] },
+         outputs: { files: ['dist/**']${clean} }, cache: true }`
+  await setUp(
+    `{ one: ${step('lib', '')}, two: ${step('css', "dependsOn: ['one'],")}, build: ${step('types', "dependsOn: ['two'],")} }`,
+  )
+  await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+  await writeFile(
+    path.join(app, 'tool.sh'),
+    `[ ! -e $1/TYPO ] || exit 1
+mkdir -p dist; r=dist/.rec-$1; touch $r
+for f in a b c; do
+  if [ ! -e $1/$f ]; then rm -f dist/$f.$1
+  elif ! grep -qxF "$f $(cat $1/$f)" $r; then cp $1/$f dist/$f.$1; fi
+done
+n=$(for f in a b c; do [ ! -e $1/$f ] || echo "$f $(cat $1/$f)"; done)
+[ "$n" = "$(cat $r)" ] || echo "$n" > $r
+[ ! -e once-$1 ] || { rm once-$1; exit 1; }
+`,
+  )
+  for (const dir of ['lib', 'css', 'types']) {
+    await mkdir(path.join(app, dir))
+    for (const f of ['a', 'b']) await text(`${dir}/${f}`, 'v1')
+  }
+  await run()
+  gitIn(root)('add', '-A')
+  gitIn(root)('commit', '-q', '-m', 'dist')
+}
+
 it(
   'a build that fails after the shared committed dist was deleted lays no old page beside the new ones',
   async () => {
-    // As tools that keep a record each, in the folder they fill together.
-    const step = (name: string, after: string): string =>
-      `{ ${after} exec: { command: 'sh tool.sh ${name}' }, inputs: { files: ['${name}/**'] },
-         outputs: { files: ['dist/**'], clean: false }, cache: true }`
-    await setUp(
-      `{ one: ${step('lib', '')}, two: ${step('css', "dependsOn: ['one'],")}, build: ${step('types', "dependsOn: ['two'],")} }`,
-    )
-    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
-    await writeFile(
-      path.join(app, 'tool.sh'),
-      `[ ! -e $1/TYPO ] || exit 1
-mkdir -p dist; r=dist/.rec-$1; touch $r
-for f in a b; do grep -qxF "$f $(cat $1/$f)" $r || cp $1/$f dist/$f.$1; done
-n=$(for f in a b; do echo "$f $(cat $1/$f)"; done)
-[ "$n" = "$(cat $r)" ] || echo "$n" > $r
-`,
-    )
-    const text = (file: string, to: string) => writeFile(path.join(app, file), `${to}\n`)
-    for (const dir of ['lib', 'css', 'types']) {
-      await mkdir(path.join(app, dir))
-      for (const f of ['a', 'b']) await text(`${dir}/${f}`, 'v1')
-    }
-    await run()
-    gitIn(root)('add', '-A')
-    gitIn(root)('commit', '-q', '-m', 'dist')
+    await threeSteps()
     await text('lib/a', 'v2')
     await run()
     await rm(path.join(app, 'dist'), { recursive: true })
@@ -665,3 +674,17 @@ it(
   },
   TIMEOUT,
 )
+
+for (const clean of ['', ', clean: false'])
+  it(
+    `a new page of a second step tried again is in a committed dist that was deleted${clean}`,
+    async () => {
+      await threeSteps(clean)
+      await rm(path.join(app, 'dist'), { recursive: true })
+      await text('css/c', 'v1')
+      await text('once-css', '')
+      await run()
+      expect(dist().filter((f) => f.endsWith('.css'))).toEqual(['a.css', 'b.css', 'c.css'])
+    },
+    TIMEOUT,
+  )
