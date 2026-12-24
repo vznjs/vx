@@ -74,6 +74,9 @@ describe.skipIf(!available)('what vx makes for a write grant', () => {
     // The pattern names `dist` itself too.
     ['rm -rf dist; cp -r public dist', ['dist/**'], ['dist/', '*'], 'index.html'],
     ['cp -r public dist', ['dist'], ['dist/', 'dist*'], 'index.html'],
+    // A folder in it granted too, as a preset's `dist/` beside a tool's own.
+    ['cp -r public dist', ['dist'], ['dist/', 'dist/types/'], 'index.html'],
+    ['rm -rf dist; cp -r public dist', ['dist/**'], ['dist/**', '@/dist/types/**'], 'index.html'],
     ['mkdir t && cp public/index.html t/ && mv t dist', ['dist'], ['dist/', 't'], 'index.html'],
     // The outputs name what is in the folder: it stands, empty.
     ['cp public/index.html dist/', ['dist/**'], ['dist/'], 'index.html'],

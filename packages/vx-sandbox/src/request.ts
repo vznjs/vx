@@ -950,6 +950,35 @@ export function reachedWithheld(
 }
 
 /**
+ * The write grants less each folder named inside another one named (`dist/`,
+ * `dist/types/`): it grants nothing more, and its own mount kept `dist` there,
+ * so `cp -r public dist` landed in `dist/public` and `rm -rf dist` failed.
+ * One a link leads elsewhere stays, and so does one in a grant that is not
+ * inside the project: `/tmp` holds the project of a checkout there, walled off.
+ */
+function withoutNested(grants: readonly string[], projectDir: string): readonly string[] {
+  if (process.platform !== 'linux' || grants.length < 2) return grants
+  const at = grants.map((grant) => {
+    const named = grant.replace(/\/\*\*$/, '/')
+    return /[*?[\]{}!\\]/.test(named) ? undefined : path.resolve(projectDir, expandHome(named))
+  })
+  const kept = grants.filter((grant, i) => {
+    const inner = at[i]
+    if (inner === undefined || !/\/(?:\*\*)?$/.test(grant)) return true
+    return !at.some(
+      (o) =>
+        o !== undefined &&
+        o !== inner &&
+        o !== projectDir &&
+        atOrUnder(o, projectDir) &&
+        atOrUnder(inner, o) &&
+        atOrUnder(toRealPath(inner), toRealPath(o)),
+    )
+  })
+  return kept.length === grants.length ? grants : kept
+}
+
+/**
  * The write grants with a place in the project named by its whole path, or
  * under `~`, spelled from the project: what vx makes, takes back and lays as
  * a link for `dist/` it does for `<project>/dist/`.
@@ -958,8 +987,11 @@ function withProjectWrites<S extends NonNullable<ExecConfig['sandbox']>>(
   sandbox: S,
   projectDir: string,
 ): S {
-  const write = sandbox.allow?.write
-  if (write?.some((g) => path.isAbsolute(g) || g.startsWith('~')) !== true) return sandbox
+  const all = sandbox.allow?.write
+  if (all === undefined) return sandbox
+  const write = withoutNested(all, projectDir)
+  if (!write.some((g) => path.isAbsolute(g) || g.startsWith('~')))
+    return write === all ? sandbox : { ...sandbox, allow: { ...sandbox.allow, write } }
   const real = toRealPath(projectDir)
   const spelled = write.map((grant) => {
     if (!path.isAbsolute(grant) && !grant.startsWith('~')) return grant
