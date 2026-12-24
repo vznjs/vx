@@ -2,6 +2,7 @@
 // workspace's cache behaves as vx's does.
 
 import { describe, expect, it } from 'bun:test'
+import { formatSummarySection } from '../node_modules/@vzn/vx/src/report/summary.js'
 import {
   deleteWebDist,
   emptyState,
@@ -89,7 +90,6 @@ describe('what moves a key', () => {
     expect(by(r)['@demo/web#build']!.outcome).toBe('miss')
     expect(by(r)['@demo/admin#build']!.outcome).toBe('miss')
     expect(by(r)['@demo/api#build']!.outcome).toBe('up-to-date')
-    expect(terminalHtml(r)).toContain('$ vite build --minify false')
   })
 
   it('a declared env var misses the task that lists it', () => {
@@ -171,14 +171,63 @@ describe('hits and outputs', () => {
     expect(by(run(s, 'test'))['@demo/ui#test']!.outcome).toBe('up-to-date')
   })
 
-  it('prints the words vx prints on the frame', () => {
-    const s = warm()
-    deleteWebDist(s)
-    toggle(s, 'webSrc')
-    const html = terminalHtml(run(s, 'build'))
-    expect(html).toContain('success')
-    expect(html).toContain('up-to-date')
-    deleteWebDist(s)
-    expect(terminalHtml(run(s, 'build'))).toContain('restored-local')
+  it('prints a row for each task that ran and the summary vx prints', () => {
+    const s = emptyState()
+    const steps = [
+      () => {},
+      () => toggle(s, 'webSrc'),
+      () => deleteWebDist(s),
+      () => {},
+      () => {
+        deleteWebDist(s)
+        toggle(s, 'command')
+      },
+    ]
+    for (const step of steps) {
+      step()
+      const r = run(s, 'build')
+      const text = terminalHtml(r).replace(/<[^>]*>/g, '')
+      const of = (o: string) => r.results.filter((x) => x.outcome === o)
+      expect(text.split('\n').filter((l) => l.includes(' success  miss '))).toHaveLength(
+        of('miss').length,
+      )
+      const [hits, restored, ran] = [of('up-to-date'), of('restored'), of('miss')].map(
+        (l) => l.length,
+      ) as [number, number, number]
+      const real = formatSummarySection(
+        {
+          successful: 4,
+          failed: 0,
+          skipped: 0,
+          total: 4,
+          upToDate: hits,
+          restoredLocal: restored,
+          restoredRemote: 0,
+          miss: ran,
+          saved: ran,
+          spread: null,
+        } as never,
+        1000,
+        { enabled: false },
+        {
+          packageCount: 4,
+          workspaceProjectCount: 4,
+          remoteCacheEnabled: false,
+          cache: {
+            local: true,
+            localWrite: true,
+            remote: false,
+            traffic: { inFlight: 0, keys: new Map(), saves: new Map() },
+            notDownloaded: () => 0,
+          },
+        } as never,
+      )
+      // vx draws a bar beside the label and the counts under it.
+      const counts = ['projects', 'tasks', 'cache'].map((label) => {
+        const at = real.findIndex((l) => l.startsWith(`  ${label} `))
+        return `  ${label.padEnd(8)}  ${real[at + 1]!.trim()}`
+      })
+      expect(text.split('\n').slice(-3)).toEqual(counts)
+    }
   })
 })

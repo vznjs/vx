@@ -8,11 +8,8 @@
 // - `src/**` skips a file git ignores; a file no glob matches is not in the
 //   key (packages/vx/docs/caching.md, "What the key holds").
 // - A stored key is a hit. Outputs already as stored → `up-to-date`; else
-//   vx restores them → `restored-local`. A task with no outputs is always
-//   up to date on a local hit (orchestrator/hit-restore.ts, `currentHit`;
-//   report/events.ts, `outcomeWord`). A miss runs and its frame ends `success`.
-// - A hit replays the stored log (hit-restore.ts, `hitOutcome`) and its frame
-//   header is `<word> • <first 8 of key>` (report/framed-output.ts).
+//   vx restores them. A task with no outputs is always up to date on a local
+//   hit (orchestrator/hit-restore.ts, `currentHit`). A miss runs.
 // - The reason line is `vx why`'s verdict against the task's previous run:
 //   `cache key changed: <kind> <name>, …` (first three, then a count) or
 //   `cache key unchanged — …` (cli/why.ts, history/metrics.ts).
@@ -364,10 +361,6 @@ const span = (cls: string, text: string): string => `<span class="${cls}">${esc(
 const elapsed = (ms: number): string =>
   ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(2)}s`
 
-/** The frame word vx prints on the last line (report/events.ts, `outcomeWord`). */
-export const word = (o: Outcome): string =>
-  o === 'miss' ? 'success' : o === 'restored' ? 'restored-local' : 'up-to-date'
-
 const TONE: Record<Outcome, string> = { miss: 'is-warn', restored: 'is-ok', 'up-to-date': 'is-ok' }
 const SAYS: Record<Outcome, string> = {
   miss: 'cache miss · ran',
@@ -375,32 +368,35 @@ const SAYS: Record<Outcome, string> = {
   'up-to-date': 'up to date',
 }
 
-/** The run as vx's terminal frames. */
+/**
+ * What `vx run <task> --all` prints: a row for each task that ran, none for a
+ * hit, then the summary with each store's `✓` up to date, `↓` restored and
+ * `↑` saved (report/summary.ts, `formatSummarySection`).
+ */
 export function terminalHtml(r: RunResult): string {
-  const id = (t: TaskSpec) =>
-    `${span('t-id', t.id.split('#')[0]!)}${span('is-muted', '#')}${span('t-id', t.task)}`
-  const lines = [`${span('is-muted', '$')} vx run ${r.task} --all`, '']
-  for (const x of r.results) {
-    const head =
-      x.outcome === 'miss'
-        ? span('is-muted', `$ ${x.command}`)
-        : `${span('is-ok', word(x.outcome))} ${span('is-muted', `• ${x.key.slice(0, 8)}`)}`
-    lines.push(
-      `${span('is-muted', '┌─')} ${id(x.spec)} ${span('is-muted', '>')} ${head}`,
-      x.spec.task === 'build' ? span('is-ok', x.spec.log) : x.spec.log,
-      `${span('is-muted', '└─')} ${id(x.spec)} ${span('is-muted', `── (${elapsed(x.ms)}) ${word(x.outcome)}`)}`,
-      '',
-    )
+  const muted = (text: string) => span('is-muted', text)
+  const lines = [`${muted('$')} vx run ${r.task} --all`, '']
+  const ran = r.results.filter((x) => x.outcome === 'miss')
+  if (ran.length > 0) {
+    lines.push(`  ${span('t-id', 'Tasks')}     ${muted('status   cache   time  task')}`)
+    for (const { ms, spec: t } of ran)
+      lines.push(
+        `            ${span('is-ok', 'success')}  ${muted('miss')}  ${muted(elapsed(ms).padStart(5))}  ` +
+          `${span('t-id', t.id.split('#')[0]!)}${muted('#')}${span('t-id', t.task)}`,
+      )
+    lines.push('')
   }
-  const n = (o: Outcome) => r.results.filter((x) => x.outcome === o).length
-  const cache = [
-    n('miss') > 0 ? span('is-warn', `${n('miss')} miss`) : '',
-    n('up-to-date') > 0 ? span('is-ok', `${n('up-to-date')} up-to-date`) : '',
-    n('restored') > 0 ? span('is-ok', `${n('restored')} local`) : '',
-  ].filter((c) => c !== '')
+  const n = (o: Outcome, glyph: string): string => {
+    const count = r.results.filter((x) => x.outcome === o).length
+    return count === 0 ? '' : ` ${span('is-ok', `${count}${glyph}`)}`
+  }
+  const projects = new Set(r.results.map((x) => x.spec.project)).size
+  const total = (count: number) => `${muted('·')} ${muted(`${count} total`)}`
   lines.push(
-    `  ${span('is-muted', 'tasks')}   ${span('is-ok', `${r.results.length} success`)} ${span('is-muted', `${r.results.length} total`)}`,
-    `  ${span('is-muted', 'cache')}   ${cache.join(' ')}`,
+    `  ${span('t-id', 'Summary')}`,
+    `  ${muted('projects')}  ${span('is-warn', `${projects} in run`)} ${total(PROJECTS.length)}`,
+    `  ${muted('tasks')}     ${span('is-ok', `${r.results.length} success`)} ${total(r.results.length)}`,
+    `  ${muted('cache')}     ${muted('local')}${n('up-to-date', '✓')}${n('restored', '↓')}${n('miss', '↑')}`,
   )
   return lines.join('\n')
 }
