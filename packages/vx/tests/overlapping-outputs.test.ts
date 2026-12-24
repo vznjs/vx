@@ -461,8 +461,11 @@ describe('overlapping outputs: the run-end snapshot of each side', () => {
       const ws = await workspace('a', 'b', sameTree(''))
       try {
         expect((await run({ cwd: ws.root, tasks: ['tail'], log: silent })).ok).toBe(true)
-        expect(recordedFor(ws.root, 'build')).toEqual(['dist'])
-        expect(recordedFor(ws.root, 'individual')).toEqual(['dist'])
+        // The row naming who adds to the tree is no folder.
+        const dirs = (task: string): string[] =>
+          recordedFor(ws.root, task).filter((r) => !r.startsWith('.vx-adders-'))
+        expect(dirs('build')).toEqual(['dist'])
+        expect(dirs('individual')).toEqual(['dist'])
       } finally {
         await rm(ws.root, { recursive: true, force: true })
       }
@@ -1915,6 +1918,79 @@ it(
       expect(await pages()).toEqual(['a.html', 'c.html'])
       await writeFile(path.join(app, 'src/c'), '2')
       expect(await pages()).toEqual(['a.html', 'c.html'])
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+  TIMEOUT,
+)
+
+// Its folders' dates were noted while the step stood, and vouched for its file after it.
+it(
+  'overlapping outputs: a step taken out of the config leaves no file in what it added to',
+  async () => {
+    const root = await additive({ prefix: 'vx-overlap-dropped-' })
+    const config = (page: boolean): string => `export default { tasks: {
+      build: { exec: { command: 'mkdir -p dist; cp src/* dist/' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true },
+      ${
+        page
+          ? `page: { dependsOn: ['build'], exec: { command: 'cp page dist/old.html' },
+        inputs: { files: ['page'] }, outputs: { files: ['dist/*.html'] }, cache: true },`
+          : ''
+      }
+      deploy: { dependsOn: ['${page ? 'page' : 'build'}'], exec: { command: 'ls dist > site.txt' },
+        inputs: { files: [] }, outputs: { files: ['site.txt'] }, cache: true } } }`
+    const app = await addProject(root, 'app', {
+      files: { 'src/a.js': '1', page: 'p' },
+      config: config(true),
+    })
+    const deploy = async (): Promise<string> => {
+      expect((await run({ cwd: root, tasks: ['deploy'], log: silent })).ok).toBe(true)
+      return readFileSync(path.join(app, 'site.txt'), 'utf8')
+    }
+    try {
+      expect(await deploy()).toBe('a.js\nold.html\n')
+      // Past the racy window, so the run notes the folders' dates.
+      await Bun.sleep(2 * OUTPUT_DIRS_RACY_MS)
+      await deploy()
+      await writeFile(path.join(app, 'vx.config.mjs'), config(false))
+      expect(await deploy()).toBe('a.js\n')
+      expect(readdirSync(path.join(app, 'dist'))).toEqual(['a.js'])
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+  TIMEOUT,
+)
+
+// Up to date, neither the task it adds to nor the one between told it what that
+// one held, and it kept every file it found.
+it(
+  'overlapping outputs: a task past a middle one that adds nothing drops its renamed page',
+  async () => {
+    const root = await additive({ prefix: 'vx-overlap-middle-' })
+    const app = await addProject(root, 'app', {
+      files: { 'src/a.js': '1', page: 'old' },
+      config: `export default { tasks: {
+        build: { exec: { command: 'mkdir -p dist; cp src/* dist/' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true },
+        map: { dependsOn: ['build'], exec: { command: 'mkdir -p maps; echo m > maps/m' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['maps/**'] }, cache: true },
+        page: { dependsOn: ['map'], exec: { command: 'cp page dist/$(cat page).html' },
+          inputs: { files: ['page'] }, outputs: { files: ['dist/*.html'] }, cache: true } } }`,
+    })
+    const dist = async (): Promise<string[]> => {
+      expect((await run({ cwd: root, tasks: ['page'], log: silent })).ok).toBe(true)
+      return readdirSync(path.join(app, 'dist')).sort()
+    }
+    try {
+      expect(await dist()).toEqual(['a.js', 'old.html'])
+      // Past the racy window, so the next run settles what is up to date in place.
+      await Bun.sleep(2 * OUTPUT_DIRS_RACY_MS)
+      await dist()
+      await writeFile(path.join(app, 'page'), 'new')
+      expect(await dist()).toEqual(['a.js', 'new.html'])
     } finally {
       await rm(root, { recursive: true, force: true })
     }

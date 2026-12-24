@@ -43,6 +43,7 @@ import {
   statOrAbsent,
   stripTrailingSlash,
   taskGlob,
+  xxh3hex,
 } from '../util/index.js'
 import { type Logger, warnOf } from '../report/index.js'
 import { atOrUnder } from '../sandbox/index.js'
@@ -62,6 +63,24 @@ export interface OutputDirSnapshot {
    * before it wrote would stamp directories its write then moves.
    */
   atEnd?: boolean
+}
+
+const ADDERS_MARK = '.vx-adders-'
+
+export const isAddersMark = (prefix: string): boolean => prefix.startsWith(ADDERS_MARK)
+
+/**
+ * A snapshot's prefixes, with one that names no folder for the globs of the
+ * tasks adding to this tree: the snapshot excuses their files, and one that
+ * left the config leaves a stray no folder's date tells of.
+ */
+export function markAdders(
+  node: TaskNode,
+  prefixes: readonly string[] | null,
+): readonly string[] | null {
+  const added = node.outputsAddedToBy ?? []
+  if (prefixes === null || added.length === 0) return prefixes
+  return [...prefixes, ADDERS_MARK + xxh3hex(JSON.stringify(added))]
 }
 
 /**
@@ -625,10 +644,13 @@ export async function saveMiss(
     // list gets no snapshot: recording here was that same refusal (item
     // 637 deleted the fallback and nothing reddened), and the next hit
     // walks, as it did.
-    const savedDirPrefixes = outputTreePrefixes(
-      splitNegations(a.outputs).positive,
-      splitNegations(a.wsOutputs).positive,
-      WORKSPACE_OUTPUT_PREFIX,
+    const savedDirPrefixes = markAdders(
+      node,
+      outputTreePrefixes(
+        splitNegations(a.outputs).positive,
+        splitNegations(a.wsOutputs).positive,
+        WORKSPACE_OUTPUT_PREFIX,
+      ),
     )
     if (savedDirPrefixes !== null && a.outputDirSnapshots !== undefined) {
       a.outputDirSnapshots.push({

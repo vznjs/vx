@@ -66,7 +66,7 @@ import {
 } from './committed-notes.js'
 import { noteKept, tookFiles } from './kept-notes.js'
 import { laidRows } from './laid-rows.js'
-import { entryHolds } from './miss-save.js'
+import { entryHolds, isAddersMark, markAdders } from './miss-save.js'
 import { decodeOutputLog } from './output-log.js'
 import { heldStarts, heldStat } from './task-hash.js'
 import { taskPolicy } from './task-policy.js'
@@ -128,7 +128,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
   // recorded directory, and the walk that follows applies the `!`. Asked only
   // of a task that declares outputs: most hits declare none, and a warm run of
   // 1,000 such hits paid this set-up for each.
-  const dirPrefixes = anyOutputs ? dirPrefixesOf(outputs, wsOutputs) : null
+  const dirPrefixes = anyOutputs ? markAdders(node, dirPrefixesOf(outputs, wsOutputs)) : null
   // The two sides of an overlapping pair. An ADDITIVE task owns only its
   // recorded rows: its glob also selects the upstream's files it adds beside,
   // so "no strays" is not a claim it can make, and its clean takes the rows,
@@ -1394,7 +1394,7 @@ export function currentHit(restore: RestoreHitArgs): (() => TaskOutcome) | undef
   const wsOutputs = node.config.outputs?.workspaceFiles ?? []
   if (outputs.length + wsOutputs.length > 0) {
     const { workspaceRoot } = args.run
-    const dirPrefixes = dirPrefixesOf(outputs, wsOutputs)
+    const dirPrefixes = markAdders(node, dirPrefixesOf(outputs, wsOutputs))
     if (dirPrefixes === null || args.run.cache.memo.outputDirsCurrent === undefined)
       return undefined
     const expected =
@@ -1407,6 +1407,8 @@ export function currentHit(restore: RestoreHitArgs): (() => TaskOutcome) | undef
     // that shrank would otherwise vouch for a tree it never saw, and the
     // failure it would let through is a skipped restore.
     if (!dirPrefixes.every((pre) => dirRows.some((r) => r.path === pre))) return undefined
+    // Taken while another set of tasks added to this tree: a file it excused may be a stray now.
+    if (dirRows.some((r) => isAddersMark(r.path) && !dirPrefixes.includes(r.path))) return undefined
     // Asked back to back: the second reads the directories' modes the first
     // lstat'ed (`OutputIndex.dirModes`).
     if (!args.run.cache.memo.outputDirsCurrent(node.projectDir, dirRows, workspaceRoot))
