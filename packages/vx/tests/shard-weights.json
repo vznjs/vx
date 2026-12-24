@@ -286,7 +286,7 @@
   "fs-clock-lag.test.ts": 644,
   "fs-clock-now.test.ts": 173,
   "gates.test.ts": 9,
-  "git-calls-flat.test.ts": 22767,
+  "git-calls-flat.test.ts": 31000,
   "git-enum-unicode.test.ts": 208,
   "git-env.test.ts": 1899,
   "git-ignorecase.test.ts": 168,

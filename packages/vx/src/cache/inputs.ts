@@ -624,6 +624,9 @@ function standingListing(
   let names: Map<string, Set<string>> | undefined
   const ignored = (rel: string): boolean =>
     cache!.underIgnoredOutput(relPosix(cache!.top!, base + rel)) || cache!.knownIgnored(base + rel)
+  // Beside listed files alone: what hides a name deeper may be a folder's rule.
+  const learns = (rel: string): boolean =>
+    known.has(rel.slice(0, Math.max(0, rel.lastIndexOf('/')))) && cache!.learnsIgnored(dir, rel)
   const pathOf = (rel: string): string => (rel === '' ? dir : base + rel)
   const isMoved = (rel: string): boolean => {
     const st = lstatOrAbsent(pathOf(rel))
@@ -667,8 +670,8 @@ function standingListing(
           held++
         } else if (e.isDirectory()) {
           if (known.has(at) || e.name === 'node_modules' || e.name === '.git') continue
-          if (!ignored(at)) stack.push(at)
-        } else if (!ignored(at)) return undefined
+          if (!ignored(at) && !(moved && learns(at))) stack.push(at)
+        } else if (!ignored(at) && !learns(at)) return undefined
       }
       if (held !== (own?.size ?? 0)) return undefined
     }

@@ -115,6 +115,16 @@ function rulesOnlyIgnore(abs: string): boolean {
   }
 }
 
+/**
+ * Whether `rule` ignores `abs` by its own name, wherever it lies: not by a
+ * folder above it (`gen` over a new file beside a tracked `gen/keep`).
+ */
+function rulesName(rule: string, abs: string, isDir: boolean): boolean {
+  const name = rule.replace(/\/$/, '')
+  if (name.includes('/') || /[{}\\]/.test(name) || (name !== rule && !isDir)) return false
+  return new Bun.Glob(name).match(path.basename(abs))
+}
+
 /** A path's change time and inode, `''` where nothing is. */
 function markOf(p: string): string {
   const st = lstatOrAbsent(p)
@@ -1275,6 +1285,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     const isDir = lstatOrAbsent(abs)?.isDirectory() === true
     return (
       this.ignoredNames.has(byNameKey(abs, isDir)) &&
+      // `git add -f`, and not there when it was listed.
+      !this.isTracked(abs) &&
       (!isDir || lstatOrAbsent(path.join(abs, '.git')) === undefined)
     )
   }
@@ -1286,13 +1298,33 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    */
   private readonly ignoredNames = new Set<string>()
 
+  /** Names `learnsIgnored` had git asked about, and how many more it may. */
+  private readonly askedNames = new Set<string>()
+  private asksLeft = 8
+
+  /**
+   * Whether git, asked now, ignores the new `rel` of `root`. Once per name: an
+   * uncached step that leaves a `.lintcache` in each package had git list
+   * each package again. A few names a run, or files of a name each cost more.
+   */
+  learnsIgnored(root: string, rel: string): boolean {
+    const abs = path.join(root, rel)
+    const isDir = lstatOrAbsent(abs)?.isDirectory() === true
+    const key = byNameKey(abs, isDir)
+    if (this.asksLeft === 0 || this.askedNames.has(key)) return false
+    this.askedNames.add(key)
+    this.asksLeft--
+    this.noteIgnored(root, [rel], false)
+    return this.knownIgnored(abs)
+  }
+
   /**
    * Remember that git ignores `rels`, paths of `root` it was just asked for
-   * and did not name. It is asked once more, for the rule and because a
+   * and did not name (`unlisted`). It is asked once more, for the rule and because a
    * folder may only be empty: a build's undeclared `.cache/` had each
    * task after it list the project.
    */
-  noteIgnored(root: string, rels: readonly string[]): void {
+  noteIgnored(root: string, rels: readonly string[], unlisted = true): void {
     const asks: { at: string; abs: string; stamp: string; isDir: boolean }[] = []
     for (const rel of rels) {
       const abs = path.join(root, rel)
@@ -1309,9 +1341,9 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     )
     for (const { at, abs, stamp, isDir } of asks) {
       const byRule = hit?.has(at) === true
-      this.askedIgnored.set(abs, { stamp, ignored: byRule || !isDir })
+      this.askedIgnored.set(abs, { stamp, ignored: byRule || (unlisted && !isDir) })
       const rule = byRule ? gitignoreRuleOf(hit!, at) : undefined
-      if (rule?.replace(/\/$/, '').includes('/') === false && rulesOnlyIgnore(abs))
+      if (rule !== undefined && rulesName(rule, abs, isDir) && rulesOnlyIgnore(abs))
         this.ignoredNames.add(byNameKey(abs, isDir))
     }
   }

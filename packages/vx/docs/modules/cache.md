@@ -2417,7 +2417,10 @@ A list an uncached command had dropped is kept when git would give it again
 (`standingListing`): the index, and each `.gitignore` at, above or below the
 project, are as at that listing, and so is each folder's change time. A moved
 folder is read, and must hold its listed names and none but ignored ones
-beside them. Past 200 folders, or in a repository of its own, git is asked.
+beside them. A new name no answer covers (a `.lintcache` a step leaves) is
+asked about once for all packages, eight names a run (`learnsIgnored`); it
+holds elsewhere only where the rule matches the name itself, not a folder
+above it. Past 200 folders, or in a repository of its own, git is asked.
 With an uncached step before each build, git was asked once per package on
 every run (200 packages: 201 calls, now 1).
 

@@ -105,6 +105,56 @@ it.each([
   TIMEOUT,
 )
 
+it.each([
+  ['a file', 'echo x > .lintcache'],
+  ['a file by a pattern', 'echo x > a.tsbuildinfo'],
+  ['a folder', 'mkdir -p .tool/x && echo x > .tool/x/y'],
+])(
+  'an uncached step that leaves %s git ignores has one package listed at most',
+  async (_, leave) => {
+    await packages(
+      () => `lint: { exec: { command: '${leave}' }, cache: false,
+        inputs: { files: ['src/a.txt'] }, outputs: { files: [] } },
+        build: { ${COPY('dist')}, cache: true, dependsOn: ['lint'],
+        inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] } }`,
+    )
+    await put('.gitignore', '.vx/cache\ndist\n.lintcache\n*.tsbuildinfo\n.tool\n')
+    gitInitCommit(root)
+    const { calls } = await run('', 'build')
+    expect(relists(calls).length).toBeLessThanOrEqual(1)
+    expect(calls.filter((l) => l.includes('check-ignore')).length).toBeLessThanOrEqual(3)
+  },
+  TIMEOUT,
+)
+
+it.each(['src/**', '**'])(
+  'a new file is an input though one of its name lies in an ignored folder: %s',
+  async (input) => {
+    const step = (cmd: string, deps: string) => `lint: { exec: { command: '${cmd}' }, cache: false,
+      dependsOn: [${deps}], inputs: { files: ['in.txt'] }, outputs: { files: [] } },
+      build: { exec: { command: 'mkdir -p dist && cat src/* > dist/o' }, cache: true,
+      dependsOn: ['lint'], inputs: { files: ['${input}'] }, outputs: { files: ['dist/**'] } }`
+    const add = async (name: string, cmd: string, deps: string, files: Record<string, string>) =>
+      await addProject(root, name, {
+        config: `export default { tasks: { ${step(cmd, deps)} } }\n`,
+        files: { 'src/a.txt': name, ...files },
+      })
+    await add('a', 'cp in.txt gen/new.txt', '', { 'in.txt': '1', 'gen/keep': '' })
+    await add('b', 'cp ../in.txt src/new.txt', `'a#build'`, { 'in.txt': '1' })
+    await put('packages/in.txt', 'one')
+    await put('.gitignore', '.vx/cache\ndist\ngen\n')
+    git(root, 'add', '-f', 'packages/a/gen/keep')
+    gitInitCommit(root)
+    await run('ls-files', 'build')
+    await rm(path.join(root, 'packages/a/gen/new.txt'))
+    await rm(path.join(root, 'packages/b/src/new.txt'))
+    await put('packages/in.txt', 'two')
+    await run('ls-files', 'build')
+    expect(await readFile(path.join(root, 'packages/b/dist/o'), 'utf8')).toBe('btwo')
+  },
+  TIMEOUT,
+)
+
 it(
   'a package used from its source, with an ignored folder written beside it, is not listed per dependant',
   async () => {
