@@ -276,3 +276,65 @@ it('saves no build that linked a shared folder into its sources', async () => {
   await dte('app#build')
   expect(await read('app/dist/o')).toBe('two\n')
 }, 60_000)
+
+// The output was told as an undeclared change of the task, so no key that reads it was saved.
+it.each([
+  ['an uncached output declared through a link', 'lib#gen', ''],
+  [
+    'an uncached task after one whose output is declared through a link',
+    'lib#more',
+    ", cache: true, inputs: { files: ['schema'] }",
+  ],
+])(
+  'takes an app from the cache above %s',
+  async (_, dep, cache) => {
+    await workspace({
+      '.gitignore': 'app/dist\n.vx/cache\n',
+      'lib/schema': 'one\n',
+      'lib/vx.config.mjs': `export default { name: 'lib', tasks: { gen: ${task('mkdir -p build && cat schema > build/v', `outputs: { files: ['dist/**'] }${cache}`)}, more: ${task('mkdir -p other && cat schema > other/o', "dependsOn: ['gen'], outputs: { files: ['other/**'] }")} } }`,
+      'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
+        'mkdir -p dist && cat ../lib/dist/v > dist/o',
+        `dependsOn: ['${dep}'], inputs: { files: [], workspaceFiles: ['lib/dist/**'], tasks: [] }, outputs: { files: ['dist/**'] }, cache: true`,
+      )} } }`,
+    })
+    await symlink('build', path.join(root, 'lib/dist'))
+    await commit()
+    await dte('app#build')
+    expect(await read('app/dist/o')).toBe('one\n')
+    await sh(['git', 'clean', '-fdxq', '-e', '.vx/cache'])
+    expect(await dte('app#build')).toContain('restored-local')
+    await writeFile(path.join(root, 'lib/schema'), 'two\n')
+    await commit()
+    await dte('app#build')
+    expect(await read('app/dist/o')).toBe('two\n')
+  },
+  60_000,
+)
+
+it('saves no build that read what an earlier task left behind an output link to a file', async () => {
+  await workspace({
+    '.gitignore': '.vx/cache\nlib/o\n',
+    'lib/schema': 'one\n',
+    'lib/real/keep': '',
+    'lib/dist/keep': '',
+    'lib/vx.config.mjs': `export default { name: 'lib', tasks: { prep: ${task('cat schema > real/out')}, build: ${task(
+      'sleep 0.5; cat real/out > o || echo none > o',
+      `inputs: { files: ['real/**'] }, outputs: { files: ['o', 'dist/out'] }, cache: true`,
+    )} } }`,
+  })
+  await symlink('../real/out', path.join(root, 'lib/dist/out'))
+  await commit()
+  expect(await dte('lib#prep', 'lib#build')).toContain('`lib/real/out`')
+}, 60_000)
+
+it('saves no build that adds a file its inputs name behind the output link it makes', async () => {
+  await workspace({
+    '.gitignore': '.vx/cache\n',
+    'app/src/a': 'one\n',
+    'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
+      'cat src/a > src/gen && ln -sfn src dist',
+      `inputs: { files: ['src/**'] }, outputs: { files: ['dist/gen'] }, cache: true`,
+    )} } }`,
+  })
+  expect(await dte('app#build')).toContain('`app/src/gen`')
+}, 60_000)

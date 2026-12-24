@@ -505,6 +505,8 @@ export async function findWorkspaceRoot(
 ): Promise<string>
 == function fix (src/ui/components.ts)
 export function fix(action: Inline): Block
+== function fsRefusal (src/util/errors.ts)
+export function fsRefusal(err: unknown): UserError | undefined
 == function gap (src/ui/components.ts)
 export function gap(): Block
 == function globOf (src/sandbox/paths.ts)

@@ -59,6 +59,29 @@ async function waitForPid(file: string, timeoutMs: number): Promise<number> {
   throw new Error(`timed out waiting for a pid in ${file}`)
 }
 
+/**
+ * Reads on until vx has seen both servers ready (the summary follows
+ * readiness); the answer reads the rest. `go` written on dev's pid alone let
+ * other exit before vx matched its READY, and the run held dev for its 30 s.
+ */
+async function untilSummary(stream: ReadableStream<Uint8Array>): Promise<() => Promise<string>> {
+  const reader = stream.getReader()
+  const decoder = new TextDecoder()
+  let out = ''
+  let ended = false
+  const read = async (): Promise<void> => {
+    const { done, value } = await reader.read()
+    if (done) ended = true
+    else out += decoder.decode(value, { stream: true })
+  }
+  while (!ended && !out.includes('Summary')) await read()
+  expect(out).toContain('Summary')
+  return async () => {
+    while (!ended) await read()
+    return out
+  }
+}
+
 function config(exitCode: number): string {
   return `
     export default {
@@ -105,25 +128,10 @@ describe('foreground keep-alive ends when one requested server fails', () => {
     )
     const pid = await waitForPid(path.join(dir, 'pid.txt'), 10_000)
     expect(isAlive(pid)).toBe(true)
-    // `go` only once vx has seen both servers ready (the summary follows
-    // readiness): written on dev's pid alone, other could exit before vx
-    // matched its READY, and the run reported "never ready" instead.
-    let out = ''
-    const decoder = new TextDecoder()
-    const reader = proc.stdout.getReader()
-    const drained = (async () => {
-      for (;;) {
-        const { done, value } = await reader.read()
-        if (done) return
-        out += decoder.decode(value, { stream: true })
-      }
-    })()
-    const deadline = Date.now() + 10_000
-    while (!out.includes('Summary') && Date.now() < deadline) await Bun.sleep(20)
-    expect(out).toContain('Summary')
+    const rest = await untilSummary(proc.stdout)
     writeFileSync(path.join(dir, 'go'), '')
-    const [, err, code] = await Promise.all([
-      drained,
+    const [out, err, code] = await Promise.all([
+      rest(),
       new Response(proc.stderr).text(),
       proc.exited,
     ])
@@ -161,6 +169,7 @@ describe('foreground keep-alive ends when one requested server fails', () => {
       }),
     )
     await waitForPid(path.join(dir, 'pid.txt'), 10_000)
+    const rest = await untilSummary(proc.stdout)
     const db = new Database(path.join(root, '.vx', 'cache', 'cache.db'))
     // The held run may be writing its index right now; wait for its lock.
     db.query('PRAGMA busy_timeout = 5000').get()
@@ -168,7 +177,7 @@ describe('foreground keep-alive ends when one requested server fails', () => {
     db.close()
     writeFileSync(path.join(dir, 'go'), '')
     const [out, err, code] = await Promise.all([
-      new Response(proc.stdout).text(),
+      rest(),
       new Response(proc.stderr).text(),
       proc.exited,
     ])

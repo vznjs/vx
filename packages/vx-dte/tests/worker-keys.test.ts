@@ -198,3 +198,31 @@ it('saves no build over an uncached one that read a file added while it ran', as
   )
   expect(await replayed(['app#build', 'other#build'])).toBe('a\n')
 }, 60_000)
+
+// The first task to end was told as the one that changed the other's new file, so no key that reads it was saved.
+it.each(['build', 'dist'])(
+  'takes an app from the cache above two uncached tasks that fill one %s folder side by side',
+  async (as) => {
+    const gen = (n: number): string =>
+      task(
+        `sleep 0.${n * 3} && mkdir -p build/p${n} && cat schema > build/p${n}/v`,
+        `outputs: { files: ['${as}/p${n}/**'] }`,
+      )
+    await workspace({
+      '.gitignore': 'app/dist\n.vx/cache\n',
+      'lib/schema': 'one\n',
+      'lib/vx.config.mjs': `export default { name: 'lib', tasks: { one: ${gen(1)}, two: ${gen(2)} } }`,
+      'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
+        'mkdir -p dist && cat ../lib/build/p1/v > dist/o',
+        `dependsOn: ['lib#one', 'lib#two'], inputs: { files: [], workspaceFiles: ['lib/build/p1/**'], tasks: [] }, outputs: { files: ['dist/**'] }, cache: true`,
+      )} } }`,
+    })
+    // Outputs declared through a link lie where it leads.
+    await symlink('build', path.join(root, 'lib/dist'))
+    await commit()
+    await dte('app#build')
+    await sh(['git', 'clean', '-fdxq', '-e', '.vx/cache'])
+    expect(await dte('app#build')).toContain('restored-local')
+  },
+  60_000,
+)

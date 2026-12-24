@@ -51,6 +51,69 @@ export function npmVarsNamed(command: string): string[] {
   ].map((m) => (m[1] ?? m[2])!)
 }
 
+/** Every task gets these, or the shell keeps them itself; the manager's own have their TODO. */
+const NOT_FROM_OUTSIDE =
+  /^(?:npm_\w+|INIT_CWD|PROJECT_CWD|PATH|HOME|SHELL|USER|LOGNAME|TMPDIR|TEMP|TMP|LANG|LC_ALL|LC_CTYPE|TERM|COLORTERM|FORCE_COLOR|NO_COLOR|CI|NODE_OPTIONS|PWD|OLDPWD|IFS|PPID|RANDOM|LINENO|SECONDS|OPTARG|OPTIND)$/
+
+/** Where a command starts: the script's start, behind an operator, or behind a keyword. */
+const AT_COMMAND = String.raw`(?:^|[;&|(){}\n]|\b(?:do|then|else)\s)\s*`
+const ASSIGNS = new RegExp(
+  `${AT_COMMAND}(?:(?:export|local|readonly)\\s+)?([A-Za-z_]\\w*)\\+?=`,
+  'g',
+)
+const FILLS = new RegExp(
+  `${AT_COMMAND}(?:while\\s+)?(?:for|read(?:\\s+-\\w+)*)\\s+([A-Za-z_]\\w*)`,
+  'g',
+)
+
+/**
+ * The variables a command reads from the shell that starts it (`$BUMP`,
+ * `${API_URL:-x}`): a task sees only what it lists, so `${BUMP:-patch}` took
+ * its default under a green run. None in single quotes or behind a `\`, nor
+ * one the command has set by then (`X=1; …$X`, `for t in …`, `read t`);
+ * `PORT=${PORT:-1}` reads the shell's. One too many costs nothing.
+ */
+export function shellVarsNamed(command: string): string[] {
+  // `bare` is `text` with what double quotes hold blanked: no command starts there.
+  let text = ''
+  let bare = ''
+  let double = false
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i]!
+    if (c === '\\') {
+      i++
+      text += '_'
+      bare += '_'
+    } else if (c === "'" && !double) {
+      const end = command.indexOf("'", i + 1)
+      if (end === -1) break
+      i = end
+      text += '_'
+      bare += '_'
+    } else {
+      if (c === '"') double = !double
+      text += c
+      bare += double || c === '"' ? '_' : c
+    }
+  }
+  // From where each name is the command's own.
+  const own = new Map<string, number>()
+  const set = (name: string, at: number): void => {
+    if (at < (own.get(name) ?? Infinity)) own.set(name, at)
+  }
+  for (const m of bare.matchAll(ASSIGNS)) {
+    const from = m.index + m[0].length
+    // Behind the statement: `X=1 cmd $X` reads the shell's too.
+    const end = bare.slice(from).search(/[;&|\n]/)
+    if (end !== -1) set(m[1]!, from + end)
+  }
+  for (const m of bare.matchAll(FILLS)) set(m[1]!, m.index + m[0].length)
+  const read = [...text.matchAll(/\$(?:\{#?)?([A-Za-z_]\w*)/g)]
+    .filter((m) => m.index < (own.get(m[1]!) ?? Infinity))
+    .map((m) => m[1]!)
+  return [...new Set(read)].filter((v) => !NOT_FROM_OUTSIDE.test(v))
+}
+
 const YARN_RUN_BUILTIN = /(^|&&|\|\||;|\(|\|)\s*run\s/
 
 function usable(value: unknown): value is string {
@@ -281,8 +344,60 @@ export function npmConfigVars(manifest: {
 }
 
 /** `yarn run <name>`, the name one shell word: `a b` ran script `a` with an argument. */
-export function yarnRun(name: string): string {
+function yarnRun(name: string): string {
   return `yarn run ${shellQuote(name)}`
+}
+
+const pnpmRun = (name: string): string => `pnpm run ${shellQuote(name)}`
+
+/** Whether `command` is `<manager> run <name>`, which sets the script's own environment. */
+export function runByManager(command: string, name: string): boolean {
+  return command === yarnRun(name) || command === pnpmRun(name)
+}
+
+/**
+ * The command of a script `syncInjectedDepsAfterScripts` names: after it pnpm
+ * copies the package into the projects that install it injected; inlined,
+ * those built with the old copy, green. The mappers read the script's own text
+ * for all else they decide and put this in its place last.
+ */
+export function pnpmSynced(
+  name: string,
+  dir: string,
+  memo: Map<string, Owner>,
+): string | undefined {
+  const { manager, at } = ownerOf(dir, memo)
+  if (manager !== 'pnpm') return undefined
+  let synced = syncedBy.get(memo)
+  if (synced === undefined) syncedBy.set(memo, (synced = new Map()))
+  let named = synced.get(at)
+  if (named === undefined) synced.set(at, (named = syncedScripts(at)))
+  return named.has(name) ? pnpmRun(name) : undefined
+}
+
+/** The scripts each pnpm workspace syncs after, read once per mapping (its `memo`). */
+const syncedBy = new WeakMap<Map<string, Owner>, Map<string, ReadonlySet<unknown>>>()
+
+/** Named anywhere pnpm reads it: one too many only costs pnpm's start. */
+function syncedScripts(root: string): ReadonlySet<unknown> {
+  const key = 'syncInjectedDepsAfterScripts'
+  const yaml = readIn(root, 'pnpm-workspace.yaml')
+  const from = (text: string | undefined): unknown[] => {
+    try {
+      const list = yamlRecord(text)?.[key]
+      return Array.isArray(list) ? list : []
+    } catch {
+      return []
+    }
+  }
+  const npmrc = readIn(root, '.npmrc') ?? ''
+  return new Set([
+    ...from(yaml),
+    ...pnpmIncludes(yaml, key).flatMap((file) => from(readIn(root, file))),
+    ...[...npmrc.matchAll(/^\s*sync-injected-deps-after-scripts(?:\[\])?\s*=\s*(.+?)\s*$/gm)].map(
+      (m) => m[1],
+    ),
+  ])
 }
 
 /**
@@ -354,12 +469,7 @@ function pnpmSkipsHooks(yaml: string | undefined, dir: string): boolean {
     }
   }
   if (off(yaml)) return true
-  return pnpmIncludes(yaml)
-    .filter(
-      ([, settings]) =>
-        settings === '*' || (Array.isArray(settings) && settings.includes('enablePrePostScripts')),
-    )
-    .some(([file]) => off(readIn(dir, file)))
+  return pnpmIncludes(yaml, 'enablePrePostScripts').some((file) => off(readIn(dir, file)))
 }
 
 function yamlRecord(text: string | undefined): Record<string, unknown> | undefined {
@@ -370,8 +480,8 @@ function yamlRecord(text: string | undefined): Record<string, unknown> | undefin
     : undefined
 }
 
-/** Each local file `pnpm-workspace.yaml`'s `include` names, with the settings it delegates. */
-function pnpmIncludes(yaml: string | undefined): [string, unknown][] {
+/** Each local file `pnpm-workspace.yaml`'s `include` delegates `setting` to; all with none given. */
+function pnpmIncludes(yaml: string | undefined, setting?: string): string[] {
   if (yaml === undefined || !yaml.includes('include')) return []
   let include: unknown
   try {
@@ -380,13 +490,20 @@ function pnpmIncludes(yaml: string | undefined): [string, unknown][] {
     return []
   }
   if (include === null || typeof include !== 'object' || Array.isArray(include)) return []
-  return Object.entries(include).filter(([file]) => /^\.\.?\//.test(file))
+  return Object.entries(include).flatMap(([file, settings]) =>
+    /^\.\.?\//.test(file) &&
+    (setting === undefined ||
+      settings === '*' ||
+      (Array.isArray(settings) && settings.includes(setting)))
+      ? [file]
+      : [],
+  )
 }
 
 /** The texts of the files `pnpm-workspace.yaml` includes: whether hooks run reads them too. */
 export function pnpmIncludeTexts(root: string): string[] {
   return pnpmIncludes(readIn(root, 'pnpm-workspace.yaml')).map(
-    ([file]) => readIn(root, file) ?? '\0absent',
+    (file) => readIn(root, file) ?? '\0absent',
   )
 }
 

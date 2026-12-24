@@ -32,6 +32,12 @@ Every cached task misses once: the cache format is v58.
 
 A build that adds to a committed file adds to it once more on that first run: `git checkout` the file first.
 
+The local index resets once, so `vx last` and `vx why` start over.
+
+### Refuse a folder glob with a git ref outside braces
+
+Put the folder in braces: write `--filter '{./packages/*}[main]'` for `--filter './packages/*[main]'`.
+
 ### Refuse a `!` pattern in the sandbox ignore lists
 
 `vx lock` refuses a `!` pattern in `exec.sandbox.ignore`. It never excluded anything: remove it, and list only what the report should leave out.

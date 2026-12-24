@@ -136,12 +136,7 @@ const PRINTED: [code: string, text: string][] = [
 
   fix  build`,
   ],
-  [
-    'VX_E_UNKNOWN_PROJECT',
-    `✗ vx show  unknown project or task: "@demo/uii"
-
-  fix  @demo/ui`,
-  ],
+  ['VX_E_UNKNOWN_PROJECT', '✗ vx show  unknown project: "zz"; projects: a, b'],
   [
     'VX_E_AFFECTED_BASE',
     `✗ vx run  git ref "origin/nope" did not resolve
@@ -163,6 +158,44 @@ describe('the error finder', () => {
     const wanted = PRINTED.map(([code]) => [code])
     expect(found((t) => t)).toEqual(wanted)
     expect(found((t) => t.replaceAll('\n', ''))).toEqual(wanted)
+  })
+
+  it('finds each card by its own sample', () => {
+    // `unknown project or task` is one message for two cards.
+    for (const e of ERRORS) expect(find(e.sees, CARDS)).toContain(e.code)
+    expect(find('tasks.build.cache must be a boolean, not "yes"', CARDS)).not.toContain(
+      'VX_E_USAGE',
+    )
+  })
+
+  it('finds the card of a command line mistake', () => {
+    const at = (text: string) => find(text, CARDS)
+    const usage = [
+      '✗ vx run  missing task name (not inside a project)\n\n  see vx run --help',
+      '✗ vx run  --filter requires a value: a project name, glob or path\n\n  see vx run --help',
+      "✗ vx run  VX_RUN_CONCURRENCY must be a positive integer, or a share of the cores like '50%' (got x)",
+      '✗ vx cache  unknown subcommand: nope\n\n  Its one subcommand is `vx cache clean`\n  see vx cache --help',
+      '✗ vx pipeline  no pipeline named nope: .vx/workspace.ts declares no `pipelines`',
+      '✗ vx last  --cache-dir nodir: no such directory (/w/nodir) — check the path',
+    ]
+    for (const text of usage) expect(at(text)).toEqual(['VX_E_USAGE'])
+    expect(at('✗ vx show  unknown task: "a#biuld"\n\n  fix  a#build')).toEqual([
+      'VX_E_UNKNOWN_TASK',
+    ])
+    // vx gives it either code: the task's, or the project's for `@demo/uii`.
+    expect(at('✗ vx show  unknown project or task: "biuld"').sort()).toEqual([
+      'VX_E_UNKNOWN_PROJECT',
+      'VX_E_UNKNOWN_TASK',
+    ])
+    expect(at('✗ vx last  no recorded run ffffff (vx last --list shows recent runs)')).toEqual([
+      'VX_E_NO_HISTORY',
+    ])
+    for (const text of [
+      '✗ vx run  --affected has no default on the base branch (main): run --all',
+      '✗ vx run  --affected has no base here: this repository has no commit yet',
+      '✗ vx run  git ref "main:a" names what is at a, not a commit',
+    ])
+      expect(at(text)).toEqual(['VX_E_AFFECTED_BASE'])
   })
 
   it('finds a code, a word, and nothing for noise', () => {
