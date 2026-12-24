@@ -110,6 +110,36 @@ it(
   TIMEOUT,
 )
 
+// The files read through the link were there still, so the build was saved, and
+// its hit met the folder git holds in the link's place: every such run failed.
+it(
+  'a build that turns a committed folder into a link to the same files is not saved',
+  async () => {
+    const dir = await addProject(f.root, 'app', {
+      files: { src: 'folder' },
+      config: `export default { tasks: { build: {
+        exec: { command: 'mkdir -p docs/v2; echo 1 > docs/v2/page; rm -rf docs/latest; ' +
+          'if [ $(cat src) = link ]; then ln -s v2 docs/latest; else cp -r docs/v2 docs/latest; fi' },
+        inputs: { files: ['src'] }, outputs: { files: ['docs/**'] }, cache: true,
+      }, read: { dependsOn: ['build'], exec: { command: 'true' },
+        inputs: { files: [] }, outputs: { files: [] }, cache: true } } }`,
+    })
+    const git = gitIn(f.root)
+    const shape = async (src: string) => {
+      await writeFile(path.join(dir, 'src'), src)
+      const { ok } = await run({ cwd: f.root, tasks: ['read'], log: silentLogger(f) })
+      return [ok, lstatSync(path.join(dir, 'docs/latest')).isSymbolicLink()]
+    }
+    expect(await shape('folder')).toEqual([true, false])
+    git('add', '-A')
+    git('commit', '-q', '-m', 'docs')
+    for (const src of ['link', 'folder', 'link', 'folder'])
+      expect([src, ...(await shape(src))]).toEqual([src, true, src === 'link'])
+    expect(f.log.join('\n')).not.toContain('which its key no longer describes')
+  },
+  TIMEOUT,
+)
+
 // An output directory linked into the task's own input tree (`dist ->
 // src`) made the target the output (X-88), so the clean before the run
 // deleted every untracked source under it, with only a "changed after its

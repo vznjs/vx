@@ -1,7 +1,7 @@
 // What a worker may save under a key whose files, or whose outputs, lie behind a link.
 
 import { expect, it } from 'bun:test'
-import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { CORE_BIN, DTE, LOCAL } from './local-e2e-fixture.js'
 import { namesPastLinks } from '../src/outputs.js'
@@ -337,4 +337,22 @@ it('saves no build that adds a file its inputs name behind the output link it ma
     )} } }`,
   })
   expect(await dte('app#build')).toContain('`app/src/gen`')
+}, 60_000)
+
+// Read through the new link, the committed files seemed to be there still: the
+// run was not told they went, and laid the link on the folder it held.
+it('builds a link where git holds a folder with the same file', async () => {
+  await workspace({
+    'app/src/a': 'one\n',
+    'app/docs/latest/page': 'one\n',
+    'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
+      'mkdir -p docs/v2 && cat src/a > docs/v2/page && rm -rf docs/latest && ln -s v2 docs/latest',
+      CACHED.replace('dist/**', 'docs/**'),
+    )}, read: ${task('cat docs/latest/page', `dependsOn: ['build'], inputs: { files: ['docs/**'], tasks: [] }, outputs: { files: [] }, cache: true`)} } }`,
+  })
+  const out = await dte('app#read')
+  expect(out).not.toMatch(/come back|blocked|failed/)
+  expect(out).not.toContain('app#read: ')
+  expect((await lstat(path.join(root, 'app/docs/latest'))).isSymbolicLink()).toBe(true)
+  expect(await read('app/docs/v2/page')).toBe('one\n')
 }, 60_000)

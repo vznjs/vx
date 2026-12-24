@@ -1545,7 +1545,7 @@ async function runOnBus(
       probesAfterWrites: lateProbes,
       earlyHeld: earlyHeld.promise,
       processSecrets: () => (ownSecrets ??= new ProcessSecrets()),
-      ...overlappingOf(nodes),
+      ...overlappingOf(nodes, prepared.keyOnly, prepared.outsideWriters),
       fingerprintWatch,
       keyedProjects: keyed,
       closure,
@@ -3493,6 +3493,8 @@ export function ownRunTask(workspaceRoot: string): string | undefined {
 /** By task id, the dependants that add into its outputs, in the run or not; nothing when no pair overlaps. */
 function overlappingOf(
   nodes: ReadonlyMap<string, TaskNode>,
+  keyOnly: ReadonlyMap<string, TaskNode>,
+  outsideWriters: (() => ReadonlyMap<string, TaskNode>) | undefined,
 ): Pick<RunContext, 'overlapping' | 'laterWriters'> {
   const adders = new Map<string, TaskNode[]>()
   const add = (up: string, n: TaskNode): void => {
@@ -3507,11 +3509,19 @@ function overlappingOf(
   if (adders.size === 0) return {}
   // Only a miss asks.
   let later: ReadonlyMap<string, readonly TaskNode[]> | undefined
+  let outside: typeof later
   return {
     overlapping: adders,
     laterWriters: {
       of: (id) => (later ??= laterWritersOf(nodes)).get(id) ?? [],
+      outside: (id) =>
+        outsideWriters === undefined
+          ? []
+          : ((outside ??= laterWritersOf(outsideWriters())).get(id) ?? []).filter(
+              (w) => !nodes.has(w.id),
+            ),
       under: (id) => tasksUnder(nodes, id),
+      node: (id) => nodes.get(id) ?? keyOnly.get(id),
     },
   }
 }

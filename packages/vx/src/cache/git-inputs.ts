@@ -712,6 +712,8 @@ interface TrackedNow {
   stamp?: string | undefined
   lookedMs: number
   byDir: Map<string, ReadonlySet<string>>
+  /** The files of the last whole listing, as the disk tells names apart. */
+  names?: ReadonlySet<string>
 }
 
 /**
@@ -1073,6 +1075,22 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     for (let p = abs; p !== path.dirname(p); p = path.dirname(p))
       if (this.isTracked(p)) return false
     return true
+  }
+
+  /** Whether git's index, written since the listing, names `abs` no more. */
+  droppedSince(abs: string): boolean {
+    const { listedIndex, top } = this
+    if (top === null || listedIndex === undefined) return false
+    if (indexStampOf(listedIndex.file) === listedIndex.stamp) return false
+    // Another repository's: this index names none of its files.
+    if (nestedRepoOf(path.dirname(abs), top) !== undefined) return false
+    this.trackedNow.lookedMs = -Infinity
+    // From the top: its own folder may be gone with it.
+    if (this.trackedSince(top)(abs)) return false
+    const now = this.trackedNow
+    // Git's spelling may be another one, where the disk takes both.
+    now.names ??= new Set([...(now.byDir.get(top) ?? [])].map((f) => this.trackedKey(f)))
+    return !now.names.has(this.trackedKey(abs))
   }
 
   /**

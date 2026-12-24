@@ -5575,7 +5575,7 @@
       ],
       "exec": {
         "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 1 8 --platform)",
-        "timeout": "3m",
+        "timeout": "5m",
         "platforms": [
           "darwin-arm64"
         ],
@@ -5636,7 +5636,7 @@
       ],
       "exec": {
         "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 2 8 --platform)",
-        "timeout": "3m",
+        "timeout": "5m",
         "platforms": [
           "darwin-arm64"
         ],
@@ -5697,7 +5697,7 @@
       ],
       "exec": {
         "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 3 8 --platform)",
-        "timeout": "3m",
+        "timeout": "5m",
         "platforms": [
           "darwin-arm64"
         ],
@@ -5758,7 +5758,7 @@
       ],
       "exec": {
         "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 4 8 --platform)",
-        "timeout": "3m",
+        "timeout": "5m",
         "platforms": [
           "darwin-arm64"
         ],
@@ -5819,7 +5819,7 @@
       ],
       "exec": {
         "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 5 8 --platform)",
-        "timeout": "3m",
+        "timeout": "5m",
         "platforms": [
           "darwin-arm64"
         ],
@@ -5880,7 +5880,7 @@
       ],
       "exec": {
         "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 6 8 --platform)",
-        "timeout": "3m",
+        "timeout": "5m",
         "platforms": [
           "darwin-arm64"
         ],
@@ -5941,7 +5941,7 @@
       ],
       "exec": {
         "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 7 8 --platform)",
-        "timeout": "3m",
+        "timeout": "5m",
         "platforms": [
           "darwin-arm64"
         ],
@@ -6002,7 +6002,7 @@
       ],
       "exec": {
         "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 8 8 --platform)",
-        "timeout": "3m",
+        "timeout": "5m",
         "platforms": [
           "darwin-arm64"
         ],

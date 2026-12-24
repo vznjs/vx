@@ -1,7 +1,7 @@
 // What a run does over committed outputs while git changes them, or its index:
 // what is staged, switched to, laid and left alone meanwhile stays right.
 
-import { lstatSync, readFileSync, rmSync, readdirSync } from 'node:fs'
+import { cpSync, existsSync, lstatSync, readFileSync, rmSync, readdirSync } from 'node:fs'
 import { appendFile, readdir, readFile, rm, symlink } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it, spyOn } from 'bun:test'
@@ -835,6 +835,50 @@ it(
     expect([await list(), await guide()]).toEqual(['bb', 'typed\n'])
     build()
     expect(await guide()).toBe('typed\n')
+  },
+  TIMEOUT,
+)
+
+it.each([
+  ['a pull removes stays gone', () => git(root, 'rm', '-qrf', 'out/old'), false],
+  ['an `rm` takes away comes back', () => rmSync(at('out/old'), { recursive: true }), true],
+  [
+    'an `rm` takes away beside a commit still in its editor comes back',
+    () => {
+      cpSync(at('.git/index'), at('.git/index.lock'))
+      rmSync(at('out/old'), { recursive: true })
+    },
+    true,
+  ],
+])(
+  'while a hit is laid, a page %s',
+  async (_, take, there) => {
+    await adder('', 'cat src/a.txt > out/list; mkdir -p out/old; cp src/a.txt out/old/page')
+    build()
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'built')
+    const a = await Bun.file(at('src/a.txt')).text()
+    for (const text of ['bb\n', a, 'bb\n']) {
+      await Bun.write(at('src/a.txt'), text)
+      build()
+    }
+    await Bun.write(at('src/a.txt'), a)
+    const { restoreOutputs } = Cache.prototype
+    let laid = 0
+    const spy = spyOn(Cache.prototype, 'restoreOutputs').mockImplementation(async function (
+      this: Cache,
+      ...args
+    ) {
+      laid++
+      take()
+      await restoreOutputs.apply(this, args)
+    })
+    try {
+      await run({ cwd: root, tasks: ['build'], log: nullLogger })
+    } finally {
+      spy.mockRestore()
+    }
+    expect([laid, await list(), existsSync(at('out/old/page'))]).toEqual([1, 'a', there])
   },
   TIMEOUT,
 )

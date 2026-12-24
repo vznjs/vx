@@ -22,7 +22,8 @@ export const ABSENT_INPUT = 'absent'
 /** `ABSENT_INPUT` for a file that is not there to read; any other error rethrown. */
 export function absentOr(err: unknown): string {
   const code = (err as NodeJS.ErrnoException | null)?.code
-  if (code === 'ENOENT' || code === 'ENOTDIR') return ABSENT_INPUT
+  // A folder a build made where git holds the file (EISDIR): what is in it has its own ids.
+  if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EISDIR') return ABSENT_INPUT
   throw err
 }
 

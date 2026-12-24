@@ -233,12 +233,15 @@ export interface RunContext {
    */
   overlapping?: ReadonlyMap<string, readonly TaskNode[]>
   /**
-   * The later writers of what a task reads (`laterWritersOf`), and what a
-   * task depends on (`tasksUnder`); set with `overlapping`.
+   * The later writers of what a task reads (`laterWritersOf`), in the run and
+   * outside it, and what a task depends on (`tasksUnder`); set with `overlapping`.
    */
   laterWriters?: {
     of: (id: string) => readonly TaskNode[]
+    outside: (id: string) => readonly TaskNode[]
     under: (id: string) => ReadonlySet<string>
+    /** A task of the run, or one `--exclude-dependencies` left out. */
+    node: (id: string) => TaskNode | undefined
   }
   /** `vx watch` alone: each task's last result an unchanged key keeps (watch-kept.ts). */
   kept?: ReadonlyMap<string, TaskOutcome>

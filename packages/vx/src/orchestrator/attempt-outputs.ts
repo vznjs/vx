@@ -32,7 +32,6 @@ import {
   recordedByGit,
   stagedOnly,
   writtenByGit,
-  type GitFilesCache,
 } from '../cache/index.js'
 import {
   fileDigest,
@@ -103,6 +102,7 @@ import { FoundOutputs, renamed } from './found-outputs.js'
 import {
   entriesHold,
   heldAbove,
+  indexTaken,
   globsHold,
   ranBefore,
   wroteBefore,
@@ -122,7 +122,9 @@ import {
 import {
   additionsTaken,
   lastEnded,
+  lastAdded,
   lastOwnFiles,
+  noteAddedFiles,
   lastGlobs,
   leftHalfWay,
   noteGlobs,
@@ -166,13 +168,6 @@ export interface OwnOutputs {
 
 /** How long a save waits for the git command that is putting its outputs back. */
 const INDEX_WAIT_MS = 5_000
-/** An older lock is one a killed git left: no checkout goes on under it. */
-const INDEX_LOCK_LEFT_MS = 60_000
-
-function indexTaken(git: GitFilesCache | undefined): { at: number; until: number } | undefined {
-  const locked = git?.indexLocked()
-  return locked === undefined || Date.now() - locked.at > INDEX_LOCK_LEFT_MS ? undefined : locked
-}
 
 /** Whether a link or a file stands where `abs`, below `root`, has a folder; `seen`: each folder's answer. */
 function wayBlocked(root: string, abs: string, seen: Map<string, boolean>): boolean {
@@ -184,6 +179,16 @@ function wayBlocked(root: string, abs: string, seen: Map<string, boolean>): bool
     seen.set(dir, is)
   }
   return is
+}
+
+/** The committed files the command found under its outputs. */
+function foundCommitted(
+  kept: readonly string[],
+  starts: ReadonlyMap<string, { readonly at?: string | undefined }> | undefined,
+): string[] {
+  // A task that keeps its outputs whole has no such list, only what it found.
+  const found = [...(starts ?? [])].filter(([, { at }]) => at !== undefined).map(([f]) => f)
+  return [...kept, ...found]
 }
 
 /** By run: the tasks whose command went on from what lay there, git's versions not laid. */
@@ -235,6 +240,8 @@ export class OutputGuard {
   // One its run removed cannot be replayed by a hit, whose restore leaves
   // it too: that run saves nothing.
   private committedKept: string[] = []
+  /** The committed files under no link and no file before the first attempt. */
+  private inPlace: ReadonlySet<string> = new Set()
   /** The committed outputs as the first attempt's command found them, a missing one too, and the edit it started from. */
   private starts:
     | Map<
@@ -579,6 +586,12 @@ export class OutputGuard {
     if (attempt === 1) {
       this.starts = await this.committedStarts(clean, held, laid)
       noteRunning(args.run.workspaceRoot, node.id, this.starts)
+      const ways = new Map<string, boolean>()
+      this.inPlace = new Set(
+        foundCommitted(this.committedKept, this.starts).filter(
+          (f) => !wayBlocked(args.run.workspaceRoot, f, ways),
+        ),
+      )
       this.watchIndex()
     }
     if (attempt > 1) this.late = this.found.savedSince() ?? this.late
@@ -855,6 +868,9 @@ export class OutputGuard {
           st.ctimeMs,
         ]),
       )
+    const wrote = (f: string): boolean => foundAt.get(f) !== lstatOrAbsent(f)?.ctimeMs
+    if (this.policy.additive && !this.policy.keepOutputs && !this.policy.save)
+      return this.noteAdded(wrote, (f) => foundAt.has(f))
     if (!this.policy.keepOutputs || args.node.config.cache !== true) return
     const before = lastOwnFiles(args)
     const inEntry = entriesHold(args, args.node, false)
@@ -864,7 +880,6 @@ export class OutputGuard {
     } catch {
       return // The save refuses such outputs in its own words; a failed run keeps its own exit.
     }
-    const wrote = (f: string): boolean => foundAt.get(f) !== lstatOrAbsent(f)?.ctimeMs
     const made = now.filter(wrote)
     // Kept, with nothing noted: its own too, but for what only a dependant writes, one
     // whose outputs name nothing this command wrote (`dist/*.html` beside pages in `.js`).
@@ -878,6 +893,43 @@ export class OutputGuard {
       args,
       now.filter((f) => before?.has(f) === true || inEntry(f) || wrote(f) || kept(f)),
     )
+  }
+
+  /**
+   * After the command of a task that adds to another's outputs and saves no
+   * entry: which files there it left, for the next run's tasks before it
+   * (`clearLaterWriters`).
+   */
+  private async noteAdded(
+    wrote: (f: string) => boolean,
+    found: (f: string) => boolean,
+  ): Promise<void> {
+    const { run, node } = this.args
+    // Another machine's files are still to come, or came all at once.
+    if (!isLocalExecutor(this.args.executor)) return
+    const shared = (node.addsToOutputsOf ?? []).flatMap((id) => {
+      const up = run.laterWriters?.node(id)
+      return up === undefined
+        ? []
+        : [globsHold(up.projectDir, run.workspaceRoot, up.config.outputs)]
+    })
+    const before = lastAdded(run.workspaceRoot, node.id)
+    let now: string[]
+    try {
+      now = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
+    } catch {
+      return // As in `noteOwn`.
+    }
+    const added = new Map<string, string>()
+    for (const f of now) {
+      const st = heldStat(f)
+      if (st === undefined || !shared.some((names) => names(f))) continue
+      const id = identityOf(st)
+      // One it found and wrote again is the other task's, which may lay it anew.
+      const own = before.has(f) || !found(f)
+      if ((own && wrote(f)) || before.get(f) === id) added.set(f, id)
+    }
+    noteAddedFiles(run.workspaceRoot, node.id, added)
   }
 
   private outputsNow(): Promise<string[]> | [] {
@@ -1544,11 +1596,21 @@ export class OutputGuard {
    */
   private async clearLaterWriters(): Promise<void> {
     const { run, node } = this.args
-    const later = run.laterWriters?.of(node.id) ?? []
+    const outside = run.laterWriters?.outside(node.id) ?? []
+    const later = [...(run.laterWriters?.of(node.id) ?? []), ...outside]
     if (later.length === 0) return
-    const under = run.laterWriters!.under(node.id)
-    const above = heldAbove(this.args, under)
-    const kept = keptAbove(this.args, under)
+    // One outside the run is not made again here: a page git does not hold yet
+    // would be missing from the next commit.
+    const nextCommit = outside.length > 0 ? uncommittedPages(run) : undefined
+    // Asked only of a file one left: most runs find none.
+    let above: { held: ReadonlySet<string>; kept: (abs: string) => boolean } | undefined
+    const fromAbove = (abs: string): boolean => {
+      if (above === undefined) {
+        const under = run.laterWriters!.under(node.id)
+        above = { held: heldAbove(this.args, under), kept: keptAbove(this.args, under) }
+      }
+      return above.held.has(abs) || above.kept(abs)
+    }
     const adders = [node, ...(run.overlapping?.get(node.id) ?? [])]
     for (const w of later) {
       if ((w.config.outputs?.clean ?? run.cleanOutputs ?? true) === false) continue
@@ -1564,7 +1626,9 @@ export class OutputGuard {
         )
         .map((a) => entriesHold(this.args, a, false))
       const stays = (abs: string): boolean =>
-        above.has(abs) || kept(abs) || between.some((holds) => holds(abs))
+        fromAbove(abs) ||
+        between.some((holds) => holds(abs)) ||
+        (outside.includes(w) && nextCommit!(w.projectDir, abs))
       const left = ownLeftovers(
         {
           cache: run.cache,
@@ -1577,8 +1641,20 @@ export class OutputGuard {
         [],
         [],
       )
-      const rels = left.rels.filter((r) => !stays(path.join(w.projectDir, r)))
-      const wsRels = left.wsRels.filter((r) => !stays(path.join(run.workspaceRoot, r)))
+      const mine = new Set(left.rels)
+      const wsMine = new Set(left.wsRels)
+      // A run that saved no entry noted what it added.
+      const inProject = globsHold(w.projectDir, w.projectDir, {
+        files: w.config.outputs?.files ?? [],
+      })
+      for (const [abs, was] of lastAdded(run.workspaceRoot, w.id)) {
+        const st = heldStat(abs)
+        if (st === undefined || identityOf(st) !== was) continue
+        if (inProject(abs)) mine.add(relPosix(w.projectDir, abs))
+        else wsMine.add(relPosix(run.workspaceRoot, abs))
+      }
+      const rels = [...mine].filter((r) => !stays(path.join(w.projectDir, r)))
+      const wsRels = [...wsMine].filter((r) => !stays(path.join(run.workspaceRoot, r)))
       if (rels.length > 0) {
         await cleanOutputPaths({
           projectDir: w.projectDir,
@@ -1725,7 +1801,8 @@ export class OutputGuard {
       // There as the command ended, or git is laying files: not the command's
       // doing (a clean in another terminal, a checkout that has yet to write it
       // back), and what is built on it is not saved either.
-      if (this.judged.has(gone) || indexTaken(this.args.run.gitFilesCache) !== undefined)
+      const lies = lstatOrAbsent(gone) !== undefined
+      if ((this.judged.has(gone) && !lies) || indexTaken(this.args.run.gitFilesCache) !== undefined)
         this.edited = gone
       return this.unsaved(
         `it removed ${relPosix(this.args.run.workspaceRoot, gone)}, a committed file under its outputs, which no hit puts back`,
@@ -2006,12 +2083,14 @@ export class OutputGuard {
    * `clean: false` no clear before it did, and a reader keyed next took git's.
    */
   markWent(): string[] {
-    // A task that keeps its outputs whole has no such list, only what it found.
-    const found = [...(this.starts ?? [])].filter(([, { at }]) => at !== undefined).map(([f]) => f)
-    const went = [...this.committedKept, ...found].filter(
-      (f) => lstatOrAbsent(f) === undefined && !this.removedBefore.has(f),
-    )
     const { gitFilesCache, workspaceRoot } = this.args.run
+    const ways = new Map<string, boolean>()
+    // A link where git holds the folder (`latest -> v2`) leads to another file: this one went.
+    const gone = (f: string): boolean =>
+      lstatOrAbsent(f) === undefined || (this.inPlace.has(f) && wayBlocked(workspaceRoot, f, ways))
+    const went = foundCommitted(this.committedKept, this.starts).filter(
+      (f) => gone(f) && !this.removedBefore.has(f),
+    )
     gitFilesCache?.markWorkspaceOutputsChanged(
       workspaceRoot,
       [
@@ -2583,5 +2662,33 @@ function ignoredBy(root: string, listed: readonly string[]): (abs: string) => bo
     for (let at = rel.indexOf('/'); at !== -1; at = rel.indexOf('/', at + 1))
       if (paths.has(rel.slice(0, at + 1))) return true
     return false
+  }
+}
+
+/**
+ * Whether a file under `dir` awaits a commit: git neither holds nor ignores it,
+ * and holds others in its top folder there (one in no folder awaits it as it
+ * is). A file outside `dir` is asked from the workspace root.
+ */
+function uncommittedPages(run: ExecuteArgs['run']): (dir: string, abs: string) => boolean {
+  const git = run.gitFilesCache
+  if (git === undefined) return () => false
+  const ignored = ignoredBy(run.workspaceRoot, git.listedAtStart?.ignored ?? [])
+  const inGit = new Map<string, boolean>()
+  return (dir, abs) => {
+    if (ignored(abs)) return false
+    const root = abs.startsWith(dir + path.sep) ? dir : run.workspaceRoot
+    const top = path.join(root, path.relative(root, abs).split(path.sep)[0]!)
+    let held = inGit.get(top)
+    if (held === undefined) {
+      const committed = committedFiles(git, root)
+      held =
+        top === abs ||
+        readdirSync(top, { recursive: true, encoding: 'utf8' }).some((f) =>
+          committed(path.join(top, f)),
+        )
+      inGit.set(top, held)
+    }
+    return held
   }
 }

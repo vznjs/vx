@@ -7,11 +7,11 @@
 // compares the tree under `dist` byte for byte with a COLD run of the same
 // sources in a fresh workspace, which is the design note's acceptance:
 // whatever the cache did, the tree is what the two commands produce.
-import { readdir, rm, writeFile } from 'node:fs/promises'
+import { readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { cpSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { addProject, makeWorkspace } from './helpers/workspace.js'
+import { addProject, gitInitCommit, makeWorkspace } from './helpers/workspace.js'
 import type { Logger } from '../src/report/index.js'
 import { planRun as planFromLock } from '../src/orchestrator/index.js'
 import { lock, prepareRun, run } from './helpers/orchestrator.js'
@@ -1991,6 +1991,205 @@ it(
       await dist()
       await writeFile(path.join(app, 'page'), 'new')
       expect(await dist()).toEqual(['a.js', 'new.html'])
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+  TIMEOUT,
+)
+
+// The run had no `types`, so the tests saw its pages of an earlier run, and that
+// result was saved.
+describe('overlapping outputs: a run without the later writer', () => {
+  const LIST = 'cat t; mkdir -p out; (cd dist && find . -type f | sort) > out/list'
+  const workspace = async (
+    typesAfter: string,
+    ignore: string,
+  ): Promise<{ root: string; app: string; seen: () => Promise<string[]> }> => {
+    const root = await additive({ prefix: 'vx-overlap-alone-' })
+    await writeFile(path.join(root, '.gitignore'), ignore)
+    await addProject(root, 'lib', {
+      config: `export default { tasks: {
+        types: { dependsOn: ['app#test'] } } }`,
+    })
+    const app = await addProject(root, 'app', {
+      files: { 'src/a': '1', t: '1' },
+      config: `export default { tasks: {
+        build: { exec: { command: 'mkdir -p dist; echo b > dist/index' },
+          inputs: { files: [] }, outputs: { files: ['dist/**'] }, cache: true },
+        test: { dependsOn: ['build'], exec: { command: ${JSON.stringify(LIST)} },
+          inputs: { files: ['t'] }, outputs: { files: ['out/**'] }, cache: true },
+        types: { dependsOn: ['build', ${typesAfter}],
+          exec: { command: 'for f in src/*; do mkdir -p dist/types/$(basename $f); cp $f dist/types/$(basename $f)/page; done' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['dist/types/**'] }, cache: true } } }`,
+    })
+    const seen = async (): Promise<string[]> =>
+      (await readFile(path.join(app, 'out/list'), 'utf8')).trim().split('\n')
+    return { root, app, seen }
+  }
+  const go = async (root: string, tasks: string[]): Promise<void> => {
+    expect((await run({ cwd: root, tasks, log: silent })).ok).toBe(true)
+  }
+
+  it(
+    'a task before it sees none of its files, whatever lies between them',
+    async () => {
+      const { root, app, seen } = await workspace(`'lib#types'`, 'dist\nout\n.vx\n')
+      try {
+        gitInitCommit(root)
+        await go(root, ['app#types'])
+        await writeFile(path.join(app, 't'), '2')
+        await go(root, ['app#test'])
+        expect(await seen()).toEqual(['./index'])
+        await go(root, ['app#types'])
+        expect(readdirSync(path.join(app, 'dist')).sort()).toEqual(['index', 'types'])
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'a page the next commit is to hold stays',
+    async () => {
+      const { root, app } = await workspace(`'test'`, 'out\n.vx\n')
+      try {
+        await go(root, ['app#types'])
+        gitInitCommit(root)
+        await writeFile(path.join(app, 'src/new'), '1')
+        await go(root, ['app#types'])
+        await writeFile(path.join(app, 't'), '2')
+        await go(root, ['app#test'])
+        expect(readdirSync(path.join(app, 'dist/types')).sort()).toEqual(['a', 'new'])
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'CONTROL: the files of a task that need not wait for it stay',
+    async () => {
+      const { root, app } = await workspace(`'build'`, 'dist\nout\n.vx\n')
+      try {
+        gitInitCommit(root)
+        await go(root, ['app#test', 'app#types'])
+        await writeFile(path.join(app, 't'), '2')
+        await go(root, ['app#test'])
+        expect(readdirSync(path.join(app, 'dist')).sort()).toEqual(['index', 'types'])
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+    TIMEOUT,
+  )
+})
+
+// It has no entry to name the version file of the last run, and `bundle` was
+// saved with it.
+it(
+  'overlapping outputs: an uncached last step hands a task before it none of its old files',
+  async () => {
+    const root = await additive({ prefix: 'vx-overlap-uncached-last-' })
+    const app = await addProject(root, 'app', {
+      files: { src: '1', t: '1' },
+      config: `const cached = (command, files, out, dependsOn = []) => ({ dependsOn, cache: true,
+          exec: { command }, inputs: { files }, outputs: { files: [out] } })
+        export default { tasks: {
+          build: cached('mkdir -p dist; cp src dist/index', ['src'], 'dist/**'),
+          docs: cached('mkdir -p dist/docs; echo d > dist/docs/page', [], 'dist/docs/**', ['build']),
+          bundle: cached('cat t; mkdir -p out; ls dist > out/list', ['t'], 'out/**', ['build']),
+          stamp: { dependsOn: ['bundle', 'docs'], outputs: { files: ['dist/**', 'zip/**'] },
+            exec: { command: 'mkdir -p zip; echo z > zip/z; echo v > dist/version; echo m >> dist/docs/page' } } } }`,
+    })
+    const bundled = async (tasks: string[], more = {}): Promise<string[]> => {
+      expect((await run({ cwd: root, tasks, log: silent, ...more })).ok).toBe(true)
+      const list = (await readFile(path.join(app, 'out/list'), 'utf8')).trim().split('\n')
+      return list.filter((f) => f !== 'docs')
+    }
+    try {
+      expect(await bundled(['app#stamp'])).toEqual(['index'])
+      await writeFile(path.join(app, 't'), '2')
+      expect(await bundled(['app#stamp'])).toEqual(['index'])
+      // What the tasks it adds to made stays, built again or not.
+      expect(readdirSync(path.join(app, 'dist')).sort()).toEqual(['docs', 'index', 'version'])
+      // One it wrote into is the other task's.
+      const [note] = new Bun.Glob('.vx/cache/kept/*.added').scanSync({ cwd: root, dot: true })
+      expect(JSON.parse(readFileSync(path.join(root, note!), 'utf8'))).toEqual([
+        [path.relative(root, path.join(app, 'dist/version')), expect.any(String)],
+      ])
+      await bundled(['app#stamp'], { excludeDependencies: 'all' })
+      await writeFile(path.join(app, 't'), '2b')
+      expect(await bundled(['app#bundle'])).toEqual(['index'])
+      await writeFile(path.join(app, 'src'), '2')
+      expect(await bundled(['app#stamp'])).toEqual(['index'])
+      expect(readdirSync(path.join(app, 'dist')).sort()).toEqual(['docs', 'index', 'version'])
+      await writeFile(path.join(app, 't'), '3')
+      expect(await bundled(['app#bundle'])).toEqual(['index'])
+      // No other task writes there, and nothing in this run makes it again.
+      expect(readdirSync(path.join(app, 'zip'))).toEqual(['z'])
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+  TIMEOUT,
+)
+
+// What another of its entries left was cleared after the restore alone, so the
+// file stood where this entry's folder goes, and the folder where its file does.
+it(
+  'overlapping outputs: a second task whose file becomes a folder, and back, is restored',
+  async () => {
+    const root = await additive({ prefix: 'vx-overlap-kind-' })
+    const app = await addProject(root, 'app', {
+      files: { src: 'file' },
+      config: `export default { tasks: {
+        base: { cache: true, exec: { command: 'mkdir -p docs; echo b > docs/base' },
+          inputs: { files: [] }, outputs: { files: ['docs/**'] } },
+        docs: { dependsOn: ['base'], cache: true, exec: { command: 'rm -rf docs/latest; ' +
+            'if [ $(cat src) = file ]; then echo 1 > docs/latest; else mkdir -p docs/latest/sub; echo 2 > docs/latest/page; fi' },
+          inputs: { files: ['src'] }, outputs: { files: ['docs/**'] } },
+        extra: { dependsOn: ['docs'], cache: true, exec: { command: 'if [ -d docs/latest ]; then echo e > docs/latest/extra; fi' },
+          inputs: { files: [] }, outputs: { files: ['docs/**'] } } } }`,
+    })
+    const shape = async (src: string): Promise<string[]> => {
+      await writeFile(path.join(app, 'src'), src)
+      expect((await run({ cwd: root, tasks: ['app#extra'], log: silent })).ok).toBe(true)
+      // An empty folder is in no entry of a task that shares its outputs.
+      const found = readdirSync(path.join(app, 'docs'), { recursive: true }).map(String)
+      return found.filter((f) => f !== 'latest/sub').sort()
+    }
+    try {
+      for (let i = 0; i < 2; i++) {
+        expect(await shape('file')).toEqual(['base', 'latest'])
+        expect(await shape('folder')).toEqual(['base', 'latest', 'latest/extra', 'latest/page'])
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+  TIMEOUT,
+)
+
+// Its key folds the files git holds under its outputs, and could not read the folder.
+it(
+  'overlapping outputs: a task runs after one that made a folder of a committed file',
+  async () => {
+    const root = await additive({ prefix: 'vx-overlap-committed-kind-' })
+    const app = await addProject(root, 'app', {
+      files: { 'docs/latest': '1' },
+      config: `export default { tasks: {
+        docs: { cache: true, exec: { command: 'rm -rf docs/latest; mkdir docs/latest; echo 2 > docs/latest/page' },
+          inputs: { files: [] }, outputs: { files: ['docs/**'] } },
+        stamp: { dependsOn: ['docs'], cache: true, exec: { command: 'echo b > docs/base' },
+          inputs: { files: [] }, outputs: { files: ['docs/**'] } } } }`,
+    })
+    try {
+      gitInitCommit(root)
+      expect((await run({ cwd: root, tasks: ['app#stamp'], log: silent })).ok).toBe(true)
+      expect(readdirSync(path.join(app, 'docs')).sort()).toEqual(['base', 'latest'])
     } finally {
       await rm(root, { recursive: true, force: true })
     }

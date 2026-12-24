@@ -419,8 +419,19 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
     const seen = new Map(mayHold.map((abs) => [abs, idOf(abs)]))
     // Saved while the restore ran, which takes a second over 4,000 files: the user's, as one saved right after it.
     const kept = new Set<string>()
+    const git = args.run.gitFilesCache
     const savedOver = (abs: string): boolean => {
-      if (!seen.has(abs) || idOf(abs) === seen.get(abs)) return false
+      const now = idOf(abs)
+      if (!seen.has(abs) || now === seen.get(abs)) return false
+      // Gone, it stays so where git took it away (a `git merge`): the restore itself
+      // clears what blocks it, and an `rm -rf dist` is what a hit puts back.
+      // A lock whose index is written lays no more files (`git commit -a` in its editor).
+      if (
+        now === undefined &&
+        indexTaken(git)?.until !== Number.POSITIVE_INFINITY &&
+        git?.droppedSince(abs) !== true
+      )
+        return false
       kept.add(abs)
       return true
     }
@@ -452,6 +463,20 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
     // does not hold: a restore of this entry alone left them, so the tree
     // held a file no run of this key writes.
     let leftovers: Leftovers | undefined
+    // Those that block no rename: they go once the entry is laid.
+    let after: Leftovers | undefined
+    const clearLeft = async ({ rels, wsRels }: Leftovers): Promise<void> => {
+      const { committed } = cleanArgs
+      if (rels.length > 0)
+        await cleanOutputPaths({ projectDir: node.projectDir, rels, outputs, committed })
+      if (wsRels.length > 0)
+        await cleanOutputPaths({
+          projectDir: args.run.workspaceRoot,
+          rels: wsRels,
+          outputs: wsOutputs,
+          committed: wsCleanArgs.committed,
+        })
+    }
     // The restore writes into the tree as a command would, and a write in a
     // cycle no window covers is the user's to `vx watch` (`sawEvent`): with
     // none, a hit's restore started one more cycle whenever the next
@@ -562,6 +587,50 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
             ),
           )
         }
+        const blocking = {
+          rels: inTheWay(leftovers.rels, heldRels),
+          wsRels: inTheWay(leftovers.wsRels, heldWsRels),
+        }
+        await clearLeft({ rels: [...blocking.rels], wsRels: [...blocking.wsRels] })
+        // What is there still no entry of this task's names: a file a later task
+        // added in the folder, an empty folder. A command would clear it too.
+        const clearWay = async (
+          root: string,
+          held: readonly string[],
+          globs: readonly string[],
+          committed: (abs: string) => boolean,
+          walk: () => ReturnType<typeof resolveOutputTree>,
+        ): Promise<string[]> => {
+          // Not known what the tasks above laid: the restore says what is in its way.
+          const above = upstreamLaid(args)
+          if (above === undefined || !isBlocked(root, held)) return []
+          const tree = await walk()
+          const found = tree.files.filter((f) => !above(f))
+          const rels = [
+            ...inTheWay(
+              found.map((f) => relPosix(root, f)),
+              held,
+            ),
+          ]
+          const emptyDirs = splitDirs(root, tree.emptyDirs, held).blocking
+          if (rels.length + emptyDirs.length > 0)
+            await cleanOutputPaths({ projectDir: root, rels, outputs: globs, committed, emptyDirs })
+          return rels
+        }
+        foundRels = await clearWay(node.projectDir, heldRels, outputs, cleanArgs.committed, () =>
+          resolveOutputTree({ ...walkArgs, ...cleanArgs }),
+        )
+        foundWsRels = await clearWay(
+          args.run.workspaceRoot,
+          heldWsRels,
+          wsOutputs,
+          wsCleanArgs.committed,
+          () => resolveWorkspaceOutputTree({ ...walkArgs, ...wsCleanArgs }),
+        )
+        after = {
+          rels: leftovers.rels.filter((r) => !blocking.rels.has(r)),
+          wsRels: leftovers.wsRels.filter((r) => !blocking.wsRels.has(r)),
+        }
       }
       const committedAt = await committedStarts(args, [
         ...heldRels.map((r) => path.join(node.projectDir, r)).filter(cleanArgs.committed),
@@ -629,22 +698,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         )
         settleUnsure(args, unsure, (k) => alone.has(k))
       }
-      if (leftovers !== undefined && leftovers.rels.length > 0) {
-        await cleanOutputPaths({
-          projectDir: node.projectDir,
-          rels: leftovers.rels,
-          outputs,
-          committed: cleanArgs.committed,
-        })
-      }
-      if (leftovers !== undefined && leftovers.wsRels.length > 0) {
-        await cleanOutputPaths({
-          projectDir: args.run.workspaceRoot,
-          rels: leftovers.wsRels,
-          outputs: wsOutputs,
-          committed: wsCleanArgs.committed,
-        })
-      }
+      if (after !== undefined) await clearLeft(after)
       if (staleRels.length + staleDirs.length + staleWsRels.length + staleWsDirs.length > 0)
         tookFiles(args)
       if (staleRels.length > 0 || staleDirs.length > 0) {
@@ -1017,6 +1071,17 @@ export function noteUpstreams(args: ExecuteArgs): void {
   // A hit restored before its dependencies ended has none of them yet.
   const there = args.upstream.filter((o) => (o as TaskOutcome | undefined) !== undefined)
   for (const o of expandGroupUpstream(there)) seen.set(o.node.id, o)
+}
+
+/** An older lock is one a killed git left: no checkout goes on under it. */
+const INDEX_LOCK_LEFT_MS = 60_000
+
+/** The git command that holds the index's lock now (`indexLocked`). */
+export function indexTaken(
+  git: GitFilesCache | undefined,
+): { at: number; until: number } | undefined {
+  const locked = git?.indexLocked()
+  return locked === undefined || Date.now() - locked.at > INDEX_LOCK_LEFT_MS ? undefined : locked
 }
 
 /**
@@ -1755,6 +1820,22 @@ function inTheWay(found: readonly string[], held: readonly string[]): Set<string
     }
   }
   return out
+}
+
+/** Whether a folder stands where the entry holds a file, or something else where it holds a folder. */
+function isBlocked(root: string, held: readonly string[]): boolean {
+  const dirs = new Set<string>()
+  for (const h of held) {
+    if (h.endsWith('/')) continue
+    if (lstatOrAbsent(path.join(root, h))?.isDirectory() === true) return true
+    for (let i = h.lastIndexOf('/'); i > 0; i = h.lastIndexOf('/', i - 1)) {
+      const dir = h.slice(0, i)
+      if (dirs.has(dir)) break
+      dirs.add(dir)
+      if (lstatOrAbsent(path.join(root, dir))?.isDirectory() === false) return true
+    }
+  }
+  return false
 }
 
 /** The found outputs the entry does not hold: the stale ones, once it has restored. */

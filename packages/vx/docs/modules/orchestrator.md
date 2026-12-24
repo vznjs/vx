@@ -3180,6 +3180,7 @@ export interface PreparedRun {
   keepRunEntry: ((name: string, body: Blob) => Promise<boolean>) | undefined // keep run bytes in the writing remotes (run-store.ts); undefined when none writes
   nodes: Map<string, TaskNode> // empty if `empty !== null`
   keyOnly: ReadonlyMap<string, TaskNode> // what --exclude-dependencies keyed but did not schedule
+  outsideWriters?: () => ReadonlyMap<string, TaskNode> // the graph of the tasks outside the run that add to its outputs; absent when none
   excluded: ReadonlyMap<string, TaskOutcome> // those tasks as a dependant reads them: skipped, with the key they would have
   /**
    * Requested specs that matched NO project — a typo, or a stray
