@@ -504,7 +504,10 @@ export class OutputGuard {
       const under = outputMatcher([glob])
       return rows.some((r) => {
         const root = r.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
-        return root === ws && under(root ? r.path.slice(WORKSPACE_OUTPUT_PREFIX.length) : r.path)
+        const rel = root ? r.path.slice(WORKSPACE_OUTPUT_PREFIX.length) : r.path
+        // An empty folder is a row too, and no file: there, it is not gone.
+        const base = root ? this.args.run.workspaceRoot : this.args.node.projectDir
+        return root === ws && under(rel) && lstatOrAbsent(path.join(base, rel)) === undefined
       })
     })
   }

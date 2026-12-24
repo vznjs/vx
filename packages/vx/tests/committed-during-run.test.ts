@@ -141,3 +141,22 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'text saved in a page during a build is named by the next one, also where that fails once',
+  async () => {
+    await setUp(
+      `{ exec: { command: '[ ! -e .tsave ] || { rm .tsave; echo mine > docs/guide; }; [ ! -e .tfail ] || { rm .tfail; exit 1; }; cat src/a > docs/api', retries: 1 },
+         inputs: { files: ['src/**'] }, outputs: { files: ['docs/**'] }, cache: true }`,
+      { 'src/a': 'a\n', 'docs/api': 'a\n', 'docs/guide': 'guide\n' },
+    )
+    for (const f of ['.tsave', '.tfail']) {
+      await Bun.write(at('src/a'), `${f}\n`)
+      await Bun.write(at(f), '')
+      if (f === '.tsave') build()
+      else expect(build()).toContain('what it held is kept')
+    }
+    expect(await text('.vx/cache/committed/replaced/docs/guide')).toBe('mine\n')
+  },
+  TIMEOUT,
+)
