@@ -921,7 +921,10 @@ export function folderAbove(args: ExecuteArgs): ((abs: string) => boolean) | und
   return heldFor(args)?.folderAbove
 }
 
-/** The empty folders the upstreams this one adds to hold by their entries (absolute). */
+/**
+ * The empty folders the upstreams this one adds to hold by their entries
+ * (absolute): one that ran here, by any of its entries.
+ */
 export function upstreamFolders(args: ExecuteArgs): ReadonlySet<string> {
   return heldFor(args)?.folders ?? new Set()
 }
@@ -1256,12 +1259,23 @@ export async function sweepLanded(args: ExecuteArgs): Promise<void> {
     ...left.wsRels.map((r) => path.join(args.run.workspaceRoot, r)),
   ])
   if (taken.size > 0) sweptOf.set(args, taken)
+  const keep = new Set([
+    ...upstreamFolders(args),
+    ...rows
+      .filter((r) => r.path.endsWith('/'))
+      .map((r) =>
+        r.path.startsWith(prefix)
+          ? path.join(args.run.workspaceRoot, r.path.slice(prefix.length, -1))
+          : path.join(node.projectDir, r.path.slice(0, -1)),
+      ),
+  ])
   if (left.rels.length > 0)
     await cleanOutputPaths({
       projectDir: node.projectDir,
       rels: left.rels,
       outputs,
       committed: projCommitted,
+      keep,
     })
   if (left.wsRels.length > 0)
     await cleanOutputPaths({
@@ -1269,6 +1283,7 @@ export async function sweepLanded(args: ExecuteArgs): Promise<void> {
       rels: left.wsRels,
       outputs: wsOutputs,
       committed: wsCommitted,
+      keep,
     })
 }
 
@@ -1332,6 +1347,7 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
     )
       continue
     if (!hits.includes(d) || rows === undefined || rows.length === 0) {
+      for (const f of foldersNamed(args, d.node)) folders.add(f)
       named.push({
         holds: globsHold(d.node.projectDir, args.run.workspaceRoot, d.node.config.outputs),
         d,
@@ -1657,11 +1673,16 @@ export function foldersNamed(args: ExecuteArgs, task: TaskNode = args.node): Set
   return out
 }
 
-/** Whether a task adding to this one's outputs holds an empty folder: by its entries, or uncached its globs. */
-export function addersFolders(args: ExecuteArgs): (abs: string) => boolean {
+/**
+ * Whether a task adding to this one's outputs holds an empty folder: by its
+ * entries, and by its globs where `byGlobs` says so of it (one that is uncached).
+ */
+export function addersFolders(
+  args: ExecuteArgs,
+  byGlobs = (adder: TaskNode): boolean => adder.config.cache !== true,
+): (abs: string) => boolean {
   const holds = (args.run.overlapping?.get(args.node.id) ?? []).map((a) => {
-    if (a.config.cache !== true)
-      return globsHold(a.projectDir, args.run.workspaceRoot, a.config.outputs)
+    if (byGlobs(a)) return globsHold(a.projectDir, args.run.workspaceRoot, a.config.outputs)
     const named = foldersNamed(args, a)
     return (abs: string) => named.has(abs)
   })
@@ -1680,12 +1701,13 @@ function leftFolders(
 ): string[] {
   const above = heldFor(args)?.folderAbove
   if (above === undefined || empties.length === 0) return []
+  // On a Mac's disk another spelling of one just laid is that one.
   const mine = new Set([
-    ...heldRels.map((r) => path.join(args.node.projectDir, stripTrailingSlash(r))),
-    ...heldWsRels.map((r) => path.join(args.run.workspaceRoot, stripTrailingSlash(r))),
+    ...heldRels.map((r) => fold(path.join(args.node.projectDir, stripTrailingSlash(r)))),
+    ...heldWsRels.map((r) => fold(path.join(args.run.workspaceRoot, stripTrailingSlash(r)))),
   ])
   const below = addersFolders(args)
-  return empties.filter((d) => !mine.has(d) && !above(d) && !below(d))
+  return empties.filter((d) => !mine.has(fold(d)) && !above(d) && !below(d))
 }
 
 /** Files an additive task's other entries left, project and workspace rels. */

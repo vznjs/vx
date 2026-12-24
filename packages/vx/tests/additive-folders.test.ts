@@ -33,10 +33,11 @@ async function pair(
   opts = '',
   first = 'echo i > dist/index',
   keeps = '',
+  secondKeeps = '',
 ): Promise<void> {
   const task = (cmd: string, src: string, more = ''): string =>
     `{ cache: true, ${more} exec: { command: ${JSON.stringify(`mkdir -p dist; ${cmd}`)}, ${opts} },
-       inputs: { files: ['${src}'] }, outputs: { files: ['dist/**'], ${src === 'one' ? keeps : ''} } }`
+       inputs: { files: ['${src}'] }, outputs: { files: ['dist/**'], ${src === 'one' ? keeps : secondKeeps} } }`
   app = await addProject(root, 'app', {
     files: { one: '1', 'src/a': '1' },
     config: `export default { tasks: {
@@ -187,6 +188,47 @@ it(
     await rm(path.join(app, 'dist'), { recursive: true })
     await go()
     expect(tree()).toEqual(want)
+  },
+  TIMEOUT,
+)
+
+it(
+  'an empty folder found from a run that saved nothing is saved where the task keeps its outputs',
+  async () => {
+    await pair('mkdir -p dist/uploads; echo s > dist/server', '', undefined, '', 'clean: false')
+    const r = await run({
+      cwd: root,
+      tasks: ['second'],
+      log: silent,
+      handleSignals: false,
+      cache: { localRead: false, localWrite: false, remoteRead: false, remoteWrite: false },
+    })
+    expect(r.ok).toBe(true)
+    await go()
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await go()
+    expect(tree()).toEqual(['index', 'server', 'uploads'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'the first task keeps its empty folder as the last file of the second in it goes',
+  async () => {
+    await pair(
+      'if [ $(cat src/a) = 1 ]; then echo x > dist/logs/x; fi; ls dist > dist/list',
+      '',
+      'mkdir -p dist/logs; echo i > dist/index',
+      'clean: false',
+    )
+    await edit('src/a', '2')
+    await go()
+    await edit('src/a', '1')
+    await go()
+    await edit('src/a', '3')
+    await edit('one', '2')
+    await go()
+    expect(tree()).toEqual(['index', 'list', 'logs'])
   },
   TIMEOUT,
 )

@@ -123,6 +123,7 @@ import {
   foldersNamed,
   upstreamFolders,
   upstreamOwns,
+  upstreamRows,
   upstreamUnsure,
 } from './hit-restore.js'
 import {
@@ -1864,7 +1865,7 @@ export class OutputGuard {
       // One popped with the record that names it is in step with that.
       const found = this.popped ? () => false : leftForAdders(this.args)
       const added = (f: string): boolean => !ours(f) && (theirs(f) || found(f))
-      const below = addersFolders(this.args)
+      const below = addersFolders(this.args, () => false)
       const named = foldersNamed(this.args)
       const folders = (dirs: readonly string[]): string[] =>
         dirs.filter((d) => named.has(d) || !below(d))
@@ -1889,12 +1890,16 @@ export class OutputGuard {
       return mine
     }
     const left = this.leftByOwnEntries()
-    // One found empty is its own where it keeps its folder and an entry of its names it.
+    // One found empty is its own where it keeps its folder and an entry of its
+    // names it, or no task above or below can have made it.
     const made = (now: ReadonlySet<string>, before: ReadonlySet<string>): string[] =>
-      [...now].filter((d) => !before.has(d) || namesFolder(d)).sort()
-    const upstreams = upstreamFolders(this.args)
-    const mineToo = this.policy.keepOutputs ? foldersNamed(this.args) : new Set<string>()
-    const namesFolder = (d: string): boolean => mineToo.has(d) && !upstreams.has(d)
+      [...now].filter((d) => !before.has(d) || isOwn(d)).sort()
+    let isOwn = (_d: string): boolean => false
+    if (this.policy.keepOutputs && this.emptyBefore.size + this.wsEmptyBefore.size > 0) {
+      const [rows, above] = [upstreamRows(this.args), folderAbove(this.args)]
+      const [named, below] = [foldersNamed(this.args), addersFolders(this.args, () => true)]
+      isOwn = (d) => (named.has(d) ? rows?.(d) !== true : above?.(d) === false && !below(d))
+    }
     const removed = 'it removed a file it found under its outputs, which no hit puts back'
     if (this.stampedBefore !== undefined) {
       const empty = new Set<string>()
