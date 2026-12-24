@@ -227,3 +227,54 @@ it('ends beside a committed link to the folder it is in', async () => {
   await dte('lib#format', 'app#build')
   expect(await read('app/dist/o')).toBe('o\n')
 }, 60_000)
+
+for (const [how, page, cached] of [
+  ['removes', 'old', true],
+  ['removes, uncached,', 'old', false],
+  ['rewrites, uncached,', 'new', false],
+] as const)
+  it(`saves what stands on a library whose build ${how} a page git still holds`, async () => {
+    await workspace({
+      '.gitignore': 'out\n.vx/cache\n',
+      'lib/src/new': 'new\n',
+      [`lib/dist/${page}`]: 'stale\n',
+      'lib/vx.config.mjs': `export default { name: 'lib', tasks: { build: ${task(
+        'rm -rf dist && mkdir dist && cp src/* dist/',
+        cached ? CACHED : CACHED.replace(', cache: true', ''),
+      )} } }`,
+      'app/src/a': 'a',
+      'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
+        'mkdir -p out && ls ../lib/dist > out/o && cat ../lib/dist/new >> out/o',
+        `dependsOn: ['lib#build'], ${CACHED.replace('dist', 'out')}`,
+      )} } }`,
+    })
+    expect(await dte('app#build')).not.toContain('[vx] app#build')
+    await sh(['git', 'checkout', '-q', '.'])
+    await sh(['git', 'clean', '-fdXq', 'app'])
+    expect(await dte('app#build')).toMatch(/└─ app#build ── .*restored/)
+    expect(await readFile(path.join(root, 'app/out/o'), 'utf8')).toBe('new\nnew\n')
+  }, 60_000)
+
+it('saves what stands on a library put back while another task it depends on ran', async () => {
+  const say = (file: string, wait = ''): string => `mkdir -p out && ${wait}cp src/a out/${file}`
+  const on = (...ids: string[]): string =>
+    `dependsOn: ${JSON.stringify(ids)}, `.replaceAll('"', "'")
+  const OUT = CACHED.replace('dist', 'out')
+  await workspace({
+    '.gitignore': 'out\n.vx/cache\n',
+    'lib/src/a': 'new\n',
+    'lib/dist/a': 'stale\n',
+    'lib/vx.config.mjs': `export default { name: 'lib', tasks: { build: ${task('mkdir -p dist && cp src/a dist/a', CACHED)} } }`,
+    ...Object.fromEntries(['pre', 'mid', 'side', 'app'].map((p) => [`${p}/src/a`, '1\n'])),
+    'pre/vx.config.mjs': `export default { name: 'pre', tasks: { build: ${task(say('o', 'sleep 0.7; '), OUT)} } }`,
+    'side/vx.config.mjs': `export default { name: 'side', tasks: { build: ${task(say('o', 'sleep 2; '), OUT)} } }`,
+    'mid/vx.config.mjs': `export default { name: 'mid', tasks: { build: ${task(say('o'), on('lib#build', 'pre#build') + OUT)} } }`,
+    'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(say('o'), on('mid#build', 'side#build') + OUT)} } }`,
+  })
+  await dte('app#build')
+  for (const p of ['pre', 'mid', 'side']) await writeFile(path.join(root, p, 'src/a'), '2\n')
+  await sh(['git', 'checkout', '-q', 'lib'])
+  await commit()
+  await sh(['git', 'clean', '-fdXq', 'pre', 'mid', 'side', 'app'])
+  expect(await dte('app#build')).not.toContain('is not saved')
+}, 60_000)

@@ -2093,11 +2093,12 @@ export class Orchestrator extends RunReport<Worker> {
         // Nor one whose files stay off this disk: its dependant's key read
         // the checkout's bytes, not the ones it left there.
         const here =
-          this.homes.has(id) &&
-          (this.kept.get(id)?.workers.has(a.id) === true ||
-            (this.ranOn.get(id) === a.id &&
-              this.savedAs.has(id) &&
-              this.savedAs.get(id) === this.o.keyOf(id)))
+          // Its own copy, laid for its dependants there.
+          this.kept.get(id)?.workers.has(a.id) === true ||
+          (this.homes.has(id) &&
+            this.ranOn.get(id) === a.id &&
+            this.savedAs.has(id) &&
+            this.savedAs.get(id) === this.o.keyOf(id))
         if (here && this.made(nodes, id) !== undefined) made.push(id)
         const d = this.dep(nodes, id)
         const key = this.savedAs.get(id) ?? this.upstreamKeys.get(id) ?? this.o.keyOf(id)
