@@ -53,11 +53,9 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
   // before this attempt laid them all here.
   const starts = local ? undefined : m.guard.starting
   // One whose files stay there is cleaned nothing here: its key's own.
-  const committed =
-    starts === undefined && !local
-      ? m.inputs.described?.held
-      : heldBlobs(args.run.gitFilesCache, starts)
-  const edited = [...(starts?.keys() ?? [])].filter((f) => committed?.has(f) !== true)
+  const from = starts === undefined && !local ? m.inputs.described?.held : starts
+  const committed = heldBlobs(args.run.gitFilesCache, from)
+  const edited = [...(from?.keys() ?? [])].filter((f) => committed?.has(f) !== true)
   // An input or a dependency's output written since a key was taken: what the
   // command builds is not what the key names, so an executor's own record
   // keeps nothing of it either.
