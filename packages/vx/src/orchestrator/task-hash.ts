@@ -80,6 +80,7 @@ import { VERSION } from '../version.js'
 import { outputsLeft } from './run-report.js'
 import { taskTimeoutMs, timeoutOwner } from './task-process.js'
 import type { DependencyClosure } from './dependency-closure.js'
+import type { TrailingOutputs } from './trailing-outputs.js'
 import { writtenInputs } from './unkeyed-outputs.js'
 import { closureOf, expandGroupUpstream, filterUpstreamHashes } from './upstream.js'
 
@@ -207,6 +208,8 @@ export interface ComputeHashArgs {
   probesAfterWrites?: ReadonlySet<string> | undefined
   /** The run's tasks below this one, for what an executor is handed; never folded. */
   closure?: DependencyClosure | undefined
+  /** The run's files still on their way here, which no key may read half of. */
+  trailing?: TrailingOutputs | undefined
 }
 
 /** The tasks whose outputs a command here finds on disk. */
@@ -1106,6 +1109,8 @@ async function resolveKeyInput(
   held?: ReadonlyMap<string, string>
 }> {
   const cfg = args.node.config
+  if (!skipFiles)
+    await args.trailing?.settleBehindLinks(args.node, args.workspaceRoot, () => upstreamOf(args))
   const resolved = await resolveInputs({
     ...inputsArgs(args),
     ...(skipFiles ? { skipFiles } : {}),
@@ -1164,6 +1169,8 @@ async function resolveKeyInput(
       fileHashes = fileHashes === undefined ? wsOids : layered(wsOids, fileHashes)
     }
   }
+  // A link git holds as it lies was there as the run began (`lateKeys`).
+  if (!skipFiles) await args.trailing?.settleIfLink(() => files.filter((f) => !fileHashes?.has(f)))
   const taskConfigHash = hashTaskConfig(cfg, args.hashCache)
 
   // Args after `--` reach a requested command; the default build (a keyed
