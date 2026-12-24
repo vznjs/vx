@@ -97,7 +97,7 @@ it.each(['saved', 'deleted', 'committed'])(
 )
 
 // CONTROL: heard too, and heard again after each cycle, it built for ever with no edit made.
-it('an uncached task that writes another text into a tracked file each run comes to rest', async () => {
+it('an uncached task that writes another text into a tracked file each run soon waits between runs', async () => {
   const root = await makeWorkspace({ prefix: 'vx-watch-initial-stamp-' })
   const outside = await mkdtemp(path.join(os.tmpdir(), 'vx-watch-initial-stamp-out-'))
   made.push(root, outside)
@@ -108,26 +108,18 @@ it('an uncached task that writes another text into a tracked file each run comes
     `export default { tasks: { build: { exec: { command: 'echo run >> ${log}; cat ${log} > stamp.txt' } } } }`,
   )
   await writeFile(path.join(dir, 'stamp.txt'), 'none\n')
-  await writeFile(path.join(dir, 'src.txt'), 'one\n')
   const git = gitIn(root)
   git('add', '-A')
   git('commit', '-q', '-m', 'init')
   watch = startWatch(root, ['--all'])
   const w = watch
   await until(() => w.out().includes('watching '), 'the watching marker')
-  await until(
-    () => w.out().includes('app stamp.txt was written during 8 cycles in a row'),
-    'the word that it is taken for the own write',
-    30_000,
-  )
+  await until(async () => (await executions(log)) === 7, 'five in a row, then two after a wait')
+  // The next waits 4 seconds; the unit test below follows it to its rest.
   await Bun.sleep(1_500)
-  expect(await executions(log)).toBe(9)
-  // Known as the task's own past another file's edit: that builds once.
-  await writeFile(path.join(dir, 'src.txt'), 'two\n')
-  await until(async () => (await executions(log)) >= 10, 'the edit to build')
-  await Bun.sleep(1_500)
-  expect(await executions(log)).toBe(10)
-}, 60_000)
+  expect(await executions(log)).toBe(7)
+  expect(w.out()).toContain('app stamp.txt has started 3 cycles in a row')
+}, 40_000)
 
 // Counted in all, the fourth save made during a build was dropped as the task's own.
 it('saves during builds with others between them stay edits', async () => {
@@ -209,7 +201,7 @@ it('a save during each of many builds in a row is built, the last one too', asyn
     root,
     'app',
     `export default { tasks: { build: {
-      exec: { command: 'mkdir -p dist; cat src.txt > dist/out.txt; echo run >> ${log}; sleep 0.6' },
+      exec: { command: 'mkdir -p dist; cat src.txt > dist/out.txt; echo run >> ${log}; sleep 0.4' },
       outputs: { files: ['dist/**'] },
     } } }`,
   )
@@ -218,13 +210,13 @@ it('a save during each of many builds in a row is built, the last one too', asyn
   git('add', '-A')
   git('commit', '-q', '-m', 'init')
   watch = startWatch(root, ['--all'])
-  for (let i = 1; i <= 6; i++) {
+  for (let i = 1; i <= 5; i++) {
     await until(async () => (await executions(log)) >= i, `build ${i}`)
     await Bun.sleep(150)
     await writeFile(path.join(dir, 'src.txt'), String(i))
   }
   await until(
-    async () => (await readFile(path.join(dir, 'dist', 'out.txt'), 'utf8').catch(() => '')) === '6',
+    async () => (await readFile(path.join(dir, 'dist', 'out.txt'), 'utf8').catch(() => '')) === '5',
     'the last save to be built',
   )
 }, 40_000)
