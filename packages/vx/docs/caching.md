@@ -1645,8 +1645,9 @@ With the rule off, an edge fixes the order, and the dependant is
   holds: the old files stay, nothing is saved, and vx says so;
 - before a task **between the two** runs (`test` after `build`, `types`
   after `test`), what the dependant's entries left goes, also when the
-  dependant is not in the run: `test` sees what `build` made. A page the
-  next commit is to hold stays;
+  dependant is not in the run: `test` sees what `build` made. An uncached
+  dependant, or one under `--no-cache`, notes what it added on this machine,
+  and that goes where it lies as noted. A page the next commit is to hold stays;
 - before a **restore** it cleans by recorded rows, never by glob
   (its rows only, pruning emptied directories only
   inside its declared trees, so a sibling's fresh directory stays); a

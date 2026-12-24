@@ -1545,7 +1545,7 @@ async function runOnBus(
       probesAfterWrites: lateProbes,
       earlyHeld: earlyHeld.promise,
       processSecrets: () => (ownSecrets ??= new ProcessSecrets()),
-      ...overlappingOf(nodes, prepared.outsideWriters),
+      ...overlappingOf(nodes, prepared.keyOnly, prepared.outsideWriters),
       fingerprintWatch,
       keyedProjects: keyed,
       closure,
@@ -3493,6 +3493,7 @@ export function ownRunTask(workspaceRoot: string): string | undefined {
 /** By task id, the dependants that add into its outputs, in the run or not; nothing when no pair overlaps. */
 function overlappingOf(
   nodes: ReadonlyMap<string, TaskNode>,
+  keyOnly: ReadonlyMap<string, TaskNode>,
   outsideWriters: (() => ReadonlyMap<string, TaskNode>) | undefined,
 ): Pick<RunContext, 'overlapping' | 'laterWriters'> {
   const adders = new Map<string, TaskNode[]>()
@@ -3520,6 +3521,7 @@ function overlappingOf(
               (w) => !nodes.has(w.id),
             ),
       under: (id) => tasksUnder(nodes, id),
+      node: (id) => nodes.get(id) ?? keyOnly.get(id),
     },
   }
 }

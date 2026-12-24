@@ -25,8 +25,9 @@ interface RunNotes {
 }
 const notesOf = new WeakMap<object, RunNotes>()
 
-const fileOf = (args: ExecuteArgs): string =>
-  path.join(args.run.workspaceRoot, '.vx', 'cache', 'kept', xxh3hex(args.node.id))
+const noteOf = (root: string, taskId: string): string =>
+  path.join(root, '.vx', 'cache', 'kept', xxh3hex(taskId))
+const fileOf = (args: ExecuteArgs): string => noteOf(args.run.workspaceRoot, args.node.id)
 
 /** Before a keeper's command or restore under `hash`: a killed run's files dated back, and this run's own note. */
 export async function noteKept(args: ExecuteArgs, hash: string): Promise<void> {
@@ -128,6 +129,30 @@ export function noteOwnFiles(args: ExecuteArgs, files: readonly string[]): void 
   writeNote(ownOf(args), [
     JSON.stringify(files.map((f) => path.relative(args.run.workspaceRoot, f))),
   ])
+}
+
+const addedOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.added`
+
+/**
+ * What the last run here of a task that saves no entry added to another's
+ * outputs, each file (absolute) with its identity then.
+ */
+export function lastAdded(root: string, taskId: string): ReadonlyMap<string, string> {
+  try {
+    const rows = JSON.parse(readFileSync(addedOf(root, taskId), 'utf8')) as [string, string][]
+    return new Map(rows.map(([rel, id]) => [path.join(root, rel), id]))
+  } catch {
+    return new Map()
+  }
+}
+
+export function noteAddedFiles(
+  root: string,
+  taskId: string,
+  files: ReadonlyMap<string, string>,
+): void {
+  const rows = [...files].map(([abs, id]) => [path.relative(root, abs), id])
+  writeNote(addedOf(root, taskId), [JSON.stringify(rows)])
 }
 
 const globsOf = (args: ExecuteArgs): string => `${fileOf(args)}.globs`

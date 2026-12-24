@@ -240,6 +240,8 @@ export interface RunContext {
     of: (id: string) => readonly TaskNode[]
     outside: (id: string) => readonly TaskNode[]
     under: (id: string) => ReadonlySet<string>
+    /** A task of the run, or one `--exclude-dependencies` left out. */
+    node: (id: string) => TaskNode | undefined
   }
   /** `vx watch` alone: each task's last result an unchanged key keeps (watch-kept.ts). */
   kept?: ReadonlyMap<string, TaskOutcome>

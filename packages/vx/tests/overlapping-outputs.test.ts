@@ -2086,3 +2086,53 @@ describe('overlapping outputs: a run without the later writer', () => {
     TIMEOUT,
   )
 })
+
+// It has no entry to name the version file of the last run, and `bundle` was
+// saved with it.
+it(
+  'overlapping outputs: an uncached last step hands a task before it none of its old files',
+  async () => {
+    const root = await additive({ prefix: 'vx-overlap-uncached-last-' })
+    const app = await addProject(root, 'app', {
+      files: { src: '1', t: '1' },
+      config: `const cached = (command, files, out, dependsOn = []) => ({ dependsOn, cache: true,
+          exec: { command }, inputs: { files }, outputs: { files: [out] } })
+        export default { tasks: {
+          build: cached('mkdir -p dist; cp src dist/index', ['src'], 'dist/**'),
+          docs: cached('mkdir -p dist/docs; echo d > dist/docs/page', [], 'dist/docs/**', ['build']),
+          bundle: cached('cat t; mkdir -p out; ls dist > out/list', ['t'], 'out/**', ['build']),
+          stamp: { dependsOn: ['bundle', 'docs'], outputs: { files: ['dist/**', 'zip/**'] },
+            exec: { command: 'mkdir -p zip; echo z > zip/z; echo v > dist/version; echo m >> dist/docs/page' } } } }`,
+    })
+    const bundled = async (tasks: string[], more = {}): Promise<string[]> => {
+      expect((await run({ cwd: root, tasks, log: silent, ...more })).ok).toBe(true)
+      const list = (await readFile(path.join(app, 'out/list'), 'utf8')).trim().split('\n')
+      return list.filter((f) => f !== 'docs')
+    }
+    try {
+      expect(await bundled(['app#stamp'])).toEqual(['index'])
+      await writeFile(path.join(app, 't'), '2')
+      expect(await bundled(['app#stamp'])).toEqual(['index'])
+      // What the tasks it adds to made stays, built again or not.
+      expect(readdirSync(path.join(app, 'dist')).sort()).toEqual(['docs', 'index', 'version'])
+      // One it wrote into is the other task's.
+      const [note] = new Bun.Glob('.vx/cache/kept/*.added').scanSync({ cwd: root, dot: true })
+      expect(JSON.parse(readFileSync(path.join(root, note!), 'utf8'))).toEqual([
+        [path.relative(root, path.join(app, 'dist/version')), expect.any(String)],
+      ])
+      await bundled(['app#stamp'], { excludeDependencies: 'all' })
+      await writeFile(path.join(app, 't'), '2b')
+      expect(await bundled(['app#bundle'])).toEqual(['index'])
+      await writeFile(path.join(app, 'src'), '2')
+      expect(await bundled(['app#stamp'])).toEqual(['index'])
+      expect(readdirSync(path.join(app, 'dist')).sort()).toEqual(['docs', 'index', 'version'])
+      await writeFile(path.join(app, 't'), '3')
+      expect(await bundled(['app#bundle'])).toEqual(['index'])
+      // No other task writes there, and nothing in this run makes it again.
+      expect(readdirSync(path.join(app, 'zip'))).toEqual(['z'])
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+  TIMEOUT,
+)

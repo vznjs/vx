@@ -122,7 +122,9 @@ import {
 import {
   additionsTaken,
   lastEnded,
+  lastAdded,
   lastOwnFiles,
+  noteAddedFiles,
   lastGlobs,
   leftHalfWay,
   noteGlobs,
@@ -855,6 +857,9 @@ export class OutputGuard {
           st.ctimeMs,
         ]),
       )
+    const wrote = (f: string): boolean => foundAt.get(f) !== lstatOrAbsent(f)?.ctimeMs
+    if (this.policy.additive && !this.policy.keepOutputs && !this.policy.save)
+      return this.noteAdded(wrote, (f) => foundAt.has(f))
     if (!this.policy.keepOutputs || args.node.config.cache !== true) return
     const before = lastOwnFiles(args)
     const inEntry = entriesHold(args, args.node, false)
@@ -864,7 +869,6 @@ export class OutputGuard {
     } catch {
       return // The save refuses such outputs in its own words; a failed run keeps its own exit.
     }
-    const wrote = (f: string): boolean => foundAt.get(f) !== lstatOrAbsent(f)?.ctimeMs
     const made = now.filter(wrote)
     // Kept, with nothing noted: its own too, but for what only a dependant writes, one
     // whose outputs name nothing this command wrote (`dist/*.html` beside pages in `.js`).
@@ -878,6 +882,43 @@ export class OutputGuard {
       args,
       now.filter((f) => before?.has(f) === true || inEntry(f) || wrote(f) || kept(f)),
     )
+  }
+
+  /**
+   * After the command of a task that adds to another's outputs and saves no
+   * entry: which files there it left, for the next run's tasks before it
+   * (`clearLaterWriters`).
+   */
+  private async noteAdded(
+    wrote: (f: string) => boolean,
+    found: (f: string) => boolean,
+  ): Promise<void> {
+    const { run, node } = this.args
+    // Another machine's files are still to come, or came all at once.
+    if (!isLocalExecutor(this.args.executor)) return
+    const shared = (node.addsToOutputsOf ?? []).flatMap((id) => {
+      const up = run.laterWriters?.node(id)
+      return up === undefined
+        ? []
+        : [globsHold(up.projectDir, run.workspaceRoot, up.config.outputs)]
+    })
+    const before = lastAdded(run.workspaceRoot, node.id)
+    let now: string[]
+    try {
+      now = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
+    } catch {
+      return // As in `noteOwn`.
+    }
+    const added = new Map<string, string>()
+    for (const f of now) {
+      const st = heldStat(f)
+      if (st === undefined || !shared.some((names) => names(f))) continue
+      const id = identityOf(st)
+      // One it found and wrote again is the other task's, which may lay it anew.
+      const own = before.has(f) || !found(f)
+      if ((own && wrote(f)) || before.get(f) === id) added.set(f, id)
+    }
+    noteAddedFiles(run.workspaceRoot, node.id, added)
   }
 
   private outputsNow(): Promise<string[]> | [] {
@@ -1589,8 +1630,20 @@ export class OutputGuard {
         [],
         [],
       )
-      const rels = left.rels.filter((r) => !stays(path.join(w.projectDir, r)))
-      const wsRels = left.wsRels.filter((r) => !stays(path.join(run.workspaceRoot, r)))
+      const mine = new Set(left.rels)
+      const wsMine = new Set(left.wsRels)
+      // A run that saved no entry noted what it added.
+      const inProject = globsHold(w.projectDir, w.projectDir, {
+        files: w.config.outputs?.files ?? [],
+      })
+      for (const [abs, was] of lastAdded(run.workspaceRoot, w.id)) {
+        const st = heldStat(abs)
+        if (st === undefined || identityOf(st) !== was) continue
+        if (inProject(abs)) mine.add(relPosix(w.projectDir, abs))
+        else wsMine.add(relPosix(run.workspaceRoot, abs))
+      }
+      const rels = [...mine].filter((r) => !stays(path.join(w.projectDir, r)))
+      const wsRels = [...wsMine].filter((r) => !stays(path.join(run.workspaceRoot, r)))
       if (rels.length > 0) {
         await cleanOutputPaths({
           projectDir: w.projectDir,
