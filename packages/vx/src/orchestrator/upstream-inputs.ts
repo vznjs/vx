@@ -1656,7 +1656,11 @@ async function movedFile(
     }
     // Git's list says what is a link: only a file it has no id for is asked.
     if (oidOf(f)?.startsWith('120000:') ?? isLink(f)) {
-      if (await behindSince(f, k.args.node.id, from, reads, readFrom)) return f
+      const { id } = k.args.node
+      const laid = (dir: string, ms: number): boolean =>
+        k.args.run.commandWindows?.writerDuring(id, path.join(dir, '_'), ms - 1000, ms) !==
+        undefined
+      if (await behindSince(f, id, from, reads, readFrom, laid)) return f
       askOids()
     }
     if (ctimeMs < from - stampGrainMs(ctimeMs)) continue
@@ -1753,6 +1757,7 @@ function addedOf(k: Keyed, added = k.added, reads?: DirReads): string | undefine
  * Whether a file behind the link `f`, or a link on the way to it, was written
  * after `at`: neither moves the ctime of `f` or of the folder it leads to.
  * `readFrom`: for a file the run wrote before the key, when the key read it.
+ * `laid`: whether a task of the run may have written in a folder then.
  */
 async function behindSince(
   f: string,
@@ -1760,6 +1765,7 @@ async function behindSince(
   at: number,
   reads?: DirReads,
   readFrom?: (file: string) => number,
+  laid?: (dir: string, ms: number) => boolean,
 ): Promise<boolean> {
   // A folder many packages link to is walked once a sweep, for every task: a
   // newer write there may be a task's own output, so only then its own walk.
@@ -1778,7 +1784,7 @@ async function behindSince(
   // it, one beside it that a person saved was not.
   const since =
     readFrom === undefined ? undefined : (p: string, ms: number) => (ms > readFrom(p) ? ms : 0)
-  return (await newestBehind(f, taskId, since)) > at
+  return (await newestBehind(f, taskId, since, laid)) > at
 }
 
 /** `lstatSync`, or undefined where it cannot be asked. */
@@ -1800,6 +1806,7 @@ async function newestBehind(
   f: string,
   taskId?: string,
   judged: (file: string, ms: number) => number = (_, ms) => ms,
+  laid?: (dir: string, ms: number) => boolean,
 ): Promise<number> {
   const reached: Reached = new Map()
   // The walk alone: a link is told by its mode, and no bytes are read.
@@ -1823,7 +1830,10 @@ async function newestBehind(
   // One that holds folders alone is judged by what lies below it.
   if (![...reached.keys()].some((p) => path.dirname(p) === own)) {
     const ms = statOrAbsent(own)?.ctimeMs ?? Infinity
-    newest = Math.max(newest, Math.min(ms, ...[...reached.keys()].map((p) => judged(p, ms))))
+    const below = [...reached.keys()].some((p) => p.startsWith(own + path.sep))
+    // Nothing there but what a folded task declares, laid when it ran: its key says it.
+    if (below || laid?.(own, ms) !== true)
+      newest = Math.max(newest, Math.min(ms, ...[...reached.keys()].map((p) => judged(p, ms))))
   }
   for (const p of reached.keys()) {
     const dir = path.dirname(p)

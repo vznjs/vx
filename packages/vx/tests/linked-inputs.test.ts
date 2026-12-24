@@ -1489,3 +1489,46 @@ function bound(
     },
   )
 }
+
+// vx fills an uncached library's folder again on each run, so the folder's time
+// was always new, and everything above the package with the link ran each run.
+it.each([
+  ['the library', '../../lib/gen'],
+  ['a link at the root', '../../../gen'],
+])(
+  'a package over one that links to an uncached library, through %s, is built once',
+  async (_, to) => {
+    const project = (name: string, command: string, more: string): Promise<string> =>
+      addProject(root, name, {
+        files: { own: name },
+        config: `export default { tasks: { build: { exec: { command: '${command}' }, ${more} } } }`,
+      })
+    const lib = await project(
+      'lib',
+      'mkdir -p gen && cp own gen/t',
+      `inputs: { files: ['own'] }, outputs: { files: ['gen/**'] }`,
+    )
+    const over = (dep: string): string =>
+      `dependsOn: ['${dep}#build'], inputs: { files: ['own', 'src/**'] }, outputs: { files: ['out.txt'] }, cache: true`
+    const ui = await project('ui', 'cat own src/gen/t > out.txt', over('lib'))
+    const top = await project('top', 'cat own ../ui/out.txt > out.txt', over('ui'))
+    await mkdir(path.join(ui, 'src'))
+    await symlink(to, path.join(ui, 'src/gen'))
+    await symlink('packages/lib/gen', path.join(root, 'gen'))
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\nout.txt\npackages/lib/gen\n')
+    commit('all')
+    const ran = async (): Promise<string[]> => {
+      const r = await run({ cwd: root, tasks: ['top#build'], log: logger })
+      return r.outcomes.filter((o) => o.status === 'success').map((o) => o.node.projectName)
+    }
+    expect((await ran()).toSorted()).toEqual(['lib', 'top', 'ui'])
+    expect(await ran()).toEqual(['lib'])
+    await writeFile(path.join(top, 'own'), 'edited')
+    expect((await ran()).toSorted()).toEqual(['lib', 'top'])
+    expect(await ran()).toEqual(['lib'])
+    await writeFile(path.join(lib, 'own'), 'edited')
+    expect((await ran()).toSorted()).toEqual(['lib', 'top', 'ui'])
+    expect(await readFile(path.join(top, 'out.txt'), 'utf8')).toBe('editeduiedited')
+  },
+  TIMEOUT,
+)
