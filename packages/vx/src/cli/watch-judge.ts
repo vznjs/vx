@@ -292,9 +292,8 @@ export class ChangeJudge {
   /** Those that then stood as before the cycle, or were written after its run: git's doing if its index moved. */
   private readonly maybeTakenBack = new Set<string>()
   private indexAtBegin = ''
-  /** How many cycles in a row each output git took back has started: this one's, and the last one's. */
-  private takenBack = new Map<string, number>()
-  private takenBackLast = new Map<string, number>()
+  /** Whether outputs git took back have started a cycle since an edit or a quiet judgement. */
+  private takenBack = false
   /** The inputs the last cycle's run moved under its keys (`drifted`). */
   private driftedLast = new Set<string>()
   /** What a path written before the cycle began was when its late event came (a poll's). */
@@ -418,23 +417,22 @@ export class ChangeJudge {
   /**
    * Outputs git took back under the run, or after it and before this
    * judgement, are changes whatever they settle to: judged against the state
-   * before the run, the old page read as "the same" and stood. Three cycles in
-   * a row at most: an editor's `git status` moves the index as well, and beside
-   * a tool that rewrites its page in steps the loop would never end.
+   * before the run, the old page read as "the same" and stood. Once an edit,
+   * whichever the output: an editor's `git status` moves the index as well, and
+   * beside a build that empties its folder first, two pages that took turns
+   * ran the loop for ever.
    */
   private takeBacks(): void {
     const root = this.ctx.workspaceRoot
     // Git writes the files first and its index last, under a lock.
     if (
       this.maybeTakenBack.size > 0 &&
+      !this.takenBack &&
       (indexStamp(root) !== this.indexAtBegin || indexLocked(root))
-    )
-      for (const abs of this.maybeTakenBack) {
-        const n = (this.takenBackLast.get(abs) ?? 0) + 1
-        if (n > 3) continue
-        this.takenBack.set(abs, n)
-        this.lastState.set(abs, UNSEEN)
-      }
+    ) {
+      this.takenBack = true
+      for (const abs of this.maybeTakenBack) this.lastState.set(abs, UNSEEN)
+    }
     this.maybeTakenBack.clear()
   }
 
@@ -717,8 +715,6 @@ export class ChangeJudge {
   begin(at: number = this.ctx.clock?.() ?? Date.now()): void {
     this.rewritten.clear()
     this.maybeTakenBack.clear()
-    this.takenBackLast = this.takenBack
-    this.takenBack = new Map()
     this.indexAtBegin = indexStamp(this.ctx.workspaceRoot)
     this.cycle = { from: at, to: Infinity, windows: commandWindows() }
     this.resettle()
@@ -823,6 +819,8 @@ export class ChangeJudge {
     const live = firstIsFile === true ? liveFiles : liveDirs
     const more = (live > 0 ? live : goneCount) - 1
     const named = more > 0 ? `${first} (+${more} more)` : first
+    if (firstAbs === undefined || this.ctx.declaredOutput?.(firstAbs) !== true)
+      this.takenBack = false
     // A judgement that found nothing starts no cycle, so it breaks no streak. A
     // server's log stamped to the second rewrites the same bytes between its
     // changes, and an event can land after the judgement that read its write;
