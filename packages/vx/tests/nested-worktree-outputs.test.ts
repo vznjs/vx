@@ -99,7 +99,7 @@ it.each([
   'a clone inside the checkout keeps its files: %s',
   async (_, outputs) => {
     await generator(outputs)
-    await put('.gitignore', '.vx/cache\nout\nign\npages\n')
+    await put('.gitignore', '.vx/cache\nout\nign\npages\nmodules\nwt\n')
     vx('lock')
     gitInitCommit(root)
     // Ignored, seen by git, and a worktree of a branch with no workspace.
@@ -108,7 +108,11 @@ it.each([
       gitInitCommit(path.join(root, dir))
     }
     git(root, 'worktree', 'add', '-q', '--orphan', '-b', 'pages', 'pages')
-    const dirs = ['ign', 'seen', 'pages']
+    // A worktree of a clone below a `modules` folder is no submodule.
+    await put('modules/app/x/gen/own.ts', 'committed')
+    gitInitCommit(path.join(root, 'modules/app'))
+    git(path.join(root, 'modules/app'), 'worktree', 'add', '-q', '-b', 'wt', path.join(root, 'wt'))
+    const dirs = ['ign', 'seen', 'pages', 'wt']
     for (const dir of dirs) await put(`${dir}/x/gen/new.ts`, 'by hand')
     // A `gen` with a repository of its own is what the glob names.
     await put('b/gen/old.ts', 'built before')

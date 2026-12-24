@@ -167,7 +167,8 @@ export function setStandIns(node: TaskNode, standIns: StandIns): void
 export function addStandIn(node: TaskNode, id: string, past: readonly string[]): void // the walk's
 
 // A default build waits for its writers where one command waits for
-// both (`orderDefaultBuilds`). Behind a writer that declares a file git does
+// both (`orderDefaultBuilds`); a writer on a package cycle with the build is
+// waited for by those outside the cycle. Behind a writer that declares a file git does
 // not ignore, every command's build waits. Behind one that declares none (a
 // type check), another command that does not wait for it keeps the build as it
 // is, so the first gets a twin: a second node, `ui#build (2)`, that a key, a

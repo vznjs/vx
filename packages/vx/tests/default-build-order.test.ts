@@ -63,6 +63,18 @@ it('adds no wait where no command waits for both, or the task writes nothing her
   ).toEqual({})
 })
 
+it('a writer behind its own package’s build by another of its tasks adds no wait', () => {
+  const nodes = graph(
+    ['ui#build', DEFAULT_BUILD],
+    ['ui#lint', EXEC, ['ui#build']],
+    ['ui#gen', { ...EXEC, cache: true, outputs: { files: ['src/gen/**'] } }, ['ui#lint']],
+    ['app#build', EXEC, ['ui#build', 'ui#gen']],
+    ['app#test', EXEC, ['ui#build']],
+  )
+  expect(ordered(nodes)).toEqual({})
+  expect(nodes.get('app#build')!.deps).toEqual(['ui#build', 'ui#gen'])
+})
+
 it('two packages whose writers wait for each other’s build close no loop', () => {
   const nodes = graph(
     ['a#build', DEFAULT_BUILD],

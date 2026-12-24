@@ -2865,6 +2865,7 @@ restored.
 export function restorableOutput(
   globs: readonly string[],
   scope: 'project' | 'workspace' = 'project',
+  base?: string,
 ): (rel: string) => boolean
 ```
 
@@ -3557,6 +3558,7 @@ export function relPosix(from: string, to: string): string
 export function restorableOutput(
   globs: readonly string[],
   scope: 'project' | 'workspace' = 'project',
+  base?: string,
 ): (rel: string) => boolean
 export function scannable(pattern: string): string
 export function statOrAbsent(p: string): Stats | undefined

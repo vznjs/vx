@@ -226,8 +226,18 @@ export function orderDefaultBuilds(
   const second = [...writers.keys()].filter((i) => i > 0 && writers[i] === writers[i - 1])
   for (const row of new Set(below.values()))
     for (const i of second) if (has(row, i)) add(row, i - 1)
-  const inCircle = (w: TaskNode, build: TaskNode): boolean =>
-    w.projectName === build.projectName && !w.deps.includes(build.id)
+  /** Whether `w` waits for its package's `build` by way of another package alone. */
+  const inCircle = (w: TaskNode, build: TaskNode): boolean => {
+    if (w.projectName !== build.projectName) return false
+    const own = new Set([w])
+    for (const n of own)
+      for (const d of n.deps) {
+        if (d === build.id) return false
+        const dep = nodes.get(d)
+        if (dep?.projectName === w.projectName) own.add(dep)
+      }
+    return true
+  }
   const writersOf = new Map<string, Bits>()
   for (const [i, w] of writers.entries()) {
     const under = below.get(w.id)

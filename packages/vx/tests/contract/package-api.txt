@@ -710,6 +710,7 @@ export function resourceUsageToCpuRss(
 export function restorableOutput(
   globs: readonly string[],
   scope: 'project' | 'workspace' = 'project',
+  base?: string,
 ): (rel: string) => boolean
 == function run (src/orchestrator/run.ts)
 export async function run(options: RunOptions): Promise<RunSummary>

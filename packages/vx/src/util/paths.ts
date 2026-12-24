@@ -711,9 +711,10 @@ function strayMatcher(
 /** Whether `dir` is the top of a git checkout that is no part of this workspace. */
 function otherRepository(dir: string): boolean {
   try {
-    // A submodule's git folder lies in this repository's `modules`.
-    if (/^gitdir:.*[/\\]modules[/\\]/.test(readFileSync(path.join(dir, '.git'), 'utf8')))
-      return false
+    // A submodule's git folder lies in this repository's `modules`; a worktree's,
+    // wherever its clone is, in `worktrees`.
+    const at = readFileSync(path.join(dir, '.git'), 'utf8').trim()
+    if (/^gitdir:.*\/modules\//.test(at) && !/\/worktrees\/[^/]+$/.test(at)) return false
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'EISDIR') return false
   }
