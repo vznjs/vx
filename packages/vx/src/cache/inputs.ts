@@ -434,7 +434,8 @@ export function rootOutputHeads(tasks: Iterable<TaskConfig>): string[] | undefin
  * The folders under the root outputs of `tasks` that hold a `package.json` git
  * tracks: a package somebody keeps there, with or without a `vx.config`, so a
  * `node_modules` in it is installed. Not one that lies in a `node_modules`,
- * nor one whose own `node_modules` git tracks: those are a committed build's.
+ * nor one at or below a folder whose `node_modules` git tracks: those are a
+ * committed build's.
  */
 export function committedPackages(
   tasks: Iterable<TaskConfig>,
@@ -456,8 +457,11 @@ export function committedPackages(
     if (at !== -1) built.add(rel.slice(0, at))
   }
   return rels.flatMap((rel) => {
+    if (rel.includes('/node_modules/')) return []
     const dir = rel.slice(0, -'/package.json'.length)
-    return rel.includes('/node_modules/') || built.has(dir) ? [] : [dir]
+    for (let at = dir; at !== ''; at = at.slice(0, Math.max(0, at.lastIndexOf('/'))))
+      if (built.has(at)) return []
+    return [dir]
   })
 }
 
