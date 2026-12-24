@@ -88,6 +88,11 @@ describe('cache declarations that match nothing', () => {
         nocmdfound: { inputs: { files: ['src/**'], workspaceFiles: ['packages/app/src/*.js'] } },
         behind: { dependsOn: ['nocmdlost', 'nocmdfound'], exec: { command: 'true' },
           inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true },
+        built: { exec: { command: 'mkdir -p built && echo x > built/a' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['built/**'] }, cache: true },
+        nocmdbuilt: { dependsOn: ['built'], inputs: { files: ['built/**'] } },
+        afterbuilt: { dependsOn: ['nocmdbuilt'], exec: { command: 'true' },
+          inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true },
         // A deliberate cached no-op: empty outputs say nothing.
         noop: { exec: { command: 'true' },
           inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true },
@@ -179,6 +184,14 @@ describe('cache declarations that match nothing', () => {
       "[vx] app#nocmdlost: inputs matched no files (lib/**) — the key will not change when this project's source does",
     ])
     expect(await runTask('behind')).toEqual([])
+  })
+
+  // Its first key is taken before a hit puts the dependency's files back.
+  it('a task without a command does not name files its dependency restores', async () => {
+    expect(await runTask('afterbuilt')).toEqual([])
+    await rm(path.join(root, 'packages/app/built'), { recursive: true })
+    expect(await runTask('afterbuilt')).toEqual([])
+    expect(existsSync(path.join(root, 'packages/app/built/a'))).toBe(true)
   })
 
   // `vendor -> ../../lib` was listed by the link's name, which `vendor/**`

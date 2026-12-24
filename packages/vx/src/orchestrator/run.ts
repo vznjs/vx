@@ -967,6 +967,10 @@ async function runOnBus(
     ? undefined
     : new Map<string, { node: TaskNode; rows: TaskInputComponent[] }>()
   let envMask: ReturnType<typeof secretMask> | undefined
+  // What a task without a command says of a key that matched no file, by that
+  // key: said once the task ends with it. One taken before the files a
+  // dependency restores were back named a declaration that was right.
+  const unmatchedAt = new Map<string, () => void>()
   const rowsKept = (hash: string): boolean => {
     if (keyRows.has(hash)) return true
     try {
@@ -982,11 +986,13 @@ async function runOnBus(
       if (node.config.exec !== undefined) return void ingestRows?.set(hash, { node, rows })
       if (!rowsKept(hash)) {
         const files = rows.filter((r) => r.kind === 'file')
-        sayUnmatchedInputs(
-          node,
-          files.map((r) => ({ path: r.name })),
-          prepared.workspaceRoot,
-          log,
+        unmatchedAt.set(hash, () =>
+          sayUnmatchedInputs(
+            node,
+            files.map((r) => ({ path: r.name })),
+            prepared.workspaceRoot,
+            log,
+          ),
         )
       }
       // One mask for the run: a no-op's rows name no `exec.env`.
@@ -1989,6 +1995,10 @@ async function runOnBus(
       onFinish: (o) => {
         overs.add(o.node.id)
         overOf(o.node.id).resolve()
+        if (o.hash !== undefined && o.node.config.exec === undefined) {
+          unmatchedAt.get(o.hash)?.()
+          unmatchedAt.delete(o.hash)
+        }
         if (thrownOn.size > 0 && o.placement?.where === undefined) {
           const failure = thrownOn.get(o.node.id)
           if (failure !== undefined) {
