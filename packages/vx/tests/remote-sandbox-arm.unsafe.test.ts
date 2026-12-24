@@ -12,10 +12,10 @@ import { addProject, makeWorkspace } from './helpers/workspace.js'
 
 const RESULT = `{ exitCode: 0, durationMs: 1, stdout: '', stderr: '', violations: [] }`
 
-for (const remote of [true, false]) {
+for (const far of ['remote: true, ', '', undefined]) {
   it.skipIf(process.platform !== 'linux')(
-    remote
-      ? 'a sandboxed task on a sandbox executor needs no sandbox here'
+    far !== undefined
+      ? `a sandboxed task on a sandbox executor (${far === '' ? 'on this machine' : 'remote'}) needs no sandbox here`
       : 'CONTROL: on this machine, a missing sandbox fails it',
     async () => {
       const root = await makeWorkspace({ prefix: 'vx-remote-arm-' })
@@ -24,11 +24,11 @@ for (const remote of [true, false]) {
         await Bun.write(
           path.join(root, '.vx/workspace.mjs'),
           localWorkspaceSource(
-            remote
+            far !== undefined
               ? [
                   pluginSource(
                     'org/far',
-                    `{ executor() { return { name: 'far', capabilities: { remote: true, sandbox: true }, execute: async () => (${RESULT}) } } }`,
+                    `{ executor() { return { name: 'far', capabilities: { ${far}sandbox: true }, execute: async () => (${RESULT}) } } }`,
                   ),
                 ]
               : [],
@@ -54,7 +54,7 @@ for (const remote of [true, false]) {
         })
         const text = p.stdout.toString() + p.stderr.toString()
         expect([p.exitCode, text.includes('sandbox not available')]).toEqual(
-          remote ? [0, false] : [1, true],
+          far !== undefined ? [0, false] : [1, true],
         )
       } finally {
         await rm(root, { recursive: true, force: true })

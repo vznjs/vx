@@ -1035,10 +1035,15 @@ export async function othersOutputReadsNote(
   // runs after it and adds to the same folder.
   const before = known.owners.filter((o) => o.adds !== true)
   const own = (p: string): boolean => written().has(p) && ofRead(new Set([p]), before) === undefined
+  const { dependencyMade } = args
+  const adders = before.length < known.owners.length
   const others = ofRead(read)
   return [
-    others !== undefined && before.length < known.owners.length
-      ? ofRead(new Set([...read].filter((p) => !own(p))))
+    others !== undefined && (adders || dependencyMade !== undefined)
+      ? // Nor one a dependency made, in a folder another task fills too.
+        ofRead(
+          new Set([...read].filter((p) => dependencyMade?.(p) !== true && !(adders && own(p)))),
+        )
       : others,
     unkeyedOutputsHint(
       records(await unkeyedBy(read, args)),

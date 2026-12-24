@@ -94,6 +94,72 @@ describe.skipIf(process.platform !== 'linux' || !available)(
       TIMEOUT,
     )
 
+    // Whoever followed the advice made the app wait for a task it never needed.
+    it(
+      "in a folder two tasks fill, names the other task's file, not the dependency's",
+      async () => {
+        const at = path.join(fixture.root, '.vx/workspace.mjs')
+        const bare = await Bun.file(at).text()
+        await Bun.write(
+          at,
+          bare.replace(
+            'export default {',
+            'export default { run: { rules: { exclusiveOutputs: false } },',
+          ),
+        )
+        const fill = (file: string, dependsOn: string) => `{
+          dependsOn: ${dependsOn},
+          exec: { command: 'mkdir -p dist; echo x > dist/${file}',
+            sandbox: { allow: { read: ['src/'], write: ['dist/'] } } },
+          inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+        }`
+        await addProject(fixture.root, 'lib', {
+          files: { 'src/a.txt': 'A\n' },
+          config: `export default { tasks: {
+            build: ${fill('lib.js', '[]')}, types: ${fill('lib.d.ts', "['build']")},
+          } }\n`,
+        })
+        await addProject(fixture.root, 'mid', {
+          config: `export default { tasks: { build: { dependsOn: ['lib#build'],
+            exec: { command: 'true' }, inputs: { files: [] }, outputs: { files: [] }, cache: true,
+          } } }\n`,
+        })
+        const app = async (file: string, cached = true, on = 'lib#build') => {
+          await addProject(fixture.root, 'app', {
+            files: { 'src/a.txt': file },
+            config: `export default { tasks: { build: {
+              dependsOn: ['${on}'],
+              exec: { command: 'mkdir -p out; cat ../lib/dist/${file} > out/o',
+                sandbox: { allow: { read: ['src/', '../lib/dist/'], write: ['out/'] } } },
+              inputs: { files: ['src/**'] }, outputs: { files: ['out/**'] }, cache: true,
+            } } }\n`,
+          })
+          const r = await run({
+            cwd: fixture.root,
+            tasks: ['app#build'],
+            log: collectingLogger(fixture),
+            ...(cached ? {} : { force: true }),
+          })
+          expect(r.ok).toBe(true)
+          return r.outcomes.flatMap((o) => o.sandbox?.lines ?? []).join('\n')
+        }
+        const types = await run({
+          cwd: fixture.root,
+          tasks: ['lib#types'],
+          log: collectingLogger(fixture),
+        })
+        expect(types.ok).toBe(true)
+        expect(await app('lib.js')).not.toContain("another task's declared output")
+        expect(await app('lib.d.ts')).toContain('declared output: ../lib/dist/lib.d.ts (lib#types')
+        expect(await app('lib.js', true, 'mid#build')).not.toContain(
+          "another task's declared output",
+        )
+        // The dependency ran in this run, not restored.
+        expect(await app('lib.js', false)).not.toContain("another task's declared output")
+      },
+      TIMEOUT,
+    )
+
     // Told to depend on the task that runs after it, which `vx lock` refuses.
     it(
       "names no file the task keeps itself in a folder it shares, and another's still",
