@@ -102,6 +102,21 @@ it('a run builds everything unread, and a reader that comes back gets every line
   expect(screen.slice(-3_000).includes(`${TASKS} success`)).toBe(true)
 }, 60_000)
 
+// Each write the terminal refused was tried again 50 ms later, whatever the
+// reader had taken since: under 1 MB a second.
+it('a terminal that is read takes a long log as fast as it reads', async () => {
+  await addProject(root, 'app', {
+    config: `export default { tasks: { build: { exec: { command: 'cat log' } } } }`,
+    files: { log: 'compiled a source file of the app\n'.repeat(600_000) },
+  })
+  const started = performance.now()
+  reader = Bun.spawn([process.execPath, '-e', READER, BIN, 'run', 'app#build'], { cwd: root })
+  expect(await reader.exited).toBe(0)
+  expect(read('screen.txt').split('compiled a source file').length).toBe(600_001)
+  // 20 MB: some 12 to 18 s before, 2 s since.
+  expect(performance.now() - started).toBeLessThan(7_000)
+}, 60_000)
+
 it('a watch builds every save unread, and a stop signal ends it', async () => {
   await addProject(root, 'app', {
     files: { 'src.txt': '0' },
