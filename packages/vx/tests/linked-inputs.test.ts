@@ -555,6 +555,30 @@ describe("a link to the task's own outputs keys as the link", () => {
     TIMEOUT,
   )
 
+  // The root's outputs lie outside the project's bounds: what the committed
+  // link shows was keyed, so each edit built twice.
+  it(
+    'a committed link in its root outputs is keyed as the link',
+    async () => {
+      app = await addProject(root, 'a', {
+        config: `export default { tasks: { build: { exec: { command: 'O=../../site; mkdir -p $O/v2 && cat src/x.txt > $O/v2/p.txt && ln -sfn v2 $O/latest && ln -sfn v2/p.txt $O/p.txt && cat src/x.txt > out.txt' }, inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'], workspaceFiles: ['site/**'] }, cache: true } } }`,
+      })
+      await mkdir(path.join(app, 'src'), { recursive: true })
+      await writeFile(path.join(app, 'src', 'x.txt'), 'V1\n')
+      commit('fixture')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      commit('built')
+      await build()
+      await writeFile(path.join(app, 'src', 'x.txt'), 'V2\n')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      expect(statusOf(await build()), said.join('')).toBe('cache-hit')
+      await writeFile(path.join(app, 'src', 'x.txt'), 'V1\n')
+      expect(statusOf(await build()), said.join('')).toBe('cache-hit')
+      expect(await out()).toBe('V1\n')
+    },
+    TIMEOUT,
+  )
+
   // `dist` keyed '' before the first build and an empty `dir` after it, so
   // that build was never saved: "changed after its key was taken".
   it(

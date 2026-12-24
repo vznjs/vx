@@ -94,13 +94,7 @@ async function verdictOf(m: MissRun, ran: Attempts, check: KeyCheck): Promise<Sa
     // What a dependant reads on disk is not what this pass built from.
     if (m.guard.editedMeanwhile) check.unkeyed = true
   }
-  // An input edited while it ran (its own, or a dependency's input it was
-  // built over) is older than what it kept, so a tool judging by mtime
-  // (`tsc -b` compares a reference's newest source with its own outputs,
-  // make a target with its sources) passes next run as up to date over the
-  // old bytes, and that run saves them. A re-check that found one dated
-  // them already.
-  if (!check.unkeyed) await m.guard.whileDating(() => backdateUnsaved(m))
+  const dated = check.unkeyed
   // An uncached task saves nothing, but a dependant folding its key would
   // save what it built from a dependency's moved output (one with none
   // reads nothing after it). `severity: 'error'` fails either kind.
@@ -119,6 +113,13 @@ async function verdictOf(m: MissRun, ran: Attempts, check: KeyCheck): Promise<Sa
     !(await m.guard.outputsAreItsOwn(hash))
   )
     check.unkeyed = true
+  // An input edited while it ran (its own, or a dependency's input it was
+  // built over) is older than what it kept, so a tool judging by mtime
+  // (`tsc -b` compares a reference's newest source with its own outputs,
+  // make a target with its sources) passes next run as up to date over the
+  // old bytes, and that run saves them. A re-check that found one dated
+  // them already. After the look at what git laid: a new date hides that.
+  if (!dated) await m.guard.whileDating(() => backdateUnsaved(m))
   if (!policy.cacheable || policy.remoteOnly || policy.deferred) return { kind: 'none' }
   return args.noDependants === true ? { kind: 'count' } : { kind: 'mark' }
 }
