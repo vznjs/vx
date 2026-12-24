@@ -893,7 +893,7 @@
   "watch-ignored-folder.test.ts": 5517,
   "watch-initial-edit-done.test.ts": 14000,
   "watch-initial-edit-server.test.ts": 4054,
-  "watch-initial-edit.test.ts": 799,
+  "watch-initial-edit.test.ts": 23000,
   "watch-initial-readiness.test.ts": 1450,
   "watch-judge-extras-link.test.ts": 157,
   "watch-judge-fence.test.ts": 21,

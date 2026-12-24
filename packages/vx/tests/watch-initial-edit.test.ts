@@ -5,8 +5,9 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, expect, it } from 'bun:test'
+import { afterEach, expect, it, spyOn } from 'bun:test'
 import { ChangeJudge } from '../src/cli/watch-judge.js'
+import * as ui from '../src/ui/index.js'
 import { executions, startWatch, until, type Watch } from './helpers/watch-loop.js'
 import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
 
@@ -96,7 +97,7 @@ it.each(['saved', 'deleted', 'committed'])(
 )
 
 // CONTROL: heard too, and heard again after each cycle, it built for ever with no edit made.
-it('an uncached task that writes another text into a tracked file each run comes to rest', async () => {
+it('an uncached task that writes another text into a tracked file each run soon waits between runs', async () => {
   const root = await makeWorkspace({ prefix: 'vx-watch-initial-stamp-' })
   const outside = await mkdtemp(path.join(os.tmpdir(), 'vx-watch-initial-stamp-out-'))
   made.push(root, outside)
@@ -107,34 +108,30 @@ it('an uncached task that writes another text into a tracked file each run comes
     `export default { tasks: { build: { exec: { command: 'echo run >> ${log}; cat ${log} > stamp.txt' } } } }`,
   )
   await writeFile(path.join(dir, 'stamp.txt'), 'none\n')
-  await writeFile(path.join(dir, 'src.txt'), 'one\n')
   const git = gitIn(root)
   git('add', '-A')
   git('commit', '-q', '-m', 'init')
   watch = startWatch(root, ['--all'])
   const w = watch
   await until(() => w.out().includes('watching '), 'the watching marker')
-  await until(async () => (await executions(log)) === 5, 'the first run and four more')
+  await until(async () => (await executions(log)) === 7, 'five in a row, then two after a wait')
+  // The next waits 4 seconds; the unit test below follows it to its rest.
   await Bun.sleep(1_500)
-  expect(await executions(log)).toBe(5)
-  // Stopped with a word: saves in as many runs in a row look the same.
+  expect(await executions(log)).toBe(7)
   expect(w.out()).toContain('app stamp.txt has started 3 cycles in a row')
-  // Known as the task's own past another file's edit: that builds once.
-  await writeFile(path.join(dir, 'src.txt'), 'two\n')
-  await until(async () => (await executions(log)) >= 6, 'the edit to build')
-  await Bun.sleep(1_500)
-  expect(await executions(log)).toBe(6)
 }, 40_000)
 
 // Counted in all, the fourth save made during a build was dropped as the task's own.
 it('saves during builds with others between them stay edits', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'vx-watch-initial-saves-'))
   made.push(dir)
+  const waits: number[] = []
   const judge = new ChangeJudge({
     workspaceRoot: dir,
     armedAt: Date.now() - 1_000,
     held: () => false,
     uncached: () => new Set(),
+    resumeIn: (_, __, ms) => waits.push(ms),
   })
   const file = path.join(dir, 'a.txt')
   let n = 0
@@ -156,10 +153,70 @@ it('saves during builds with others between them stay edits', async () => {
     expect(await save(true)).toBe('app a.txt')
     expect(await save(false)).toBe('app a.txt')
   }
-  // CONTROL: written by each run in a row, it is the task's own.
-  const rows: unknown[] = []
-  for (let i = 0; i < 4; i++) rows.push(await save(true))
-  expect(rows).toEqual(['app a.txt', 'app a.txt', 'app a.txt', undefined])
+  expect(waits).toEqual([])
+  // Written by each run in a row, it may be the task's own: each next build
+  // waits longer, and is made.
+  const resumed = (): string | undefined => {
+    expect(judge.resume(file)).toBe(true)
+    judge.pending.set(file, 'app a.txt')
+    return judge.judge()
+  }
+  for (let i = 0; i < 3; i++) expect(await save(true)).toBe('app a.txt')
+  for (let i = 1; i <= 4; i++) {
+    expect(await save(true)).toBeUndefined()
+    expect(waits).toHaveLength(i)
+    expect(resumed()).toBe('app a.txt')
+  }
+  expect(waits).toEqual([1_000, 2_000, 4_000, 8_000])
+  // Then it is the task's own, also past cycles that leave it alone. Each of
+  // those over, the drop is said again: it may be a person's save.
+  const said = spyOn(ui, 'say')
+  const drops = (): number => said.mock.calls.filter(([, line]) => line.includes('8 cycles')).length
+  expect(await save(true)).toBeUndefined()
+  expect(await save(true)).toBeUndefined()
+  expect(drops()).toBe(1)
+  expect(judge.resume(file)).toBe(false)
+  for (const text of ['1', '2']) {
+    const other = path.join(dir, 'other.txt')
+    await writeFile(other, text)
+    judge.pending.set(other, 'lib other.txt')
+    expect(judge.judge()).toBe('lib other.txt')
+    judge.lastCycle = { start: Date.now() + 1, end: Date.now() + 1 }
+    await Bun.sleep(30)
+  }
+  expect(await save(true)).toBeUndefined()
+  expect(drops()).toBe(2)
+  said.mockRestore()
   // Heard while no command that may write it ran, it is a person's all the same.
   expect(await save(true, true)).toBe('app a.txt')
 })
+
+// Dropped after four, the last save stayed unbuilt with no word.
+it('a save during each of many builds in a row is built, the last one too', async () => {
+  const root = await makeWorkspace({ prefix: 'vx-watch-initial-many-' })
+  const outside = await mkdtemp(path.join(os.tmpdir(), 'vx-watch-initial-many-out-'))
+  made.push(root, outside)
+  const log = path.join(outside, 'runs')
+  const dir = await addProject(
+    root,
+    'app',
+    `export default { tasks: { build: {
+      exec: { command: 'mkdir -p dist; cat src.txt > dist/out.txt; echo run >> ${log}; sleep 0.4' },
+      outputs: { files: ['dist/**'] },
+    } } }`,
+  )
+  await writeFile(path.join(dir, 'src.txt'), '0')
+  const git = gitIn(root)
+  git('add', '-A')
+  git('commit', '-q', '-m', 'init')
+  watch = startWatch(root, ['--all'])
+  for (let i = 1; i <= 5; i++) {
+    await until(async () => (await executions(log)) >= i, `build ${i}`)
+    await Bun.sleep(150)
+    await writeFile(path.join(dir, 'src.txt'), String(i))
+  }
+  await until(
+    async () => (await readFile(path.join(dir, 'dist', 'out.txt'), 'utf8').catch(() => '')) === '5',
+    'the last save to be built',
+  )
+}, 40_000)

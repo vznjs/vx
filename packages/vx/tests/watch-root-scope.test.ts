@@ -121,7 +121,12 @@ describe('vx watch //#task', () => {
     await until(async () => (await runs(log)) === 1, 'the locked run')
     await Bun.sleep(SETTLE_MS)
     // The cache's own `.vx/.gitignore` write starts no cycle: the lock's is the one.
-    expect({ runs: await runs(log), cycles: out.split('\nchanged ').length - 1 }).toEqual({
+    // Counted by the task's last line: the retry of the first run, which had no
+    // lock, says no `changed` when it meets the new lock before the event does.
+    expect({
+      runs: await runs(log),
+      cycles: out.split('└─ fixture-root#check').length - 1,
+    }).toEqual({
       runs: 1,
       cycles: 1,
     })
