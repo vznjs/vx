@@ -1,7 +1,7 @@
 import { lstatSync, type Stats } from 'node:fs'
 import path from 'node:path'
 import { identityOf, isFileOrLink, notedCommitted, wroteLast } from './committed-notes.js'
-import type { InputStability, TaskConfig } from '../config.js'
+import type { ExecConfig, InputStability, TaskConfig } from '../config.js'
 import {
   type FoldMemo,
   FILE_HASH_RACY_MS,
@@ -1439,7 +1439,9 @@ function hashableConfig(cfg: TaskConfig): unknown {
   const outFiles = cfg.outputs?.files
   const outWs = cfg.outputs?.workspaceFiles
   const deps = cfg.dependsOn
+  const sandbox = listsSorted(cfg.exec?.sandbox)
   if (
+    sandbox === cfg.exec?.sandbox &&
     cfg.exec?.remote === undefined &&
     cfg.exec?.worker === undefined &&
     sortedNames(env) &&
@@ -1461,6 +1463,7 @@ function hashableConfig(cfg: TaskConfig): unknown {
   // keys nothing (conformance env/declared-order-irrelevant).
   if (!sortedNames(pass)) execRest.env = { ...execRest.env, passThrough: [...pass!].sort() }
   if (!sortedNames(secret)) execRest.env = { ...execRest.env, secret: [...secret!].sort() }
+  if (sandbox !== undefined) execRest.sandbox = sandbox
   const out: TaskConfig = cfg.exec === undefined ? { ...cfg } : { ...cfg, exec: execRest }
   if (!sortedNames(env)) out.inputs = { ...out.inputs!, env: [...env!].sort() }
   // Globs are sets too: a `!` subtracts in any order (schema.md), and
@@ -1472,6 +1475,20 @@ function hashableConfig(cfg: TaskConfig): unknown {
   if (!sortedNames(outWs)) out.outputs = { ...out.outputs!, workspaceFiles: [...outWs!].sort() }
   if (!sortedNames(deps)) out.dependsOn = [...deps!].sort()
   return keysSorted(out)
+}
+
+/** A sandbox's grants, denials and ignores are sets; itself where each is sorted. */
+function listsSorted(sandbox: ExecConfig['sandbox']): ExecConfig['sandbox'] {
+  if (sandbox === undefined) return sandbox
+  let out = sandbox
+  for (const kind of ['allow', 'deny', 'ignore'] as const)
+    for (const [name, list] of Object.entries(sandbox[kind] ?? {}))
+      if (Array.isArray(list) && !sortedNames(list))
+        out = {
+          ...out,
+          [kind]: { ...out[kind], [name]: [...list].sort((a, b) => (a < b ? -1 : 1)) },
+        }
+  return out
 }
 
 function sortedNames(names: readonly string[] | undefined): boolean {

@@ -662,6 +662,40 @@ describe.skipIf(!available || process.platform !== 'linux')(
       expect(existsSync(path.join(root, 'stray.txt'))).toBe(false)
     }, 30_000)
 
+    // A script that goes on after a refused `rm` saved `dist/public/i`.
+    it.each<[string, string, string[], object]>([
+      ['packages/app', 'build/client', [], { files: ['build/client/**'] }],
+      ['packages/app', '../../out/a', [], { files: [], workspaceFiles: ['out/a/**'] }],
+      ['', 'dist', ['*.tsbuildinfo'], { files: ['dist/**'] }],
+    ])(
+      'clears and refills in %p: %s, granted beside %j',
+      async (at, out, beside, outputs) => {
+        const dir = path.join(root, at)
+        if (at !== '') await addProject(root, 'app', {})
+        mkdirSync(path.join(dir, 'public'), { recursive: true })
+        const command = `rm -rf ${out}; cp -r public ${out}`
+        const sandbox = { allow: { read: ['public/'], write: [`${out}/`, ...beside] } }
+        const t = {
+          cache: true,
+          inputs: { files: ['public/**'] },
+          outputs,
+          exec: { command, sandbox },
+        }
+        const config = `export default ${JSON.stringify({ tasks: { t } })}\n`
+        writeFileSync(path.join(dir, 'vx.config.mjs'), config)
+        mkdirSync(path.join(dir, out, 'old'), { recursive: true })
+        writeFileSync(path.join(dir, path.dirname(out), 'other'), 'kept\n')
+        for (const n of [1, 2]) {
+          writeFileSync(path.join(dir, 'public/i'), `${n}\n`)
+          const r = await runVx({ cwd: root, tasks: ['t'], log: quiet })
+          expect(r.outcomes[0]?.status).toBe('success')
+          expect(readdirSync(path.join(dir, out))).toEqual(['i'])
+        }
+        expect(existsSync(path.join(dir, path.dirname(out), 'other'))).toBe(true)
+      },
+      30_000,
+    )
+
     // The host's directory stays while the task runs: a concurrent task
     // still reads it, and a killed run loses nothing.
     it('keeps the host directory in place until the task ends', async () => {

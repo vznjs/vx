@@ -41,6 +41,7 @@ const {
   nameDir,
   grantPrefix,
   lstatOrAbsent,
+  statOrAbsent,
   madeFolders,
   relPosix,
   restorableOutput,
@@ -986,14 +987,18 @@ function withoutNested(
     const wild = named.search(/[*?[]/)
     const head = wild === -1 ? named : named.slice(0, named.lastIndexOf('/', wild) + 1)
     if (head === '') return undefined
-    return { dir: path.resolve(projectDir, expandHome(head)), rest: named.slice(head.length) }
+    const dir = path.resolve(projectDir, expandHome(head))
+    // Taken for a file while it is missing, `dist` makes no folder, and a
+    // pattern in it does: `echo > dist/x` counts on that.
+    const folder = namesDirectory(named) || statOrAbsent(dir)?.isDirectory() === true
+    return { dir, rest: named.slice(head.length), folder }
   })
   const outer = at.flatMap((o) =>
     o !== undefined &&
     o.rest === '' &&
     o.dir !== projectDir &&
     (atOrUnder(o.dir, projectDir) || outputs.some((d) => atOrUnder(o.dir, d)))
-      ? [o.dir]
+      ? [o]
       : [],
   )
   const kept = grants.filter((_, i) => {
@@ -1002,22 +1007,25 @@ function withoutNested(
     const { dir, rest } = inner
     return !outer.some(
       (o) =>
-        (o !== dir || rest !== '') &&
-        atOrUnder(dir, o) &&
-        atOrUnder(toRealPath(dir), toRealPath(o)) &&
+        (rest === '' ? o.dir !== dir : o.folder) &&
+        atOrUnder(dir, o.dir) &&
+        atOrUnder(toRealPath(dir), toRealPath(o.dir)) &&
         (rest === '' || !matchesLink(rest, dir)),
     )
   })
   return kept.length === grants.length ? grants : kept
 }
 
-/** Whether a pattern matches a link under `dir`, which may lead elsewhere. */
+/** Whether a pattern matches a link under `dir`, or goes through one, which may lead elsewhere. */
 function matchesLink(pattern: string, dir: string): boolean {
   if (lstatOrAbsent(dir)?.isDirectory() !== true) return false
-  const hits = new Bun.Glob(pattern).scanSync({ cwd: dir, onlyFiles: false, dot: true })
-  for (const hit of hits)
-    if (lstatOrAbsent(path.join(dir, hit))?.isSymbolicLink() === true) return true
-  return false
+  const parts = pattern.split('/').filter((p) => p !== '')
+  return parts.some((_, i) => {
+    const glob = new Bun.Glob(parts.slice(0, i + 1).join('/'))
+    return [...glob.scanSync({ cwd: dir, onlyFiles: false, dot: true })].some(
+      (hit) => lstatOrAbsent(path.join(dir, hit))?.isSymbolicLink() === true,
+    )
+  })
 }
 
 /**

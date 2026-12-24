@@ -4,7 +4,7 @@
 // task's owner can act on — inside the project, minus the loopback denial
 // no grant can avoid, minus what the task chose to ignore.
 
-import { existsSync, lstatSync, readlinkSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, readlinkSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { bindableReads, bindableWrites, cutLinks, globDir, ignoresPath } from './binds.js'
 import { keptByName } from './deny-scan.js'
@@ -554,6 +554,11 @@ function whereItLed(): (p: string, raw: string) => string {
   }
 }
 
+/** When a path was made; undefined where it is gone or its filesystem keeps none. */
+function bornAt(abs: string): number | undefined {
+  return lstatOrAbsent(abs)?.birthtimeMs || undefined
+}
+
 /** Distinct calls `parseStraceViolations` judges between yields to the event loop. */
 const JUDGED_PER_TURN = 500
 
@@ -660,6 +665,8 @@ export async function parseStraceViolations(
   widened: ReadonlyMap<string, ReadonlySet<string>> = new Map(),
   /** The folders a read pattern had bound whole (`ReadViews.live`): what no grant names there came later. */
   live: readonly string[] = [],
+  /** When the command started. */
+  startedAt = Infinity,
 ): Promise<SandboxViolation[]> {
   const text = typeof log === 'string' ? await Bun.file(log).text() : log.text
   if (text.length === 0) return []
@@ -718,6 +725,29 @@ export async function parseStraceViolations(
   // The deepest directory first: `dist` held for `dist/*.js` inside the
   // project held for `*.js` judges what is under `dist`.
   const judgedDirs = [...widened].sort(([a], [b]) => b.length - a.length)
+  // Listed to expand `src/*.md` under `read: ['src/*']`: where each name in it
+  // is granted, holds a grant or is one the pattern shows, none is new.
+  let named: Set<string> | undefined
+  const namesOf = (): Set<string> => {
+    if (named !== undefined) return named
+    named = new Set(args.config.globEntries)
+    for (const g of [...allowAbs, ...written, ...named])
+      for (let at = path.dirname(g); !named.has(at); at = path.dirname(at)) named.add(at)
+    return named
+  }
+  const listsGranted = (abs: string): boolean => {
+    if (!namesOf().has(abs) || statOrAbsent(abs)?.isDirectory() !== true) return false
+    try {
+      return readdirSync(abs).every((name) => {
+        const at = path.join(abs, name)
+        return (
+          made.has(at) || namesOf().has(at) || isUnderAny(at, allowAbs) || isUnderAny(at, written)
+        )
+      })
+    } catch {
+      return false
+    }
+  }
   const undeclared = (abs: string): boolean => {
     if (ownOutput(abs)) return false
     for (const [dir, entries] of judgedDirs) {
@@ -727,7 +757,7 @@ export async function parseStraceViolations(
         )
       if (!atOrUnder(abs, dir)) continue
       const top = path.join(dir, path.relative(dir, abs).split(path.sep)[0]!)
-      return entries.has(top) && !isUnderAny(abs, written)
+      return entries.has(top) && !isUnderAny(abs, written) && !listsGranted(abs)
     }
     return false
   }
@@ -739,6 +769,7 @@ export async function parseStraceViolations(
     !made.has(abs) &&
     lstatOrAbsent(abs)?.isFile() === true
 
+  const madeSince = (abs: string): boolean => (bornAt(abs) ?? 0) >= startedAt
   const walledReads = (args.config.walled?.reads ?? []).map((p) => toRealPath(absolutize(p)))
   const walls = args.config.walled?.walls ?? []
   const walledIn = (abs: string): boolean =>
@@ -901,7 +932,6 @@ export async function parseStraceViolations(
       errno === 'ENOENT' &&
       writes !== true &&
       (underGlob(abs, readGlobs) ||
-        (args.config.readGlobs ?? []).some((g) => holdsMatchUnder(abs, g)) ||
         (args.config.readGlobHeads ?? []).some((h) => atOrUnder(h, abs))) &&
       !lstatOrAbsent(abs) &&
       !walls.some((w) => atOrUnder(abs, w))
@@ -939,8 +969,14 @@ export async function parseStraceViolations(
             target: abs,
             path: abs,
             ignorable: ['read'],
-            // A folder opened may not have been listed (`find src` opens `.`).
-            ...(statOrAbsent(abs)?.isDirectory() === true ? {} : { through: true as const }),
+            // Not a file the task made, nor a folder, which it may never have
+            // listed (`find src` opens `.`). Its age tells only where no
+            // write was seen: what another made meanwhile is no younger.
+            ...(made.has(abs) ||
+            (made.size === 0 && !late && madeSince(abs)) ||
+            statOrAbsent(abs)?.isDirectory() === true
+              ? {}
+              : { through: true as const }),
           }
         : {
             line: `${syscall}(${said}) = -1 ${errno}  [${shown}]`,
@@ -1816,7 +1852,7 @@ export function refusedWrites(
   // Below a folder that was there no listing was taken: the file's own age tells.
   const wasThere = (abs: string): boolean =>
     [...(widened?.entries.values() ?? [])].some((entries) => entries.has(abs)) ||
-    (lstatOrAbsent(abs)?.birthtimeMs ?? Infinity) < (widened?.startedAt ?? 0)
+    (bornAt(abs) ?? Infinity) < (widened?.startedAt ?? 0)
   const seen = new Set<string>()
   const out: SandboxViolation[] = []
   // What the task left in the scratch, by path, in the order it wrote:

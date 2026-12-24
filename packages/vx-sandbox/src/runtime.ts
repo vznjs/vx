@@ -1507,6 +1507,7 @@ async function attemptDenials(
                 await judgedBaselines(baselines, args.config),
                 prepared.readJudged,
                 prepared.wrap.live,
+                prepared.startedAt,
               ).catch(() => [])
             : []),
           ...refused,

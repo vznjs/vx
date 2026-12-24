@@ -518,6 +518,7 @@ export function parseStraceViolations(
   baselines,
   widened?,
   live?, // the folders a read pattern bound whole: a file made there later is reported when read
+  startedAt?, // a file born since is the task's own: `ignore` may name it
 ): Promise<SandboxViolation[]> // widened: `widenedEntries` at task start; with neither, no read parse. Judges each distinct call once and yields every 500: a worker's heartbeat is not held
 export function reportableViolations(
   violations: readonly SandboxViolation[],
@@ -1452,10 +1453,11 @@ ungranted link is refused and recorded there as any read is.
 `ignore` leaves out what was refused, and this was not: a build that
 ignored `settings.local.json` saved a developer's own address and the
 cache served it. A file read there, or one that was there written over,
-moved or removed (its birth time, below a folder of the first level),
-carries `through`, which no `ignore` silences. A folder opened stays
+moved or removed, carries `through`, which no `ignore` silences. A folder opened stays
 ignorable (`find src` opens `.` and never lists it), and so does a file
-the task made (`*.bun-build`).
+the task made (`*.bun-build`). Below a folder that was there vx tells the
+two apart by birth time, so a file removed or replaced by a rename there
+is still left out when ignored.
 
 A miss under a read pattern (`readGlobs`: `.env.local` for `.env*`) that
 the host shares is the task's own missing file, as one granted by name

@@ -2889,14 +2889,16 @@ list names)`, and the `fix:` line names `localhost:<port>`.
   workspace's root project as well.
 - How: a directory grant the outputs claim whole (`dist` or `dist/**`, no
   `!dist/…`) is copied into `.vx/tmp/` as hard links (no bytes copied)
-  and mounted as the task's directory.
+  and mounted as the folder that holds it.
+- A folder deeper in the project or at the root works the same way:
+  `build/client/`, `../../out/web/`.
 - After the task, that copy replaces the host's. The host's directory is
   untouched meanwhile, so a concurrent task still reads it and a killed
   run loses nothing.
 - A file grant beside it (`write: ['dist/', '*.tsbuildinfo']`) mounts the
   task's directory itself, and the task may remove `dist` there too.
-- `write: ['.']`, a folder deeper in it (`src/generated/`), or no output
-  claiming the whole directory: mounted in place.
+- `write: ['.']`, or no output claiming the whole directory: mounted in
+  place.
 - There, remove the contents instead (`rm -rf src/generated/*`), or grant
   the folder above. A failed task names both.
 

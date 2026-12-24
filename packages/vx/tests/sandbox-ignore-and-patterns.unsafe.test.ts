@@ -34,6 +34,11 @@ describe.skipIf(!available || process.platform !== 'linux')('ignore, a file gran
       { write: ['*.bun-build', 'sub/*.bun-build'] },
       undefined,
     ],
+    [
+      'echo 1 > sub/.b.bun-build; cat sub/.b.bun-build > dist/o',
+      { read: ['sub/*.bun-build'], write: ['sub/*.bun-build'] },
+      undefined,
+    ],
     // Opened to come back to, never listed.
     ['find src -type f > dist/o', { read: ['.'] }, undefined],
   ])('reports what went through: %s', async (command, ignore, named) => {
@@ -47,6 +52,19 @@ describe.skipIf(!available || process.platform !== 'linux')('ignore, a file gran
       named === undefined ? ['success', 0] : ['failed', r.lines.length],
     )
     if (named !== undefined) expect(r.lines.join('\n')).toContain(`[${path.join(b.dir, named)}]`)
+  })
+
+  it('reports what someone else made meanwhile', async () => {
+    const b = await box({ 'src/a': 'a\n', 'sub/f': 'f\n' })
+    const run = b.task(
+      'mkdir -p dist; touch dist/on; until [ -e sub/new ]; do sleep 0.02; done; cat sub/new > dist/o',
+      { read: ['src/', 'sub/f'], write },
+      { sandbox: { ignore: { read: ['sub/new'] } } },
+    )
+    for (let i = 0; i < 400 && !existsSync(path.join(b.dir, 'dist/on')); i++) await Bun.sleep(20)
+    writeFileSync(path.join(b.dir, 'sub/new'), 'n\n')
+    const r = await run
+    expect([r.status, r.lines.some((l) => l.includes('sub/new'))]).toEqual(['failed', true])
   })
 
   it('leaves out what was refused', async () => {
@@ -85,6 +103,31 @@ describe.skipIf(!available)('a read pattern', () => {
     const none = await list()
     expect([none.status, none.out, none.lines]).toEqual(['success', '', []])
     expect(readdirSync(path.join(b.dir, 'pages'))).toEqual(['README.txt'])
+  })
+
+  // The shell lists `src` for it, and a file grant shows the whole folder.
+  it.each([
+    ['cat src/*.md', ['src/*'], 'success'],
+    ['cat src/*.md', ['src/**/*.md', 'src/b', 'src/s/c'], 'success'],
+    ['cat src/*/*', ['src/*/*'], 'success'],
+    ['cat src/*.md', ['src/*.md'], 'failed'],
+  ])('lists the folder it names all of, a file granted beside: %s', async (cmd, read, status) => {
+    const b = await box({ 'src/a.md': 'a\n', 'src/b': 'b\n', 'src/s/c': 'c\n' })
+    const files = read[0] === 'src/*/*' ? ['src/a.md', 'src/b'] : []
+    for (const f of files) await rm(path.join(b.dir, f))
+    const r = await b.task(`mkdir -p dist; ${cmd} > dist/o 2>/dev/null || true`, {
+      read,
+      write: ['dist/', '.buildcache'],
+    })
+    expect(r.status).toBe(process.platform === 'linux' ? status : 'success')
+  })
+
+  it('CONTROL: a missing file beside what it names is no match', async () => {
+    const b = await box({ 'src/sub/a.ts': 'a\n' })
+    const cat = (read: string[]) =>
+      b.task('cat src/local.json 2>/dev/null || true', { read, write: ['dist/'] })
+    const named = (await cat(['src/sub/a.ts'])).status
+    expect((await cat(['src/**/*.ts'])).status).toBe(named)
   })
 
   it('CONTROL: a file no grant covers is still named', async () => {

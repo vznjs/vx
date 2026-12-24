@@ -1170,7 +1170,12 @@ function stagePlan(
   if (mask.path === cwd) {
     for (let i = mask.at; i < end - 1; i++)
       if (words[i]![0] === '--remount-ro' && unquoted(words[i + 1]![0]) === cwd) remounts.push(i)
-    if (remounts.length === 0) return undefined
+    // None where a file pattern left the mask writable, to tell of a write that
+    // lands there; the root itself bound (`writeRoot`) has nothing to stage.
+    const bound = words.some(
+      (w, i) => i < end && w[0] === '--bind' && unquoted(words[i + 2]![0]) === cwd,
+    )
+    if (remounts.length === 0 && bound) return undefined
   }
   return { dirs, words, end, mask, remounts, stageRoot }
 }
@@ -1508,15 +1513,20 @@ export function stagedOutputs(wrapped: string, opts: StageOpts): Staged | undefi
 
 /**
  * `stagedOutputs` for the task's directory, then for each other folder that
- * holds one the command starts without (`../out/p`, `build/site`): there
- * nothing is linked, as it is empty. The deeper first: each stage is bound
+ * holds one the outputs claim whole or the command starts without
+ * (`../out/p`, `build/site`). The deeper first: each stage is bound
  * right after its mask, so a later one lies below those before it.
  */
 export function stagedEverywhere(
   wrapped: string,
   opts: StageOpts,
 ): Omit<Staged, 'restore'> & Partial<Staged> {
-  const beside = new Set((opts.without ?? []).map((d) => path.dirname(d)))
+  const claimed = opts.owned.map(toRealPath)
+  const beside = new Set(
+    [...(opts.without ?? []), ...claimed.filter((d) => opts.granted.includes(d))].map((d) =>
+      path.dirname(d),
+    ),
+  )
   beside.delete(opts.cwd)
   const parents = [...beside].sort((a, b) => b.length - a.length)
   const own = parents.filter((p) => atOrUnder(p, opts.cwd))
@@ -1531,7 +1541,7 @@ export function stagedEverywhere(
             ...opts,
             cwd,
             home: opts.cwd,
-            owned: opts.owned.map(toRealPath).filter((d) => opts.without?.includes(d) === true),
+            owned: claimed,
             tag: new Bun.CryptoHasher('sha256')
               .update(opts.tag + cwd)
               .digest('hex')
