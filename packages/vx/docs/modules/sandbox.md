@@ -2289,8 +2289,8 @@ export function rootFileWriteHint(
   projectDir,
   workspaceRoot,
 ): SandboxViolation | undefined
-// a refused write in a project nested in this one: no grant reaches it, names the project
-// (the deepest); a dependency's or another task's declared output has its own note
+// a refused write in a project nested in this one: names the project (the deepest) and a folder
+// to grant by name, as no pattern and no folder above reaches it; a dependency's or another task's declared output has its own note
 export function nestedWritesHint(
   violations,
   projectDir,
