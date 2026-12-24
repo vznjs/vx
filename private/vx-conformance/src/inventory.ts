@@ -1275,6 +1275,8 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'hard-links',
     'kept-hits',
     'git-puts-back-late',
+    'git-takes-back-kept-dist',
+    'listing-names-kept',
     'kept-committed-dist',
     'kept-committed-steps',
     'kept-shared-dist',
