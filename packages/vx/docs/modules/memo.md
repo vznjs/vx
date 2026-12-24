@@ -360,7 +360,7 @@ sets back. A hard link made or removed elsewhere moves it too and changes no
 byte: there the mtime and the folder's mtime answer. vx's own clears say when
 they ran and which files had another name (`removalStarted`), for a file left
 with one name again. A renamed folder moves no time of the files in it, only
-its own ctime (`folderMovedMs`).
+its own ctime (`folderMovedMs`), and writes the folder above: a `chmod` does not.
 
 ### Public surface
 

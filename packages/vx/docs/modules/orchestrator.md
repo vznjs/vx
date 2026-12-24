@@ -1869,6 +1869,7 @@ export async function movedInput(
   commandFrom?: number, // the command's start on the file system's clock (`fsClockNow`), just after the describe
   byBytes?: (file: string, ctimeMs: number) => boolean, // `'mutable'`: true judges that write by bytes
   alone?: (file: string, ctimeMs: number) => boolean, // no other command may have written it: a time an SMB share moved is judged by bytes
+  root?: string, // the workspace: no folder from it up is asked whether it moved
 ): Promise<string | undefined>
 // command-windows.ts: when each command of the run ran, and each restore or deferred fetch, and where it may write.
 export interface CommandWindows {

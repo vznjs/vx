@@ -2269,7 +2269,7 @@ export function writeBlobsTo(files: ReadonlyMap<string, string>, to: (abs: strin
 export function recordedByGit(
   workspaceRoot: string,
   files: Iterable<string>,
-  index?: string,
+  index?: number,
 ): Promise<Map<string, { oid: string; written: string; ctimeMs: number }>> // the version the index holds of each, with the ctime and inode of the file as git last wrote it or found it to hold that version
 export function liesAsRecorded(abs: string, written: string): boolean // whether the file on disk is still the one `recordedByGit` names
 export function stagedOnly(workspaceRoot: string, files: Iterable<string>): Set<string> // the ones whose staged version is in no commit checked out: a `git add` put it there
