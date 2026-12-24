@@ -774,7 +774,11 @@ export function noteLeftAlone(
     const abs = path.join(root, rel)
     const st = lstatOrAbsent(abs)
     const same = st !== undefined && note.at === identityOf(st)
-    if (note.unsure === undefined && same) continue
+    // Committed since and left so: once that commit is undone, the version it
+    // was made from is no start for a task that keeps its outputs.
+    const clean = git?.cleanAtListing(abs)
+    const committed = clean !== undefined && clean !== (note.start ?? note).git
+    if (note.unsure === undefined && same && !committed) continue
     rmSync(noteOf(root, rel), { force: true })
     // Committed since: with no note, the entry of the run it was saved in
     // calls it the task's once that commit is undone.

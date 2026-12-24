@@ -638,3 +638,62 @@ it(
   },
   TIMEOUT,
 )
+
+it.each([
+  ['a new page', ['new', 'build', 'clean', 'build']],
+  ['a new page beside a deleted source', ['new', 'build', 'gone', 'clean', 'build', 'build']],
+  ['a source that went with the folder', ['gone', 'wipe', 'build', 'back', 'build']],
+])(
+  'a committed folder two kept tasks share holds every page: %s',
+  async (_, steps) => {
+    const kept = (ext: string, more: string): string =>
+      task(ext, more).replaceAll('.rec-', 'dist/.rec-')
+    await setUp(`{
+      js: ${kept('js', "inputs: { files: ['types/**'] },")},
+      build: ${kept('d', "dependsOn: ['js'], inputs: { files: ['src/**'] },")},
+    }`)
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    await run()
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    const names = new Set(['one', 'two'])
+    for (const step of steps) {
+      if (step === 'new' || step === 'back') {
+        const f = step === 'new' ? 'three' : 'two'
+        await src(f, 'v1')
+        names.add(f)
+      } else if (step === 'gone') {
+        await unlink(path.join(app, 'src/two'))
+        names.delete('two')
+      } else if (step === 'wipe') await rm(path.join(app, 'dist'), { recursive: true })
+      else if (step === 'clean') await vx(root, ['cache', 'clean'])
+      else await run()
+    }
+    expect(dist().filter((f) => f.endsWith('.d'))).toEqual(
+      [...names].map((f) => `${f}.d`).toSorted(),
+    )
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page of a committed folder stays new when the commit that held it is undone',
+  async () => {
+    await setUp(
+      `{ build: ${task('js', "inputs: { files: ['src/**'] },").replaceAll('.rec-', 'dist/.rec-')} }`,
+    )
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    for (const v of ['v1', 'v2', 'v3']) {
+      await src('one', v)
+      await run()
+      gitIn(root)('add', '-A')
+      gitIn(root)('commit', '-q', '-m', v)
+    }
+    await src('three', 'v1')
+    await run()
+    gitIn(root)('reset', '-q', 'HEAD~1')
+    await run()
+    expect([holds('one.js'), holds('three.js')]).toEqual(['v3', 'v1'])
+  },
+  TIMEOUT,
+)

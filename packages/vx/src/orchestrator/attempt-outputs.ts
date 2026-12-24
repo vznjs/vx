@@ -500,6 +500,9 @@ export class OutputGuard {
     this.foundAt = new Map(all.map((f) => [f, lstatOrAbsent(f)?.ctimeMs]))
     const own = entriesHold(args, node)
     const theirs = adders.filter((a) => a.config.cache === true).map((a) => entriesHold(args, a))
+    // A dependant's entry names this task's files too where it wrote them again:
+    // with none of its own left (evicted), nothing tells whose they are.
+    if (theirs.length > 0 && taskEntryHashes(run.cache, node.id).length === 0) return all.length > 0
     const endedMs = lastEnded(args)
     const unknown = (committed: (f: string) => boolean) => (f: string) =>
       !own(f) &&
@@ -1079,12 +1082,11 @@ export class OutputGuard {
     const { args } = this
     const laid = upstreamLaid(args)
     if (laid === undefined) return undefined
-    const mine = entriesHold(args, args.node, false)
     const left = ranAbove(args).map((id) => leftAlone(args.run.workspaceRoot, id))
     return (abs) => {
       if (!laid(abs)) return false
       const rel = relPosix(args.run.workspaceRoot, abs)
-      return left.length === 0 || !left.every((l) => l?.has(rel) === true) || !mine(abs)
+      return left.length === 0 || !left.every((l) => l?.has(rel) === true)
     }
   }
 
