@@ -1293,6 +1293,13 @@ function goneStarts(args: ComputeHashArgs): ReadonlyMap<string, string> | undefi
   // brings a tool's record back without its pages; all of it, and a page the
   // tool had no need to write reads as one whose source is gone.
   const fromNothing = !beside && !keeps && !shared && [...(mine?.keys() ?? [])].every(under)
+  // What it wrote last is gone too, though `dist` is there: another step filled it since.
+  const partGone =
+    shared &&
+    [...(mine?.keys() ?? [])].some(
+      (abs) =>
+        heldStat(abs) === undefined && !removedLast(root, id, abs) && wroteLast(root, id, abs),
+    )
   const held = new Map<string, string>()
   for (const [abs, oid] of mine ?? []) {
     if (heldStat(abs) !== undefined) continue
@@ -1305,7 +1312,7 @@ function goneStarts(args: ComputeHashArgs): ReadonlyMap<string, string> | undefi
       // Not where the shared folder went with it: the tool's record stays gone, and
       // the tool never removes a page it does not know.
       (removedLast(root, id, abs) &&
-        !(shared && ((!beside && under(abs)) || wipedSince(root, id)))) ||
+        !(shared && ((!beside && under(abs)) || partGone || wipedSince(root, id)))) ||
       (beside && under(abs)) ||
       (!shared && wroteLast(root, id, abs))
     // Gone with its whole folder and not all this task's to lay: a tool's own

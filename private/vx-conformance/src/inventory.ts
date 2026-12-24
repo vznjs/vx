@@ -1276,6 +1276,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'kept-hits',
     'git-puts-back-late',
     'kept-committed-dist',
+    'kept-committed-steps',
     'kept-shared-dist',
     'prefetch-behind-generators',
     'shared-list-switched',
