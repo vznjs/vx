@@ -211,6 +211,32 @@ it('saves a build that names an uncached task’s output below a link', async ()
   expect(await read('app/dist/o')).toBe('one\n')
 }, 60_000)
 
+for (const [as, reads] of [
+  ['that link', 'lib/dist/**'],
+  ['its real folder', 'lib/gen/**'],
+] as const)
+  it(`saves a build of an output declared through a link, read by ${as}`, async () => {
+    await workspace({
+      '.gitignore': 'app/dist\ngen\n.vx/cache\n',
+      'lib/schema': 'one\n',
+      'lib/vx.config.mjs': `export default { name: 'lib', tasks: { gen: ${task('mkdir -p gen && cat schema > gen/v', "outputs: { files: ['dist/**'] }")} } }`,
+      'app/src/a': 'a',
+      'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
+        'mkdir -p dist && cat ../lib/dist/v > dist/o',
+        `dependsOn: ['lib#gen'], ${CACHED.replace("'src/**'] }", `'src/**'], workspaceFiles: ['${reads}'], tasks: [] }`)}`,
+      )} } }`,
+    })
+    await symlink('gen', path.join(root, 'lib/dist'))
+    await commit()
+    expect(await dte('app#build')).not.toContain('is not saved')
+    expect(await read('app/dist/o')).toBe('one\n')
+    await writeFile(path.join(root, 'lib/schema'), 'two\n')
+    await commit()
+    await dte('app#build')
+    expect(await read('app/dist/o')).toBe('two\n')
+    expect(await dte('app#build')).toContain('up-to-date')
+  }, 60_000)
+
 it('saves no result that read ignored files through a link, which an uncached task made', async () => {
   await workspace({
     '.gitignore': 'dist\ntypes\n.vx/cache\n',

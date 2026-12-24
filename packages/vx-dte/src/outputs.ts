@@ -288,6 +288,35 @@ export function pastLinks(root: string): (file: string) => string | undefined {
   }
 }
 
+/**
+ * `outputs` of a task in `project` with each glob that starts below a link (`dist/**`, `dist -> build`)
+ * named again where it lies: git and a key tell of a file there.
+ */
+export function outputsPastLinks(
+  root: string,
+  project: string,
+  outputs: { readonly files: readonly string[]; readonly workspaceFiles: readonly string[] },
+): { files: string[]; workspaceFiles: string[] } {
+  const realRoot = realOf(root)
+  const lies = (dir: string, glob: string): string | undefined => {
+    const not = glob.startsWith('!') ? '!' : ''
+    const parts = path.posix.join(dir, glob.slice(not.length)).split('/')
+    const wild = parts.findIndex((p) => /[*?[\]{}\\]/.test(p))
+    const head = parts.slice(0, wild === -1 ? parts.length : wild)
+    const real = head.length === 0 ? undefined : realOf(path.join(root, ...head))
+    if (real === undefined || realRoot === undefined || real === path.join(realRoot, ...head))
+      return undefined
+    const rel = path.relative(realRoot, real)
+    if (rel === '' || rel.startsWith('..')) return undefined
+    return `${not}${[rel, ...parts.slice(head.length)].join('/')}`
+  }
+  const more = [
+    ...outputs.files.map((g) => lies(project, g)),
+    ...outputs.workspaceFiles.map((g) => lies('', g)),
+  ].filter((g) => g !== undefined)
+  return { files: [...outputs.files], workspaceFiles: [...outputs.workspaceFiles, ...more] }
+}
+
 export const realOf = (p: string): string | undefined => {
   try {
     return realpathSync(p)

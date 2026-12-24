@@ -49,6 +49,7 @@ import {
 import {
   leftUnder,
   names,
+  outputsPastLinks,
   outputFiles,
   pruneDirs,
   realOf,
@@ -956,6 +957,15 @@ async function serve(
         return at === undefined ? [] : [names(at.project, at.outputs)]
       }),
     ]
+    /** The same by where each output lies, for one declared through a link (`dist -> build`). */
+    const upstreamPastLinks = (): ((file: string) => boolean)[] =>
+      [
+        ...m.deps,
+        ...(m.made ?? []).flatMap((id) => {
+          const at = placed.get(id)
+          return at === undefined ? [] : [at]
+        }),
+      ].map((d) => names(d.project, outputsPastLinks(opts.root, d.project, d.outputs)))
     // Its last run here (a retry, a copy made again) left its committed
     // outputs as it wrote them: this one starts from the commit's, as the first did.
     if (again) await putBack(opts.root, base.commit, committedOf(m, upstream))
@@ -1259,7 +1269,7 @@ async function serve(
       ...added.filter((f) => f === '.' || (since(f) && keyedFiles.input(m, f, 'untracked'))),
       // Named in its inputs, ignored by git, made by no task it depends on:
       // the run's machine, where it is absent, took the key without it.
-      ...(await unlisted(m, [own, ...upstream])),
+      ...(await unlisted(m, [own, ...upstream, ...upstreamPastLinks()])),
       // Committed, and left off the run's disk by its sparse checkout: the same.
       ...(await unkeyedHere(m)).filter((f) => !own(f)),
     ])

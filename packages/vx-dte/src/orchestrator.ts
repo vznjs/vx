@@ -65,6 +65,7 @@ import {
   leftUnder,
   names,
   outputFiles,
+  outputsPastLinks,
   pastLinks,
   pruneDirs,
   removeGone,
@@ -593,10 +594,13 @@ export class Orchestrator extends RunReport<Worker> {
           return n === undefined || outs === undefined
             ? []
             : [
-                names(path.relative(this.o.root, n.projectDir), {
-                  files: outs.files,
-                  workspaceFiles: outs.workspaceFiles ?? [],
-                }),
+                names(
+                  path.relative(this.o.root, n.projectDir),
+                  outputsPastLinks(this.o.root, path.relative(this.o.root, n.projectDir), {
+                    files: outs.files,
+                    workspaceFiles: outs.workspaceFiles ?? [],
+                  }),
+                ),
               ]
         })).some((m) => m(file))
       // One named through a linked folder: git lists it where it lies.
