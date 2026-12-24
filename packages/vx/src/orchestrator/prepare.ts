@@ -65,6 +65,7 @@ import {
   type ProjectEntry,
 } from '../workspace/index.js'
 import {
+  buildTaskGraph,
   excludeDependencies,
   expandRequested,
   type GraphRules,
@@ -175,6 +176,11 @@ export interface PreparedRun {
    * full run keys them, never run. Empty without the flag.
    */
   keyOnly: ReadonlyMap<string, TaskNode>
+  /**
+   * The graph of the tasks outside the run that add to its tasks' outputs, with
+   * all they depend on. Absent when there are none.
+   */
+  outsideWriters?: () => ReadonlyMap<string, TaskNode>
   /** Of those, the ones some key of the run folds, each with its own key. */
   excluded: ReadonlyMap<string, TaskOutcome>
   /**
@@ -395,7 +401,7 @@ export async function prepareRunLocked(
       workspaceMembers,
     )
     if (kept.length > 0) setProjectRels(workspaceRoot, [...projectRels, ...kept])
-    const { keyOnly, excluded } = await applyKeyStages(
+    const { keyOnly, excluded, outsideWriters } = await applyKeyStages(
       options,
       log,
       ws,
@@ -418,6 +424,7 @@ export async function prepareRunLocked(
         : undefined,
       nodes,
       keyOnly,
+      ...(outsideWriters !== undefined ? { outsideWriters } : {}),
       excluded,
       gitFilesCache: git.gitFilesCache,
       ...(git.dependents !== undefined ? { dependents: git.dependents } : {}),
@@ -1037,7 +1044,17 @@ async function buildGraph(
   // Git's enumeration, then the plugins' stages, each its own timing row, so a
   // plugin's key stage is not hidden in graph building.
   mark('build graph')
-  return { nodes, graphRules, hasGraphHook, hooksFirst, graphStage }
+  /** The graph of some tasks alone, over `from`; one whose dependency is not there goes without it. */
+  const graphBeside = (from: typeof projects, req: typeof requested): Map<string, TaskNode> =>
+    buildTaskGraph({
+      projects: from,
+      packageGraph: scope.packageGraph,
+      requested: req,
+      workspaceRoot,
+      rules: graphRules,
+      refusals: [],
+    })
+  return { nodes, graphRules, hasGraphHook, hooksFirst, graphStage, graphBeside }
 }
 type Graph = Exclude<Awaited<ReturnType<typeof buildGraph>>, 'none-affected'>
 
@@ -1183,7 +1200,7 @@ async function applyKeyStages(
   enumerated: Enumerated,
   hashCache: HashCache,
   cache: CacheLayer,
-): Promise<Pick<PreparedRun, 'keyOnly' | 'excluded'>> {
+): Promise<Pick<PreparedRun, 'keyOnly' | 'excluded' | 'outsideWriters'>> {
   const { workspaceRoot, cacheDir, plugins, projectMetas } = ws
   const { nodes, hasGraphHook, hooksFirst } = graph
   const { gitFilesCache } = enumerated
@@ -1198,9 +1215,17 @@ async function applyKeyStages(
   // An upstream run without the dependants that add to its outputs still
   // ignores their additions (`markOutsideAdditions`): over every project, in a
   // workspace that allows it.
+  let outsideWriters: PreparedRun['outsideWriters']
   if (graph.graphRules.exclusiveOutputs === false) {
     const every = asked.partialLoad ? (await load.everyProject()).projects : load.projects
     markOutsideAdditions(nodes, every, workspaceRoot)
+    const adders = new Set([...nodes.values()].flatMap((n) => n.outsideAdders ?? []))
+    if (adders.size > 0)
+      outsideWriters = () =>
+        graph.graphBeside(
+          every,
+          [...adders].map((n) => ({ project: n.projectName, task: n.taskName })),
+        )
   }
   // Args after `--` go to requested commands only; with none among them
   // they reached nothing and the run passed, the `--watch` unheard.
@@ -1301,7 +1326,7 @@ async function applyKeyStages(
     }
   }
   orderDefaultBuilds(nodes, workspaceRoot, gitFilesCache.ignoredOutputs)
-  return { keyOnly, excluded }
+  return { keyOnly, excluded, ...(outsideWriters !== undefined ? { outsideWriters } : {}) }
 }
 
 /** Each plugin's `ctx.cache`, and the `schedule` stage's priorities, asked once. */

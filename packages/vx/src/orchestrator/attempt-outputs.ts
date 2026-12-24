@@ -1544,11 +1544,21 @@ export class OutputGuard {
    */
   private async clearLaterWriters(): Promise<void> {
     const { run, node } = this.args
-    const later = run.laterWriters?.of(node.id) ?? []
+    const outside = run.laterWriters?.outside(node.id) ?? []
+    const later = [...(run.laterWriters?.of(node.id) ?? []), ...outside]
     if (later.length === 0) return
-    const under = run.laterWriters!.under(node.id)
-    const above = heldAbove(this.args, under)
-    const kept = keptAbove(this.args, under)
+    // One outside the run is not made again here: a page git does not hold yet
+    // would be missing from the next commit.
+    const nextCommit = outside.length > 0 ? uncommittedPages(run) : undefined
+    // Asked only of a file one left: most runs find none.
+    let above: { held: ReadonlySet<string>; kept: (abs: string) => boolean } | undefined
+    const fromAbove = (abs: string): boolean => {
+      if (above === undefined) {
+        const under = run.laterWriters!.under(node.id)
+        above = { held: heldAbove(this.args, under), kept: keptAbove(this.args, under) }
+      }
+      return above.held.has(abs) || above.kept(abs)
+    }
     const adders = [node, ...(run.overlapping?.get(node.id) ?? [])]
     for (const w of later) {
       if ((w.config.outputs?.clean ?? run.cleanOutputs ?? true) === false) continue
@@ -1564,7 +1574,9 @@ export class OutputGuard {
         )
         .map((a) => entriesHold(this.args, a, false))
       const stays = (abs: string): boolean =>
-        above.has(abs) || kept(abs) || between.some((holds) => holds(abs))
+        fromAbove(abs) ||
+        between.some((holds) => holds(abs)) ||
+        (outside.includes(w) && nextCommit!(w.projectDir, abs))
       const left = ownLeftovers(
         {
           cache: run.cache,
@@ -2583,5 +2595,33 @@ function ignoredBy(root: string, listed: readonly string[]): (abs: string) => bo
     for (let at = rel.indexOf('/'); at !== -1; at = rel.indexOf('/', at + 1))
       if (paths.has(rel.slice(0, at + 1))) return true
     return false
+  }
+}
+
+/**
+ * Whether a file under `dir` awaits a commit: git neither holds nor ignores it,
+ * and holds others in its top folder there (one in no folder awaits it as it
+ * is). A file outside `dir` is asked from the workspace root.
+ */
+function uncommittedPages(run: ExecuteArgs['run']): (dir: string, abs: string) => boolean {
+  const git = run.gitFilesCache
+  if (git === undefined) return () => false
+  const ignored = ignoredBy(run.workspaceRoot, git.listedAtStart?.ignored ?? [])
+  const inGit = new Map<string, boolean>()
+  return (dir, abs) => {
+    if (ignored(abs)) return false
+    const root = abs.startsWith(dir + path.sep) ? dir : run.workspaceRoot
+    const top = path.join(root, path.relative(root, abs).split(path.sep)[0]!)
+    let held = inGit.get(top)
+    if (held === undefined) {
+      const committed = committedFiles(git, root)
+      held =
+        top === abs ||
+        readdirSync(top, { recursive: true, encoding: 'utf8' }).some((f) =>
+          committed(path.join(top, f)),
+        )
+      inGit.set(top, held)
+    }
+    return held
   }
 }

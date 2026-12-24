@@ -7,11 +7,11 @@
 // compares the tree under `dist` byte for byte with a COLD run of the same
 // sources in a fresh workspace, which is the design note's acceptance:
 // whatever the cache did, the tree is what the two commands produce.
-import { readdir, rm, writeFile } from 'node:fs/promises'
+import { readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { cpSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { addProject, makeWorkspace } from './helpers/workspace.js'
+import { addProject, gitInitCommit, makeWorkspace } from './helpers/workspace.js'
 import type { Logger } from '../src/report/index.js'
 import { planRun as planFromLock } from '../src/orchestrator/index.js'
 import { lock, prepareRun, run } from './helpers/orchestrator.js'
@@ -1997,3 +1997,92 @@ it(
   },
   TIMEOUT,
 )
+
+// The run had no `types`, so the tests saw its pages of an earlier run, and that
+// result was saved.
+describe('overlapping outputs: a run without the later writer', () => {
+  const LIST = 'cat t; mkdir -p out; (cd dist && find . -type f | sort) > out/list'
+  const workspace = async (
+    typesAfter: string,
+    ignore: string,
+  ): Promise<{ root: string; app: string; seen: () => Promise<string[]> }> => {
+    const root = await additive({ prefix: 'vx-overlap-alone-' })
+    await writeFile(path.join(root, '.gitignore'), ignore)
+    await addProject(root, 'lib', {
+      config: `export default { tasks: {
+        types: { dependsOn: ['app#test'] } } }`,
+    })
+    const app = await addProject(root, 'app', {
+      files: { 'src/a': '1', t: '1' },
+      config: `export default { tasks: {
+        build: { exec: { command: 'mkdir -p dist; echo b > dist/index' },
+          inputs: { files: [] }, outputs: { files: ['dist/**'] }, cache: true },
+        test: { dependsOn: ['build'], exec: { command: ${JSON.stringify(LIST)} },
+          inputs: { files: ['t'] }, outputs: { files: ['out/**'] }, cache: true },
+        types: { dependsOn: ['build', ${typesAfter}],
+          exec: { command: 'for f in src/*; do mkdir -p dist/types/$(basename $f); cp $f dist/types/$(basename $f)/page; done' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['dist/types/**'] }, cache: true } } }`,
+    })
+    const seen = async (): Promise<string[]> =>
+      (await readFile(path.join(app, 'out/list'), 'utf8')).trim().split('\n')
+    return { root, app, seen }
+  }
+  const go = async (root: string, tasks: string[]): Promise<void> => {
+    expect((await run({ cwd: root, tasks, log: silent })).ok).toBe(true)
+  }
+
+  it(
+    'a task before it sees none of its files, whatever lies between them',
+    async () => {
+      const { root, app, seen } = await workspace(`'lib#types'`, 'dist\nout\n.vx\n')
+      try {
+        gitInitCommit(root)
+        await go(root, ['app#types'])
+        await writeFile(path.join(app, 't'), '2')
+        await go(root, ['app#test'])
+        expect(await seen()).toEqual(['./index'])
+        await go(root, ['app#types'])
+        expect(readdirSync(path.join(app, 'dist')).sort()).toEqual(['index', 'types'])
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'a page the next commit is to hold stays',
+    async () => {
+      const { root, app } = await workspace(`'test'`, 'out\n.vx\n')
+      try {
+        await go(root, ['app#types'])
+        gitInitCommit(root)
+        await writeFile(path.join(app, 'src/new'), '1')
+        await go(root, ['app#types'])
+        await writeFile(path.join(app, 't'), '2')
+        await go(root, ['app#test'])
+        expect(readdirSync(path.join(app, 'dist/types')).sort()).toEqual(['a', 'new'])
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'CONTROL: the files of a task that need not wait for it stay',
+    async () => {
+      const { root, app } = await workspace(`'build'`, 'dist\nout\n.vx\n')
+      try {
+        gitInitCommit(root)
+        await go(root, ['app#test', 'app#types'])
+        await writeFile(path.join(app, 't'), '2')
+        await go(root, ['app#test'])
+        expect(readdirSync(path.join(app, 'dist')).sort()).toEqual(['index', 'types'])
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+    TIMEOUT,
+  )
+})
