@@ -2350,6 +2350,8 @@ export interface RepoFacts {
   gitDir: string // absolute
 }
 export function repoFacts(dir: string): RepoFacts | null
+// The repository's other worktrees under `root` that hold a workspace (`holds`).
+export function worktreesUnder(root: string, holds: (dir: string) => boolean): string[]
 // The refusal the enumeration would throw (no git, not a work tree), asked
 // before the picker; undefined, and free via repoFacts, when git tracks dir.
 export function gitRefusal(dir: string): UserError | undefined

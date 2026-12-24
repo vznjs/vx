@@ -1,7 +1,7 @@
 // Shared setup for `run()` and `planRun()`: discovery, config load, graph
 // build, cache open. The caller owns `cache.close()`.
 
-import { realpathSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 import type { InputStability, WorkspaceConfig } from '../config.js'
 import {
@@ -13,6 +13,7 @@ import {
   owedIfStranded,
   relPosix,
   restorableOutput,
+  setNestedWorkspaces,
   setProjectRels,
   rootedGlob,
   type SecretBroker,
@@ -43,6 +44,7 @@ import {
   startGitEnumeration,
   checkBlobSizes,
   lazyGitEnumeration,
+  worktreesUnder,
   DEFAULT_STORE,
   setLinkBounds,
   setLinkedOutputClash,
@@ -51,6 +53,7 @@ import { clockDir, measureFsClockLag } from '../memo/index.js'
 import {
   buildPackageGraph,
   computeNestedProjectDirs,
+  WORKSPACE_CONFIG_FILENAMES,
   workspaceMembers,
   findWorkspaceRoot,
   configuredBaseBranch,
@@ -739,7 +742,16 @@ async function judgeRequests(options: CoreRunOptions, ws: Workspace, scope: Scop
   // its files under its default `build`, so a parent's glob that folded or
   // cleaned them crossed a boundary.
   const nestedDirsByProject = computeNestedProjectDirs(projectMetas)
-  const nestedWorkspaces = discoveryOf(projectMetas).walls ?? []
+  const nestedWorkspaces = [
+    ...(discoveryOf(projectMetas).walls ?? []),
+    ...worktreesUnder(ws.workspaceRoot, (dir) =>
+      WORKSPACE_CONFIG_FILENAMES.some((f) => existsSync(path.join(dir, f))),
+    ),
+  ]
+  setNestedWorkspaces(
+    ws.workspaceRoot,
+    nestedWorkspaces.map((dir) => relPosix(ws.workspaceRoot, dir)),
+  )
   if (nestedWorkspaces.length > 0)
     outputWalls.set(nestedDirsByProject, computeNestedProjectDirs(projectMetas, nestedWorkspaces))
 

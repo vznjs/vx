@@ -470,6 +470,7 @@
   "nested-group-diamonds.test.ts": 10822,
   "nested-input.test.ts": 938,
   "nested-repo-inputs.test.ts": 3538,
+  "nested-worktree-outputs.test.ts": 5500,
   "network-disk-full.test.ts": 113,
   "no-cache-word.test.ts": 824,
   "no-git-on-path.test.ts": 1334,

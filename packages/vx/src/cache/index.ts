@@ -117,6 +117,7 @@ export {
   freshProbe,
   gitRefusal,
   repoFacts,
+  worktreesUnder,
   applyGitEnumeration,
   gitPathspecs,
   MAX_SCOPED_PATHSPECS,

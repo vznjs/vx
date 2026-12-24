@@ -29,7 +29,8 @@ import {
   sweepMadeFolders,
   type WriteReach,
 } from '../sandbox/index.js'
-import { relPosix, rootedGlob, setProjectRels } from '../util/index.js'
+import { relPosix, rootedGlob, setNestedWorkspaces, setProjectRels } from '../util/index.js'
+import { lockedNestedWorkspaces } from '../workspace/index.js'
 import { localFloor, type LocalFloor } from './local-floor.js'
 
 /** A task's `exec.sandbox` as a worker receives it: built into walls on this machine. */
@@ -133,6 +134,7 @@ export function workerRuntime(opts: {
   }>
 }): WorkerRuntime {
   const { root, tasks } = opts
+  setNestedWorkspaces(root, lockedNestedWorkspaces(root))
   if (tasks !== undefined)
     setLinkedOutputClash(root, {
       tasks: (projectDir) =>

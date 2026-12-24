@@ -28,6 +28,7 @@ export {
   EMPTY_LOCK,
   lockDigest,
   lockedDependencies,
+  lockedNestedWorkspaces,
   lockEntryBroken,
   lockfilePath,
   lockKey,

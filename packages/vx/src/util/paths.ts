@@ -654,7 +654,12 @@ export function outputExcluded(
   globs: readonly string[],
   scope: 'project' | 'workspace',
 ): (rel: string) => boolean {
-  const never = anyTaskGlob(scope === 'project' ? OUTPUT_NEVER : WORKSPACE_OUTPUT_NEVER)
+  const named = anyTaskGlob(scope === 'project' ? OUTPUT_NEVER : WORKSPACE_OUTPUT_NEVER)
+  const nested = scope === 'project' ? [] : [...nestedRels.values()].flat()
+  const never =
+    nested.length === 0
+      ? named
+      : (rel: string): boolean => named(rel) || nested.some((d) => rel.startsWith(d))
   if (namesNodeModules(globs)) return never
   const installed = anyTaskGlob(['**/node_modules/**'])
   const owners = asTrees(splitNegations(globs).positive).flatMap((g) => {
@@ -665,6 +670,23 @@ export function outputExcluded(
     return [(rel: string) => rel.startsWith(`${base}/`) && match(rel)]
   })
   return (rel) => never(rel) || (installed(rel) && !owners.some((own) => own(rel)))
+}
+
+/** Per workspace, the folders of the workspaces nested in it, closed by a `/`. */
+const nestedRels = new Map<string, readonly string[]>()
+
+/**
+ * Set as a run loads: each nested workspace's folder, relative to
+ * `workspaceRoot`. No root output reaches into one: a `**` cleaned the files
+ * of a worktree checked out inside this one.
+ */
+export function setNestedWorkspaces(workspaceRoot: string, rels: readonly string[]): void {
+  if (rels.length === 0) nestedRels.delete(workspaceRoot)
+  else
+    nestedRels.set(
+      workspaceRoot,
+      rels.map((rel) => `${rel}/`),
+    )
 }
 
 /** Per workspace, each project's folder and every folder above it. */
