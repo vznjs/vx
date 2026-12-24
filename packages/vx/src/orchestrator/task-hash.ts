@@ -1263,13 +1263,19 @@ function goneStarts(args: ComputeHashArgs): ReadonlyMap<string, string> | undefi
   const shared = others.length > 0
   const keeps = config.outputs.clean === false
   const half = keeps && wipedSince(root, id)
+  // All of it is gone (`rm -rf dist`), as a person asks for who wants a deleted
+  // source's page out. Laid where the last pass wrote every file git holds; of a
+  // part, a tool's record would name pages that are not there.
+  const whole =
+    !beside &&
+    !keeps &&
+    !shared &&
+    [...(mine ?? [])].every(([abs]) => !under(abs) || wroteLast(root, id, abs))
   const held = new Map<string, string>()
   for (const [abs, oid] of mine ?? []) {
     if (heldStat(abs) !== undefined) continue
-    // All of it is gone (`rm -rf dist`), as a person asks for who wants a deleted
-    // source's page out: only what the last pass wrote, or it would hit no more.
     if (!beside && !keeps && !shared && under(abs)) {
-      if (wroteLast(root, id, abs) && !run.isFiltered(abs)) held.set(abs, oid)
+      if (whole && !run.isFiltered(abs)) held.set(abs, oid)
       continue
     }
     const back =
