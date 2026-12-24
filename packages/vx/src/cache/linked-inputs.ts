@@ -683,11 +683,10 @@ export function behindLink(
   reached?: Reached,
 ): Promise<string> {
   const bounds = boundsOf(link, taskId)
-  // Hops in the task's own outputs are left out wherever the link lies.
-  const hops = reached === undefined ? undefined : (bounds ?? boundsOf(link, taskId, true))
+  // The task's own outputs are left out wherever the link lies.
+  const hops = bounds ?? boundsOf(link, taskId, true)
   // A caller asking for stamps reads for itself.
-  const reads =
-    reached === undefined ? (bounds ?? boundsOf(link, taskId, true))?.run.reads : undefined
+  const reads = reached === undefined ? hops?.run.reads : undefined
   return follow(link, readOnce(hashFile, reads), new Set(), bounds, reached, hops, reads)
 }
 
@@ -796,6 +795,25 @@ function owned(bounds: LinkBounds | undefined, p: string): boolean {
 }
 
 /**
+ * Whether the real path `real` lies in the task's own `outputs.workspaceFiles`,
+ * which the project's bounds (`ownOutput`) do not reach: a committed root
+ * `docs/latest -> v2` followed into what the task wrote, each edit re-keyed
+ * it twice.
+ */
+function ownRootOutput(bounds: LinkBounds | undefined, real: string, isDir: boolean): boolean {
+  if (bounds === undefined) return false
+  const files = bounds.run.task(bounds.taskId)?.config.outputs?.workspaceFiles ?? []
+  if (files.length === 0) return false
+  const root = realOr(bounds.root)
+  if (real === root || !within(root, real)) return false
+  const rel = relPosix(root, real)
+  if (outputMatcher(files)(rel)) return true
+  if (!isDir) return false
+  const { positive, negative } = splitNegations(files)
+  return anyTaskGlob(asTrees(positive))(`${rel}/\0`) && !negative.some(reaches(rel))
+}
+
+/**
  * The links resolving `link`'s target passes through, at any component
  * (`a -> l2 -> v1.txt`, `s -> ../vendor/current/f.txt` with `current -> v1`),
  * `..` taken as the kernel takes it, after each link. The link itself is left out.
@@ -863,6 +881,7 @@ async function follow(
   }
   if (seen.has(real) || otherProject(bounds, real) || ownOutput(bounds, real, st.isDirectory()))
     return NOTHING_BEHIND
+  if (ownRootOutput(hops, real, st.isDirectory())) return NOTHING_BEHIND
   // The link is itself where the outputs are spelled (`dist -> build` under
   // `dist/**`): followed, each build re-keyed the task, so it was saved only
   // once its output already stood, and a fresh clone never hit.
