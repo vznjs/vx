@@ -30,6 +30,13 @@ it('names what { packages } lists', () => {
   ])
 })
 
+it('a glob over everything in a folder names the folder too', () => {
+  expect(named({ 'package.json': '{"workspaces":["packages/*/**","!**/old/**"]}' })).toEqual([
+    'packages/a',
+    'packages/a/b',
+  ])
+})
+
 it('goes by pnpm-workspace.yaml where it lists packages', () => {
   expect(
     named({

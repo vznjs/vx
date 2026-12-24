@@ -13,12 +13,12 @@ export function workspaceMembers(root: string): (dir: string) => boolean {
     packagesOf(root, 'package.json', JSON.parse) ??
     []
   const { positive, negative } = splitNegations(
-    // A glob's trailing `/` would name what lies in the folder.
-    list.map((g) => normalizeGlob(g.replace(/\/+$/, ''))),
+    // Matched as package managers do, by the manifest: `a/**` names `a` too.
+    list.map((g) => normalizeGlob(`${g.replace(/\/+$/, '')}/package.json`)),
   )
   const named = anyTaskGlob(positive)
   const taken = anyTaskGlob(negative)
-  return (dir) => named(dir) && !taken(dir)
+  return (dir) => named(`${dir}/package.json`) && !taken(`${dir}/package.json`)
 }
 
 function packagesOf(
