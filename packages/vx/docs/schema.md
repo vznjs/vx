@@ -3642,6 +3642,7 @@ interface CacheSettings {
 - Such a key waits for the producer and hashes the bytes it wrote, so a producer rerun with identical output still hits.
 - `vx lock` checks all of it; a run reads only the lock.
 - Git is asked, never a `.gitignore` read: `git check-ignore` on the output's directory (for `**/dist/**`, `dist/` and a fresh `__vx_probe__/dist/`).
+- `vx lock` takes an output `dist` not built yet for a folder too, so the rule `dist/` holds in a fresh clone.
 - No tracked or listed file may match the output, so a tracked output is still refused.
 - `'*.js'`, a glob no few paths stand for, is refused as before.
 - An output with a wildcard folder (`'d*/o'`) may be an ignored `dist` git was not asked about.

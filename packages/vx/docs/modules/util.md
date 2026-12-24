@@ -2286,7 +2286,8 @@ tracked file is not ignored.
 ```ts
 export function ignoreProbes(
   glob: string,
-): { paths: string[]; deep: boolean; dir: string; rules?: string[] }[] | null
+): { paths: string[]; deep: boolean; dir: string; rules?: string[]; literal?: true }[] | null
+export function probePaths(asks: readonly IgnoreProbe[], root: string): string[]
 export async function checkIgnore(
   cwd: string,
   paths: readonly string[],
@@ -2314,6 +2315,7 @@ export function wholeIgnored(
   globs: Iterable<string>,
   ignored: ReadonlySet<string> | null,
   listedMatch: (glob: string) => boolean,
+  root?: string,
 ): Set<string>
 export function ignoredByGlobs(
   declared: readonly string[] | undefined,
@@ -2338,6 +2340,9 @@ export function ignoredInputLine(task: string, rel: string, glob: string): strin
   git must name for each probe (the name pattern itself, `**/` or, at the
   root only, `/` before it), since `pkg-*.tgz` ignores the probe and not
   `a.tgz`. Null when no few paths stand for some alternative (`[ab]/dist`).
+- `probePaths`: the paths of those probes `vx lock` asks git about under `root`. A
+  literal one not there (`dist`) is asked as a folder too (`dist/`), so a rule
+  `dist/` ignores it in a fresh clone as once built.
 - `checkIgnore` / `checkIgnoreSync`: one `git check-ignore --stdin -z -v
 --no-index`: with the index git compares every path asked with every tracked
   file (4.7 s in elastic/kibana, 0.04 s without). What the rules match that
