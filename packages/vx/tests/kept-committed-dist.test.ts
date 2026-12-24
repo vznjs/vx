@@ -884,3 +884,38 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a new page of a last task stays once git let the shared dist go and an earlier task lost a source',
+  async () => {
+    const kept = (ext: string, more: string): string =>
+      task(ext, `${more} inputs: { files: ['${ext}/**'] },`)
+        .replaceAll('.rec-', 'dist/.rec-')
+        .replace(`dist/.rec-${ext}'`, `dist/.rec-${ext} ${ext}'`)
+    await setUp(
+      `{ a: ${kept('a', '')}, m: ${kept('m', "dependsOn: ['a'],")}, build: ${kept('d', "dependsOn: ['m'],")} }`,
+    )
+    const git = gitIn(root)
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    for (const f of ['a/x', 'a/y', 'm/x', 'd/x']) {
+      await mkdir(path.dirname(path.join(app, f)), { recursive: true })
+      await writeFile(path.join(app, f), 'v1')
+    }
+    await run()
+    git('add', '-A')
+    git('commit', '-q', '-m', 'dist')
+    // As in a colleague's clone: dist is there, and no entry of it.
+    await rm(path.join(root, '.vx/cache'), { recursive: true, force: true })
+    await run()
+    git('rm', '-rq', '--cached', '.')
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\ndist\n')
+    git('add', '-A')
+    git('commit', '-q', '-m', 'dist goes')
+    await writeFile(path.join(app, 'd/new'), 'v1')
+    await run()
+    await unlink(path.join(app, 'a/x'))
+    await run()
+    expect(dist().filter((f) => !f.startsWith('.'))).toEqual(['new.d', 'x.d', 'x.m', 'y.a'])
+  },
+  TIMEOUT,
+)

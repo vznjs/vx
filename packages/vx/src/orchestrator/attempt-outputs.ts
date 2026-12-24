@@ -778,7 +778,16 @@ export class OutputGuard {
 
   /** After a keeper's command: the files that are its own, made under it or its own before. */
   async noteOwn(): Promise<void> {
-    const { args, foundAt = new Map<string, number | undefined>() } = this
+    const { args } = this
+    // A task that adds to another's finds that one's files too: no work of its own.
+    const foundAt =
+      this.foundAt ??
+      new Map(
+        [...(this.stampedBefore ?? []), ...(this.wsStampedBefore ?? [])].map(([f, st]) => [
+          f,
+          st.ctimeMs,
+        ]),
+      )
     if (!this.policy.keepOutputs || args.node.config.cache !== true) return
     const before = lastOwnFiles(args)
     const inEntry = entriesHold(args, args.node, false)
