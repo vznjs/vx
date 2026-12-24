@@ -1725,7 +1725,11 @@ class WatchLoop {
     this.watched = next.projects
     this.armSkipped()
     this.armImports()
-    this.links = gitFiles(this.workspaceRoot)?.links ?? this.links
+    const now = gitFiles(this.workspaceRoot)
+    this.links = now?.links ?? this.links
+    // A project that came since is not on the arm's inventory: the first file
+    // deleted in it read as born and gone, and ran nothing.
+    for (const p of now?.listed ?? []) this.atArm?.listed.add(p)
     this.armLinks()
     this.armExtras()
     // A new arm proves delivery like the first ones: an edit in the new
