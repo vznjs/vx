@@ -1608,6 +1608,32 @@ describe('dependencyReads binds only what the outputs take', () => {
     expect(await reads(['other.txt', 'gone/**'])).toEqual({ reads: ['other.txt'], reported: [] })
   })
 
+  // `{gen,types}/**` was scanned for plain files: a copy of the folder lacked its
+  // links, passed and was saved so.
+  it('a list in braces binds each folder as if written alone, and a star the links it takes', async () => {
+    await symlink('out.js', path.join(dir, 'gen', 'latest.js'))
+    await symlink('../other.txt', path.join(dir, 'gen', 'away'))
+    await symlink('../src', path.join(dir, 'gen', 'srcs'))
+    const whole = { reads: ['gen'], reported: ['gen'] }
+    for (const g of ['{gen,types}/**', '{gen,types}', '{gen/**,types/**}'])
+      expect(await reads([g])).toEqual(whole)
+    expect((await reads(['*/*.js'])).reads).toEqual(['gen/latest.js', 'gen/out.js'])
+    const all = (await reads(['g*/**'])).reads
+    expect(all).toContain('gen/latest.js')
+    for (const no of ['gen/away', 'gen/srcs', 'other.txt', 'src']) expect(all).not.toContain(no)
+  })
+
+  it('braces inside a folder keep it whole and reported', async () => {
+    expect(await reads(['gen/{out,none}.js'])).toEqual({ reads: ['gen/out.js'], reported: ['gen'] })
+    expect((await reads(['gen/{js,sub}/**'])).reported).toEqual(['gen'])
+  })
+
+  // Config validation reads the text as written, where neither `..` nor a leading `/` shows.
+  it('braces never spell a way out of the project', async () => {
+    for (const g of ['{.,x}./**', '{.,x}{.,y}/**', '{,x}/gen/**', '{,x}/*', '{.,x}./*/**'])
+      expect(await reads([g])).toEqual({ reads: [], reported: [] })
+  })
+
   it("vx's own files in a folder are never bound", async () => {
     await mkdir(path.join(dir, '.vx', 'out'), { recursive: true })
     await writeFile(path.join(dir, '.vx', 'out', 'a'), '')
