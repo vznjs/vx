@@ -88,6 +88,46 @@ it(
 )
 
 it(
+  "a refine before a later plugin has answered keeps that plugin's weights",
+  async () => {
+    const plugins = `(() => {
+      return { schedule(nodes, ctx) { ctx.refine(new Map([['p#a', 3], ['p#b', 2]])) } }
+    })()`
+    await addProject(fixture.root, 'p', {
+      config: `export default { name: 'p', tasks: {
+        a: { exec: { command: 'true' } },
+        b: { exec: { command: 'true' } },
+        c: { exec: { command: 'true' } },
+        all: { dependsOn: ['a', 'b', 'c'] },
+      } }\n`,
+    })
+    await Bun.write(
+      path.join(fixture.root, '.vx/workspace.mjs'),
+      `${PLUGIN_IMPORT}export default { plugins: [${pluginSource('org/first', plugins)}, ${pluginSource(
+        'org/own',
+        `{ async schedule() { await Bun.sleep(50); return new Map([['p#c', 9]]) } }`,
+      )}] }\n`,
+    )
+    const order: string[] = []
+    const log = silentLogger(fixture)
+    const result = await run({
+      cwd: fixture.root,
+      tasks: ['all'],
+      concurrency: 1,
+      log: {
+        ...log,
+        taskStart: (node) => {
+          if (node.config.exec !== undefined) order.push(node.taskName)
+        },
+      },
+    })
+    expect(result.ok).toBe(true)
+    expect(order).toEqual(['c', 'a', 'b'])
+  },
+  TIMEOUT,
+)
+
+it(
   'a malformed refine is ignored with a word, never a failed run',
   async () => {
     const { order } = await started(`(() => {
