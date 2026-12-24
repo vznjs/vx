@@ -247,6 +247,37 @@ describe('discover', () => {
     ])
   })
 
+  // `vx lock` only warned, and a bump then replayed the old output (npm to pnpm).
+  it('refuses where another manager wrote the only lockfile, and names its plugin', async () => {
+    await writeFile(path.join(root, 'pnpm-lock.yaml'), PNPM)
+    await expect(discover(npm())).rejects.toThrow(
+      `npm() reads npm-shrinkwrap.json or package-lock.json, and ${root} has pnpm-lock.yaml instead — replace npm() with pnpm() in .vx/workspace.ts`,
+    )
+    // Two others say nothing of which one is in use.
+    await writeFile(path.join(root, 'yarn.lock'), YARN)
+    expect(await discover(npm())).toEqual([])
+  })
+
+  // `pnpm install --frozen-lockfile` keeps the entry and exits 0; pnpm runs nothing there.
+  it('pnpm: an importer pnpm-workspace.yaml no longer names is no project', async () => {
+    await writeFile(path.join(root, 'pnpm-lock.yaml'), PNPM)
+    const named = async (yaml: string): Promise<string[]> => {
+      await writeFile(path.join(root, 'pnpm-workspace.yaml'), yaml)
+      return (await discover(pnpm())).map((e) => e.dir).sort()
+    }
+    const all = EXPECTED.map((e) => e.dir).sort()
+    expect(await named('packages: [./packages/*/]\n')).toEqual(all)
+    // Nothing named is not a list that leaves all out.
+    expect(await named('catalog: {}\n')).toEqual(all)
+    expect(await named('packages: [packages/b]\n')).toEqual(['.', 'packages/b'])
+    expect(await named("packages: [packages/*, '!packages/{a,c,d}']\n")).toEqual([
+      '.',
+      'packages/b',
+    ])
+    // `c` links `d`, and `d` its peer `a`: left out, the edges would key nothing.
+    expect(await named('packages: [packages/b, packages/c]\n')).toEqual(all)
+  })
+
   // pnpm 12.25 under gitBranchLockfile wrote pnpm-lock.<branch>.yaml alone,
   // and the warning sent the user to the install that had just run.
   it('no lockfile under gitBranchLockfile: names the setting, not the install', async () => {
