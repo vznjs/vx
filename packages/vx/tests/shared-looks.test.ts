@@ -233,4 +233,8 @@ it('names the folder of a file that went before git was asked of it, where asked
   // A first build makes a `dist` in every folder: nothing went there last.
   fs.mkdirSync(at('c/dist'))
   expect(named()).toBeUndefined()
+  // One made after a listed file went hides nothing.
+  fs.rmSync(at('c/conf.json'))
+  fs.mkdirSync(at('c/build'))
+  expect(named()).toBe(at('c'))
 })

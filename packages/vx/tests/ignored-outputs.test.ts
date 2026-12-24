@@ -6,7 +6,7 @@
 // a tracked output, or a place under the glob git does not ignore, is still
 // an overlap.
 
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'bun:test'
@@ -70,6 +70,26 @@ async function keyedTheSameAcrossTheBuild(root: string): Promise<void> {
 
 const refusal =
   /app#test reads "\*\*\/\*" in inputs\.files, which matches app#build's output "\*\*\/dist\/\*\*"/
+
+it('an unread output git refuses to answer for leaves the others keyed up front', async () => {
+  const { root, app } = await fixture({ '.gitignore': 'dist\n' })
+  await mkdir(path.join(root, 'real'), { recursive: true })
+  await addProject(root, 'b', {
+    files: { 'src/a.txt': 'B' },
+    config: `export default { tasks: { gen: {
+      exec: { command: 'true' }, inputs: { files: ['src/**'] },
+      outputs: { files: ['lnk/dist/**'] }, cache: false,
+    } } }`,
+  })
+  await symlink(path.join(root, 'real'), path.join(root, 'packages/b/lnk'))
+  await writeFile(
+    path.join(app, 'vx.config.mjs'),
+    config.replace("dependsOn: ['build']", "dependsOn: ['build', 'b#gen']"),
+  )
+  // git: "'packages/b/lnk/dist/…' is beyond a symbolic link".
+  expect(await upfrontKey(root)).not.toBeNull()
+  await rm(root, { recursive: true, force: true })
+})
 
 describe('an output git ignores is no overlap', () => {
   for (const [where, ignore] of [

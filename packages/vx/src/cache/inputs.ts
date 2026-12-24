@@ -4119,6 +4119,31 @@ function listedDirs(of: readonly string[]): Set<string> {
   return dirs
 }
 
+/** What each directory of a listing held of it: its files and folders, once per listing. */
+const listedNamesMemo = new WeakMap<readonly string[], Map<string, Set<string>>>()
+function listedNames(of: readonly string[], dir: string): ReadonlySet<string> {
+  const listed = sameNames(of)
+  let names = listedNamesMemo.get(listed)
+  if (names === undefined) {
+    names = new Map()
+    for (const rel of listed) {
+      let end = rel.length
+      while (end > 0) {
+        const slash = rel.lastIndexOf('/', end - 1)
+        const at = slash < 0 ? '' : rel.slice(0, slash)
+        let held = names.get(at)
+        if (held === undefined) names.set(at, (held = new Set()))
+        const name = rel.slice(slash + 1, end)
+        if (held.has(name)) break
+        held.add(name)
+        end = slash
+      }
+    }
+    listedNamesMemo.set(listed, names)
+  }
+  return names.get(dir) ?? new Set()
+}
+
 /** `InputListing.below` for `positive`, one memo for every task declaring the same entries. */
 function belowOf(positive: readonly string[]): (rel: string) => boolean {
   const key = JSON.stringify(positive)
@@ -4393,7 +4418,7 @@ const GIT_DONE_MS = 10_000
 
 /**
  * Whether the last change of the folder `st` was a name that is no input made
- * in it, and none taken out: a first build makes a `dist` in every package, and
+ * in it, with all the listing held still there: a first build makes a `dist` in every package, and
  * no save over a list of them all was settled before the last of them.
  */
 function madeLast(
@@ -4403,6 +4428,8 @@ function madeLast(
   st: { mtimeMs: number; ctimeMs: number },
   entries: readonly Dirent[],
 ): boolean {
+  const there = new Set(entries.map((e) => e.name))
+  for (const name of listedNames(l.listed, dir)) if (!there.has(name)) return false
   return entries.some((e) => {
     if (l.isInput(dir === '' ? e.name : `${dir}/${e.name}`)) return false
     const made = lstatOrAbsent(path.join(abs, e.name))?.birthtimeMs ?? 0

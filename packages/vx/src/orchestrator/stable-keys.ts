@@ -805,6 +805,13 @@ class ProjectOutputs {
   }
 }
 
+interface GatedOutput {
+  readonly projectDir: string
+  readonly glob: string
+  /** No reader reaches it: left out once git refuses a path. */
+  readonly unread?: true
+}
+
 /**
  * The outputs a reader's inputs reach, root-relative, with project dir and
  * project-relative glob: those the gate would key the reader late over, unless
@@ -813,8 +820,8 @@ class ProjectOutputs {
 export function gatedOutputs(
   nodes: ReadonlyMap<string, TaskNode>,
   workspaceRoot: string,
-): Map<string, { projectDir: string; glob: string }> {
-  const out = new Map<string, { projectDir: string; glob: string }>()
+): Map<string, GatedOutput> {
+  const out = new Map<string, GatedOutput>()
   // Each project's positive outputs with their literal heads, read once:
   // 1,000 projects' tasks spent 5-8 ms here re-splitting the same globs.
   const outputsOf = new Map<string, ProjectOutputs>()
@@ -851,21 +858,10 @@ export function gatedOutputs(
       out.set(rooted, { projectDir: n.projectDir, glob: o })
     }
   }
-  // An uncached command drops its project's listing. A folder it made that git
-  // was never asked about had git list each package again in a fresh clone.
-  for (const n of nodes.values()) {
-    if (n.config.cache === true || !outputsOf.has(n.projectName)) continue
-    const rel = relPosix(workspaceRoot, n.projectDir)
-    for (const glob of (n.config.outputs?.files ?? []).flatMap(outputAlternatives)) {
-      const rooted = rel === '' ? glob : `${rel}/${glob}`
-      if (!glob.startsWith('!') && !out.has(rooted))
-        out.set(rooted, { projectDir: n.projectDir, glob })
-    }
-  }
   // A `workspaceFiles` reader reaches other projects' outputs as well, and
   // is keyed late over them unless git ignores them whole too.
   let rootedOutputs: ProjectOutputs | undefined
-  const owner = new Map<string, { projectDir: string; glob: string }>()
+  const owner = new Map<string, GatedOutput>()
   for (const n of nodes.values()) {
     const ws = n.config.inputs?.workspaceFiles
     if (ws === undefined || ws.length === 0) continue
@@ -892,6 +888,17 @@ export function gatedOutputs(
     for (const rooted of rootedOutputs.reachedBy(ws))
       if (!out.has(rooted)) out.set(rooted, owner.get(rooted)!)
   }
+  // An uncached command drops its project's listing. A folder it made that git
+  // was never asked about had git list each package again in a fresh clone.
+  for (const n of nodes.values()) {
+    if (n.config.cache === true || !outputsOf.has(n.projectName)) continue
+    const rel = relPosix(workspaceRoot, n.projectDir)
+    for (const glob of (n.config.outputs?.files ?? []).flatMap(outputAlternatives)) {
+      const rooted = rel === '' ? glob : `${rel}/${glob}`
+      if (!glob.startsWith('!') && !out.has(rooted))
+        out.set(rooted, { projectDir: n.projectDir, glob, unread: true })
+    }
+  }
   return out
 }
 
@@ -901,10 +908,11 @@ export function gatedOutputs(
  *
  * The same spawn asks whether git ignores a new file in each directory a task
  * names outright (`namedOutright`), which was a synchronous `check-ignore` on
- * the key path. A probe git refuses (past a symlink) fails the whole spawn, so the outputs are then asked alone and the directories later.
+ * the key path. A probe git refuses (past a symlink) fails the whole spawn, so the outputs a reader reaches are
+ * then asked alone and the directories later.
  */
 export function askIgnoredOutputs(
-  gated: ReadonlyMap<string, { projectDir: string; glob: string }>,
+  gated: ReadonlyMap<string, GatedOutput>,
   workspaceRoot: string,
   nodes: ReadonlyMap<string, TaskNode>,
 ): (files: GitFilesCache, git: GitEnumeration) => Promise<void> {
@@ -912,7 +920,9 @@ export function askIgnoredOutputs(
     files.namedDirs = () => namedDirs(nodes, workspaceRoot)
   }
   if (gated.size === 0) return async (files) => later(files)
-  const paths = [...gated.keys()].flatMap((g) => (ignoreProbes(g) ?? []).flatMap((a) => a.paths))
+  const probesOf = (globs: readonly string[]): string[] =>
+    globs.flatMap((g) => (ignoreProbes(g) ?? []).flatMap((a) => a.paths))
+  const paths = probesOf([...gated.keys()])
   if (paths.length === 0) return async (files) => later(files)
   const dirs = namedDirs(nodes, workspaceRoot)
   // The run's own listing, where it covers every path asked.
@@ -923,15 +933,14 @@ export function askIgnoredOutputs(
       git.scopes.some((s) => s === '.' || p === s || p.startsWith(`${s}/`))
     return paths.every(covered) ? git.tracked : null
   }
-  const asked: Promise<{ hit: Set<string> | null; dirs: readonly string[] }> =
-    dirs.length === 0
-      ? checkIgnore(workspaceRoot, paths, tracked).then((hit) => ({ hit, dirs }))
-      : checkIgnore(workspaceRoot, [...paths, ...dirs.map(freshProbe)], tracked).then(
-          async (hit) =>
-            hit !== null
-              ? { hit, dirs }
-              : { hit: await checkIgnore(workspaceRoot, paths, tracked), dirs: [] },
-        )
+  const asked = checkIgnore(workspaceRoot, [...paths, ...dirs.map(freshProbe)], tracked).then(
+    async (hit): Promise<{ hit: Set<string> | null; dirs: readonly string[] }> => {
+      if (hit !== null) return { hit, dirs }
+      const read = probesOf([...gated].filter(([, o]) => o.unread !== true).map(([g]) => g))
+      if (read.length === 0 || read.length === paths.length + dirs.length) return { hit, dirs: [] }
+      return { hit: await checkIgnore(workspaceRoot, read, tracked), dirs: [] }
+    },
+  )
   return async (files, git) => {
     later(files)
     enumeration.resolve(git)
