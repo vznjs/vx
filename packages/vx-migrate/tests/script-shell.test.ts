@@ -69,6 +69,7 @@ it('runs a script by the shell its repo sets, with the arguments after it', asyn
   for (const files of [
     { ...npm, '.npmrc': 'script-shell=bash\n' },
     { ...npm, '.npmrc': 'a=b\nscript-shell = "/bin/bash"\n' },
+    { ...npm, '.npmrc': 'script-shell=sh\nscript-shell=bash # for {a,b}\n' },
     { 'yarn.lock': '# yarn lockfile v1\n', '.npmrc': 'script-shell=bash' },
     { ...pnpm, '.npmrc': 'script-shell=bash' },
     { ...pnpm, 'pnpm-workspace.yaml': 'packages: [packages/*]\nscriptShell: bash\n' },
@@ -80,6 +81,7 @@ it('runs a script by the shell its repo sets, with the arguments after it', asyn
     { 'yarn.lock': '# yarn lockfile v1\n', '.yarnrc': 'script-shell "/bin/bash"\n' },
     // No lockfile: up to the repository's root, never the home folder's.
     { '.npmrc': 'script-shell=bash\npackage-lock=false\n' },
+    { '.npmrc': 'script-shell=bash\n', 'packages/lib/.npmrc': 'registry=http://r.test\n' },
   ]) {
     const all = await commands(files)
     expect(Object.values(all).every((c) => /bash -c /.test(c!))).toBe(true)
@@ -103,6 +105,8 @@ it('appends the arguments as text, as the manager does', async () => {
     ['set -- q; echo "$@"', ` 'a  b' ''`, 'q a  b \n'],
     ['echo "[$1]"', ' x', '[] x\n'],
     ['echo a # why', ' x', 'a\n'],
+    // The wrapper's own variables are none of the script's.
+    ['echo "${a:-none} ${x:-none}" # why', ' foo', 'none none\n'],
     ['echo "${HOME:+h}"', ` "it's"`, "h it's\n"],
   ] as const)
     expect([build, printed(await commands(bash, { build }), args)]).toEqual([

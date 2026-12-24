@@ -1719,17 +1719,23 @@ async function linkedChanges(
       real = await realpath(path.join(workspaceRoot, link))
       dir = (await stat(real)).isDirectory()
     } catch (err) {
-      // Leads nowhere: a change if what it led to went, or a link on the way
-      // moved. A look the disk failed says nothing, so the link counts as
-      // changed, never as untouched.
+      // Leads nowhere: a change if what it led to went, a folder or link above
+      // that with it, or a link on the way moved. It may have led to a folder.
+      // A look the disk failed says nothing, so the link counts as changed,
+      // never as untouched.
       const code = (err as NodeJS.ErrnoException).code
       if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'ELOOP') out.push(link)
       else {
         const { links: way, end } = await linksOnTheWay(realRoot, link, targets)
-        const folder = end !== undefined && changed.some((c) => c.startsWith(`${end}/`))
-        if (folder) dirs.add(link)
-        if (folder || (end !== undefined && moved.has(end)) || way.some((l) => moved.has(l)))
+        const gone =
+          end !== undefined &&
+          (moved.has(end) ||
+            [...foldersAbove(end)].some((f) => moved.has(f)) ||
+            changed.some((c) => c.startsWith(`${end}/`)))
+        if (gone || way.some((l) => moved.has(l))) {
+          dirs.add(link)
           out.push(link)
+        }
       }
       continue
     }

@@ -392,7 +392,8 @@ export function inScriptShell(
   const text =
     command.startsWith('vx_script() {') || (plain(command) && endsInWord(command))
       ? `${command} "$@"`
-      : `a=; for x do a="$a $(printf %q "$x")"; done; set --; eval ${shellQuote(command)}"$a"`
+      : `vx_a=; for vx_x do vx_a="$vx_a $(printf %q "$vx_x")"; done; set --; ` +
+        `eval ${shellQuote(command)}"$vx_a"`
   return `${shell} -c ${shellQuote(text)} ${path.basename(shell)}`
 }
 
@@ -414,18 +415,22 @@ function scriptShell(dir: string, memo: Map<string, Owner>): string | undefined 
       } catch {}
   }
   const yarnrc = manager === 'yarn' ? readIn(at, '.yarnrc') : undefined
-  return (
-    /^\s*"?script-shell"?\s+"?([^"\n]+?)"?\s*$/m.exec(yarnrc ?? '')?.[1] ??
-    /^\s*script-shell\s*=\s*["']?([^"'\n]*?)["']?\s*$/m.exec(npmrcOf(dir, at) ?? '')?.[1]
-  )
+  return /^\s*"?script-shell"?\s+"?([^"\n]+?)"?\s*$/m.exec(yarnrc ?? '')?.[1] ?? npmrcShell(dir, at)
 }
 
-/** The repo's `.npmrc`: beside the lockfile, or with none the nearest up to the git root. */
-function npmrcOf(dir: string, at: string): string | undefined {
-  if (path.dirname(at) !== at) return readIn(at, '.npmrc')
+/** As the repo's `.npmrc` sets it: beside the lockfile, or with none the nearest that does, up to the git root. */
+function npmrcShell(dir: string, at: string): string | undefined {
+  const inFile = (d: string): string | undefined => {
+    // As ini reads it: the last line counts, a `#` or `;` ends a bare value.
+    const lines = [...(readIn(d, '.npmrc') ?? '').matchAll(/^\s*script-shell\s*=\s*(.*)$/gm)]
+    const value = lines.at(-1)?.[1]
+    if (value === undefined) return undefined
+    return /^(["'])(.*?)\1/.exec(value)?.[2] ?? value.split(/[#;]/)[0]!.trim()
+  }
+  if (path.dirname(at) !== at) return inFile(at)
   for (let d = dir; path.dirname(d) !== d; d = path.dirname(d)) {
-    const text = readIn(d, '.npmrc')
-    if (text !== undefined || existsSync(path.join(d, '.git'))) return text
+    const shell = inFile(d)
+    if (shell !== undefined || existsSync(path.join(d, '.git'))) return shell
   }
   return undefined
 }

@@ -118,6 +118,21 @@ describe('--affected and a symlinked input', () => {
     expect(await seen()).toEqual([['src/x.txt'], ['src/d']])
   })
 
+  it('a link above the target deleted, or led nowhere, selects the link', async () => {
+    await symlink('d', path.join(root, 'shared/cur'))
+    await symlink('../../../shared/cur/y.txt', path.join(root, 'packages/a/src/y.txt'))
+    await symlink('../../../shared/cur', path.join(root, 'packages/b/src/d'))
+    commit()
+    await rm(path.join(root, 'shared/cur'))
+    const gone = await changes()
+    expect([gone.paths.get('a'), gone.paths.get('b')]).toEqual([['src/y.txt'], ['src/d']])
+    await symlink('v2', path.join(root, 'shared/cur'))
+    const moved = await changes()
+    expect([moved.paths.get('a'), moved.paths.get('b')]).toEqual([['src/y.txt'], ['src/d']])
+    // `src/d/**` is below it.
+    expect([...(moved.dirLinksIn?.get('b') ?? [])]).toEqual(['src/d'])
+  })
+
   it('a link the disk refuses to follow counts as changed', async () => {
     // Any error but "leads nowhere": a name too long is one no user or disk changes.
     await symlink('n'.repeat(300), path.join(root, 'packages/a/src/y.txt'))
@@ -227,6 +242,8 @@ it('a run selects an edit behind a git-ignored link its inputs name', async () =
     await addProject(root, name, { config: config(files) })
     await mkdir(path.join(root, `packages/${name}/only/deep`), { recursive: true })
     await symlink('../../../../shared/d', path.join(root, `packages/${name}/only/deep/in`))
+    // Git lists no empty folder.
+    await mkdir(path.join(root, `packages/${name}/only/deep/tmp`))
   }
   await writeFile(path.join(root, '.gitignore'), 'made.txt\nmade/\nin\n')
   await lock(root)
