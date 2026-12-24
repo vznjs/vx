@@ -3905,9 +3905,15 @@ function uncachedWay(nodes: ReadonlyMap<string, TaskNode>, id: string): Readonly
   return seen
 }
 
-/** Whether the inputs of `reader` may name an output of `up`: one that declares none may. */
+/**
+ * Whether `reader` may read an output of `up`. Only one that folds no
+ * dependency's key (`inputs.tasks: []`) names all it reads: the key of any
+ * other answers for the files behind it unnamed, and `vx lock` refuses to
+ * name them. Taken for one that read none, a build was saved without the
+ * setup's files (2026-12-24).
+ */
 const mayName = (reader: TaskNode, up: TaskNode, root: string): boolean =>
-  reader.config.inputs === undefined ||
+  reader.config.inputs?.tasks?.length !== 0 ||
   up.config.outputs === undefined ||
   mayMeet(
     root,
