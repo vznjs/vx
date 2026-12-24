@@ -5011,7 +5011,7 @@ it('a setup of another worker type is not needed behind the cached task that rea
   const gen = (glob: string) => ({ outputs: { files: [glob] } })
   const reads = (...workspaceFiles: string[]) => ({
     cache: true,
-    inputs: { files: ['src/**'], workspaceFiles },
+    inputs: { files: ['src/**'], workspaceFiles, tasks: [] as string[] },
   })
   const run = (
     bundle: Record<string, unknown>,
@@ -5044,6 +5044,10 @@ it('a setup of another worker type is not needed behind the cached task that rea
     expect(run(reads('lib/gen/v'), { setup: gen('gen/') })).toEqual(refused)
     expect(run(reads('lib/dist/**'), { setup: {} as never })).toEqual(refused)
     expect(run({})).toEqual(refused)
+    // Its key folds the setup's, so it may read those files unnamed: saved
+    // without them, the build went out wrong (2026-12-24).
+    for (const inputs of [{ files: ['src/**'] }, { files: ['src/**'], tasks: ['build'] }])
+      expect(run({ cache: true, inputs })).toEqual(refused)
     expect(run(reads('lib/dist/**'), { server: reads('lib/gen/v') })).toEqual(refused)
     // An uncached build's files don't travel: it is made beside the bundle, and its setup too.
     expect(run(reads('lib/dist/**'), { build: { cache: false } })).toEqual(refused)

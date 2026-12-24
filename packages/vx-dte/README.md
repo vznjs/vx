@@ -853,10 +853,11 @@ every task the one it runs depends on.
 - An uncached task whose `exec.worker` or `exec.platforms` rules out where
   its dependant runs refuses the run before a worker starts.
 - That refusal names both tasks: cache the upstream, or run both alike.
-- Not where a cached task stands between the two: its files travel. A
-  dependant whose inputs name the uncached task's outputs is still refused.
-- So is one where the dependant declares no `inputs`, or the uncached task no
-  `outputs`: what it reads is not known.
+- Not where a cached task stands between the two and the dependant lists all
+  it reads itself: `inputs.tasks: []`, with no output of the uncached task
+  among its files.
+- Any other dependant may read what the uncached task left, so it is refused.
+  So is one behind an uncached task that declares no `outputs`.
 - A task whose upload no remote took after three tries (a 429, a reset
   connection) is its worker's fault.
 - That worker takes no more tasks, and the task runs on another. A second

@@ -487,7 +487,7 @@ it('refuses a plan whose task reads an uncached upstream’s files from a worker
     ['h#use', ['g#gen'], { worker: 'beta' }, { worker: 'beta' }],
   ]
   expect(await plans(workers, graph('alpha'))).toMatch(
-    /h#use runs on beta:\S+ and reads what uncached g#gen leaves where it runs, which cannot be there: its exec.worker or exec.platforms say alpha:/,
+    /h#use runs on beta:\S+ and may read what uncached g#gen leaves where it runs, which cannot be there: its exec.worker or exec.platforms say alpha:/,
   )
   // Cached, its files go by the cache to any worker.
   expect(await plans(workers, graph('alpha'), ['g#gen'])).toBeUndefined()
@@ -525,7 +525,7 @@ it('refuses a plan whose task reads an uncached upstream’s files from a platfo
     ['h#use', ['g#gen'], { platforms: ['linux-arm64'] }, { platform: 'linux-arm64' }],
   ]
   expect(await plans(workers, graph(['linux-x64']))).toMatch(
-    /h#use runs on linux-arm64 and reads what uncached g#gen leaves where it runs, which cannot be there: its exec.worker or exec.platforms say linux-x64/,
+    /h#use runs on linux-arm64 and may read what uncached g#gen leaves where it runs, which cannot be there: its exec.worker or exec.platforms say linux-x64/,
   )
   expect(await plans(workers, graph())).toBeUndefined()
 }, 30_000)
