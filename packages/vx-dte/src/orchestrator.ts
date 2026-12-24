@@ -1697,7 +1697,11 @@ export class Orchestrator extends RunReport<Worker> {
         // What the workers making it already will take.
         let had = 0
         for (const w of this.workers.values())
-          if (w === on || w.busy.has(id) || this.kept.get(id)?.workers.has(w.id) === true)
+          if (
+            (w === on || w.busy.has(id) || this.kept.get(id)?.workers.has(w.id) === true) &&
+            // A machine of another type takes none of the readers that may run here.
+            places.some(({ mine }) => mine(a) && mine(w))
+          )
             had += w.cores
         if (cores > had && a.usedCores + Math.min(job.need.cores, a.cores) <= a.cores)
           this.copy(a, id, job, batches)
