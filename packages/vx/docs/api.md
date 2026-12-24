@@ -2489,6 +2489,7 @@ export interface PreparedRun {
   keepRunEntry: ((name: string, body: Blob) => Promise<boolean>) | undefined
   nodes: Map<string, TaskNode>
   keyOnly: ReadonlyMap<string, TaskNode>
+  outsideWriters?: () => ReadonlyMap<string, TaskNode>
   excluded: ReadonlyMap<string, TaskOutcome>
   unresolvedTasks: readonly string[]
   declaredElsewhere: readonly string[]
