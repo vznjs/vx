@@ -2731,6 +2731,11 @@ Every other flag is `vx run`'s ([Flags](#flags)).
 - Under `--filter` the scope is the one resolved at start. A new project joins it only as a dependency of it.
 - Under `--affected` each cycle compares with the base again: it runs what the branch and your edits reach, and what an earlier cycle ran.
 
+**A remote cache out of reach**
+
+- When a cycle gets no answer from it, the cycles of the next 30 s do not wait for it: they build what the local cache lacks.
+- An upload that gets through ends that at once.
+
 **Folders removed and made again**
 
 - A project folder, one a config imports from, a recorded `file:` or patch folder, or `.vx/` itself, removed and made again (a checkout that restores `packages/`) is still heard.

@@ -130,6 +130,14 @@ function batchOf(hashes: readonly string[]): { batch: string } {
   return { batch: `of ${hashes.length} artifact${hashes.length === 1 ? '' : 's'}` }
 }
 
+/**
+ * Until when (`performance.now()`) the next runs of this process do not wait for
+ * a remote that gave a whole run no answer, by endpoint: with the server out of
+ * reach, each save under `vx watch` waited for it anew.
+ */
+const outOfReach = new Map<string, number>()
+const OUT_OF_REACH_MS = 30_000
+
 export class RemoteLane {
   private readonly resolved: ResolvedRemote
   private readonly remote: RemoteCacheLayer
@@ -187,6 +195,27 @@ export class RemoteLane {
     this.remote = resolved.remote
     this.onError = resolved.onError
     this.endpoint = printableEndpoint(resolved.remote.endpoint)
+    if (performance.now() < (outOfReach.get(this.endpoint ?? '') ?? 0))
+      this.skipped = new Stalled('it gave no answer a moment ago')
+  }
+
+  /** An earlier run got no answer, and said so: this one's reads miss at once. */
+  private readonly skipped: Stalled | undefined
+  /** Any answer in this run: the server is there, however slow one download is. */
+  private reached = false
+
+  private answered(): void {
+    // Off, a layer answers by itself.
+    if (this.remote.off === true) return
+    this.reached = true
+    if (this.endpoint !== undefined) outOfReach.delete(this.endpoint)
+  }
+
+  private noAnswer(err: unknown): void {
+    if (this.reached || this.endpoint === undefined || err instanceof BrokeOff) return
+    const code = (err as { code?: unknown } | null | undefined)?.code
+    if (err instanceof Stalled || code === 'ECONNREFUSED' || code === 'ConnectionRefused')
+      outOfReach.set(this.endpoint, performance.now() + OUT_OF_REACH_MS)
   }
 
   /**
@@ -279,6 +308,7 @@ export class RemoteLane {
       this.report('probe', hash, err)
       return null
     }
+    this.answered()
     if (found === null || found === undefined) return null
     const info = artifactInfo(found)
     if (info === null)
@@ -309,6 +339,7 @@ export class RemoteLane {
       this.report('probe', batchOf(hashes), err)
       return null
     }
+    this.answered()
     if (found === null || found === undefined) return null
     if (!(found instanceof Map)) {
       this.report(
@@ -388,6 +419,7 @@ export class RemoteLane {
       this.report('download', hash, this.silent.err)
       return this.silent.err
     }
+    if (!fresh && this.skipped !== undefined && !this.reached) return this.skipped
     const begun = performance.now()
     let result: unknown
     try {
@@ -398,10 +430,12 @@ export class RemoteLane {
     } catch (err) {
       // Asked again and again, one entry that must come home would be a second by itself.
       if (!fresh) this.wentSilent(begun, err)
+      this.noAnswer(err)
       this.report('download', hash, err)
       return err instanceof Stalled ? err : undefined
     }
     if (result === undefined) return undefined
+    this.answered()
     if (!result) {
       this.wentSilent(begun)
       // Gone, whatever a probe said: the re-run's save uploads it.
@@ -530,6 +564,7 @@ export class RemoteLane {
         const meta = distrusted ? { ...about, replace: true as const } : about
         const answer = await this.asked('put', () => this.remote.put(hash, got.body, meta))
         if (answer === false) return
+        this.answered()
         if (answer === 'held') return void (holds = 'held')
         if (typeof answer === 'object') return void this.refused.set(hash, answer.refused)
         holds = true

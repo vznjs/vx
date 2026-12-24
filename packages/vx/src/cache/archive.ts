@@ -30,9 +30,11 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   realpathSync,
+  rmdirSync,
   statSync,
   utimesSync,
   type Stats,
@@ -1857,13 +1859,7 @@ class Extractor {
     // build gives every output one mtime. An empty one too: rewritten every
     // hit, it was too young to stamp on a whole-second file system.
     const st = created === undefined ? lstatOrAbsent(target) : undefined
-    // A directory there would fail its rename at commit, after others landed:
-    // refused now, nothing replaced.
-    if (st?.isDirectory() === true)
-      throw Object.assign(
-        new Error(`EISDIR: illegal operation on a directory, rename '${target}'`),
-        { code: 'EISDIR', path: target },
-      )
+    if (st?.isDirectory() === true) refuseFilled(target)
     if (body instanceof Uint8Array && created === undefined) {
       if (
         st !== undefined &&
@@ -1895,7 +1891,7 @@ class Extractor {
     //   cannot delete it mid-restore;
     // - mode and mtime are set before the file is visible.
     //
-    // A directory at the target fails the rename, closed. Staged under
+    // A directory at the target that holds something is refused. Staged under
     // `.vx/tmp/`, so no output folder ever holds a temp.
     const staged = this.stageRoot !== undefined
     const tmp = staged
@@ -1965,6 +1961,7 @@ class Extractor {
     if (created === undefined) {
       const st = lstatOrAbsent(target)
       if (st?.isSymbolicLink() === true && readlinkSync(target) === to) return
+      if (st?.isDirectory() === true) refuseFilled(target)
     }
     const staged = this.stageRoot !== undefined
     const tmp = staged
@@ -2133,12 +2130,19 @@ class Extractor {
    * fails EACCES.
    */
   private async renameInto(from: string, to: string): Promise<void> {
+    const land = (): Promise<void> =>
+      rename(from, to).catch((err: unknown) => {
+        if ((err as NodeJS.ErrnoException).code !== 'EISDIR') throw err
+        // The empty folder an earlier task left where this entry has a file or link.
+        rmdirSync(to)
+        return rename(from, to)
+      })
     try {
-      await rename(from, to)
+      await land()
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'EACCES' || !this.reopen(path.dirname(to)))
         throw destinationGone(err, from, to)
-      await rename(from, to).catch((again: unknown) => {
+      await land().catch((again: unknown) => {
         throw destinationGone(again, from, to)
       })
     }
@@ -2640,5 +2644,17 @@ function destinationGone(err: unknown, from: string, to: string): unknown {
     code: 'ENOENT',
     path: to,
     syscall: 'rename',
+  })
+}
+
+/**
+ * A folder that holds something, where an entry puts a file or a link, would
+ * fail its rename at commit, after others landed: refused before any lands.
+ */
+function refuseFilled(target: string): void {
+  if (readdirSync(target).length === 0) return
+  throw Object.assign(new Error(`EISDIR: illegal operation on a directory, rename '${target}'`), {
+    code: 'EISDIR',
+    path: target,
   })
 }

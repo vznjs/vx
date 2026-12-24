@@ -40,6 +40,14 @@ describe('the walk', () => {
     expect(existsSync(path.join(root, BUILT))).toBe(false)
   })
 
+  it('a root output takes the node_modules of a folder it takes whole, however written', () => {
+    const takes = (glob: string, rel: string): boolean => restorableOutput([glob], 'workspace')(rel)
+    const inWeb = ['dist/web/**', 'dist/web/**/*', 'dist/web', '{dist/web,x}/**/*']
+    for (const glob of inWeb)
+      expect([glob, takes(glob, 'dist/web/node_modules/d/i.js')]).toEqual([glob, true])
+    expect(takes('tools/**/*.js', 'tools/node_modules/d/i.js')).toBe(false)
+  })
+
   it('`**/*.js` beside it still never reaches installed deps (control)', async () => {
     const outputs = ['.output/**', '**/*.js']
     const saved = (await resolveOutputs(args(outputs))).map((f) => relPosix(root, f))

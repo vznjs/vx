@@ -803,9 +803,10 @@ Reads via `get()` are non-blocking thanks to WAL.
   committed `up -> ..` made `../up/../x` read as inside and land out.
   A path holding a backslash is resolved link by link (`realOf`): Bun's
   `realpath` answers ENOENT for any such path.
-  A directory where an entry holds a file (one `dist/**` covers and the
-  clean, which takes files only, left) is refused as it is staged, with
-  `EISDIR`: its rename would fail after others landed.
+  A directory that holds something where an entry holds a file or a link
+  is refused as it is staged, with `EISDIR`: its rename would fail after
+  others landed. An empty one, which an earlier task left, is removed at
+  the rename.
   On any throw, nothing was renamed into place.
 
 `get(hash)`:
@@ -2201,6 +2202,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     scan?: readonly string[] | null, // where its entries start: only paths that begin so, or above one, are asked, found in a sorted copy when git listed untracked paths last; null for anywhere
   ): string | undefined // filesDigest of the workspace paths a workspaceFiles declaration may take in
   statOf(abs: string): Stats | undefined // a path's lstat, once until a partition moves
+  switchedSince(sinceMs: number, dir: string): boolean // git may have written files below `dir` since the enumeration
+  awaySince(sinceMs: number, dir: string): { from: number; to: number } | undefined // when files may have lain there that neither the start nor now has: two moves of HEAD, or a stash
   setGone(absPaths: readonly string[]): void
   goneAtSnapshot(abs: string): boolean // git's status listed it deleted as the run began, and no `statOf` met it since
   identityOf(abs: string): string | undefined // a file's key identity (`hashFile`'s answer), once until the run marks a write to it

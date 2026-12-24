@@ -57,6 +57,8 @@ import {
   lstatOrAbsent,
   normalizeGlob,
   outputExcluded,
+  outputWritesBegin,
+  outputWritesEnded,
   realpathOf,
   relPosix,
   span,
@@ -590,6 +592,15 @@ export class OutputGuard {
           : (this.wsStampedBefore ?? (await stampWorkspaceOutputs(wsCleanArgs)))
       notePreRun(args, new Map([...(proj ?? []), ...(ws ?? [])]))
     }
+  }
+
+  /** The command starts, or is over: what it writes in another repository is its output too. */
+  writing(on: boolean): void {
+    const { run, node } = this.args
+    const now = (): number => fsClockNow(run.cacheDir ?? path.join(run.workspaceRoot, '.vx'))
+    const note = on ? outputWritesBegin : outputWritesEnded
+    note(node.projectDir, this.policy.outputs, now)
+    note(run.workspaceRoot, this.policy.wsOutputs, now)
   }
 
   /**

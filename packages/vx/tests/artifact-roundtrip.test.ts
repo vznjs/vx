@@ -446,8 +446,8 @@ describe('restoreOutputs refuses to report a hit it cannot materialize', () => {
     // instead of at the file in their way.
     await saveEntry('stray')
     await rm(path.join(projectDir, 'dist'), { recursive: true, force: true })
-    // A DIRECTORY standing where the entry holds a file.
-    await mkdir(path.join(projectDir, 'dist', 'app.js'), { recursive: true })
+    // A DIRECTORY that holds something, standing where the entry holds a file.
+    await mkdir(path.join(projectDir, 'dist', 'app.js', 'own'), { recursive: true })
     await expect(cache.restoreOutputs('stray', projectDir)).rejects.toThrow(
       /was blocked by what is on disk \(EISDIR/,
     )

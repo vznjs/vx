@@ -43,6 +43,7 @@ import {
   relPosix,
   restorableOutput,
   maskStreams,
+  noteOutputsHeld,
   secretMask,
   span,
   splitNegations,
@@ -119,6 +120,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         }
       : given
   const { hit } = restore
+  if (anyOutputs) noteHeld(args, hit.outputRows ?? [])
   // Asked already when the scheduler tried to settle it in place: a second
   // lstat per output directory of every restored hit.
   const stale = args.run.staleTrees
@@ -338,7 +340,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
           // Held to the rows like the run-end snapshot: a stray written since
           // the walk listed its directory, more than a racy window before this,
           // is not the entry's.
-          const holds = entryHolds(node, outputs, outputNested)
+          const holds = entryHolds(node, outputs, outputNested, args.run.workspaceRoot)
           await args.run.cache.memo.recordOutputDirs?.(
             hash,
             node.projectDir,
@@ -696,7 +698,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         projectDir: node.projectDir,
         prefixes: dirPrefixes,
         workspaceRoot: args.run.workspaceRoot,
-        holds: entryHolds(node, outputs, outputNested),
+        holds: entryHolds(node, outputs, outputNested, args.run.workspaceRoot),
         ...((node.outputsAddedToBy?.length ?? 0) > 0 ? { atEnd: true } : {}),
       })
     }
@@ -1385,6 +1387,16 @@ export function leftForAdders(args: ExecuteArgs): (abs: string) => boolean {
   }
 }
 
+/** An entry's rows are the task's own files, in another repository too. */
+function noteHeld(args: ExecuteArgs, rows: readonly { path: string }[]): void {
+  const { files = [], workspaceFiles = [] } = args.node.config.outputs ?? {}
+  const prefix = WORKSPACE_OUTPUT_PREFIX
+  noteOutputsHeld(args.node.projectDir, files, () => rows.map((r) => r.path))
+  noteOutputsHeld(args.run.workspaceRoot, workspaceFiles, () =>
+    rows.filter((r) => r.path.startsWith(prefix)).map((r) => r.path.slice(prefix.length)),
+  )
+}
+
 /** Whether `outputs`, a task's in `projectDir`, name a file (absolute). */
 export function globsHold(
   projectDir: string,
@@ -1395,7 +1407,7 @@ export function globsHold(
 ): (abs: string) => boolean {
   const files = outputs?.files ?? []
   const wsFiles = outputs?.workspaceFiles ?? []
-  const inProject = files.length === 0 ? undefined : restorableOutput(files, 'project', projectDir)
+  const inProject = files.length === 0 ? undefined : restorableOutput(files, 'project')
   const inRoot = wsFiles.length === 0 ? undefined : restorableOutput(wsFiles, 'workspace')
   return (abs) => {
     const rel = relPosix(projectDir, abs)

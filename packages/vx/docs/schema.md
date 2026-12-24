@@ -1689,6 +1689,7 @@ Default: `[]`, no commands.
 - `--affected` never asks the command: a new answer selects no task. Name the file that decides it too, `workspaceFiles: ['.nvmrc']`.
 - A version manager's shim (nvm, Volta, mise, asdf) picks its version by the directory it runs in.
 - So a project with its own `.nvmrc`, `.tool-versions` or Volta pin needs `runtime: ['node -v']`. At the root, the probe answers the root's version, and a change to the project's pin replays the old output.
+- A build that ran while git switched to another branch and back is not saved: it may have run the other branch's version.
 - The rest is as in `runtime`: `sh -c`, run every time the key is needed, `vx lock` keeps the text, a non-zero exit or no answer within the task's timeout fails the task.
 - `runtime: ['node -v']` and `workspaceRuntime: ['node -v']` never collide in the key: each field has its own space.
 
@@ -2065,8 +2066,8 @@ each path.
 - A git worktree inside the checkout that holds the workspace, such as
   `.claude/worktrees/feat`: no output glob from outside matches under it.
 - `**/gen/**` with another repository inside the checkout, such as a clone
-  in `vendor/lib`: the `**` stops there, so the clean never deletes its
-  files.
+  in `vendor/lib`: the `**` takes only what the task itself wrote there,
+  so the clean never deletes that repository's files.
 - A submodule, or a clone that holds a project of yours: `**` goes on in.
 - An outer input glob still matches inside a nested workspace, so an edit
   there re-keys the outer task.

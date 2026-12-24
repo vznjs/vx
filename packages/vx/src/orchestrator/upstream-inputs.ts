@@ -1023,6 +1023,29 @@ export class KeyedTasks {
         }
       }
     }
+    // Git brought other files and took them back while the command ran: the
+    // probe answers as before, the tool the command ran may have been another.
+    const away = this.askedWhileAway(run, this.savedHere)
+    if (away.size > 0) {
+      const over = this.builtOver(away)
+      const ids: string[] = []
+      for (const { args, hash } of this.savedHere) {
+        const { id } = args.node
+        if ((!away.has(id) && !over.has(id)) || gone.has(hash)) continue
+        gone.add(hash)
+        ids.push(id)
+        await discard.call(run.cache, hash).then(
+          () => removed.add(id),
+          () => {},
+        )
+      }
+      if (ids.length > 0)
+        warnOf(log)(
+          `[vx] git changed the files of the checkout and changed them back during the run` +
+            ` — the results stand, but the entries of ${firstThree(ids)} are dropped: a tool version` +
+            ` their keys hold may have been another meanwhile`,
+        )
+    }
     const swept: Keyed[] = []
     for (const id of under) {
       const k = this.keyed.get(id)
@@ -1218,6 +1241,24 @@ export class KeyedTasks {
     return under
   }
 
+  /** The tasks of `saves` with a probe of their own that ran while git had other files there. */
+  private askedWhileAway(run: RunContext, saves: readonly Saved[]): Set<string> {
+    const asked = saves.filter((s) => asksProbe(s.args.node))
+    const away =
+      asked.length === 0
+        ? undefined
+        : run.gitFilesCache?.awaySince(run.runStartedAtMs, run.workspaceRoot)
+    if (away === undefined) return new Set()
+    return new Set(
+      asked
+        .filter(({ args, at }) => {
+          const since = this.keyed.get(args.node.id)?.atMs ?? -Infinity
+          return at >= away.from && since <= away.to
+        })
+        .map((s) => s.args.node.id),
+    )
+  }
+
   /**
    * Of the entries saved so far, `isIn` the store, those with nothing under
    * them written since their keys: what was built is built, so no later write
@@ -1244,12 +1285,12 @@ export class KeyedTasks {
     const left = new Set(await run.fingerprintWatch?.movedBuilt(saves.map((s) => s.args.node)))
     const askers = new Set<string>()
     for (const id of [...under, ...saves.map((s) => s.args.node.id)]) {
-      const inputs = this.nodes.get(id)?.config.inputs
-      if ((inputs?.runtime?.length ?? 0) + (inputs?.workspaceRuntime?.length ?? 0) > 0)
-        askers.add(id)
+      const node = this.nodes.get(id)
+      if (node !== undefined && asksProbe(node)) askers.add(id)
     }
     if (askers.size > 0)
       for (const id of (await probesMoved?.(askers))?.keys() ?? askers) left.add(id)
+    for (const id of this.askedWhileAway(run, saves)) left.add(id)
     const ctimeOf = ctimesOnce(this.root())
     const reads = dirReads()
     let from = performance.now()
@@ -1414,6 +1455,12 @@ export class KeyedTasks {
     if (at !== undefined) this.foldedIdx[at] = idx
     return idx
   }
+}
+
+/** Whether a key of `node` holds a command's answer. */
+function asksProbe(node: TaskNode): boolean {
+  const { inputs } = node.config
+  return (inputs?.runtime?.length ?? 0) + (inputs?.workspaceRuntime?.length ?? 0) > 0
 }
 
 /** How many tasks' outputs `sweepOutputs` looks at at once. */

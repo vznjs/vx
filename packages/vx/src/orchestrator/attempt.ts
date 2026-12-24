@@ -512,6 +512,7 @@ async function runAttempt(
   if (!refused) {
     args.run.executing?.(node.id)
     args.run.keyedTasks?.commandStarted()
+    m.guard.writing(true)
   }
   try {
     running = Promise.resolve(
@@ -577,6 +578,8 @@ async function runAttempt(
     })
     .finally(() => {
       closeWindow()
+      // From elsewhere, files land after the command is over (`runMiss`).
+      if (!refused && isLocalExecutor(args.executor)) m.guard.writing(false)
       signal.settle()
       stream.flushMasked()
       m.load.seen = m.load.untrack?.() ?? m.load.seen
