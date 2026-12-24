@@ -301,8 +301,11 @@ describe('assertExecuteResult — what a plugin executor may resolve', () => {
 
   it('a changed list that is not paths is refused', () => {
     // Core matches each against the key's inputs to withhold a save.
-    expect(refusal({ ...ok, changed: 'a.txt' })).toBe(says('changed is not an array of paths'))
-    expect(refusal({ ...ok, changed: [1] })).toBe(says('changed is not an array of paths'))
+    const notPaths = says('changed is not an array of paths relative to the workspace root')
+    expect(refusal({ ...ok, changed: 'a.txt' })).toBe(notPaths)
+    // Joined onto the root, a full path named no input, and the save went on.
+    expect(refusal({ ...ok, changed: ['/w/a.txt'] })).toBe(notPaths)
+    expect(refusal({ ...ok, changed: [1] })).toBe(notPaths)
     expect(refusal({ ...ok, changed: ['a.txt'] })).toBe('ACCEPTED')
   })
 

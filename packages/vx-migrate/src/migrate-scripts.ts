@@ -39,10 +39,12 @@ import type { PackageMeta } from './packages.js'
 import { relPosix } from './paths.js'
 import {
   foldScriptHooks,
+  pnpmSynced,
   type Owner,
   ownerOf,
   readsLifecycleEvent,
   runsHook,
+  shellVarsNamed,
   npmConfigVars,
   npmVarsNamed,
   npmVarsReadIn,
@@ -184,7 +186,11 @@ function placeBuildInfo(
  * lists: pasted as `src/**`, a Vite app's `index.html` and config were in no
  * key and an edit to either replayed the old build.
  */
-function cacheTodo(command: string, buildInfo: BuildInfo = NO_BUILD_INFO): string {
+function cacheTodo(
+  command: string,
+  buildInfo: BuildInfo = NO_BUILD_INFO,
+  env: readonly string[] = [],
+): string {
   // Padded, separators as spaces: `next build && …` and `(next build)` match.
   const words = ` ${command.replace(/[;&|()]/g, ' ')} `
   const hit = BUILD_OUTPUTS.find(([re]) => re.test(words))
@@ -200,7 +206,7 @@ function cacheTodo(command: string, buildInfo: BuildInfo = NO_BUILD_INFO): strin
     buildInfo.workspaceFiles.length === 0
       ? ''
       : `, workspaceFiles: [${quoted(buildInfo.workspaceFiles)}]`
-  return `cache: add \`inputs: { files: ['**'] }, outputs: { files: [${quoted([...dirs, ...outside])}]${workspace} }, cache: true\` with this package's real outputs, and narrow the inputs to what it reads — without it the task always runs, and so does every task that depends on it; a block with EMPTY outputs would be a cached no-op, not an uncached task`
+  return `cache: add \`inputs: { files: ['**']${env.length === 0 ? '' : `, env: [${quoted(env)}]`} }, outputs: { files: [${quoted([...dirs, ...outside])}]${workspace} }, cache: true\` with this package's real outputs, and narrow the inputs to what it reads — without it the task always runs, and so does every task that depends on it; a block with EMPTY outputs would be a cached no-op, not an uncached task`
 }
 
 // `lint` is not here: a linter reads sources, and an edge to `build` serialises
@@ -890,6 +896,28 @@ function scriptRefs(command: string, scripts: readonly (readonly [string, string
 }
 
 /**
+ * The shell's variables a script reads, itself, in its hooks or in a script it
+ * runs: `release: npm run bump && …` runs `bump` with what the task was given.
+ */
+function shellVarsOf(
+  name: string,
+  scripts: Readonly<Record<string, unknown>>,
+  list: readonly (readonly [string, string])[],
+): string[] {
+  const seen = new Set([`pre${name}`, name, `post${name}`])
+  const vars = new Set<string>()
+  // A set grows while it is walked.
+  for (const n of seen) {
+    const command = scripts[n]
+    if (typeof command !== 'string') continue
+    for (const v of shellVarsNamed(command)) vars.add(v)
+    for (const ref of scriptRefs(command, list))
+      for (const r of [`pre${ref}`, ref, `post${ref}`]) seen.add(r)
+  }
+  return [...vars]
+}
+
+/**
  * The scripts that run the members, directly or through another of these
  * scripts: vite's `ci-docs` (`pnpm build && pnpm docs-build`) runs each
  * member's build through the root's own `build` (`pnpm -r … run build`).
@@ -945,6 +973,7 @@ export function migrateScripts(
   const root = metas.length > 1 ? workspaceRootOf(metas) : undefined
   const notes: string[] = []
   const lifecycleBuilds: [string, string, string][] = []
+  const syncedExecs: [Record<string, unknown>, string][] = []
   // The rest check the whole workspace (`lint: oxlint.`, `test: vitest`): `vx run
   // lint` found no project in remix, wagmi or element-plus. Such a script maps
   // onto the root, when it has no config of its own and no member declares the task, so `--all` never
@@ -1176,7 +1205,8 @@ export function migrateScripts(
 
       const todos: string[] = []
       const own = berry ? berryRun(scripts[name] as string) : (scripts[name] as string)
-      const delegate = delegatedScript(own)
+      const synced = pnpmSynced(name, meta.dir, hookMemo)
+      const delegate = synced === undefined ? delegatedScript(own) : null
       // `npm run pack` runs `prepack` too, as pnpm, Yarn 1 and Bun do: a script
       // named for a verb folds its hooks like any other.
       const hook = (h: string): boolean => has(h) && runsHook(hooksBy, h, scripts[name] as string)
@@ -1202,7 +1232,7 @@ export function migrateScripts(
         name,
         filesRead(meta.dir).has('npm_lifecycle_event'),
       )
-      if (hooks.length > 0) {
+      if (hooks.length > 0 && synced === undefined) {
         todos.push(
           `${hooksBy} ran ${hooks.map((h) => `\`${h}\``).join(' and ')} around this script without being asked; folded into the command in that order`,
         )
@@ -1264,7 +1294,7 @@ export function migrateScripts(
       for (const [from, on] of asked) waits(from, on)
       const loops = asked.some(([from, on]) => reaches(on, from))
       if (loops) for (const [from, on] of asked) edges.get(from)!.delete(on)
-      if (ownRuns.length > 0 && !loops) {
+      if (ownRuns.length > 0 && !loops && synced === undefined) {
         const list = ownRuns.map((r) => `\`${r}\``).join(', ')
         const keep = order.map(([t, before]) => `\`${before}\` to \`${t}\`'s dependsOn`)
         todos.push(
@@ -1278,15 +1308,21 @@ export function migrateScripts(
         )
       }
       const exec: Record<string, unknown> = { command }
+      if (synced !== undefined) syncedExecs.push([exec, synced])
       const npm = npmEnv(
-        command,
+        synced ?? command,
         name,
         hooks.length > 0,
         meta.packageJson,
         filesRead(meta.dir),
         berry,
       )
-      if (Object.keys(npm.define).length > 0) exec['env'] = { define: npm.define }
+      const outside = shellVarsOf(name, scripts, text)
+      if (Object.keys(npm.define).length > 0 || outside.length > 0)
+        exec['env'] = {
+          ...(outside.length > 0 ? { passThrough: outside } : {}),
+          ...(Object.keys(npm.define).length > 0 ? { define: npm.define } : {}),
+        }
       if (npm.readsManifest) readsManifest = true
       for (const v of npm.unset) {
         todos.push(
@@ -1300,7 +1336,7 @@ export function migrateScripts(
       }
       if (name === 'build') {
         task['dependsOn'] = ['^build']
-        todos.push(cacheTodo(own, buildInfoOf(own)))
+        todos.push(cacheTodo(own, buildInfoOf(own), shellVarsOf(name, scripts, text)))
         const reach = undeclaredTscTodo(tsc.read, meta, metas, own, root?.dir)
         if (reach !== null) todos.push(reach)
       } else if (AFTER_BUILD.has(name) && hasBuild) {
@@ -1341,6 +1377,8 @@ export function migrateScripts(
   const lerna = metas.length === 1 ? lernaPackages(metas[0]!.dir) : undefined
   if (lerna !== undefined) notes.push(lernaNote(lerna))
   rootBinBuilds(projects, metas, root?.packageJson ?? outside)
+  // Once the script's own words are read.
+  for (const [exec, run] of syncedExecs) exec['command'] = run
   breakBuildCycles(projects, metas)
   pruneOrphanPersistentNotes(projects, PERSISTENT_TODO)
   return {
@@ -1349,6 +1387,7 @@ export function migrateScripts(
       // whose only script is `codegen` read "`build` carries a TODO" over "0
       // TODOs" (the first-five-minutes walk).
       'each script became a task with its command verbatim; caching needs declared inputs and outputs, so no task got `cache: true`',
+      'a task gets only the environment variables it lists: `exec.env.passThrough` has the ones a script names, so add the ones its files read, and move one that changes the output to `inputs.env`',
     ],
     projects,
     extraFiles: [],

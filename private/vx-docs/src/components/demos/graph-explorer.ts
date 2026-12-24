@@ -96,6 +96,11 @@ class GraphExplorer extends HTMLElement {
         Object.assign(document.createElement('option'), { value: id }),
       ),
     )
+    // The box still names a task of the plan before (the demo's, first): show one of this plan's.
+    const find = this.#find()
+    const typed = find.value.trim()
+    if (typed === '' || search(parsed, typed).length === 0)
+      find.value = parsed.criticalPath.at(-1) ?? [...parsed.tasks.keys()][0] ?? ''
     this.#say(`${name}: ${parsed.tasks.size} tasks. Click a box, or type a task.`)
     this.#show()
   }

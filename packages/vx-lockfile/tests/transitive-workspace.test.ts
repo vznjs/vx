@@ -166,8 +166,8 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
-async function discover(plugin: VxPlugin) {
-  const projects: ProjectMeta[] = Object.keys(MANIFESTS).map((dir) => ({
+async function discover(plugin: VxPlugin, found = Object.keys(MANIFESTS)) {
+  const projects: ProjectMeta[] = found.map((dir) => ({
     name: dir === '.' ? '//' : dir,
     dir: path.join(root, dir),
     configPath: null,
@@ -205,6 +205,14 @@ describe('a workspace package reached through a registry package', () => {
       })
     })
   }
+
+  it('pnpm(): is one still where pnpm-workspace.yaml no longer names it', async () => {
+    await writeFile(path.join(root, 'pnpm-lock.yaml'), PNPM)
+    await writeFile(path.join(root, 'pnpm-workspace.yaml'), 'packages:\n  - packages/a\n')
+    const got = await discover(pnpm(), ['.'])
+    expect(got.map((e) => e.dir)).toEqual(['packages/a', 'packages/b', '.'])
+    expect(got[0]!.deps).toEqual(['packages/b'])
+  })
 
   it('npm(): one that would close a cycle through the order edges is reach only', async () => {
     // b now depends on a: a → is-odd → b → a. b's own edge orders; a's,

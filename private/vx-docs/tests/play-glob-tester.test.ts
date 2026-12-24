@@ -283,6 +283,33 @@ describe('outputs', () => {
     expect(r.saved).toEqual(['dist/index.html'])
   })
 
+  // Each checked against real vx (hunt of 2026-12-24).
+  it('saves nothing where a wildcard reaches a folder that holds files', () => {
+    const r = resolveOutputs('@demo/web', ['dist/*'], all)
+    expect([r.failed, r.saved]).toEqual([false, []])
+    expect(resolveOutputs('@demo/web', ['dist/a*'], all).failed).toBe(true)
+    expect(resolveOutputs('@demo/web', ['dist/*', 'dist/assets/**'], all).saved).toHaveLength(2)
+    expect(resolveOutputs('@demo/web', ['dist/*', '!dist/assets/**'], all).saved).toEqual([
+      'dist/index.html',
+    ])
+    // A `**`, or an entry that names a path in the folder, chose what to save.
+    for (const beside of [
+      ['dist/index.html', 'dist/**/a*'],
+      ['dist/index.html', '**/assets'],
+      ['dist/*', 'dist/assets/*.css'],
+    ])
+      expect(resolveOutputs('@demo/web', beside, all).saved).toContain('dist/index.html')
+    const v = render({ mode: 'outputs', project: '@demo/web', entries: ['dist/*'], written: all })
+    expect(v.terminal).toContain('outputs dist/* reach the folder dist/assets, which a wildcard')
+    expect(v.terminal).toContain('Write dist/**')
+    expect(v.say).toContain('vx saves nothing')
+  })
+
+  it('counts no ignored file the build did not write: vx clears it first', () => {
+    for (const entries of [['.env'], ['dist/**', '.env'], ['node_modules'], ['node_modules/**']])
+      expect(resolveOutputs('@demo/web', entries, all).failed).toBe(true)
+  })
+
   it('leaves node_modules alone unless a glob names it', () => {
     expect(resolveOutputs('@demo/web', ['**/*.json'], all).saved).toEqual(['package.json'])
   })

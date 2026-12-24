@@ -195,6 +195,7 @@ Rules:
 - A Yarn Plug'n'Play workspace (`.yarnrc.yml` with no `nodeLinker`, or `pnp`; or none, under `packageManager: yarn@4`) has no `node_modules`.
 - There a dependency resolves only through `.pnp.cjs`, and a bin only through yarn's shims.
 - So there every script runs as `yarn run <name>`, and a `nodeLinker` change maps afresh.
+- Under pnpm, a script `syncInjectedDepsAfterScripts` names runs as `pnpm run <name>`: pnpm then copies the package into the projects that install it injected. The scripts mapper follows this too.
 - The same rules apply to `nx:run-script` below.
 
 </details>
@@ -1554,6 +1555,12 @@ import type { ProjectConfig } from '@vzn/vx/config'
 - A shared config in another package does not count either: name the variable in the script, or define it by hand.
 - A script that runs `wireit` gets `$npm_lifecycle_event` too: wireit reads the script's name from it (react-router's `"build": "wireit"`).
 - That holds in Turbo repos too.
+
+**Variables from the shell.** A task gets only the environment variables it lists. One a script names (`$BUMP`, `${API_URL:-x}`) is written under `exec.env.passThrough`.
+
+- One the script sets itself (`for t in …`, `X=1; …`) is not.
+- One only a file reads (`process.env.API_URL`) is yours to add. The report says so.
+- One that changes the output belongs in `inputs.env` when you cache the task.
 
 **Root scripts.** Among several packages, a workspace root script that runs the members is not mapped.
 

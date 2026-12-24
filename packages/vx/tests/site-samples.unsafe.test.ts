@@ -14,6 +14,8 @@ import { formatFailureLine } from '../src/report/status-line.js'
 import { localExecutor } from '../src/orchestrator/local-executor.js'
 import { REMOTE_CACHE_METHODS } from '../src/orchestrator/plugin-host.js'
 import { PLUGIN_HOOKS } from '../src/config.js'
+import { CACHE_VERSION } from '../src/cache/key-fold.js'
+import { SCHEMA_VERSION } from '../src/index-db/schema.js'
 import { ESSENTIAL_ENV } from '../src/util/essential-env.js'
 import type { RunPlan } from '../src/orchestrator/plan.js'
 import type { TaskNode } from '../src/graph/task-graph.js'
@@ -656,6 +658,12 @@ describe('the bitsets post states what the scheduler source measured', () => {
     expect(flat).toContain('twice the worker count')
     expect(flat).toContain('`--concurrency 1` stays serial')
   })
+})
+
+it("the caching guide's `vx info` shows the versions of this vx", () => {
+  expect(readFileSync(path.join(GUIDES, 'caching.mdx'), 'utf8')).toContain(
+    `['keys ${CACHE_VERSION}', 'index schema ${SCHEMA_VERSION}']`,
+  )
 })
 
 describe('the keys-from-git post counts the parts the key folds', () => {

@@ -218,8 +218,8 @@ The history server keeps its SQLite file in the `history` volume.
 | `pull_request` | its merge ref, its branch, the branch it merges into, the default branch | its merge ref, `refs/pull/<n>/merge` |
 | `merge_group` | the branch it merges into | that branch |
 | `schedule`, `workflow_dispatch`, `release` | its ref, then the default branch | its ref |
-| `pull_request_target`, `issue_comment`, `workflow_run` | as its pull request | nothing |
-| any other event (`check_run`, `repository_dispatch`) | the default branch | nothing |
+| `pull_request_target`, `workflow_run` | its branch, then the default branch | nothing |
+| any other event (`issue_comment`, `check_run`, `repository_dispatch`) | the default branch | nothing |
 | another workflow or repository | nothing | nothing |
 | no token, `READ_ACCESS=public` | the repositories `ALLOW` names | nothing |
 

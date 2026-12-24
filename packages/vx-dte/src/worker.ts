@@ -51,6 +51,7 @@ import {
   leftUnder,
   names,
   namesPastLinks,
+  pastLinks,
   outputFiles,
   pruneDirs,
   realOf,
@@ -1137,7 +1138,10 @@ async function serve(
     // built into the output saved under the clean key, and every later run
     // restored it. Listed before the command, so a file the task writes is
     // not taken for one it read.
-    const strays = await untrackedUnder(opts.root, m, [names(m.project, m.outputs), ...cachedDeps])
+    const strays = await untrackedUnder(opts.root, m, [
+      namesPastLinks(opts.root, m.project, m.outputs),
+      ...cachedDeps,
+    ])
     // What its upstreams left here, taken before its command: a write of its
     // own is never taken for theirs.
     const lies = await Promise.all(
@@ -1310,13 +1314,15 @@ async function serve(
     // checkout: one another task here changed is in this key too when an
     // input names it, or a dependency's does.
     const own = names(m.project, m.outputs)
+    // Declared through a link (`dist -> build`), git lists a new one where it lies.
+    const made = namesPastLinks(opts.root, m.project, m.outputs)
     // One beside it may have changed a file its key names in a project it
     // depends on, and put it back or added it: read as the committed one, its
     // result was the next run's hit.
     const theirs = command.beside ? await keyedFiles.committed(m) : []
     const [edited, left, added] = await Promise.all([
       edits(),
-      untrackedUnder(opts.root, m, [own, ...cachedDeps]),
+      untrackedUnder(opts.root, m, [made, ...cachedDeps]),
       command.beside ? untrackedIn(opts.root, keyedFiles.projects(m)) : [],
     ])
     const since = (f: string): boolean =>
@@ -1324,7 +1330,7 @@ async function serve(
     // `src/**/*.txt` names what lies behind a link made here, not the link.
     const behind: string[] = []
     if (m.key !== undefined)
-      for (const f of new Set([...left, ...added.filter(since)])) {
+      for (const f of new Set([...left, ...added.filter((f) => since(f) && !made(f))])) {
         if (keyedFiles.input(m, f, 'untracked')) continue
         const read = await firstBehind(opts.root, path.join(opts.root, f), (rel) =>
           keyedFiles.input(m, `${f}/${rel}`, 'untracked'),
@@ -1343,7 +1349,9 @@ async function serve(
         ? committedUnder(m).filter((f) => !own(f) && writtenSince(path.join(opts.root, f), ranFrom))
         : []),
       ...theirs.filter(since),
-      ...added.filter((f) => f === '.' || (since(f) && keyedFiles.input(m, f, 'untracked'))),
+      ...added.filter(
+        (f) => f === '.' || (since(f) && !made(f) && keyedFiles.input(m, f, 'untracked')),
+      ),
       // Named in its inputs, ignored by git, made by no task it depends on:
       // the run's machine, where it is absent, took the key without it.
       ...(await unlisted(m, [own, ...upstream, ...upstreamPastLinks()])),
@@ -1351,9 +1359,28 @@ async function serve(
       ...(await unkeyedHere(m)).filter((f) => !own(f)),
     ])
     const at = stampsOf(opts.root, raw)
+    // Declared through a link, an upstream's file is noted by that name
+    // (`dist/v`), and git lists it where it lies (`build/v`).
+    const past = pastLinks(opts.root)
+    let lying: Map<string, Stamp>[] | undefined
+    const asLeft = (f: string): boolean => {
+      const held = (was: Map<string, Stamp>): boolean =>
+        was.has(f) && sameStamp(was.get(f)!, at.get(f))
+      if (lies.some(held)) return true
+      lying ??= lies.map(
+        (was) =>
+          new Map(
+            [...was].flatMap(([name, stamp]): [string, Stamp][] => {
+              const real = past(name)
+              return real === undefined ? [] : [[real, stamp]]
+            }),
+          ),
+      )
+      return lying.some(held)
+    }
     const changed = [...raw].filter(
       (f) =>
-        !lies.some((was) => was.has(f) && sameStamp(was.get(f)!, at.get(f))) &&
+        !asLeft(f) &&
         // Gone, as an upstream's run left it here or its entry had it.
         (at.has(f) ||
           ![...m.deps.map((d) => d.task), ...(m.made ?? [])].some((id) => goneBy.get(id)?.has(f))),

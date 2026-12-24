@@ -853,7 +853,7 @@ export interface RunRecord {
   queuedMs?: number
   /** Its output files' bytes (`TaskOutcome.cache.outputBytes`, v51). */
   outputBytes?: number
-  /** The tasks and groups downstream of it in the run, the scheduler's count. */
+  /** The tasks downstream of it in the run, groups not counted: the scheduler's count. */
   blocks?: number
   /** The flaky record its row's note quoted (`TaskOutcome.attempts.flaky`, v51). */
   flakyPasses?: number
