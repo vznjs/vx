@@ -4857,15 +4857,36 @@ it('a task that used a server leaves nothing a task without that server needs', 
 })
 
 // `u` needs only the files of `gen`, but a copy of `gen` needs the tables.
-it('a copy that needs a migration has it run there first', async () => {
+// Its server, said unused before, stayed up and booked until the run ended.
+it('a copy that needs a migration has it run there first, then its server stops', async () => {
+  const toB: string[] = []
+  let noting = false
+  const servers = [{ id: 'db', cores: 0.5 }]
   const h = await harness(
     new Map([
       uncached('db', [], SERVER),
       uncached('g', ['db'], NO_WRITE),
       node('gen', ['db', 'g']),
       node('x'),
+      node('y'),
       node('u', ['gen']),
     ]),
+    (id) => ({
+      cores: id === 'y' ? 1.5 : 1,
+      memory: 10,
+      ...(id.startsWith('g') ? { servers } : {}),
+    }),
+    undefined,
+    undefined,
+    (id) => (id === 'x' || id === 'y' ? 60_000 : 1000),
+    {
+      sending: async (_, body) => {
+        const m = body as { type: string; tasks?: { task: string }[] }
+        if (!noting) return
+        if (m.type === 'batch') toB.push(...m.tasks!.map((t) => t.task))
+        if (m.type === 'unserve') toB.push('unserve')
+      },
+    },
   )
   try {
     const a = await h.worker(1, 'a')
@@ -4875,15 +4896,24 @@ it('a copy that needs a migration has it run there first', async () => {
       await a.finish(id, runKey(R, id))
       await done
     }
+    h.o.unneeded('db')
     void h.o.execute(h.req('x'))
     expect(await a.batches()).toEqual([['x']])
-    const b = await h.worker(1, 'b')
+    noting = true
+    const w = await h.worker(2, 'b')
     void h.o.execute(h.req('u'))
-    for (const id of ['g', 'gen']) {
-      expect(await b.batches()).toEqual([[id]])
-      await b.finish(id, runKey(R, id, 1))
-    }
-    expect(await b.batches()).toEqual([['u']])
+    expect(await w.batches()).toEqual([['g']])
+    // It takes the room between the two copies: the tables stay up for the second.
+    void h.o.execute(h.req('y'))
+    await w.finish('g', runKey(R, 'g', 1))
+    expect(await w.batches()).toEqual([['y']])
+    await w.finish('y', runKey(R, 'y'))
+    expect(await w.batches()).toEqual([['gen']])
+    expect(toB).not.toContain('unserve')
+    await w.finish('gen', runKey(R, 'gen', 1))
+    expect(await w.batches()).toEqual([['u']])
+    for (let n = 0; n < 40 && !toB.includes('unserve'); n++) await Bun.sleep(25)
+    expect(toB.filter((m) => m === 'unserve')).toHaveLength(1)
   } finally {
     await h.stop()
   }

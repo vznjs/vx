@@ -1007,15 +1007,51 @@ export class Orchestrator extends RunReport<Worker> {
     }
   }
 
+  /** The servers no task left in the run uses: only a copy still starts one. */
+  private readonly unused = new Set<string>()
+
   /** No task left in the run uses server `task`: each worker that started it stops it. */
   unneeded(task: string): void {
-    for (const a of this.workers.values()) {
-      const base = a.serving.get(task)
-      if (base === undefined) continue
-      a.serving.delete(task)
-      a.usedCores -= base
-      this.post(a, { type: 'unserve', task })
+    this.unused.add(task)
+    this.stopServers()
+  }
+
+  /**
+   * Stops each `unused` server where no copy uses it: said over once,
+   * one a later copy started stayed up, its cores booked, until the run ended.
+   */
+  private stopServers(): void {
+    for (const task of this.unused)
+      for (const a of this.workers.values()) {
+        const base = a.serving.get(task)
+        if (base === undefined || this.copying(a, task)) continue
+        a.serving.delete(task)
+        a.usedCores -= base
+        this.post(a, { type: 'unserve', task })
+      }
+  }
+
+  /**
+   * Whether a copy on `a` uses `server`, or one to come does that stands on
+   * a copy made there: stopped between a migration and the seed after it,
+   * the server came back empty.
+   */
+  private copying(a: Worker, server: string): boolean {
+    const uses = (need: Need): boolean => need.servers?.some((sv) => sv.id === server) === true
+    for (const job of a.busy.values()) if (uses(job.need)) return true
+    const nodes = this.o.nodes()
+    for (const id of this.waiting.keys()) {
+      let made = false
+      let lacks = false
+      for (const d of needed(nodes, id)) {
+        const k = this.kept.get(d)
+        if (k === undefined || !uses(k.need)) continue
+        if (k.workers.has(a.id)) made = true
+        else if (k.dead === undefined && !k.failed.has(a.id)) lacks = true
+      }
+      if (made && lacks) return true
     }
+    return false
   }
 
   private abort(job: Job): void {
@@ -1361,6 +1397,7 @@ export class Orchestrator extends RunReport<Worker> {
     }
     this.copyAhead(p, nodes, d.leave, batches)
     for (const [a, jobs] of batches) this.send(a, jobs)
+    if (this.unused.size > 0) this.stopServers()
     // Idle workers no forecast task needs leave.
     const leave: string[] = []
     const unjoined: string[] = []
@@ -1407,11 +1444,13 @@ export class Orchestrator extends RunReport<Worker> {
     a.usedCores += job.held.cores
     a.usedMemory += job.held.memory
     // A server it starts there books its base once, while it runs.
-    for (const sv of job.need.servers ?? [])
+    for (const sv of job.need.servers ?? []) {
+      if (job.copy !== true) this.unused.delete(sv.id)
       if (!a.serving.has(sv.id)) {
         a.serving.set(sv.id, sv.cores)
         a.usedCores += sv.cores
       }
+    }
     const batch = batches.get(a)
     if (batch === undefined) batches.set(a, [job])
     else batch.push(job)
