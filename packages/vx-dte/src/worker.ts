@@ -705,9 +705,11 @@ async function serve(
         ...m.named.workspaceFiles.map((g) => [fixedHead(g), ''] as const),
       ].flatMap(([h, dir]) => (h === '' ? [] : [path.posix.join(dir, h)])),
     )
+    await askNewIgnored(heads)
     for (const head of heads) {
       // Installed, it is the machine's, and thousands of files.
-      if (git.has(head) || trackedDirs.has(head) || /(^|\/)node_modules(\/|$)/.test(head)) continue
+      if (git.has(head) || /(^|\/)node_modules(\/|$)/.test(head)) continue
+      if (trackedDirs.has(head) && newIgnored.get(head) !== true) continue
       const st = statAt(path.join(opts.root, head))
       if (st === undefined) continue
       if (!st.isDirectory()) found.add(head)
@@ -751,6 +753,26 @@ async function serve(
     return out
   }
   let linked: Promise<string[]> | undefined
+
+  /** Of folders git tracks a file in (`gen/.gitkeep`) and a name came to since: whether it ignores a new file there. */
+  const newIgnored = new Map<string, boolean>()
+  const askNewIgnored = async (heads: ReadonlySet<string>): Promise<void> => {
+    const ask = [...heads].filter(
+      (h) =>
+        trackedDirs.has(h) &&
+        !newIgnored.has(h) &&
+        (statAt(path.join(opts.root, h))?.ctimeMs ?? 0) >= BEGAN_MS,
+    )
+    if (ask.length === 0) return
+    const p = Bun.spawn(['git', 'check-ignore', '-z', '--stdin'], {
+      cwd: opts.root,
+      stdin: new Blob([ask.map((h) => `${h}/${NEW_NAME}\0`).join('')]),
+      stdout: 'pipe',
+      stderr: 'ignore',
+    })
+    const hit = new Set((await new Response(p.stdout).text()).split('\0'))
+    for (const h of ask) newIgnored.set(h, hit.has(`${h}/${NEW_NAME}`))
+  }
 
   /** The folders git tracks a file under. */
   const trackedDirs = new Set<string>()
@@ -1559,6 +1581,10 @@ interface Mark {
 
 /** How often the run queue is read: a test shard's spawns come and go within a second. */
 const CROWD_EVERY_MS = 200
+/** When this process began: a folder unmoved since holds what the checkout laid. */
+const BEGAN_MS = Date.now() - process.uptime() * 1000
+/** A name no ignore rule names, standing for a file a task may create. */
+const NEW_NAME = '__vx_probe__'
 /** A task's dependencies downloaded at once, as core's `cache.concurrency.download` at its least. */
 const DOWNLOADS_AT_ONCE = 64
 /** The share of the CPUs' time busy at which a Mac may be crowded. */

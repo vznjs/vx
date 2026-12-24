@@ -541,3 +541,32 @@ it(
   },
   TIMEOUT,
 )
+
+// On a fresh checkout the folder holds no ignored file as the run begins, so
+// one its generator then made was in no key: every later one got the first build.
+it(
+  'a file an undeclared generator makes beside a kept .gitkeep moves the key of its reader',
+  async () => {
+    root = await workspace(
+      {
+        gen: "{ exec: { command: 'cat ../../../$(basename $(cd ../.. && pwd))-said > gen/v' }, inputs: { files: ['src/**'] } }",
+        t: `{ dependsOn: ['gen'], exec: { command: 'mkdir -p dist && cat gen/v > dist/o' },
+          inputs: { files: ['gen/**'] }, outputs: { files: ['dist/**'] }, cache: true }`,
+      },
+      { 'gen/.gitkeep': '' },
+      '**/gen/*\n!**/gen/.gitkeep\ndist/\n',
+    )
+    const said = path.join(path.dirname(root), `${path.basename(root)}-said`)
+    try {
+      for (const word of ['one', 'two']) {
+        await writeFile(said, `${word}\n`)
+        gitIn(root)('clean', '-qfdX', '--', 'packages')
+        await vx(root, ['run', 'lib#t'])
+        expect(await Bun.file(pkg('dist/o')).text()).toBe(`${word}\n`)
+      }
+    } finally {
+      await rm(said, { force: true })
+    }
+  },
+  TIMEOUT,
+)

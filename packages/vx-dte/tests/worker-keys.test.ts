@@ -76,15 +76,17 @@ it('saves no result built from an output two dependencies down another task chan
   expect(await replayed(['lib#tweak', 'app#build'])).toBe('built\n')
 }, 60_000)
 
-for (const [as, inputs] of [
+for (const [as, inputs, kept] of [
   ['by name', "'src/**', 'gen/v']"],
   ['by its folder', "'src/**', 'gen/**']"],
+  ['by its folder, kept by a .gitkeep', "'src/**', 'gen/**']", true],
   ['from the root', "'src/**'], workspaceFiles: ['app/gen/**']"],
 ] as const)
   it(`saves no result that read an ignored file its inputs name ${as}, which an uncached task made`, async () => {
     await workspace({
       v: 'one\n',
-      '.gitignore': 'dist\ngen\n.vx/cache\n',
+      '.gitignore': kept ? 'dist\n**/gen/*\n!.gitkeep\n.vx/cache\n' : 'dist\ngen\n.vx/cache\n',
+      ...(kept ? { 'app/gen/.gitkeep': '' } : {}),
       'app/src/a': 'a',
       'app/vx.config.mjs': `export default { name: 'app', tasks: {
       setup: ${task('mkdir -p gen && cat ../v > gen/v', "inputs: { files: ['src/**'] }")},

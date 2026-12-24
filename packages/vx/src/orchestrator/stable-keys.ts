@@ -897,9 +897,12 @@ export function askIgnoredOutputs(
   workspaceRoot: string,
   nodes: ReadonlyMap<string, TaskNode>,
 ): (files: GitFilesCache, git: GitEnumeration) => Promise<void> {
-  if (gated.size === 0) return async () => {}
+  const later = (files: GitFilesCache): void => {
+    files.namedDirs = () => namedDirs(nodes, workspaceRoot)
+  }
+  if (gated.size === 0) return async (files) => later(files)
   const paths = [...gated.keys()].flatMap((g) => (ignoreProbes(g) ?? []).flatMap((a) => a.paths))
-  if (paths.length === 0) return async () => {}
+  if (paths.length === 0) return async (files) => later(files)
   const dirs = namedDirs(nodes, workspaceRoot)
   // The run's own listing, where it covers every path asked.
   const enumeration = Promise.withResolvers<GitEnumeration>()
@@ -919,6 +922,7 @@ export function askIgnoredOutputs(
               : { hit: await checkIgnore(workspaceRoot, paths, tracked), dirs: [] },
         )
   return async (files, git) => {
+    later(files)
     enumeration.resolve(git)
     const { hit, dirs: answered } = await asked
     files.ignoredOutputs = wholeIgnored(gated.keys(), hit, (g) => {

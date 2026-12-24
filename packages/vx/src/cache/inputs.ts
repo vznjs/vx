@@ -2964,7 +2964,9 @@ function ignoredReach(
   let memo = reachMemo.get(listed)
   if (memo === undefined) reachMemo.set(listed, (memo = new Map()))
   const key = named.join('\0')
-  let left = memo.get(key)
+  const writes = ignoredIn?.cache?.undeclaredWrites ?? 0
+  const known = memo.get(key)
+  let left = known?.writes === writes ? known.left : undefined
   if (left === undefined) {
     // A listed path under an otherwise ignored named directory (`gen/.gitkeep`)
     // must not answer for the whole of it.
@@ -2973,12 +2975,16 @@ function ignoredReach(
       cache === undefined
         ? undefined
         : (lit: string) => cache.newFilesIgnored(path.resolve(ignoredIn!.dir, lit))
-    memo.set(key, (left = unanswered(named, listed, newIgnored)))
+    left = unanswered(named, listed, newIgnored)
+    memo.set(key, { writes, left })
   }
   return left
 }
 
-const reachMemo = new WeakMap<readonly string[], Map<string, readonly string[]>>()
+const reachMemo = new WeakMap<
+  readonly string[],
+  Map<string, { writes: number; left: readonly string[] }>
+>()
 // A declaration's plan is memoized, so its entries are reckoned once.
 const outrightMemo = new WeakMap<object, string[]>()
 
