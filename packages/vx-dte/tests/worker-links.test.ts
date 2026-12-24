@@ -1,10 +1,11 @@
 // What a worker may save under a key whose files, or whose outputs, lie behind a link.
 
 import { expect, it } from 'bun:test'
-import { readFile, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { CORE_BIN } from './local-e2e-fixture.js'
 import { namesPastLinks } from '../src/outputs.js'
-import { CACHED, commit, dte, root, sh, task, workspace } from './worker-fixture.js'
+import { CACHED, commit, dte, root, sh, task, withStore, workspace } from './worker-fixture.js'
 
 const read = (f: string): Promise<string> => readFile(path.join(root, f), 'utf8')
 
@@ -147,4 +148,54 @@ it('tells an output declared through a link by where it lies, but none it exclud
     false,
     false,
   ])
+}, 60_000)
+
+// The remote's build of the first task was not the run's, so a worker asked for
+// it twice: laid the second time over the page the second task had written since,
+// it gave the app the committed page, green and saved (2026-12-24).
+it('builds an app from the last of two tasks that fill one committed folder', async () => {
+  const page = (n: number, deps: string): string =>
+    task(
+      `mkdir -p dist; cp src/${n} dist/${n}`,
+      `dependsOn: [${deps}], inputs: { files: ['src/${n}'] }, outputs: { files: ['dist/**'], clean: false }, cache: true`,
+    )
+  await withStore(async () => {
+    await workspace({}, true)
+    const run = () =>
+      sh([CORE_BIN, 'run', 'app#build'], {
+        VX_DTE_RUN: crypto.randomUUID(),
+        VX_CACHE_POLICY: 'local:rw,remote:rw',
+      })
+    const at = (f: string): string => path.join(root, f)
+    const config = await readFile(at('.vx/workspace.mjs'), 'utf8')
+    const files = {
+      '.vx/workspace.mjs': config.replace(
+        'default {',
+        'default { run: { rules: { exclusiveOutputs: false } },',
+      ),
+      '.gitignore': '.vx/cache\nout\n',
+      'lib/vx.config.mjs': `export default { name: 'lib', tasks: { one: ${page(1, '')}, two: ${page(2, "'one'")} } }`,
+      'lib/src/1': '1',
+      'lib/src/2': 'old',
+      'app/src/a': 'a',
+      'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
+        'mkdir -p out; cp ../lib/dist/* out/',
+        `dependsOn: ['lib#two'], inputs: { files: ['src/**'] }, outputs: { files: ['out/**'] }, cache: true`,
+      )} } }`,
+    }
+    for (const [f, text] of Object.entries(files)) {
+      await mkdir(path.dirname(at(f)), { recursive: true })
+      await writeFile(at(f), text)
+    }
+    await commit()
+    await run()
+    await commit()
+    await writeFile(at('lib/src/2'), 'new')
+    await run()
+    expect(await readFile(at('app/out/2'), 'utf8')).toBe('new')
+    await sh([CORE_BIN, 'run', 'lib#one', '--force', '--cache-policy', 'local:rw,remote:'])
+    await writeFile(at('app/src/a'), 'b')
+    await run()
+    expect(await readFile(at('app/out/2'), 'utf8')).toBe('new')
+  })
 }, 60_000)

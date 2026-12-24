@@ -907,18 +907,19 @@ async function serve(
     let above: Promise<unknown> = Promise.resolve()
     const coming: Promise<unknown>[] = []
     const all = new Map<string, Promise<void>>()
-    for (const d of m.deps) {
+    // What each one laid now declares: it may lie over a later one here already.
+    const over: { at: number; held: (file: string) => boolean }[] = []
+    for (const [at, d] of m.deps.entries()) {
       const here = present.get(d.key)
-      if (here !== undefined) {
+      if (here !== undefined && over.length === 0) {
         all.set(d.key, here)
         above = Promise.allSettled([above, here])
         continue
       }
       const after = above
-      const room = coming[coming.length - DOWNLOADS_AT_ONCE]
-      const got = Promise.resolve(room)
-        .then(() =>
-          artifacts.restore(d.key, {
+      const restore = () =>
+        artifacts
+          .restore(d.key, {
             id: d.task,
             projectDir: path.join(opts.root, d.project),
             command: '',
@@ -936,22 +937,39 @@ async function serve(
               if (d.removed !== undefined)
                 await removeGone(opts.root, d.removed, names(d.project, d.outputs))
             },
-          }),
-        )
-        .then((log) => {
-          if (log === null)
-            throw new UserError(
-              `${d.task}'s entry ${d.key}, as the run has it, is in no cache this worker reads`,
-            )
-          lay(d.task, d.project, d.outputs)
-          goneBy.set(d.task, new Set(d.removed))
-          restored.set(d.task, { project: d.project, outputs: d.outputs })
+          })
+          .then((log) => {
+            if (log === null)
+              throw new UserError(
+                `${d.task}'s entry ${d.key}, as the run has it, is in no cache this worker reads`,
+              )
+            lay(d.task, d.project, d.outputs)
+            goneBy.set(d.task, new Set(d.removed))
+            restored.set(d.task, { project: d.project, outputs: d.outputs })
+          })
+          .finally(() => void laying.delete(d.task))
+      let got: Promise<void>
+      if (here === undefined) {
+        const room = coming[coming.length - DOWNLOADS_AT_ONCE]
+        got = Promise.resolve(room).then(restore)
+        over.push({ at, held: names(d.project, d.outputs) })
+      } else {
+        // One before it was asked for twice (its copy was not the run's) and is
+        // laid only now: over this one's files, the app read the older page.
+        got = Promise.all([here, after]).then(async () => {
+          const files = [...((await lie.get(d.task))?.keys() ?? [])]
+          const under = over.filter((o) => o.at < at)
+          if (!restored.has(d.task) || !files.some((f) => under.some((o) => o.held(f)))) return
+          over.push({ at, held: names(d.project, d.outputs) })
+          await restore()
         })
-        .finally(() => void laying.delete(d.task))
+      }
       present.set(d.key, got)
       all.set(d.key, got)
       // quiet: awaited below, where its error is the task's fault
-      const settled = got.catch(() => void present.delete(d.key))
+      const settled = got.catch(() => {
+        if (present.get(d.key) === got) present.delete(d.key)
+      })
       coming.push(settled)
       above = settled
     }
