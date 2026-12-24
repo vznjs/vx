@@ -122,6 +122,8 @@ interface Answer {
   readonly complete: boolean
   /** This machine held them all: no remote was asked. */
   readonly local?: boolean
+  /** The keys this machine holds. */
+  readonly here?: ReadonlySet<string>
 }
 
 async function runPrefetch(args: PrefetchArgs): Promise<void> {
@@ -182,7 +184,9 @@ async function runPrefetch(args: PrefetchArgs): Promise<void> {
   await Promise.all([
     first.done,
     second.done,
-    answer.local === true ? undefined : fetchAsSettled(args, sure, unstable, () => ended),
+    answer.local === true
+      ? undefined
+      : fetchAsSettled(args, sure, unstable, answer.here ?? new Set(), () => ended),
   ])
 }
 
@@ -197,13 +201,16 @@ async function fetchAsSettled(
   args: PrefetchArgs,
   sure: readonly StableKey[],
   unstable: ReadonlySet<string>,
+  here: ReadonlySet<string>,
   ended: () => boolean,
 ): Promise<void> {
   if (args.over === undefined) return
+  const mine = new Set(sure.flatMap((k) => (here.has(k.hash) ? [k.node.id] : [])))
+  const { asked, late } = aboveWhatMoved(args.nodes, unstable, mine)
   const settled = new Set<string>()
   const known = new Map(sure.map((k) => [k.node.id, k.hash]))
   const pulls: Promise<void>[] = []
-  let left = unstable
+  let left = asked
   // Each time costs a walk of the graph: a chain that keys on built files has a
   // time for each of its layers.
   for (let times = 0; times < 4 && left.size > 0 && !ended(); times++) {
@@ -227,6 +234,7 @@ async function fetchAsSettled(
       ...args,
       fetchOnly: true,
       hashCache: earlyHashCache(args.hashCache),
+      late,
       settled,
       known,
       unstable: still,
@@ -239,9 +247,38 @@ async function fetchAsSettled(
         keys.filter((k) => before.has(k.node.id)),
       ).done,
     )
-    left = still
+    left = new Set([...still].filter((id) => asked.has(id)))
   }
   await Promise.all(pulls)
+}
+
+/**
+ * Of the tasks without a key (`unstable`): those above one that runs or comes
+ * from a remote, with what their keys fold (`asked`), and the rest (`late`),
+ * which most likely stand as they were. Keyed again too, 800 packages with a
+ * generator each cost every edit 64 ms.
+ */
+function aboveWhatMoved(
+  nodes: ReadonlyMap<string, TaskNode>,
+  unstable: ReadonlySet<string>,
+  /** The tasks whose results this machine holds. */
+  mine: ReadonlySet<string>,
+): { asked: ReadonlySet<string>; late: ReadonlySet<string> } {
+  const moved = new Set<string>()
+  const order = topoOrder(nodes)
+  for (const id of order) {
+    if (mine.has(id)) continue
+    const node = nodes.get(id)!
+    if (
+      node.deps.some((d) => moved.has(d)) ||
+      (!unstable.has(id) && node.config.exec !== undefined)
+    )
+      moved.add(id)
+  }
+  const asked = new Set([...unstable].filter((id) => moved.has(id)))
+  for (const id of order.reverse())
+    if (asked.has(id)) for (const d of nodes.get(id)!.deps) if (unstable.has(d)) asked.add(d)
+  return { asked, late: new Set([...unstable].filter((id) => !asked.has(id))) }
 }
 
 /**
@@ -292,6 +329,7 @@ async function pullKeys(
     answered({
       held: new Set(stableKeys.map((k) => k.hash).filter(holds)),
       complete,
+      ...(held === null ? {} : { here: held }),
     })
   if (stableKeys.length === 0) {
     tell(() => false, true)
