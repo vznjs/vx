@@ -69,16 +69,6 @@ export default defineWorkspace({
 })
 ```
 
-```ts
-// .vx/workspace.ts
-import { defineWorkspace } from '@vzn/vx/config'
-import { turboCache } from '@vzn/vx-migrate'
-
-export default defineWorkspace({
-  plugins: [turboCache({ scope: 'key' })], // a server that ignores the header
-})
-```
-
 `'key'` separates branches but secures nothing: anyone can compute
 `main`'s key. Only a server can enforce, so `'header'` is the default.
 

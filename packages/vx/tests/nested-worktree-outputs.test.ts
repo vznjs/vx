@@ -1,0 +1,113 @@
+// A worktree checked out inside this one (`.claude/worktrees/feat`) is another
+// checkout: a root output written with `**` emptied its folders, committed
+// files too, on every run and in silence.
+
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { afterEach, expect, it } from 'bun:test'
+import { workerRuntime } from '../src/orchestrator/worker-runtime.js'
+import { restorableOutput, setNestedWorktrees } from '../src/util/index.js'
+import { git, gitInitCommit, makeWorkspace } from './helpers/workspace.js'
+import { vxSync } from './helpers/vx.js'
+
+const TIMEOUT = 60_000
+let root = ''
+afterEach(async () => {
+  setNestedWorktrees(root, [])
+  await rm(root, { recursive: true, force: true })
+})
+
+const put = async (rel: string, body: string): Promise<void> => {
+  await mkdir(path.dirname(path.join(root, rel)), { recursive: true })
+  await writeFile(path.join(root, rel), body)
+}
+const text = (rel: string): Promise<string> => readFile(path.join(root, rel), 'utf8')
+const vx = (...args: string[]): string => {
+  const r = vxSync(root, args)
+  if (r.code !== 0) throw new Error(r.text)
+  return r.text
+}
+
+const generator = async (outputs: string): Promise<void> => {
+  root = await makeWorkspace({ prefix: 'vx-nested-wt-' })
+  await put('.gitignore', '.vx/cache\n.vx/tmp\nnode_modules\n.claude\nout\n')
+  await put('in', 'one')
+  await put(
+    'vx.config.mjs',
+    `export default { name: 'r', tasks: { gen: {
+      exec: { command: 'mkdir -p a/gen out && cp in a/gen/t && cp in out/t' },
+      inputs: { files: ['in'] }, outputs: { ${outputs} }, cache: true,
+    } } }\n`,
+  )
+}
+
+it.each([
+  ['project', `files: ['**/gen/**', 'out']`],
+  ['workspace', `files: [], workspaceFiles: ['**/gen/**', 'out']`],
+])(
+  'a worktree inside the checkout keeps its files: %s outputs',
+  async (_, outputs) => {
+    await generator(outputs)
+    vx('lock')
+    gitInitCommit(root)
+    // Under an output named whole, too.
+    const trees = ['.claude/worktrees/feat', 'out/feat']
+    for (const [i, tree] of trees.entries()) {
+      git(root, 'worktree', 'add', '-q', '-b', `feat-${i}`, tree)
+      await put(`${tree}/a/gen/own.ts`, 'by hand')
+    }
+    vx('run', 'gen')
+    await put('in', 'two')
+    vx('run', 'gen')
+    // Saved with none of theirs, so a hit brings none back over newer work.
+    for (const tree of trees) await put(`${tree}/a/gen/own.ts`, 'newer')
+    await put('in', 'one')
+    await rm(path.join(root, 'a'), { recursive: true })
+    expect(vx('run', 'gen')).toContain('local 1↓')
+    expect(await text('a/gen/t')).toBe('one')
+    for (const tree of trees) expect(await text(`${tree}/a/gen/own.ts`)).toBe('newer')
+  },
+  TIMEOUT,
+)
+
+it.each(['examples/demo/api/t', 'examples/*/api/t', '**/api/t'])(
+  'the root output %s reaches into an example with a workspace of its own',
+  async (glob) => {
+    await generator(`files: [], workspaceFiles: ['${glob}']`)
+    const config = path.join(root, 'vx.config.mjs')
+    const to = 'examples/demo/api'
+    const s = await readFile(config, 'utf8')
+    await writeFile(config, s.replace(/mkdir -p .* out\/t/, `mkdir -p ${to} && cp in ${to}/t`))
+    await put('examples/demo/.vx/workspace.mjs', 'export default {}\n')
+    vx('lock')
+    gitInitCommit(root)
+    vx('run', 'gen')
+    await put('in', 'two')
+    vx('run', 'gen')
+    await put('in', 'one')
+    expect(vx('run', 'gen')).toContain('local 1↓')
+    expect(await text(`${to}/t`)).toBe('one')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a worker, which plans nothing, finds the worktrees too',
+  async () => {
+    await generator(`files: [], workspaceFiles: ['**/gen/**']`)
+    vx('lock')
+    gitInitCommit(root)
+    git(root, 'worktree', 'add', '-q', '-b', 'feat', '.claude/worktrees/feat')
+    // A checkout of a branch with no workspace is an output like any folder.
+    git(root, 'worktree', 'add', '-q', '--orphan', '-b', 'pages', 'pages')
+    const take = (rel: string, glob = '**/gen/**'): boolean =>
+      restorableOutput([glob], 'workspace')(rel)
+    expect(take('.claude/worktrees/feat/gen/t')).toBe(true)
+    await workerRuntime({ root }).close()
+    const dirs = ['.claude/worktrees/feat', 'pages', 'a']
+    expect(dirs.map((dir) => take(`${dir}/gen/t`))).toEqual([false, true, true])
+    // Named by a glob that starts in it, on purpose.
+    expect(take('.claude/worktrees/feat/gen/t', '.claude/worktrees/feat/gen/**')).toBe(true)
+  },
+  TIMEOUT,
+)

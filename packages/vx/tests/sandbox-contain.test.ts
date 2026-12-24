@@ -47,6 +47,18 @@ describe('outputsOutsideWrites', () => {
     expect(outside(['gen/*.js'], ['dist/*.js'])).toEqual(['dist/*.js'])
   })
 
+  it('the grant for outputs in braces is never half a pattern', () => {
+    const grants = (write: string[], files: string[]) => named(write, files).map((o) => o.grant)
+    expect(grants([], ['{dist/**,types/**}'])).toEqual(['dist/', 'types/'])
+    expect(grants(['dist/'], ['{dist/**,types/**}'])).toEqual(['types/'])
+    expect(grants([], ['out/{a/*.js,b.js}'])).toEqual(['out/a/', 'out/b.js'])
+    expect(grants([], ['{dist,types}/**', 'gen/{1..400}.js'])).toEqual([
+      '{dist,types}/',
+      'gen/{1..400}.js',
+    ])
+    expect(named([], [], ['p/{dist/**,types/**}']).map((o) => o.grant)).toEqual(['dist/', 'types/'])
+  })
+
   it('a brace output needs every alternative covered', () => {
     expect(outside(['a/', 'b/'], ['{a,b}/**'])).toEqual([])
     expect(outside(['a/'], ['{a,b}/**'])).toEqual(['{a,b}/**'])

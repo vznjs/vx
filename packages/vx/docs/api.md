@@ -1831,6 +1831,7 @@ export interface MigrationMember {
   readonly dir: string
   readonly configPath: string | null
   readonly esModule?: boolean
+  readonly compilesAll?: boolean
 }
 ```
 

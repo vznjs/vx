@@ -67,6 +67,11 @@ export function acquireRunLock(
 export function refuseInsideRun(workspaceRoot: string, dir?: string): void
 // The same of a store that run holds: another worktree's clean, or `--global`.
 export function refuseStoreOfOuterRun(stores: readonly string[]): Promise<void>
+// Resolves once no other process holds the lock, taking nothing: `vx watch` before it judges a committed output one may be writing.
+export function otherRunEnds(
+  workspaceRoot: string,
+  opts: { signal: AbortSignal; wait: (line: string) => void; dir?: string },
+): Promise<void>
 // The run a kill ended before it wrote its rows, which `vx last` names; null while the lock's holder lives.
 export function killedRun(
   workspaceRoot: string,
@@ -86,7 +91,8 @@ export function namesRemote(spec: string | undefined): boolean // `cache.policy`
 // (`ExecutorContext.artifacts`, `CommandContext.artifacts`).
 export function taskArtifacts(cache: CacheLayer, workspaceRoot: string): TaskArtifacts
 export interface TaskArtifacts {
-  save(key: string, task: ArtifactTask, run: ArtifactRun): Promise<void>
+  // Resolves the output as the entry holds it, secrets masked.
+  save(key: string, task: ArtifactTask, run: ArtifactRun): Promise<readonly CapturedChunk[] | void>
   restore(key: string, task: ArtifactTask): Promise<CapturedChunk[] | null>
   // The output alone, no file laid (a remote-only task's stay off this disk).
   // A remote read is kept locally, so a later restore downloads nothing; it
@@ -104,8 +110,9 @@ export interface TaskArtifacts {
   copyOf?(key: string): Promise<string | undefined>
   // This machine's entry sent over the remotes' copy another machine found corrupt.
   resend(key: string): Promise<boolean>
-  // Whether a remote it writes took what `save` uploaded; undefined when it writes none.
-  uploaded?(key: string): Promise<boolean | undefined>
+  // Whether a remote it writes took what `save` uploaded, or `'held'` one it reads
+  // had a copy, maybe another build's; undefined when it writes none.
+  uploaded?(key: string): Promise<boolean | 'held' | undefined>
   // After a false: why no remote can ever take it (its size, over a limit).
   refused?(key: string): Promise<string | undefined>
   // Whether the entry `restore` laid for `task` holds `file`; undefined when none was laid.
@@ -2236,7 +2243,7 @@ export function keptByAffected<R extends { project: string; task: string }>(
 ): R[] // the requests `--affected` keeps, in order
 
 export async function affectedTaskProjects(args: {
-  task: string
+  tasks: readonly string[]
   candidates: readonly string[] // the projects the filters selected
   changes: AffectedChanges
   outright?: readonly string[] | undefined
@@ -2248,7 +2255,7 @@ export async function affectedTaskProjects(args: {
   cacheDir: string
   rules?: WorkspaceRules | undefined
   warn: (message: string) => void
-}): Promise<string[]> // the projects whose `task` the run keeps
+}): Promise<string[]> // the projects of whose `tasks` the run keeps one
 
 export async function applyGraphStage(
   plugins: readonly VxPlugin[],
@@ -2295,7 +2302,10 @@ export interface KeyExcludedArgs {
   gitFilesCache: GitFilesCache
   hashCache: HashCache
 }
-export async function keyExcludedDependencies(args: KeyExcludedArgs): Promise<void>
+// Every task left out, by id.
+export async function keyExcludedDependencies(
+  args: KeyExcludedArgs,
+): Promise<ReadonlyMap<string, TaskOutcome>>
 
 export function excludedTaint(nodes: ReadonlyMap<string, TaskNode>): {
   seeds: ReadonlySet<string> // tasks whose key folds a dropped dependency's key
@@ -2388,6 +2398,7 @@ export type CacheStatus =
   | 'no-cache' // task opts out (no `cache: true`) or --no-cache
   | 'group' // no `exec`; aggregator only
   | 'not-started' // a server every dependant of which restores early: never spawned
+  | 'skipped' // `exec.platforms` leave this machine out, or a task it depends on is skipped
 
 export interface PlannedTask {
   node: TaskNode
@@ -3162,10 +3173,10 @@ export interface PreparedRun {
   cacheScope: string | undefined // the run's scope, named on the summary's info row
   remotes: ResolvedRemote[] // the run's remotes in declared order; `openRemotes` turns one whose `open` threw off
   cacheRefs: readonly string[] // the refs the run reads, in order (`CacheContext.refs`)
-  priorities: ReadonlyMap<string, number> // the `schedule` stage's weights; empty without one
+  priorities: (run?: ScheduleRun) => Promise<ReadonlyMap<string, number>> // the `schedule` stage's weights, asked once a task starts; empty without one
   branch: () => string | null // the run's branch: history records it, a forecast reads it first; learned once on first ask
   cacheFor: (plugin: string) => PluginCache // each plugin's `ctx.cache`: the run's layers under its policy and scope
-  keepRunEntry: ((name: string, bytes: Uint8Array) => Promise<boolean>) | undefined // keep run bytes in the writing remotes (run-store.ts); undefined when none writes
+  keepRunEntry: ((name: string, body: Blob) => Promise<boolean>) | undefined // keep run bytes in the writing remotes (run-store.ts); undefined when none writes
   nodes: Map<string, TaskNode> // empty if `empty !== null`
   keyOnly: ReadonlyMap<string, TaskNode> // what --exclude-dependencies keyed but did not schedule
   excluded: ReadonlyMap<string, TaskOutcome> // those tasks as a dependant reads them: skipped, with the key they would have
@@ -3234,7 +3245,8 @@ export function openRemotes(
    unless a plugin fills the `project` stage, or the default `build`.
 3. **Package + task structure** — `buildPackageGraph`,
    `computeNestedProjectDirs` (once for the key, and once more with the
-   nested workspaces the lock records, `discoveryOf(...).walls`, for the
+   nested workspaces (`discoveryOf(...).walls`, which the lock records, and
+   the git worktrees inside the checkout, `worktreesUnder`), for the
    output readers: `outputWallsOf(nestedDirsByProject)` returns it, the
    map itself when there is none), `expandRequested` (plus
    `unresolvedRequests`, the same predicate run in reverse to name the
@@ -3431,7 +3443,7 @@ interface LoadProjectsBase {
   plugins: readonly VxPlugin[]
   projectMetas: readonly ProjectMeta[]
   seeds: 'all' | Iterable<string> // 'all' is `configured`; unknown names ignored
-  configs: (() => Promise<Lockfile>) | 'evaluate' // the lock, asked only when a config is read; 'evaluate' is `vx lock`'s alone
+  configs: () => Promise<Lockfile> // the lock, asked only when a config is read
   warn: (m: string) => void
   lock?: boolean // `vx lock`'s audit: the one load that runs the `project` hooks
   keepSandbox?: boolean // `vx info`: keep each exec.sandbox no plugin runs, to count it
@@ -3495,8 +3507,8 @@ export function lockReader(workspaceRoot: string): () => Promise<Lockfile>
    `tag:` filter reads) is the producer: before it, a graph-walking filter loaded every config
    twice per run.
 
-Only `vx lock` and `vx lock --check` pass `configs: 'evaluate'`
-(`tests/module-boundaries.test.ts`). `prepareRun` passes `closure: true`
+Only `vx lock` and `vx lock --check` evaluate configs
+(`tests/module-boundaries.test.ts`): they pass the lock they are about to write. `prepareRun` passes `closure: true`
 and the run's lock. `vx show`, `vx info`, `vx watch`'s config sweep, the
 picker and the CLI's selection pass read the lock too, through
 `cli/workspace-config.ts` (`closure: false`; no lock is `NO_LOCK`) or

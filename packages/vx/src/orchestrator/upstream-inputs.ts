@@ -1555,8 +1555,14 @@ function goneSinceKey(
         const abs = path.resolve(l.root, rel)
         if (listed.output?.(abs) === true) continue
         // Git lists a tracked file that is gone from disk: gone since the key
-        // only if its folder changed since (as `movedFile` asks).
-        if (!now.has(rel) || (!here.has(abs) && changedAfter(path.dirname(abs), at)))
+        // only if its folder changed since (as `movedFile` asks), and not when it
+        // was gone before the run: a generator writing beside it moves the folder too.
+        if (
+          !now.has(rel) ||
+          (!here.has(abs) &&
+            k.args.run.gitFilesCache?.goneAtSnapshot(abs) !== true &&
+            changedAfter(path.dirname(abs), at))
+        )
           paths.push(abs)
       }
       k.gone.set(l, (seen = { was, paths }))

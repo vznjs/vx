@@ -291,6 +291,11 @@ export interface BuildGraphOptions {
    */
   projectConfigs?: ReadonlyArray<{ name: string; configPath: string }>
   /**
+   * Every discovered project, one with no config included (`projects` leaves
+   * it out): the outputs of the project around it never reach into it.
+   */
+  packages?: Iterable<{ readonly dir: string }>
+  /**
    * Given at a refused `vx lock`: each `dependsOn` entry's refusal is pushed
    * here and the entry skipped, so a task's every bad entry is named.
    */
@@ -944,7 +949,11 @@ export function buildTaskGraph(options: BuildGraphOptions): Map<string, TaskNode
   // requested task still reaches it.
   if (expanded) keepReachedFromRequested(nodes)
 
-  checkGraph(nodes, options.workspaceRoot, options.rules, refusals, packageGraph)
+  checkGraph(nodes, options.workspaceRoot, options.rules, {
+    refusals,
+    packageGraph,
+    projects: options.packages ?? projects.values(),
+  })
   if (options.nestedProjects !== undefined && options.rules?.locked !== true)
     refuseNestedGlobs(nodes, options.nestedProjects, options.workspaceRoot, options.projectConfigs)
   if (options.projectConfigs !== undefined && options.workspaceRoot !== undefined)
@@ -1182,9 +1191,13 @@ export function checkGraph(
   nodes: Map<string, TaskNode>,
   workspaceRoot?: string,
   rules?: GraphRules,
-  /** Given at a refused `vx lock`: each input overlap's refusal is pushed here, not thrown. */
-  refusals?: UserError[],
-  packageGraph?: PackageGraph,
+  known: {
+    /** Given at a refused `vx lock`: each input overlap's refusal is pushed here, not thrown. */
+    refusals?: UserError[] | undefined
+    packageGraph?: PackageGraph
+    /** Every project: a `files` output of the one around another never lands in it. */
+    projects?: Iterable<{ readonly dir: string }>
+  } = {},
 ): void {
   for (const [key, node] of nodes) {
     if (node.id !== key) {
@@ -1206,13 +1219,13 @@ export function checkGraph(
     delete node.outsideAdders
   }
   for (const node of nodes.values()) refuseSelfClean(node, workspaceRoot)
-  detectCycle(nodes, packageGraph)
+  detectCycle(nodes, known.packageGraph)
   const exclusive = rules?.exclusiveOutputs !== false
   const locked = rules?.locked === true
   // Under a lock an exclusive graph has no overlap to mark; a non-exclusive
   // one still needs the addition marks the walk derives.
   if (!locked || !exclusive) detectOutputCollisions(nodes, workspaceRoot, exclusive)
-  if (!locked) detectInputOverlaps(nodes, workspaceRoot, refusals)
+  if (!locked) detectInputOverlaps(nodes, workspaceRoot, known.refusals, known.projects)
 }
 
 /**
@@ -1637,9 +1650,10 @@ function collideAcross(
         return
       }
       if (reaches(ws.id, files.id)) {
-        const own = wsGlobs.map((g) =>
-          at === '' ? g : g.startsWith(`${at}/`) ? g.slice(at.length + 1) : null,
-        )
+        const own = wsGlobs.map((spelled) => {
+          const g = spelled.replace(/^\.\//, '')
+          return at === '' ? g : g.startsWith(`${at}/`) ? g.slice(at.length + 1) : null
+        })
         if (own.every((g): g is string => g !== null)) {
           ;(ws.addsToOutputsOf ??= []).push(files.id)
           ;(files.outputsAddedToBy ??= []).push(...own)
@@ -2195,6 +2209,7 @@ function detectInputOverlaps(
   nodes: Map<string, TaskNode>,
   workspaceRoot?: string,
   refusals?: UserError[],
+  projects: Iterable<{ readonly dir: string }> = [],
 ): void {
   const byProject = new Map<string, Side[]>()
   const rooted: Side[] = []
@@ -2208,6 +2223,7 @@ function detectInputOverlaps(
     byList: new Map(),
     files: new Map(),
     root: workspaceRoot,
+    projects,
   }
   const byList = new Map<string, Side>()
   const found: Found = new Map()
@@ -2721,6 +2737,25 @@ type TakeBackMemo = {
   files: Map<string, boolean | undefined>
   /** The folder `workspaceFiles` names sit in. */
   root: string | undefined
+  /** Every project, and their root-relative dirs once a glob asks. */
+  projects: Iterable<{ readonly dir: string }>
+  dirs?: Set<string>
+}
+
+/**
+ * Whether the root-relative `glob` reads only inside a project nested in the
+ * one at `rel`: a `files` glob of that outer one never crosses into it.
+ */
+function inNestedProject(memo: TakeBackMemo, glob: string, rel: string): boolean {
+  const root = memo.root
+  if (root === undefined) return false
+  const dirs = (memo.dirs ??= new Set([...memo.projects].map((p) => relPosix(root, p.dir))))
+  const outer = rel === '' ? 0 : rel.length + 1
+  for (let dir = staticPrefix(glob); dir.length > outer;) {
+    if (dirs.has(dir)) return true
+    dir = dir.slice(0, Math.max(dir.lastIndexOf('/'), 0))
+  }
+  return false
 }
 
 /**
@@ -2848,7 +2883,8 @@ function readsOutputs(
       // Nor does `**\/*.ts` read a `schema.json/` nobody writes.
       (!file || outputCovers(g, go) || readsUnder(g, go)) &&
       !outputTakenBack(g, writer.back ?? []) &&
-      !besideFile(g)
+      !besideFile(g) &&
+      (writer.rel === undefined || !inNestedProject(memo, g, writer.rel))
     // Each brace alternative on its own, as the key walks them: `{dist,src}/**`
     // names the ignored `dist` as `dist/**` does, and `{tsconfig.json,package.json}`
     // is two files, not a pattern that may write in `**\/dist`.

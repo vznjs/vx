@@ -9,7 +9,7 @@ import { chmod, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { acquireRunLock, runLockPath } from '../src/orchestrator/run-lock.js'
+import { acquireRunLock, otherRunEnds, runLockPath } from '../src/orchestrator/run-lock.js'
 import { procfsIsOwn } from '../src/util/procfs.js'
 import { skipAsRoot } from './helpers/nonroot-gate.js'
 
@@ -136,6 +136,27 @@ describe('the run lock', () => {
     await release()
     expect(await held()).toEqual([])
     expect(lines).toEqual([])
+  })
+
+  it('waits for another run to end taking nothing, names it once, and a stop ends the wait', async () => {
+    const stop = new AbortController()
+    const wait = (): Promise<void> =>
+      otherRunEnds('/w/app', { dir, signal: stop.signal, wait: log })
+    await wait()
+    const other = await otherHolder()
+    let ended = false
+    const first = wait().then(() => (ended = true))
+    await Bun.sleep(1_300)
+    expect(ended).toBe(false)
+    const said = `[vx] waiting for another vx run (pid ${other.pid}) on this workspace to finish…`
+    expect(lines).toEqual([said])
+    const second = wait()
+    stop.abort()
+    await Promise.all([first, second])
+    other.end()
+    await otherRunEnds('/w/app', { dir, signal: new AbortController().signal, wait: log })
+    expect(lines).toEqual([said])
+    expect((await readdir(lockDir())).length).toBe(1)
   })
 
   it('a wait longer than a second names the holder once', async () => {

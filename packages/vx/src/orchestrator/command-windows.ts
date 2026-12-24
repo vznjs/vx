@@ -13,6 +13,8 @@ interface Window {
   reach: WriteReach
   /** Folders outside `projectDir` its declared root outputs are in. */
   roots: readonly string[]
+  /** The command of a task with a cache: it declares what it writes. */
+  cached: boolean
   from: number
   to: number
 }
@@ -25,7 +27,10 @@ export interface CommandWindows {
     reach: WriteReach,
     /** Folders its declared root outputs are in, absolute: written too, whatever `reach`. */
     roots?: readonly string[],
+    cached?: boolean,
   ): () => void
+  /** Whether only commands of cached tasks may have written `file` in [from, to]. */
+  onlyCachedDuring(file: string, from: number, to: number): boolean
   /** Another command that may write `file` and ran at some point in [from, to]. */
   writerDuring(
     self: string,
@@ -114,10 +119,10 @@ export function commandWindows(): CommandWindows {
   const overlaps = (r: Reach | undefined, from: number): boolean =>
     r !== undefined && (r.open > 0 || r.closedTo > from)
   return {
-    open(id, projectDir, reach, roots = []) {
+    open(id, projectDir, reach, roots = [], cached = false) {
       if (reach === 'none' && roots.length === 0) return () => {}
       for (const l of listeners) l(projectDir, reach, roots)
-      const w: Window = { id, projectDir, reach, roots, from: Date.now(), to: Infinity }
+      const w: Window = { id, projectDir, reach, roots, cached, from: Date.now(), to: Infinity }
       windows.push(w)
       const reached = new Set<Reach>()
       if (reach === 'workspace') reached.add(wide)
@@ -148,6 +153,9 @@ export function commandWindows(): CommandWindows {
         may ??= w.id
       }
       return may
+    },
+    onlyCachedDuring(file, from, to) {
+      return windows.every((w) => w.cached || !mayHaveWritten(w, file, from, to))
     },
     writersDuring(file, from, to) {
       const ids = new Set<string>()

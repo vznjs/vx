@@ -277,6 +277,37 @@ export interface RepoFacts {
   gitDir: string
 }
 
+/**
+ * The other worktrees of this repository that lie under `root` and `holds` a
+ * workspace of their own, absolute. git ignores them as a rule
+ * (`.claude/worktrees/x`), so `vx lock` records none.
+ */
+export function worktreesUnder(root: string, holds: (dir: string) => boolean): string[] {
+  const facts = repoFacts(root)
+  if (facts === null) return []
+  const at = path.join(path.resolve(root, facts.commonDir), 'worktrees')
+  let names: string[]
+  try {
+    names = readdirSync(at)
+  } catch {
+    // quiet: none was ever added
+    return []
+  }
+  return names.flatMap((name) => {
+    try {
+      const link = readFileSync(path.join(at, name, 'gitdir'), 'utf8').trim()
+      // Relative with `worktree.useRelativePaths`.
+      const real = realpathSync(path.dirname(path.resolve(at, name, link)))
+      const rel = path.relative(realpathSync(root), real)
+      const outside = rel === '' || rel === '..' || rel.startsWith('../')
+      return outside || !holds(path.join(real, facts.prefix)) ? [] : [path.join(root, rel)]
+    } catch {
+      // quiet: its folder is gone, and git prunes it
+      return []
+    }
+  })
+}
+
 const repoFactsMemo = new Map<string, RepoFacts>()
 
 /**
@@ -1406,6 +1437,18 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     return false
   }
 
+  /** Tracked files git's status named and did not see on disk, absolute; one met there since leaves (`statOf`). */
+  private gonePaths = new Set<string>()
+
+  setGone(absPaths: readonly string[]): void {
+    this.gonePaths = new Set(absPaths)
+  }
+
+  /** Whether git's status listed `abs` as deleted as the snapshot was taken, and no look since met it. */
+  goneAtSnapshot(abs: string): boolean {
+    return this.gonePaths.has(abs)
+  }
+
   setWorkspaceRoot(root: string): void {
     this.wsRoot = root
   }
@@ -1744,6 +1787,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     if (this.stats.has(abs)) return this.stats.get(abs)
     const st = lstatOrAbsent(abs)
     this.stats.set(abs, st)
+    // Put back since: a key may fold it, and its next deletion is one of this run.
+    if (st !== undefined) this.gonePaths.delete(abs)
     return st
   }
 
@@ -4903,6 +4948,12 @@ export async function applyGitEnumeration(
   cache.setPresent(
     workspaceRoot,
     [...enumeration.edited, ...untracked].map((rel) => path.join(workspaceRoot, rel)),
+  )
+  const onDisk = new Set([...enumeration.edited, ...untracked])
+  cache.setGone(
+    (enumeration.changed ?? [])
+      .filter((rel) => !onDisk.has(rel))
+      .map((rel) => path.join(workspaceRoot, rel)),
   )
   // Sort once, then each project's files are a contiguous range found
   // by binary search on its `dir/` prefix — O((F+P) log F) instead of

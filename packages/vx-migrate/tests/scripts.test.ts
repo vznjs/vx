@@ -171,7 +171,7 @@ describe('vx init writes configs the repo’s own tools accept', () => {
           const dir = path.join(root, 'packages', name)
           await mkdir(dir, { recursive: true })
           await writeFile(path.join(dir, 'package.json'), pkg)
-          await writeFile(path.join(dir, 'tsconfig.json'), '{}')
+          await writeFile(path.join(dir, 'tsconfig.json'), '{ "include": ["src"] }')
         }
         await vx(root, ['init'])
         expect(

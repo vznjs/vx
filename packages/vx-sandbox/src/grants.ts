@@ -807,9 +807,15 @@ export function outputsOutsideWrites(
   for (const { base, globs } of outputs)
     for (const o of globs) {
       if (o.startsWith('!')) continue
-      if (braceAlternatives(o).every((alt) => covered(resolve(base, alt)))) continue
-      const rel = base === projectDir ? o : path.relative(projectDir, resolve(base, o))
-      out.push({ shown: rel, grant: grantFor(rel) })
+      const missed = braceAlternatives(o).filter((alt) => !covered(resolve(base, alt)))
+      if (missed.length === 0) continue
+      const spell = (g: string): string =>
+        base === projectDir ? g : path.relative(projectDir, resolve(base, g))
+      // Cut inside its braces, `{dist/**,types/**}` gave the grant `{dist/`:
+      // there each alternative is named on its own.
+      const grant = grantFor(spell(o))
+      const cut = grant.split('{').length !== grant.split('}').length
+      for (const g of cut ? missed : [o]) out.push({ shown: spell(g), grant: grantFor(spell(g)) })
     }
   return out
 }

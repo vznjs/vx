@@ -650,21 +650,54 @@ export async function acquireRunLock(
     }
     if (h !== null && !said && Date.now() - started >= SAY_AFTER_MS) {
       said = true
-      const kind =
-        opts.of === 'lock' || h.entry === LEGACY_PID
-          ? ''
-          : await readFile(path.join(lockDir, h.entry), 'utf8').catch(() => '')
-      // Spelled out: the Troubleshooting page quotes the run's line as printed.
-      const holder = HOLDER_PHRASE[kind]
       ;(opts.wait ?? opts.log)(
         opts.of === 'lock'
           ? `[vx] waiting for another vx lock (pid ${h.pid}) on this workspace to finish…`
-          : holder === undefined
-            ? `[vx] waiting for another vx run (pid ${h.pid}) on this workspace to finish…`
-            : `[vx] waiting for ${holder} (pid ${h.pid}) on this workspace to finish…`,
+          : await waitingFor(lockDir, h),
       )
     }
     waited = true
+    await Bun.sleep(POLL_MS)
+  }
+}
+
+async function waitingFor(lockDir: string, h: Holder): Promise<string> {
+  const kind =
+    h.entry === LEGACY_PID
+      ? ''
+      : await readFile(path.join(lockDir, h.entry), 'utf8').catch(() => '')
+  // Spelled out: the Troubleshooting page quotes the run's line as printed.
+  const holder = HOLDER_PHRASE[kind]
+  return holder === undefined
+    ? `[vx] waiting for another vx run (pid ${h.pid}) on this workspace to finish…`
+    : `[vx] waiting for ${holder} (pid ${h.pid}) on this workspace to finish…`
+}
+
+/**
+ * Resolves once no other process's run, watch cycle or clean holds this
+ * workspace, taking nothing: for a watch about to read what one may be
+ * writing. A lock that cannot be read is no hold, as in `acquireRunLock`.
+ */
+export async function otherRunEnds(
+  workspaceRoot: string,
+  opts: { signal: AbortSignal; wait: (line: string) => void; dir?: string },
+): Promise<void> {
+  const started = Date.now()
+  let said = false
+  while (!opts.signal.aborted) {
+    let lockDir: string
+    let h: Holder | 'free' | null
+    try {
+      lockDir = runLockPath(workspaceRoot, opts.dir)
+      h = await holder(lockDir)
+    } catch {
+      return
+    }
+    if (h === null || h === 'free' || h.pid === process.pid || !holderLive(h)) return
+    if (!said && Date.now() - started >= SAY_AFTER_MS) {
+      said = true
+      opts.wait(await waitingFor(lockDir, h))
+    }
     await Bun.sleep(POLL_MS)
   }
 }

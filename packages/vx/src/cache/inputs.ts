@@ -430,6 +430,46 @@ export function rootOutputHeads(tasks: Iterable<TaskConfig>): string[] | undefin
   return [...heads]
 }
 
+/**
+ * The folders under the root outputs of `tasks` that hold a `package.json` git
+ * tracks and that the workspace's package list names (`members`), with or
+ * without a `vx.config`: a `node_modules` there is installed. A build's folder
+ * may hold a committed `package.json` too, but no install fills it. Left
+ * out too: one at or below a folder whose `node_modules` git tracks, a
+ * committed build's.
+ */
+export function committedPackages(
+  tasks: Iterable<TaskConfig>,
+  workspaceRoot: string,
+  git: GitFilesCache,
+  members: (root: string) => (dir: string) => boolean,
+): string[] {
+  const heads = rootOutputHeads(tasks)
+  if (heads?.length === 0) return []
+  const found = git.trackedUnder(
+    workspaceRoot,
+    heads,
+    `packages\0${heads?.join('\0') ?? ''}`,
+    (rel) => rel.endsWith('/package.json') || rel.includes('/node_modules/'),
+  )
+  const rels = found.map((f) => relPosix(workspaceRoot, f))
+  if (rels.length === 0) return []
+  const member = members(workspaceRoot)
+  const built = new Set<string>()
+  for (const rel of rels) {
+    const at = rel.indexOf('/node_modules/')
+    if (at !== -1) built.add(rel.slice(0, at))
+  }
+  return rels.flatMap((rel) => {
+    if (rel.includes('/node_modules/')) return []
+    const dir = rel.slice(0, -'/package.json'.length)
+    if (!member(dir)) return []
+    for (let at = dir; at !== ''; at = at.slice(0, Math.max(0, at.lastIndexOf('/'))))
+      if (built.has(at)) return []
+    return [dir]
+  })
+}
+
 /** Everything below the git snapshot that decides `resolveFiles`' result. */
 function filesMemoKey(
   projectDir: string,

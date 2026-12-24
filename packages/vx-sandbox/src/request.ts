@@ -39,6 +39,7 @@ const {
   repoFacts,
   repoRootOf,
   atOrUnder,
+  braceAlternatives,
   grantAlternatives,
   namedPath,
   namesDirectory,
@@ -563,17 +564,30 @@ export async function dependencyReads(
       const isOutput = (rel: string): boolean => (match ??= restorableOutput(globs, scope))(rel)
       const links: OutputLinks = { isOutput, home: () => (real ??= toRealPath(base)) }
       const takesBack = globs.some((g) => g.startsWith('!'))
-      for (const glob of globs) {
-        if (glob.startsWith('!')) continue
+      const walked = new Set<string>()
+      for (const glob of globs.filter((g) => !g.startsWith('!')).flatMap(headed)) {
         const head = grantPrefix(glob)
         // Every file there is an output: no walk of a dependency's whole
         // `dist`, asked by each task behind it.
         const all = scope === 'project' && !takesBack && wholeFolder(glob, head)
         if (head === '' || head === '.') {
-          const hits = new Bun.Glob(scannable(glob)).scan({ cwd: base, onlyFiles: true, dot: true })
-          for await (const f of hits) if (isOutput(f)) add(path.join(base, f))
+          // Links as well: left out, a copy of the folder lacked them and passed.
+          const hits = new Bun.Glob(scannable(glob)).scan({
+            cwd: base,
+            onlyFiles: false,
+            dot: true,
+          })
+          for await (const f of hits) {
+            const st = isOutput(f) ? lstatOrAbsent(path.join(base, f)) : undefined
+            if (st === undefined || st.isDirectory()) continue
+            if (!st.isSymbolicLink()) add(path.join(base, f))
+            else if (linksToOutput(path.join(base, f), f, links)) add(linkAt(path.join(base, f)))
+          }
           continue
         }
+        // What a head binds hangs on all the globs, not on the one that named it.
+        if (walked.has(head)) continue
+        walked.add(head)
         const abs = path.join(base, head)
         const found = await outputBinds(abs, head, links, base, all)
         if (found === undefined) continue
@@ -592,6 +606,21 @@ export async function dependencyReads(
     )
   }
   return { reads: [...reads], reported: [...reported] }
+}
+
+/**
+ * `{dist,types}/**` is two folders: read as one glob it has no head. One that
+ * has a head keeps it, so its folder is walked and reported once. An alternative
+ * the braces turn into a path out of the project (`{.,x}./**`, `{,x}/src/**`)
+ * names no output.
+ */
+function headed(glob: string): string[] {
+  const head = grantPrefix(glob)
+  if (head !== '' && head !== '.') return [glob]
+  return braceAlternatives(glob).filter((alt) => {
+    const plain = alt.replaceAll('\\', '')
+    return !plain.startsWith('/') && !plain.split('/').includes('..')
+  })
 }
 
 /** `dist`, `dist/**`: all of a folder no output list leaves a file out of (`OUTPUT_NEVER`). */
