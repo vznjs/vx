@@ -26,6 +26,7 @@ import {
   namedOutright,
 } from '../cache/index.js'
 import {
+  GLOB_WILDCARDS,
   braceAlternatives,
   checkIgnore,
   ignoreProbes,
@@ -425,7 +426,9 @@ function rootOutputReader(
         return true
     }
     // `*.json` starts nowhere, yet names files right at the root alone.
-    const root = (inputs?.workspaceFiles ?? []).filter((g) => g.includes('/') || !/[*?[{]/.test(g))
+    const root = (inputs?.workspaceFiles ?? []).filter(
+      (g) => g.includes('/') || !GLOB_WILDCARDS.test(g),
+    )
     return (
       root.length > 0 &&
       asked(`\0\0${root.join('\0')}`, () =>

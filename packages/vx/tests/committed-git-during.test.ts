@@ -672,7 +672,7 @@ for (const [what, command] of [
   ['its command stages', 'rm out/list; echo base > out/list; sleep 0.05; git add out'],
   [
     'made while another git command held the index lock',
-    'cp .git/index .git/index.lock; sleep 0.05; rm out/list; echo base > out/list; sleep 0.05; mv .git/index.lock .git/index; sleep 0.05; git status >/dev/null',
+    'cp .git/index .git/index.lock; sleep 0.05; rm out/list; echo base > out/list; sleep 0.05; mv .git/index.lock .git/index; sleep 0.5; git status >/dev/null',
   ],
 ] as const)
   // Only Linux tells vx each time git writes its index.

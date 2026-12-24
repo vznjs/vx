@@ -149,6 +149,7 @@ src/orchestrator/graph-memo.ts
 src/orchestrator/graph-stage.ts
 src/orchestrator/held-servers.ts
 src/orchestrator/hit-restore.ts
+src/orchestrator/index-watch.ts
 src/orchestrator/index.ts
 src/orchestrator/input-recheck.ts
 src/orchestrator/kept-notes.ts
