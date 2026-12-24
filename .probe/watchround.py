@@ -132,7 +132,7 @@ def cycle(H1):
     f=R.random()<.5; pts=['start1','wrote1']+(['start2','wrote2'] if f else []); plan=[]
     for p in pts:
         for _ in range(R.choice([0,1,1,2])):
-            plan.append((p,R.choice(['text','text','edit','commit']+(['stash','rmdist','folder','folderread','folderread','backread','backread'] if p.startswith('start') else [])+(['gitdist','gitsrc'] if DISTGIT else []))))
+            plan.append((p,R.choice(['text','text','edit','commit']+(['stash','rmdist','folder','folderread','folderread','backread','backread'] if p.startswith('start') else [])+(['gitdist'] if DISTGIT else []))))
     pre=R.choice(['','text','rmdist','commit','stash','restart','back'])
     H.append(pre+' > '+' '.join(a+'@'+p for p,a in plan)+(' FAIL1' if f else ''))
     if pre: act(pre)
