@@ -4724,6 +4724,29 @@ it('an uncached task gets its copy ahead only where a reader of it may run', asy
   }
 })
 
+it('an uncached task gets a copy ahead for the readers of another type its worker takes none of', async () => {
+  const at = (type: string): string[] => Array.from({ length: 6 }, (_, i) => `${type}${i}`)
+  const h = await harness(
+    new Map([node('g'), ...[...at('big'), ...at('small')].map((r) => node(r, ['g']))]),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { placeOf: (n) => (n.id.startsWith('small') ? 'small' : 'big') },
+  )
+  try {
+    const big = await h.worker(8, 'b', 'big')
+    const small = await h.worker(4, 's', 'small')
+    const g = h.o.execute({ ...h.req('g'), platform: 'big' })
+    expect(await Promise.all([big.batches(), small.batches()])).toEqual([[['g']], [['g']]])
+    await big.finish('g', big.orders[0]!.runKey)
+    await small.finish('g', small.orders[0]!.runKey)
+    await g
+  } finally {
+    await h.stop()
+  }
+})
+
 // A copy made the first worker's forgotten, so readers of other sets had it
 // made back there: 6 libraries and 18 apps took 105 runs (12-21).
 it('uncached tasks read in many sets each run at most once a worker', async () => {
