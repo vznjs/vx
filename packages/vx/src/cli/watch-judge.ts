@@ -9,7 +9,7 @@ import { filesBehind } from '../cache/index.js'
 import { commandWindows, type CommandWindows } from '../orchestrator/index.js'
 import { printable, xxh3 } from '../util/index.js'
 import * as ui from '../ui/index.js'
-import { gitIgnored, gitSpeller, gitTracks, indexStamp } from './watch-filter.js'
+import { gitIgnored, gitSpeller, gitTracks, indexLocked, indexStamp } from './watch-filter.js'
 import { WATCH_PROBE, modifiedBefore } from './watch-fs.js'
 
 const ABSENT = -1n
@@ -423,7 +423,12 @@ export class ChangeJudge {
    * a tool that rewrites its page in steps the loop would never end.
    */
   private takeBacks(): void {
-    if (this.maybeTakenBack.size > 0 && indexStamp(this.ctx.workspaceRoot) !== this.indexAtBegin)
+    const root = this.ctx.workspaceRoot
+    // Git writes the files first and its index last, under a lock.
+    if (
+      this.maybeTakenBack.size > 0 &&
+      (indexStamp(root) !== this.indexAtBegin || indexLocked(root))
+    )
       for (const abs of this.maybeTakenBack) {
         const n = (this.takenBackLast.get(abs) ?? 0) + 1
         if (n > 3) continue

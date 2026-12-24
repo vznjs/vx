@@ -852,3 +852,9 @@ export function indexStamp(workspaceRoot: string): string {
     return ''
   }
 }
+
+/** Whether a git command holds the index: one is at work, or was killed at it. */
+export function indexLocked(workspaceRoot: string): boolean {
+  const index = repoFacts(workspaceRoot)?.indexFile
+  return index !== undefined && fs.existsSync(`${path.resolve(workspaceRoot, index)}.lock`)
+}

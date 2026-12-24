@@ -111,7 +111,7 @@ it('a file deleted from a folder that came in whole is a change; a write probe i
 })
 
 /** A cycle whose command writes the committed page, `back` putting the old one there again; what the next judgements find. */
-async function pageCycles(back: 'during' | 'after', byGit: boolean, cycles = 1) {
+async function pageCycles(back: 'during' | 'after', byGit: boolean | 'locked', cycles = 1) {
   const page = path.join(root, 'page.html')
   await writeFile(page, 'old')
   const git = gitIn(root)
@@ -142,8 +142,9 @@ async function pageCycles(back: 'during' | 'after', byGit: boolean, cycles = 1) 
       judge.sawEvent(page)
     }
     const old = async (): Promise<void> => {
-      if (byGit) git('checkout', '--', 'page.html')
+      if (byGit === true) git('checkout', '--', 'page.html')
       else await writeFile(page, 'old')
+      if (byGit === 'locked') await writeFile(path.join(root, '.git/index.lock'), '')
       heard()
     }
     await writeFile(page, `new ${i}`)
@@ -171,6 +172,10 @@ for (const back of ['during', 'after'] as const) {
     expect(await pageCycles(back, false)).toEqual([undefined])
   })
 }
+
+it('a committed output taken back by a git command still at work is a change', async () => {
+  expect(await pageCycles('after', 'locked')).toEqual(['page.html'])
+})
 
 it('an output taken back every cycle starts three in a row, not a loop', async () => {
   expect(await pageCycles('during', true, 5)).toEqual([
