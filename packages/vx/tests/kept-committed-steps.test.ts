@@ -416,33 +416,41 @@ it(
   TIMEOUT,
 )
 
+/** Each command runs as on a worker: git's version of each committed output it is told of, then the command. */
+async function elsewhere(): Promise<void> {
+  await writeFile(
+    path.join(root, '.vx/elsewhere.mjs'),
+    `import { writeFileSync } from 'node:fs'
+import { definePlugin } from '${path.resolve(import.meta.dir, '../src/index.ts')}'
+export default definePlugin({ dir: '${root}', dirname: '${root}' }, {
+executor: () => ({
+  name: 'elsewhere',
+  async execute(req) {
+    for (const [file, blob] of req.committedOutputs ?? [])
+    {
+      const got = Bun.spawnSync(['git', 'cat-file', 'blob', blob], { cwd: req.workspaceRoot })
+      if (got.exitCode !== 0) throw new Error('git holds no ' + blob)
+      writeFileSync(file, got.stdout)
+    }
+    const p = Bun.spawn(['sh', '-c', req.command], { cwd: req.cwd, env: req.env, stdout: 'ignore', stderr: 'ignore' })
+    return { exitCode: await p.exited, durationMs: 1, stdout: '', stderr: '', violations: [] }
+  },
+}),
+})
+`,
+  )
+  await writeFile(
+    path.join(root, '.vx/workspace.mjs'),
+    `import elsewhere from './elsewhere.mjs'
+export default { plugins: [elsewhere], run: { rules: { exclusiveOutputs: false } } }`,
+  )
+}
+
 it(
   "a page of an earlier step is not git's version again for a step that runs elsewhere",
   async () => {
     await setUp('{}')
-    // As a worker does: git's version of each committed output it is told of, then the command.
-    await writeFile(
-      path.join(root, '.vx/elsewhere.mjs'),
-      `import { writeFileSync } from 'node:fs'
-import { definePlugin } from '${path.resolve(import.meta.dir, '../src/index.ts')}'
-export default definePlugin({ dir: '${root}', dirname: '${root}' }, {
-  executor: () => ({
-    name: 'elsewhere',
-    async execute(req) {
-      for (const [file, blob] of req.committedOutputs ?? [])
-        writeFileSync(file, Bun.spawnSync(['git', 'cat-file', 'blob', blob], { cwd: req.workspaceRoot }).stdout)
-      const p = Bun.spawn(['sh', '-c', req.command], { cwd: req.cwd, env: req.env, stdout: 'ignore', stderr: 'ignore' })
-      return { exitCode: await p.exited, durationMs: 1, stdout: '', stderr: '', violations: [] }
-    },
-  }),
-})
-`,
-    )
-    await writeFile(
-      path.join(root, '.vx/workspace.mjs'),
-      `import elsewhere from './elsewhere.mjs'
-export default { plugins: [elsewhere], run: { rules: { exclusiveOutputs: false } } }`,
-    )
+    await elsewhere()
     const kept = (ext: string, from: string, more: string): string =>
       `{ ${more} inputs: { files: ['${from}/**'] }, exec: { command: 'bun inc.mjs ${ext} dist/.rec-${ext} ${from}' }, outputs: { files: ['dist/**'], clean: false }, cache: true }`
     await writeFile(
@@ -464,6 +472,63 @@ export default { plugins: [elsewhere], run: { rules: { exclusiveOutputs: false }
     await text('lib/y', 'v3')
     await run()
     expect(holds('y.js')).toBe('v3')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a step that runs elsewhere is told of no version git does not hold',
+  async () => {
+    await setUp(
+      `{ build: ${task('js', "inputs: { files: ['src/**'] },").replaceAll('.rec-', 'dist/.rec-')} }`,
+    )
+    await elsewhere()
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    const git = gitIn(root)
+    const popped = async (): Promise<void> => {
+      git('stash', '-q', '-u')
+      await run()
+      git('stash', 'pop', '-q')
+    }
+    await run()
+    git('add', '-A')
+    git('commit', '-q', '-m', 'dist')
+    await src('two', 'v2')
+    await run()
+    await popped()
+    await unlink(path.join(app, 'src/two'))
+    await run()
+    await popped()
+    await run()
+    await run()
+    expect(dist()).toEqual(['.rec-js', 'one.js'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a step that runs elsewhere starts from pages and a record of one build',
+  async () => {
+    await setUp(
+      `{ build: ${task('js', "inputs: { files: ['src/**'] },").replaceAll('.rec-', 'dist/.rec-')} }`,
+    )
+    await elsewhere()
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    const git = gitIn(root)
+    await run()
+    git('add', '-A')
+    git('commit', '-q', '-m', 'dist')
+    await src('one', 'v2')
+    await run()
+    git('stash', '-q')
+    await run()
+    git('stash', 'pop', '-q')
+    await src('two', 'v2')
+    await run()
+    await src('one', 'v3')
+    await run()
+    expect(await readFile(path.join(app, 'dist/one.js'), 'utf8')).toContain('v3')
+    expect(await readFile(path.join(app, 'dist/two.js'), 'utf8')).toContain('v2')
   },
   TIMEOUT,
 )
