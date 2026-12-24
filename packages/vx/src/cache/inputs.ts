@@ -7,7 +7,6 @@
 
 import path from 'node:path'
 import {
-  existsSync,
   chmodSync,
   type Dirent,
   type Stats,
@@ -433,7 +432,7 @@ export function rootOutputHeads(tasks: Iterable<TaskConfig>): string[] | undefin
 
 /**
  * The folders under the root outputs of `tasks` that hold a `package.json` git
- * tracks (or any, for one an output names itself) and that the workspace's package list names (`members`), with or
+ * tracks and that the workspace's package list names (`members`), with or
  * without a `vx.config`: a `node_modules` there is installed. A build's folder
  * may hold a committed `package.json` too, but no install fills it. Left
  * out too: one at or below a folder whose `node_modules` git tracks, a
@@ -453,12 +452,7 @@ export function committedPackages(
     `packages\0${heads?.join('\0') ?? ''}`,
     (rel) => rel.endsWith('/package.json') || rel.includes('/node_modules/'),
   )
-  // One an output names itself counts with a `package.json` git does not hold:
-  // a generated package has an install as any other.
-  const own = (heads ?? [])
-    .map((h) => `${h.replace(/\/$/, '')}/package.json`)
-    .filter((f) => existsSync(path.join(workspaceRoot, f)))
-  const rels = [...new Set([...found.map((f) => relPosix(workspaceRoot, f)), ...own])]
+  const rels = found.map((f) => relPosix(workspaceRoot, f))
   if (rels.length === 0) return []
   const member = members(workspaceRoot)
   const built = new Set<string>()
