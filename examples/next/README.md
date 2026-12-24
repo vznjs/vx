@@ -16,7 +16,8 @@ vx run build test lint --all   # nothing changed: local 4✓
 it a default `build` keyed on all its files, so editing
 `packages/format/src/index.js` rebuilds `site`.
 
-`site#build` caches `.next/` without `.next/cache`, so a hit restores a
+`site#build` caches `.next/` without `.next/cache` and `.next/dev`, so a
+build leaves a running `next dev` alone and a hit restores a
 build `next start` can serve.
 
 After editing a `vx.config.ts` or installing, run `vx lock` and commit the

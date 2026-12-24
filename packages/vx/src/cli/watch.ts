@@ -39,7 +39,7 @@ import {
 } from '../workspace/index.js'
 import { type CliLoadOptions, discoverCliProjects, loadCliWorkspace } from './workspace-config.js'
 import { resolveSetting } from '../settings.js'
-import { gitDirtyMeanwhile, lockedExtras } from './watch-filter.js'
+import { gitDirtyMeanwhile, indexStamp, lockedExtras } from './watch-filter.js'
 import { watchCycle } from './watch-cycle.js'
 import { startedIgnoring, stopForNoReader, UserError } from '../util/index.js'
 import * as ui from '../ui/index.js'
@@ -51,7 +51,6 @@ import {
   fenceDirs,
   type InitialCycle,
   type InitialRun,
-  indexStamp,
   lockStamp,
   noteAffected,
   runWatchLoop,

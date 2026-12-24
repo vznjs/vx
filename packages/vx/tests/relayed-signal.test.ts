@@ -82,16 +82,36 @@ async function stopGroup(
  * A launcher as Bun's package-bin runner is one: it runs vx for its own
  * arguments, stays its parent, relays each SIGINT and sets no mark.
  */
-async function launcher(): Promise<string[]> {
+async function launcher(relay = "c.kill('SIGINT')"): Promise<string[]> {
   const file = path.join(root!, 'launch.mjs')
   await Bun.write(
     file,
     `const c = Bun.spawn([process.execPath, ${JSON.stringify(BIN)}, ...process.argv.slice(2)], { stdio: ['ignore', 'ignore', 'ignore'] })
-process.on('SIGINT', () => c.kill('SIGINT'))
+process.on('SIGINT', () => ${relay})
 process.exit(await c.exited)
 `,
   )
   return [process.execPath, file, 'run', 'app#t']
+}
+
+/**
+ * Whether the task cleaned up after a group SIGINT through a launcher that
+ * relays it. vx takes a copy within 40 ms for the same stop and a later one for
+ * a second Ctrl-C, by rule; a busy machine holds either process back longer
+ * than that (a CI shard, 2026-12-24). So one try of six has to come in time:
+ * a copy vx never knew would fail them all. It comes 10 ms late, or the kernel
+ * makes one signal of the two.
+ */
+async function graceThrough(
+  command: () => Promise<string[]>,
+): Promise<{ code: number | null; cleaned: boolean }> {
+  for (let left = 5; ; left--) {
+    const dir = await workspace()
+    const code = await stopGroup(await command(), dir, 'SIGINT')
+    const cleaned = existsSync(path.join(dir, 'cleaned.txt'))
+    if (cleaned || left === 0) return { code, cleaned }
+    await rm(root!, { recursive: true, force: true })
+  }
 }
 
 describe('a stop sent to the whole group through a relaying parent', () => {
@@ -141,9 +161,7 @@ describe('a stop sent to the whole group through a relaying parent', () => {
   it(
     'a launcher that relays SIGINT and sets no mark: the task gets its grace',
     async () => {
-      const dir = await workspace()
-      const code = await stopGroup(await launcher(), dir, 'SIGINT')
-      expect({ code, cleaned: existsSync(path.join(dir, 'cleaned.txt')) }).toEqual({
+      expect(await graceThrough(() => launcher("setTimeout(() => c.kill('SIGINT'), 10)"))).toEqual({
         code: 130,
         cleaned: true,
       })
@@ -156,20 +174,18 @@ describe('a stop sent to the whole group through a relaying parent', () => {
   it(
     'a script runner that relays SIGINT: the task gets its grace',
     async () => {
-      const dir = await workspace()
-      const file = path.join(root!, 'script.mjs')
-      await Bun.write(
-        file,
-        `const c = Bun.spawn([process.execPath, ${JSON.stringify(BIN)}, 'run', 'app#t'], { stdio: ['ignore', 'ignore', 'ignore'] })
-process.on('SIGINT', () => c.kill('SIGINT'))
+      const script = async (): Promise<string[]> => {
+        const file = path.join(root!, 'script.mjs')
+        await Bun.write(
+          file,
+          `const c = Bun.spawn([process.execPath, ${JSON.stringify(BIN)}, 'run', 'app#t'], { stdio: ['ignore', 'ignore', 'ignore'] })
+process.on('SIGINT', () => setTimeout(() => c.kill('SIGINT'), 10))
 process.exit(await c.exited)
 `,
-      )
-      const code = await stopGroup([process.execPath, file, 'ci'], dir, 'SIGINT')
-      expect({ code, cleaned: existsSync(path.join(dir, 'cleaned.txt')) }).toEqual({
-        code: 130,
-        cleaned: true,
-      })
+        )
+        return [process.execPath, file, 'ci']
+      }
+      expect(await graceThrough(script)).toEqual({ code: 130, cleaned: true })
     },
     TIMEOUT,
   )

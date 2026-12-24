@@ -75,7 +75,7 @@ const PERSISTENT_TASK_NAMES: ReadonlySet<string> = new Set([
  * `.next`. Each tool's documented default; anything else keeps `dist/**`.
  */
 const BUILD_OUTPUTS: readonly [RegExp, readonly string[]][] = [
-  [/\snext build\s/, ['.next/**', '!.next/cache/**']],
+  [/\snext build\s/, ['.next/**', '!.next/cache/**', '!.next/dev/**']],
   [/\snux[ti] build\s/, ['.output/**']],
   [/\s(?:remix|react-router|react-scripts|docusaurus) build\s/, ['build/**']],
   [/\sgatsby build\s/, ['public/**']],
