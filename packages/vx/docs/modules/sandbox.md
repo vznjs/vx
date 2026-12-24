@@ -1971,6 +1971,7 @@ export async function sandboxRequestFor(
   dependencyReported?: readonly string[], // dependencyReads().reported: heads whose refused reads are reported
   nestedOf?: (projectDir: string) => readonly string[], // keyed-projects.ts nestedDirsOf: a granted package's nested projects
   ignoredOf?: (projectDir: string) => Promise<readonly string[]>, // keyed-projects.ts unkeyedIgnoredOf: its ignored paths no task declares
+  outputFolders?: readonly string[], // namedOutputFolders: a grant of one is a folder's, slash or not
 ): Promise<SandboxRequest>
 export interface DependencyReads {
   readonly reads: readonly string[] // the paths to bind: output files, or directories wholly outputs

@@ -202,11 +202,7 @@ export interface SandboxRuntime {
   standAtRoot(workspaceRoot: string): () => void
   sandboxRequestFor(
     /** `outputs`: what `namedTaskOutputs` names, `outputFolders` what `namedOutputFolders` does; absolute. */
-    node: {
-      readonly projectDir: string
-      readonly outputs?: readonly string[]
-      readonly outputFolders?: readonly string[]
-    },
+    node: { readonly projectDir: string; readonly outputs?: readonly string[] },
     sandbox: NonNullable<ExecConfig['sandbox']>,
     workspaceRoot: string,
     keyed: ReadonlySet<string> | undefined,
@@ -216,6 +212,7 @@ export interface SandboxRuntime {
     dependencyReported?: readonly string[],
     nestedOf?: (projectDir: string) => readonly string[],
     ignoredOf?: (projectDir: string) => Promise<readonly string[]>,
+    outputFolders?: readonly string[],
   ): Promise<SandboxRequest>
   dependencyReads(deps: readonly ReadableDep[], workspaceRoot: string): Promise<DependencyReads>
   runSandboxed(args: SandboxedRunArgs): Promise<SandboxedRunResult>

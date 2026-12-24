@@ -153,7 +153,6 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
     {
       projectDir: node.projectDir,
       outputs: namedTaskOutputs(node.projectDir, args.run.workspaceRoot, node.config.outputs),
-      outputFolders: namedOutputFolders(args.run.workspaceRoot, node.config.outputs),
     },
     exec.sandbox!,
     args.run.workspaceRoot,
@@ -167,6 +166,7 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
     args.run.nestedDirsOf,
     // Noted only from Linux's trace: elsewhere git is not asked.
     local && process.platform === 'linux' ? args.run.unkeyedIgnoredOf : undefined,
+    namedOutputFolders(args.run.workspaceRoot, node.config.outputs),
   )
   m.sandbox.made = sb.made
   m.sandbox.withheld = sb.withheld

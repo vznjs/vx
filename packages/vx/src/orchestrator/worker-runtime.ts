@@ -148,7 +148,6 @@ export function workerRuntime(opts: {
               {
                 projectDir,
                 outputs: namedTaskOutputs(projectDir, opts.root, req.outputs),
-                outputFolders: namedOutputFolders(opts.root, req.outputs),
               },
               sandbox.config,
               opts.root,
@@ -157,6 +156,9 @@ export function workerRuntime(opts: {
               undefined,
               listed?.reads ?? sandbox.reads ?? [],
               listed?.reported ?? sandbox.reported ?? [],
+              undefined,
+              undefined,
+              namedOutputFolders(opts.root, req.outputs),
             )
       return {
         async run() {

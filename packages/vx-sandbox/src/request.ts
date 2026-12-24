@@ -241,11 +241,7 @@ export function standAtRoot(workspaceRoot: string): () => void {
  * only the files the outputs take, never what lies beside them.
  */
 export async function sandboxRequestFor(
-  node: {
-    readonly projectDir: string
-    readonly outputs?: readonly string[]
-    readonly outputFolders?: readonly string[]
-  },
+  node: { readonly projectDir: string; readonly outputs?: readonly string[] },
   written: NonNullable<ExecConfig['sandbox']>,
   workspaceRoot: string,
   keyed: ReadonlySet<string> | undefined,
@@ -265,6 +261,8 @@ export async function sandboxRequestFor(
   nestedOf: (projectDir: string) => readonly string[] = () => [],
   /** The paths git ignores in a keyed one that no task names (keyed-projects.ts `unkeyedIgnoredOf`). */
   ignoredOf?: (projectDir: string) => Promise<readonly string[]>,
+  /** The folders outside the project its outputs name whole (`namedOutputFolders`), absolute. */
+  outputFolders: readonly string[] = [],
 ): Promise<SandboxRequest> {
   // The runtime reads a path holding a bracket as a pattern: on Linux it
   // mounted no such write path (B-60); seatbelt's rules compile it as a
@@ -280,7 +278,7 @@ export async function sandboxRequestFor(
   }
   const sandbox = withProjectWrites(written, node.projectDir, [
     ...(node.outputs ?? []),
-    ...(node.outputFolders ?? []),
+    ...outputFolders,
   ])
   const bad = unmountable(home)
   if (bad !== null) throw new UserError(`exec.sandbox: ${home} ${bad.why}${bad.rest}`)
@@ -398,7 +396,7 @@ export async function sandboxRequestFor(
     const named = namedPath(g)
     if (named === undefined || namesDirectory(g)) return g
     const at = path.resolve(node.projectDir, named)
-    if (node.outputFolders?.includes(at) !== true || atOrUnder(at, node.projectDir)) return g
+    if (!outputFolders.includes(at) || atOrUnder(at, node.projectDir)) return g
     folders.add(at)
     return `${g}/`
   })
