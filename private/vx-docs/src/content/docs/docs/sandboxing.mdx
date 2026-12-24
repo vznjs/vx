@@ -317,7 +317,7 @@ Every key starts closed: no paths, no hosts, `false`.
 ### Hosts
 
 - A host is `example.com`, `*.example.com`, either with a port (`example.com:443`), or `localhost:<port>`.
-- A scheme, a path, a host with no dot, `*` or `*.com` in `allow.network` is refused by `vx lock`.
+- A scheme, a path, `*` or `*.com` in `allow.network` is refused by `vx lock`.
 - `network: true` reaches every host another task of the run lists, and none in a run that lists none.
 - A refused request fails the task even when the tool survived it.
 

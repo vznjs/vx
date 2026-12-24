@@ -4,6 +4,7 @@
 
 import {
   existsSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -92,6 +93,37 @@ describe.skipIf(!available)('what vx makes for a write grant', () => {
     }
   })
 
+  // `rm` met "Read-only file system", and with `;` it landed in `dist/public`, saved.
+  it.each([
+    [['*', 'public/**'], ['dist/']],
+    [['d*', 'public/**'], ['dist/']],
+    [['*/*', 'public/**'], ['dist/']],
+    [
+      ['*/*', 'public/'],
+      ['dist/', 'log.txt'],
+    ],
+  ])(
+    'may be removed where a read pattern matches it too: read %j, write %j',
+    async (read, write) => {
+      const b = await box({ 'public/index.html': 'hi\n', 'dist/old/a': 'a\n' })
+      for (const outputs of [['dist/**'], ['dist']])
+        for (const sign of ['&&', ';']) {
+          const r = await b.task(
+            `rm -rf dist ${sign} cp -r public dist`,
+            { read, write },
+            more(outputs),
+          )
+          expect([r.status, r.said, readdirSync(path.join(b.dir, 'dist'))]).toEqual([
+            'success',
+            r.said,
+            ['index.html'],
+          ])
+          // A folder for the next pattern to match.
+          mkdirSync(path.join(b.dir, 'dist/old'))
+        }
+    },
+  )
+
   // Staged where each folder lies, beside the task's own too: `out/p/public`.
   it.each<[string, string[], object]>([
     ['out/p', ['../../out/p/'], { files: [], workspaceFiles: ['out/p'] }],
@@ -117,6 +149,46 @@ describe.skipIf(!available)('what vx makes for a write grant', () => {
     for (const d of all) await rm(d, { recursive: true })
     const empty = await b.task('true', allow(write), { task })
     expect([empty.status, all.map((d) => existsSync(d))]).toEqual(['failed', all.map(() => false)])
+  })
+
+  // Taken for a file, the whole `out` was bound: a write beside it landed.
+  it('a folder the outputs name by what is in it is one, spelled with no slash', async () => {
+    const b = await box({ 'public/a': 'a\n' })
+    const task = {
+      inputs: { files: ['public/**'] },
+      outputs: { files: [], workspaceFiles: ['out/p/**'] },
+      cache: true,
+    }
+    mkdirSync(path.join(b.root, 'out/api'), { recursive: true })
+    writeFileSync(path.join(b.root, 'out/api/o'), 'api\n')
+    const write = allow(['../../out/p'])
+    const stray = await b.task(
+      'mkdir ../../out/p; cp public/a ../../out/p/; echo > ../../out/api/o',
+      write,
+      { task },
+    )
+    expect([stray.status, readFileSync(path.join(b.root, 'out/api/o'), 'utf8')]).toEqual([
+      'failed',
+      'api\n',
+    ])
+    await rm(path.join(b.root, 'out/p'), { recursive: true, force: true })
+    for (let i = 0; i < 2; i++) {
+      writeFileSync(path.join(b.dir, 'public/a'), `${i}\n`)
+      // It starts without the folder, as with no sandbox.
+      const r = await b.task(
+        i === 0 ? 'cp -r public ../../out/p' : 'cp public/a ../../out/p/',
+        write,
+        { task },
+      )
+      expect([r.status, r.lines, readdirSync(path.join(b.root, 'out/p'))]).toEqual([
+        'success',
+        [],
+        ['a'],
+      ])
+    }
+    await rm(path.join(b.root, 'out/p'), { recursive: true })
+    const empty = await b.task('true', write, { task })
+    expect([empty.status, existsSync(path.join(b.root, 'out/p'))]).toEqual(['failed', false])
   })
 
   // The stage takes any write there, and goes: refused before, it was lost.

@@ -201,8 +201,12 @@ export interface SandboxRuntime {
   /** Moves the process to the workspace root for the run; the returned call moves it back. */
   standAtRoot(workspaceRoot: string): () => void
   sandboxRequestFor(
-    /** `outputs`: what `namedTaskOutputs` names, absolute. */
-    node: { readonly projectDir: string; readonly outputs?: readonly string[] },
+    /** `outputs`: what `namedTaskOutputs` names, `outputFolders` what `namedOutputFolders` does; absolute. */
+    node: {
+      readonly projectDir: string
+      readonly outputs?: readonly string[]
+      readonly outputFolders?: readonly string[]
+    },
     sandbox: NonNullable<ExecConfig['sandbox']>,
     workspaceRoot: string,
     keyed: ReadonlySet<string> | undefined,

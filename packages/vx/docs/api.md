@@ -2064,6 +2064,7 @@ export interface OutputOwnerOf {
   readonly dependency?: boolean
   readonly folded?: true
   readonly unkeyed?: 'here' | 'upstream'
+  readonly adds?: true
   readonly via?: string
 }
 ```
@@ -3623,7 +3624,11 @@ export interface SandboxRuntime {
   prepareSandbox(nodes: Iterable<SandboxedNode>): SandboxArmer | null
   standAtRoot(workspaceRoot: string): () => void
   sandboxRequestFor(
-    node: { readonly projectDir: string; readonly outputs?: readonly string[] },
+    node: {
+      readonly projectDir: string
+      readonly outputs?: readonly string[]
+      readonly outputFolders?: readonly string[]
+    },
     sandbox: NonNullable<ExecConfig['sandbox']>,
     workspaceRoot: string,
     keyed: ReadonlySet<string> | undefined,

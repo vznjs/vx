@@ -3655,7 +3655,11 @@ function outputOwners(
     return (await (all ??= build()))
       .filter((o) => o.id !== node.id)
       .map((o): OutputOwner => {
-        if (!deps.has(o.id)) return o
+        if (!deps.has(o.id))
+          return nodeOf(o.id)?.addsToOutputsOf?.includes(node.id) === true ||
+            node.outsideAdders?.some((n) => n.id === o.id) === true
+            ? { ...o, adds: true }
+            : o
         if (keyed === undefined) return { ...o, dependency: true }
         if (keyed.has(o.id)) return { ...o, dependency: true, folded: true }
         if (!cached) return { ...o, dependency: true }

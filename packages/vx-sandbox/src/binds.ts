@@ -1144,6 +1144,8 @@ function stagePlan(
       const w = unquoted(words[i]![0])
       if (!atOrUnder(w, d)) continue
       if (w === d && own(i, d)) continue
+      // Named as an entry of a pattern (`*`, `globEntries`), not laid in it.
+      if (words[i - 1]?.[0] === '--dir') continue
       dirs.splice(k, 1)
       break
     }
@@ -1476,6 +1478,14 @@ export function stagedOutputs(wrapped: string, opts: StageOpts): Staged | undefi
         .add(i)
         .add(i + 1)
         .add(i + 2)
+  }
+  // The stage holds those there are: laid in it, one the task cleared came back.
+  for (let i = 1; i < end; i++) {
+    if (words[i - 1]![0] !== '--dir') continue
+    const at = unquoted(words[i]![0])
+    if (!dirs.some((d) => atOrUnder(at, d))) continue
+    if (words[i - 3]?.[0] === '--perms') drop.add(i - 3).add(i - 2)
+    drop.add(i - 1).add(i)
   }
   let out = ''
   let last = 0

@@ -2609,6 +2609,8 @@ export default defineProject({
   granted in it. The task makes `dist/types` itself.
 - `write: ['coverage']` works as well when the task makes the directory
   itself (`mkdir coverage`).
+- `write: ['../../out/web']`: name the folder in the outputs too
+  (`workspaceFiles: ['out/web/**']`), or all of `out` opens to the task.
 - `write: ['~/.config/tool/state.json']`: a file's folder is made when it
   is missing, in the project and outside it. The file is the task's to write.
 - `outputs: { files: ['dist'] }`: the command starts without `dist`, as it

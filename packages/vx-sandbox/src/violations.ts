@@ -104,6 +104,9 @@ const READLINK_RE = new RegExp(
   `^(\\d+)\\s+(readlinkat|readlink)\\((?:${DIRFD})?${QUOTED}, .*\\)\\s*=\\s*\\d+$`,
 )
 const READLINK_UNFINISHED_RE = /^\d+\s+readlink(?:at)?\(.*<unfinished/
+/** A program that started: the kernel read it, with no open of its own. */
+const EXEC_RE = new RegExp(`^(\\d+)\\s+execve\\(${QUOTED}, .*\\)\\s*=\\s*0$`)
+const EXEC_UNFINISHED_RE = /^\d+\s+execve\(.*<unfinished/
 /** A resumed call that SUCCEEDED — clears the pending entry, emits nothing. */
 const STRACE_RESUMED_OK_RE = new RegExp(`^(\\d+)\\s+<\\.\\.\\. (${SYSCALLS}) resumed>`)
 /**
@@ -285,6 +288,14 @@ export function deniedCalls(text: string, cwd?: string, reads = false): DeniedCa
     list.push({ opened: dirfd, path: rawPath, fd })
   }
   for (const line of text.split('\n')) {
+    // First: an argument may hold `= -1` or `<unfinished`.
+    if (reads && line.includes(' execve(')) {
+      const m = EXEC_RE.exec(line)
+      if (m !== null) {
+        denied(m[1]!, { syscall: 'openat', rawPath: cStringPath(m[2]!), errno: '', read: true })
+        continue
+      }
+    }
     // Most lines are opens that succeeded: two substring tests skip them.
     const opener =
       line.includes('= -1') || line.includes('<unfinished') || line.includes('resumed>')
@@ -349,7 +360,10 @@ export function deniedCalls(text: string, cwd?: string, reads = false): DeniedCa
         rawPath,
         ...within(unfinished[4], rawPath),
         ...writeFlags(line),
-        ...(reads && (OPEN_READ_UNFINISHED_RE.test(line) || READLINK_UNFINISHED_RE.test(line))
+        ...(reads &&
+        (OPEN_READ_UNFINISHED_RE.test(line) ||
+          READLINK_UNFINISHED_RE.test(line) ||
+          EXEC_UNFINISHED_RE.test(line))
           ? { read: true as const }
           : {}),
         ...(unfinished[3] !== undefined ? { dirfd: unfinished[3] } : {}),
@@ -385,7 +399,10 @@ export function deniedCalls(text: string, cwd?: string, reads = false): DeniedCa
       if (numbered && (held?.syscall === 'openat' || held?.syscall === 'open') && fd !== null) {
         opened(resumedOk[1], held.dirfd ?? 'AT_FDCWD', held.rawPath, fd[1]!)
       }
-      if (held?.read === true && fd !== null && READLINKS.has(held.syscall)) {
+      if (held?.read === true && fd !== null && held.syscall === 'execve') {
+        const { rawPath } = held
+        denied(resumedOk[1], { syscall: 'openat', rawPath, errno: '', read: true })
+      } else if (held?.read === true && fd !== null && READLINKS.has(held.syscall)) {
         const { syscall, rawPath, dir, dirfd } = held
         denied(
           resumedOk[1],

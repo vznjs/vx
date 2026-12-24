@@ -12,6 +12,7 @@ import path from 'node:path'
 import {
   atOrUnder,
   dependencyReads,
+  namedOutputFolders,
   namedTaskOutputs,
   sandboxRequestFor,
   toRealPath,
@@ -152,6 +153,7 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
     {
       projectDir: node.projectDir,
       outputs: namedTaskOutputs(node.projectDir, args.run.workspaceRoot, node.config.outputs),
+      outputFolders: namedOutputFolders(args.run.workspaceRoot, node.config.outputs),
     },
     exec.sandbox!,
     args.run.workspaceRoot,

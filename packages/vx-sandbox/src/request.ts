@@ -240,7 +240,11 @@ export function standAtRoot(workspaceRoot: string): () => void {
  * only the files the outputs take, never what lies beside them.
  */
 export async function sandboxRequestFor(
-  node: { readonly projectDir: string; readonly outputs?: readonly string[] },
+  node: {
+    readonly projectDir: string
+    readonly outputs?: readonly string[]
+    readonly outputFolders?: readonly string[]
+  },
   written: NonNullable<ExecConfig['sandbox']>,
   workspaceRoot: string,
   keyed: ReadonlySet<string> | undefined,
@@ -383,7 +387,17 @@ export async function sandboxRequestFor(
       `exec.sandbox.allow.writeRoot: only a task of the workspace root's own project may ` +
         `write there; ${node.projectDir} is another project, whose writes stay in its folder`,
     )
-  const writes = (sandbox.allow?.write ?? []).flatMap(grantAlternatives)
+  // Taken for a file, `../../out/web` had the whole `out` bound, and each of
+  // 600 builds read what the others wrote there.
+  const folders = new Set<string>()
+  const writes = (sandbox.allow?.write ?? []).flatMap(grantAlternatives).map((g) => {
+    const named = namedPath(g)
+    if (named === undefined || namesDirectory(g)) return g
+    const at = path.resolve(node.projectDir, named)
+    if (node.outputFolders?.includes(at) !== true || atOrUnder(at, node.projectDir)) return g
+    folders.add(at)
+    return `${g}/`
+  })
   let declared = resolveSandboxConfig(sandbox, node.projectDir, walls, workspaceRoot)
   // Made, a link's target resolves as the folder it is, no longer as a file.
   if (await makeLinkTargets(node.projectDir, writes, walls))
@@ -403,7 +417,7 @@ export async function sandboxRequestFor(
   )
   const startsWithout = made
     .map((m) => m.path)
-    .filter((d) => granted.has(d) && named.includes(d))
+    .filter((d) => granted.has(d) && (named.includes(d) || folders.has(d)))
     .map(toRealPath)
   if (startsWithout.length > 0) config = { ...config, startsWithout }
   const depLinks = [...dependencyReadLinks(depBinds, workspaceRoot), ...depFolderLinks].filter(

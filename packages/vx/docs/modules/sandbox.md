@@ -872,7 +872,8 @@ the way folds (`inputs.tasks: []`) is a warning too
 what it made from older bytes. A direct dependency is named to count in
 `inputs.tasks` (a group between, the group); one a task between leaves out, to depend on, since an
 exact `inputs.tasks` entry must be a `dependsOn` one. A file its own
-`inputs.files` keys is not named.
+`inputs.files` keys is not named, nor, in a `dist` two tasks fill, one the
+task wrote too (its `.tsbuildinfo`) where the other runs after it.
 
 So is a granted read of a linked dependency's file git ignores that no
 task declares (`unkeyedReadsNote`, `ExecuteSandbox.unkeyedReads`, M
@@ -1035,7 +1036,11 @@ and take 3.4 s (2026-12-22).
   a file (`/dev/null` bound over it, bwrap's binds being nodev), whose
   open answers EACCES where access() answers yes: a credential store's
   read went unreported (`sandbox-hidden-reads.unsafe.test.ts`).
-- with a widened write grant, each open or readlink that will succeed.
+- with a widened write grant, each open or readlink that will succeed,
+  and each `execve` as the `openat` it stands for: the kernel reads the
+  program with no open, so a compiled `./bin/gen` no grant named was
+  rebuilt and the old output replayed. strace's `execve` lines read the
+  same.
 
 - each write-intent call as `W <call> "<path>"`, which `observedWrites`
   turns into the `deny <call> <path>` records `refusedWrites` judges.
@@ -2162,7 +2167,10 @@ node_modules`, `-> ../b`) is judged by its target the same way: bound
   dropped, `withoutNested`, on macOS as well; an output folder that keeps its files loses its own
   bind there too, so the task may remove it, and a link the task leaves in
   its place is refused, `noLinksAt`); seatbelt binds nothing, so there it is only
-  removed. `cp -r public dist` had landed in `dist/public`. One in
+  removed. `cp -r public dist` had landed in `dist/public`. So does a
+  missing folder outside the project that `workspaceFiles: ['out/web/**']`
+  names, granted with no slash (`namedOutputFolders`): taken for a file, it had the
+  whole `out` bound, and each of 300 builds walked what the others wrote. One in
   another folder (`build/site`, `../out/p`) is staged there, empty, by a
   stage of its own (`stagedEverywhere`). `sweepMadeFolders` then takes
   back each the task left untouched, so a build that wrote nothing fails.
@@ -2214,6 +2222,10 @@ export function namedTaskOutputs(
   outputs?: { files?; workspaceFiles? },
 ): string[] // `dist`, `dist/`: absolute
 export function madeFolders(dirs: readonly string[]): MadeFolder[]
+export function namedOutputFolders(
+  workspaceRoot: string,
+  outputs?: { readonly workspaceFiles?: readonly string[] },
+): string[]
 export function sweepMadeFolders(made: readonly MadeFolder[], outputs: readonly string[]): void
 ```
 
@@ -2260,7 +2272,7 @@ export function nestedWritesHint(
   others?,
 ): SandboxViolation | undefined
 // a task and its declared outputs, as globs from the workspace root (run.ts builds them from the lock)
-export type OutputOwner = OutputOwnerOf // { id, files, dependency?, folded?, unkeyed?, via? }: dependency = in the reader's dependsOn closure, folded = a key on the way folds it, unkeyed = no key on the way folds it ('here' | 'upstream'), via = the direct dependency to count for 'here' (a group between)
+export type OutputOwner = OutputOwnerOf // { id, files, dependency?, folded?, unkeyed?, adds?, via? }: dependency = in the reader's dependsOn closure, folded = a key on the way folds it, unkeyed = no key on the way folds it ('here' | 'upstream'), adds = it runs after the reader and adds to its outputs, via = the direct dependency to count for 'here' (a group between)
 // other tasks' outputs for the runtime's note of writes refused outside the project
 // (`ExecuteSandbox.outputOwners`): the owner of a path, and whether a folder grant reaches one
 export interface OthersOutputs {
