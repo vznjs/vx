@@ -1,7 +1,7 @@
 // What a run does over committed outputs while git changes them, or its index:
 // what is staged, switched to, laid and left alone meanwhile stays right.
 
-import { existsSync, lstatSync, readFileSync, rmSync, readdirSync } from 'node:fs'
+import { cpSync, existsSync, lstatSync, readFileSync, rmSync, readdirSync } from 'node:fs'
 import { appendFile, readdir, readFile, rm, symlink } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it, spyOn } from 'bun:test'
@@ -842,6 +842,14 @@ it(
 it.each([
   ['a pull removes stays gone', () => git(root, 'rm', '-qrf', 'out/old'), false],
   ['an `rm` takes away comes back', () => rmSync(at('out/old'), { recursive: true }), true],
+  [
+    'an `rm` takes away beside a commit still in its editor comes back',
+    () => {
+      cpSync(at('.git/index'), at('.git/index.lock'))
+      rmSync(at('out/old'), { recursive: true })
+    },
+    true,
+  ],
 ])(
   'while a hit is laid, a page %s',
   async (_, take, there) => {

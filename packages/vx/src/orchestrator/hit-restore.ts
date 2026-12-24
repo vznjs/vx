@@ -425,7 +425,12 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
       if (!seen.has(abs) || now === seen.get(abs)) return false
       // Gone, it stays so where git took it away (a `git merge`): the restore itself
       // clears what blocks it, and an `rm -rf dist` is what a hit puts back.
-      if (now === undefined && indexTaken(git) === undefined && git?.droppedSince(abs) !== true)
+      // A lock whose index is written lays no more files (`git commit -a` in its editor).
+      if (
+        now === undefined &&
+        indexTaken(git)?.until !== Number.POSITIVE_INFINITY &&
+        git?.droppedSince(abs) !== true
+      )
         return false
       kept.add(abs)
       return true
