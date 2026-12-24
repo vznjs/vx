@@ -2360,6 +2360,7 @@ export interface MigrationMember {
   readonly dir: string
   readonly configPath: string | null
   readonly esModule?: boolean
+  readonly compilesAll?: boolean // a build of `dir` compiles each `.ts` in it: `vx.config.mjs` is written
 }
 export interface ApplyMigrationArgs {
   root: string

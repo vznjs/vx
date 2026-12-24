@@ -139,6 +139,16 @@ describe('rules.exclusiveOutputs refuses an overlap WITH an edge (X-53)', () => 
     expect(() => graph(twenty, { exclusiveOutputs: true })).toThrow(/exclusiveOutputs: false/)
   })
 
+  it('takes a root-anchored addition written with a leading ./ as one without', () => {
+    for (const out of ['b/dist/a.txt', './b/dist/a.txt']) {
+      const nodes = graphNodes({
+        a: { down: { ...task([], [out]), dependsOn: ['b#up'] } as TaskConfig },
+        b: { up: task(['dist/**']) },
+      })
+      expect(nodes.get('b#up')!.outputsAddedToBy).toEqual(['dist/a.txt'])
+    }
+  })
+
   it('refuses through a hop, an identical glob, and root-anchored outputs', () => {
     expect(() =>
       graph({

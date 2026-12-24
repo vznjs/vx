@@ -1692,7 +1692,7 @@ function assertKnownFields(value: object, allowed: ReadonlySet<string>, where: s
  * file: a file a plugin keys on is an input, and an output takes it out of
  * the input set like any other.
  */
-function ownFilesCovered(glob: string, ownConfig: string | null): string[] {
+export function ownFilesCovered(glob: string, ownConfig: string | null): string[] {
   if (ownConfig === null) return []
   const own = path.basename(ownConfig)
   // Read as the clean reads it: raw, `{./vx.config.ts,dist}` matched nothing

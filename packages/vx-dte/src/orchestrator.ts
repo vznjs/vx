@@ -617,8 +617,10 @@ export class Orchestrator extends RunReport<Worker> {
               (f) =>
                 oidOf(f.path) === undefined &&
                 !comes(f.path) &&
-                // Gone from this disk: each worker lays it from git's blob.
-                req.committedOutputs?.has(path.join(this.o.root, f.path)) !== true,
+                // Gone from this disk: each worker lays it from git's blob, or
+                // starts without it too.
+                req.committedOutputs?.has(path.join(this.o.root, f.path)) !== true &&
+                req.editedOutputs?.includes(path.join(this.o.root, f.path)) !== true,
             )
       if (stray !== undefined) {
         // A committed submodule's files are not the tree's: its gitlink is.

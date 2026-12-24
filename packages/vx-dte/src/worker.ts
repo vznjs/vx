@@ -1071,7 +1071,9 @@ async function serve(
     const found = await stamps(upstreams.map((f) => path.join(opts.root, f)))
     // A committed file under its outputs it deletes is gone here, not there:
     // no restore removes one. Nor one laid below for its start alone: the run lays it too.
-    const mine = [...new Set([...committed, ...Object.keys(m.committed ?? {})])].map((f) =>
+    // Nor one the run's machine sent for its start.
+    const sent = from.filter((f) => f.as !== 'gone').map((f) => f.file)
+    const mine = [...new Set([...committed, ...Object.keys(m.committed ?? {}), ...sent])].map((f) =>
       path.join(opts.root, f),
     )
     dropHeld([...cleared])
