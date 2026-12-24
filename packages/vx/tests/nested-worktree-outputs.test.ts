@@ -132,6 +132,43 @@ it.each([
   TIMEOUT,
 )
 
+it.each([
+  ['a clone', 'files', false],
+  ['a clone', 'workspaceFiles', false],
+  ['a submodule added over a clone', 'workspaceFiles', true],
+])(
+  'what a task writes in %s comes back on a hit: %s',
+  async (_, kind, submodule) => {
+    const globs = kind === 'files' ? `files: ['**/gen/**']` : `files: [], ${kind}: ['**/gen/**']`
+    await generator(globs)
+    const config = await text('vx.config.mjs')
+    await put(
+      'vx.config.mjs',
+      config.replace('cp in a/gen/t', 'cp in a/gen/t && mkdir -p sdk/x/gen && cp in sdk/x/gen/t'),
+    )
+    await put('.gitignore', `.vx/cache\nout\ngen\n${submodule ? '' : 'sdk\n'}`)
+    vx('lock')
+    await put('sdk/x/gen/own.ts', 'committed')
+    gitInitCommit(path.join(root, 'sdk'))
+    if (submodule) {
+      const sdk = path.join(root, 'sdk')
+      await put('.gitmodules', `[submodule "sdk"]\n\tpath = sdk\n\turl = ${sdk}\n`)
+    }
+    gitInitCommit(root)
+    vx('run', 'gen')
+    await put('in', 'two')
+    vx('run', 'gen')
+    expect(await text('sdk/x/gen/t')).toBe('two')
+    await put('in', 'one')
+    expect(vx('run', 'gen')).toContain('local 1↓')
+    // Left out of the entry, the code of `two` stayed there.
+    expect([await text('a/gen/t'), await text('sdk/x/gen/t')]).toEqual(['one', 'one'])
+    expect(vx('run', 'gen')).toContain('local 1✓')
+    expect(await text('sdk/x/gen/own.ts')).toBe('committed')
+  },
+  TIMEOUT,
+)
+
 it(
   'a worker, which plans nothing, finds the worktrees too',
   async () => {

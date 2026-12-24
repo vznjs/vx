@@ -97,9 +97,14 @@ export function entryHolds(
   node: TaskNode,
   outputs: readonly string[],
   nestedProjectDirs: string[],
+  workspaceRoot: string,
 ): (files: readonly string[], rows: ReadonlyArray<{ path: string }>) => boolean {
   const takesOwn = outputWalkTakes(node.projectDir, outputs, nestedProjectDirs)
-  const takesWs = restorableOutput(node.config.outputs?.workspaceFiles ?? [], 'workspace')
+  const takesWs = restorableOutput(
+    node.config.outputs?.workspaceFiles ?? [],
+    'workspace',
+    workspaceRoot,
+  )
   const ws = WORKSPACE_OUTPUT_PREFIX
   const takes = (p: string): boolean =>
     p.startsWith(ws) ? takesWs(p.slice(ws.length)) : takesOwn(p)
@@ -668,7 +673,7 @@ export async function saveMiss(
         projectDir: node.projectDir,
         prefixes: savedDirPrefixes,
         workspaceRoot: a.workspaceRoot,
-        holds: entryHolds(node, a.outputs, a.nestedProjectDirs),
+        holds: entryHolds(node, a.outputs, a.nestedProjectDirs, a.workspaceRoot),
         ...((node.outputsAddedToBy?.length ?? 0) > 0 ? { atEnd: true } : {}),
       })
     }

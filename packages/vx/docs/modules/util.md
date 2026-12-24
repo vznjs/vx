@@ -760,8 +760,17 @@ export function projectFoldersOf(globs: readonly string[]): string[]
 export function outputExcluded(
   globs: readonly string[],
   scope: 'project' | 'workspace',
-  base?: string, // a project glob's folder: a `**` stops at another repository below it
+  base?: string, // the globs' folder: in another repository below it a `**` takes what the task made
 ): (rel: string) => boolean
+// What the task writes in another repository: between its command's start and end, by
+// the file system's clock (`now`), and what its entry's rows name
+export function outputWritesBegin(base: string, globs: readonly string[], now: () => number): void
+export function outputWritesEnded(base: string, globs: readonly string[], now: () => number): void
+export function noteOutputsHeld(
+  base: string,
+  globs: readonly string[],
+  rels: () => readonly string[],
+): void
 // What a restore may write: a declared output, not `outputExcluded`
 // (the save side's set)
 export function restorableOutput(

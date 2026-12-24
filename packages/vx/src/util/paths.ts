@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
 
@@ -650,7 +650,8 @@ const WORKSPACE_OUTPUT_NEVER = [...OUTPUT_NEVER, '**/vx.lock.json']
  * does a root glob of a whole folder (`dist/apps/web/**`) with no project. One
  * reaching them by wildcard alone (`**\/*.js`) never does: its clean deleted
  * every installed `.js`. Save, restore and clean all ask this. `base`: the
- * folder project globs lie in; a root glob's is known (`setProjectRels`).
+ * folder the globs lie in, for what lies there now: a file of another repository
+ * no task made is left out (`strayMatcher`).
  */
 export function outputExcluded(
   globs: readonly string[],
@@ -658,54 +659,123 @@ export function outputExcluded(
   base?: string,
 ): (rel: string) => boolean {
   const reach = outputReach(globs, scope)
-  const strays = strayMatcher(globs, scope === 'workspace' ? [...projectRels.keys()] : base)
+  const strays = strayMatcher(globs, base)
   return strays === undefined ? reach : (rel) => reach(rel) || strays(rel)
 }
 
-/**
- * Whether only a `**` that wandered into another repository matched `rel`:
- * `**\/gen/**` emptied the `gen` of a clone inside the checkout, committed files
- * too. A folder a glob names is its own, whatever repository it is
- * (`packages/*\/dist/**` over a `dist` on the published branch), and so are a
- * submodule and a clone that holds a project of this workspace.
- */
-function strayMatcher(
-  globs: readonly string[],
-  at: readonly string[] | string | undefined,
-): ((rel: string) => boolean) | undefined {
-  const bases = typeof at === 'string' ? [at] : (at ?? [])
-  if (bases.length === 0) return undefined
-  const trees = asTrees(splitNegations(globs).positive).flatMap(braceAlternatives)
-  const wanders = (g: string): boolean =>
+/** What tasks made in other repositories, by the folder a glob lies in and the glob (`strayMatcher`). */
+const madeElsewhere = new Map<string, { from: number; to: number; rels: ReadonlySet<string> }>()
+const madeKey = (base: string, glob: string): string => `${base}\0${glob}`
+
+/** Whether `glob` holds a `**` that may wander into another repository: not one at its end alone. */
+function wanders(glob: string): boolean {
+  const at = glob.indexOf('**')
+  if (at === -1 || at === glob.length - 2) return glob === '**' || glob === './**'
+  return asTrees([glob]).some((g) =>
     g
       .replace(/\/\*\*$/, '')
       .split('/')
-      .includes('**')
-  const wide = trees.filter(wanders)
+      .includes('**'),
+  )
+}
+
+/** The globs of `globs` over `base` that may take a file of another repository. */
+const wandering = (globs: readonly string[]): string[] =>
+  splitNegations(globs).positive.filter(wanders)
+
+/**
+ * A command that writes `globs` starts: until `outputWritesEnded`, what changes in
+ * another repository is its output. `now` reads the file system's clock.
+ */
+export function outputWritesBegin(base: string, globs: readonly string[], now: () => number): void {
+  for (const g of wandering(globs)) {
+    const was = madeElsewhere.get(madeKey(base, g))
+    madeElsewhere.set(madeKey(base, g), {
+      from: now(),
+      to: Number.POSITIVE_INFINITY,
+      rels: was?.rels ?? new Set(),
+    })
+  }
+}
+
+export function outputWritesEnded(base: string, globs: readonly string[], now: () => number): void {
+  for (const g of wandering(globs)) {
+    const made = madeElsewhere.get(madeKey(base, g))
+    if (made !== undefined) made.to = now()
+  }
+}
+
+/** An entry of the task that writes `globs` holds `rels`: its own, in another repository too. */
+export function noteOutputsHeld(
+  base: string,
+  globs: readonly string[],
+  rels: () => readonly string[],
+): void {
+  for (const g of wandering(globs)) {
+    const was = madeElsewhere.get(madeKey(base, g))
+    madeElsewhere.set(madeKey(base, g), { from: 1, to: 0, ...was, rels: new Set(rels()) })
+  }
+}
+
+/**
+ * Whether only a `**` that wandered into another repository matched `rel`, and no
+ * task made it: `**\/gen/**` emptied the `gen` of a clone inside the checkout,
+ * committed files too, and a hit wrote old ones over a person's. A folder a
+ * glob names is its own, whatever repository it is (`packages/*\/dist/**` over
+ * a `dist` on the published branch), and so are a submodule and a clone that
+ * holds a project of this workspace.
+ */
+function strayMatcher(
+  globs: readonly string[],
+  base: string | undefined,
+): ((rel: string) => boolean) | undefined {
+  if (base === undefined) return undefined
+  const wide = wandering(globs)
   if (wide.length === 0) return undefined
-  const named = anyTaskGlob(trees.filter((g) => !wanders(g)))
-  const matchers = wide.map((g) => ({ match: anyTaskGlob([g]), from: staticPrefix(g) }))
+  const { positive } = splitNegations(globs)
+  const treesOf = (gs: readonly string[]): string[] => asTrees(gs).flatMap(braceAlternatives)
+  const named = anyTaskGlob(treesOf(positive.filter((g) => !wide.includes(g))))
+  const matchers = wide.flatMap((of) =>
+    treesOf([of]).map((g) => ({
+      match: anyTaskGlob([g]),
+      from: staticPrefix(g),
+      made: madeElsewhere.get(madeKey(base, of)),
+    })),
+  )
   const looked = new Map<string, boolean>()
   const isOther = (dir: string): boolean => {
     let is = looked.get(dir)
-    if (is === undefined)
-      looked.set(dir, (is = bases.some((b) => otherRepository(path.join(b, dir)))))
+    if (is === undefined) looked.set(dir, (is = otherRepository(path.join(base, dir))))
     return is
   }
-  return (rel) =>
-    !named(rel) &&
-    matchers.every(({ match, from }) => {
-      if (!match(rel)) return true
-      for (let i = rel.indexOf('/'); i > 0; i = rel.indexOf('/', i + 1)) {
+  return (rel) => {
+    if (named(rel)) return false
+    let stray = false
+    for (const { match, from, made } of matchers) {
+      if (!match(rel)) continue
+      let other = false
+      for (let i = rel.indexOf('/'); i > 0 && !other; i = rel.indexOf('/', i + 1)) {
         const dir = rel.slice(0, i)
         if (from !== '.' && !dir.startsWith(`${from}/`)) continue
         // From the folder the glob names down, all is its own.
         if (match(`${dir}/\0`)) break
-        if (isOther(dir)) return true
+        other = isOther(dir)
       }
-      return false
-    }) &&
-    matchers.some(({ match }) => match(rel))
+      if (!other || made?.rels.has(rel) === true) return false
+      const at = made === undefined ? undefined : ctimeOf(path.join(base, rel))
+      if (at !== undefined && at >= made!.from && at <= made!.to) return false
+      stray = true
+    }
+    return stray
+  }
+}
+
+function ctimeOf(abs: string): number | undefined {
+  try {
+    return lstatSync(abs).ctimeMs
+  } catch {
+    return undefined
+  }
 }
 
 /** Whether `dir` is the top of a git checkout that is no part of this workspace. */
@@ -718,9 +788,28 @@ function otherRepository(dir: string): boolean {
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'EISDIR') return false
   }
+  if (isDeclaredSubmodule(dir)) return false
   for (const [root, holds] of projectRels)
     if (holds.has(path.relative(root, dir).split(path.sep).join('/'))) return false
   return true
+}
+
+/** One added over a clone that was there keeps its git folder: `.gitmodules` names it. */
+function isDeclaredSubmodule(dir: string): boolean {
+  for (let top = path.dirname(dir); ; top = path.dirname(top)) {
+    if (existsSync(path.join(top, '.git'))) {
+      const rel = path.relative(top, dir).split(path.sep).join('/')
+      try {
+        return readFileSync(path.join(top, '.gitmodules'), 'utf8')
+          .split('\n')
+          .some((l) => /^\s*path\s*=\s*"?(.*?)"?\s*$/.exec(l)?.[1] === rel)
+      } catch {
+        // quiet: a repository with no submodules has no such file
+        return false
+      }
+    }
+    if (top === path.dirname(top)) return false
+  }
 }
 
 function outputReach(
@@ -793,7 +882,8 @@ export function setProjectRels(workspaceRoot: string, rels: readonly string[]): 
  * not take the whole folder (`tools/**\/*.js`), or a project lies at or below.
  */
 function mayHoldInstalled(g: string, base: string): boolean {
-  return treeRoot(g) === undefined || holdsProject(base)
+  // `dist/**/*` takes the whole folder, as `dist/**` does.
+  return treeRoot(g.replace(/\/\*\*\/\*$/, '/**')) === undefined || holdsProject(base)
 }
 
 function holdsProject(folder: string): boolean {
