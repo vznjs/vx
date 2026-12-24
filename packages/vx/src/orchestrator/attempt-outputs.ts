@@ -642,6 +642,10 @@ export class OutputGuard {
     )
       return true
     if (!files.every(rewritten) || !wsFiles.every(rewritten)) return true
+    // A dependant's page beside a record of its that this task's entry names too
+    // (both lay in git): gone alone, its tool takes the page for built.
+    const found = [...files, ...wsFiles]
+    if (found.some(added) && !found.every(added)) return true
     const rels = files.filter(added).map((f) => relPosix(node.projectDir, f))
     const wsRels = wsFiles.filter(added).map((f) => relPosix(run.workspaceRoot, f))
     await cleanOutputPaths({
@@ -658,7 +662,7 @@ export class OutputGuard {
     })
     run.gitFilesCache?.markOutputsChanged(node.projectDir, rels)
     run.gitFilesCache?.markWorkspaceOutputsChanged(run.workspaceRoot, wsRels)
-    tookFiles(args)
+    if (rels.length + wsRels.length > 0) tookFiles(args)
     return false
   }
 

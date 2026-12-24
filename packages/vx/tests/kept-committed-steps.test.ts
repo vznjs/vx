@@ -1,6 +1,6 @@
 // The second half of kept-committed-dist.test.ts, in a file of its own for its time:
 // steps in a row over one committed `dist`, tried again, failed or popped.
-import { mkdir, rm, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
 import {
@@ -365,6 +365,28 @@ it(
     git('stash', 'pop', '-q')
     await run()
     expect([holds('two.d'), holds('three.d')]).toEqual(['v2', 'v1'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a new page stays when dist left git and one of its steps is not cached',
+  async () => {
+    await threeSteps()
+    const config = path.join(app, 'vx.config.mjs')
+    let n = 0
+    const uncached = (await readFile(config, 'utf8')).replace(/cache: true/g, (c) =>
+      ++n === 2 ? 'cache: false' : c,
+    )
+    await writeFile(config, uncached)
+    await run()
+    gitIn(root)('rm', '-q', '-r', 'packages/app/dist')
+    gitIn(root)('commit', '-q', '-a', '-m', 'no dist')
+    await text('css/c', 'v1')
+    await run()
+    await text('lib/b', 'v2')
+    await run()
+    expect(['b.lib', 'c.css'].map(holds)).toEqual(['v2', 'v1'])
   },
   TIMEOUT,
 )
