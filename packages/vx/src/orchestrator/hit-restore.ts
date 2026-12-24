@@ -588,8 +588,9 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         args.run.gitFilesCache,
         taskPolicy(args).clearsAlone,
       )
-      if (committedAt.length > 0)
-        noteGone(args.run.workspaceRoot, node.id, goneSources({ node, ...args.run }))
+      const git = args.run.gitFilesCache
+      if (committedAt.length > 0 && git !== undefined)
+        noteGone(args.run.workspaceRoot, node.id, goneSources({ node, ...args.run }), git)
       if (committedAt.length > 0)
         dropRunning(
           args.run.workspaceRoot,
@@ -711,7 +712,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
     }
   }
   // What lies here is this entry's now, not the last command's.
-  if (!skipRestore && anyOutputs && node.config.outputs?.clean === false) {
+  if (!skipRestore && anyOutputs && taskPolicy(args).keepOutputs) {
     const { cache, workspaceRoot } = args.run
     const rows = cache.memo.loadOutputFilesBatch([hash]).get(hash) ?? []
     noteOwnFiles(

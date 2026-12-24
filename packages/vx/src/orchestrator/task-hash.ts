@@ -1251,7 +1251,7 @@ async function heldOutputs(
   if (
     (above?.length ?? 0) === 0 &&
     (args.node.outputsAddedToBy?.length ?? 0) === 0 &&
-    cameBack(args.workspaceRoot, args.node.id) &&
+    cameBack(args.workspaceRoot, args.node.id, args.gitFilesCache) &&
     pageStaysGone(args, goneStarts(args) ?? new Map(), [])
   )
     return undefined

@@ -550,6 +550,32 @@ it(
 )
 
 it(
+  'a page of a source deleted as another comes back is in no entry',
+  async () => {
+    await cleared()
+    await src('three', 'v1')
+    await run()
+    await rm(path.join(app, 'src/two'))
+    await rm(path.join(app, 'dist/two.js'))
+    await run()
+    await rm(path.join(app, 'src/three'))
+    G('checkout', '-q', '--', 'packages/app/src/two')
+    // A tool that never removes a page, as `tsc`.
+    await writeFile(
+      path.join(app, 'inc.mjs'),
+      (await readFile(path.join(app, 'inc.mjs'), 'utf8')).replace(
+        /^for \(const f of Object.*$/m,
+        '',
+      ),
+    )
+    expect(await run()).toContain('not saved')
+    await run()
+    expect(dist()).toEqual(['one.js', 'two.js'])
+  },
+  TIMEOUT,
+)
+
+it(
   'the page of a new source stays beside one whose deletion is not committed',
   async () => {
     await cleared()

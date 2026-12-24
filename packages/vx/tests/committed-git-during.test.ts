@@ -778,3 +778,28 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a page the command writes while `git add` holds the index lock is saved',
+  async () => {
+    await adder(
+      '',
+      `if [ -f .tgit ]; then rm .tgit; git add -A & while [ ! -e .git/index.lock ]; do sleep 0.01; done; cat src/a.txt > .t1; mv .t1 out/list; wait; else cat src/a.txt > out/list; fi`,
+    )
+    // Git reads it for a second, before it comes to `out`.
+    git(root, 'config', 'filter.slow.clean', 'sleep 1; cat')
+    await Bun.write(at('.gitattributes'), 'aslow filter=slow\n')
+    await Bun.write(at('aslow'), 'old\n')
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'slow')
+    build()
+    await Bun.write(at('src/a.txt'), 'b\n')
+    build()
+    await Bun.write(at('src/a.txt'), 'c\n')
+    await Bun.write(at('aslow'), 'new\n')
+    await Bun.write(at('.tgit'), '')
+    expect(build()).not.toContain('not saved')
+    expect(await list()).toBe('c')
+  },
+  TIMEOUT,
+)

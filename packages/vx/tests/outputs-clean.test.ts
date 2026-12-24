@@ -238,14 +238,19 @@ describe('outputs.clean', () => {
 
   // The newest entry was not what lay there: a hit had laid an older one, or a
   // `--no-cache` run had saved none.
-  it(
-    'a file gone after a hit or an unsaved run makes a task that keeps its outputs start clean',
-    async () => {
+  it.each(['the task', 'the workspace'])(
+    'a file gone after a hit or an unsaved run makes a task that keeps its outputs start clean: %s says so',
+    async (who) => {
+      if (who === 'the workspace')
+        await writeFile(
+          path.join(f.root, '.vx', 'workspace.mjs'),
+          'export default { outputs: { clean: false } }\n',
+        )
       const dir = await addProject(f.root, 'app', {
         files: { 'src/a': '1' },
         config: task(
           'mkdir -p dist/state; for s in src/*; do n=$(basename $s); cmp -s $s dist/state/$n || { cp $s dist/$n.js; cp $s dist/state/$n; }; done; for s in dist/state/*; do n=$(basename $s); [ -e src/$n ] || rm $s dist/$n.js; done',
-          ', clean: false',
+          who === 'the task' ? ', clean: false' : '',
         ),
       })
       const page = path.join(dir, 'dist/b.js')

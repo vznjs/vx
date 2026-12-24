@@ -212,3 +212,34 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a page staged in a submodule during a failed attempt stays',
+  async () => {
+    await withBranch(
+      'cp src/x dist/x; if [ ! -e ../../tried ]; then touch ../../tried; echo mine > dist/mine; git add dist/mine; exit 1; fi',
+    )
+    await commitAll()
+    await Bun.write(at('packages/a/src/x'), 'y\n')
+    run('a#build')
+    expect(await read('packages/a/dist/mine')).toBe('mine\n')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a package in a submodule that writes root outputs is tried again after a git status there',
+  async () => {
+    const config = task(
+      'cp src/x ../../docs/api.md; if [ ! -e ../../tried ]; then touch ../../tried; touch src/x; sleep 1.1; git add src/x; exit 1; fi',
+      `{ files: [], workspaceFiles: ['docs/**'] }`,
+    ).replace('exec: {', 'exec: { retries: 1,')
+    await repoAt('packages/a', { ...pkg, 'vx.config.mjs': config })
+    await Bun.write(at('docs/api.md'), 'x\n')
+    await commitAll()
+    await Bun.write(at('packages/a/src/x'), 'y\n')
+    expect(run('a#build')).not.toContain('is not retried')
+    expect(await read('docs/api.md')).toBe('y\n')
+  },
+  TIMEOUT,
+)

@@ -501,7 +501,11 @@ function startFromGit(
   const { left: _, ...rest } = note
   // `unsure`: a copy is kept of what git's version goes over.
   const now: Note = { ...rest, git: f.oid, unsure: note.unsure ?? 'new' }
-  writeFileSync(noteOf(root, f.rel), JSON.stringify(now))
+  try {
+    writeFileSync(noteOf(root, f.rel), JSON.stringify(now))
+  } catch {
+    // A tree vx cannot write.
+  }
   out.set(f.rel, undefined)
 }
 
@@ -849,11 +853,33 @@ export function noteRemoved(root: string, taskId: string, rels: readonly string[
   }
 }
 
+/** Whether any task has a note of `noteGone`'s, looked for once a run: most workspaces have none. */
+const goneNoted = new WeakMap<GitFilesCache, boolean>()
+function anyGone(root: string, git: GitFilesCache): boolean {
+  let any = goneNoted.get(git)
+  if (any === undefined) {
+    try {
+      any = readdirSync(dirOf(root)).some((f) => f.endsWith('.gone'))
+    } catch {
+      any = false
+    }
+    goneNoted.set(git, any)
+  }
+  return any
+}
+
 /**
  * Notes the committed files (absolute) that were gone from `taskId`'s project,
  * its outputs aside, as it passed or was restored.
  */
-export function noteGone(root: string, taskId: string, files: readonly string[]): void {
+export function noteGone(
+  root: string,
+  taskId: string,
+  files: readonly string[],
+  git: GitFilesCache,
+): void {
+  if (files.length === 0 && !anyGone(root, git)) return
+  if (files.length > 0) goneNoted.set(git, true)
   const file = goneOf(root, taskId)
   try {
     if (files.length === 0) return rmSync(file, { force: true })
@@ -865,7 +891,8 @@ export function noteGone(root: string, taskId: string, files: readonly string[])
 }
 
 /** Whether a file of `noteGone`'s is there again: what the last pass left tells of a tree without it. */
-export function cameBack(root: string, taskId: string): boolean {
+export function cameBack(root: string, taskId: string, git: GitFilesCache | undefined): boolean {
+  if (git === undefined || !anyGone(root, git)) return false
   try {
     const rels = JSON.parse(readFileSync(goneOf(root, taskId), 'utf8')) as string[]
     return rels.some((rel) => lstatOrAbsent(path.join(root, rel)) !== undefined)

@@ -920,6 +920,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   private readonly gitlinks = new Set<string>()
   /** The nested repositories listed, by the state of their index then. */
   private readonly nestedListed = new Map<string, string | undefined>()
+  /** The files their index names only since it was first listed. */
+  private readonly nestedSince = new Set<string>()
 
   noteGitlinks(workspaceRoot: string, gitlinks: Iterable<string>): void {
     this.top = workspaceRoot
@@ -940,6 +942,9 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   private listNested(repo: string): void {
     const stamp = indexStampOf(path.join(gitFolderOf(repo), 'index'))
     if (this.nestedListed.has(repo) && this.nestedListed.get(repo) === stamp) return
+    if (this.nestedListed.has(repo))
+      for (const abs of listTracked(repo, outsideRepoEnv()).files)
+        if (!this.isTracked(abs)) this.nestedSince.add(abs)
     this.nestedListed.set(repo, stamp)
     this.listRepo(repo, [], outsideRepoEnv())
   }
@@ -1000,6 +1005,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
 
   /** Whether git tracks `abs` only since the listing: no key of this run names it. */
   broughtSince(abs: string): boolean {
+    if (this.nestedSince.has(abs)) return true
     if (!this.indexMoved()) return false
     for (let p = abs; p !== path.dirname(p); p = path.dirname(p))
       if (this.isTracked(p)) return false
@@ -1857,13 +1863,12 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     return this.top === null ? undefined : nestedRepoOf(dir, this.top)
   }
 
-  /** `indexMoved` looks at the index of `dir`'s own repository too; answers whether it has one. */
-  watchNested(dir: string, workspaceRoot: string): boolean {
+  /** `indexMoved` looks at the index of `dir`'s own repository too, where it has one. */
+  watchNested(dir: string, workspaceRoot: string): void {
     const repo = nestedRepoOf(dir, workspaceRoot)
-    if (repo === undefined) return false
+    if (repo === undefined) return
     const file = path.join(gitFolderOf(repo), 'index')
     if (!this.nestedIndexes.has(file)) this.nestedIndexes.set(file, indexStampOf(file))
-    return true
   }
 
   /**
