@@ -7,7 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
 import { writeLocalWorkspace } from './helpers/local-workspace.js'
-import { git, gitInit } from './helpers/workspace.js'
+import { addProject, git, gitInit, makeWorkspace } from './helpers/workspace.js'
 import { vxSync } from './helpers/vx.js'
 
 const TIMEOUT = 60_000
@@ -99,3 +99,45 @@ for (const [name, args] of [
     },
     TIMEOUT,
   )
+
+it.each([
+  ['two packages, one with a build of its own', { a: 'b', b: 'a' }, 'a'],
+  ['three, one with a build of its own', { a: 'b', b: 'c', c: 'a' }, 'b'],
+  ['four without one', { a: 'b', b: 'c', c: 'd', d: 'a' }, ''],
+  ['two, and one that uses them', { a: 'b', b: 'a', c: 'b' }, 'a'],
+])(
+  'generated code in git is saved in a circle of %s',
+  async (_, needs, own) => {
+    const names = Object.keys(needs)
+    await rm(root, { recursive: true })
+    root = await makeWorkspace({
+      prefix: 'vx-noop-circle-',
+      edges: Object.fromEntries(Object.entries(needs).map(([n, dep]) => [n, [dep]])),
+    })
+    for (const n of names) {
+      const build = `build: { dependsOn: ['gen'], exec: { command: 'mkdir -p dist && cat gen/a > dist/o' },
+        inputs: { files: ['schema'] }, outputs: { files: ['dist/**'] }, cache: true },`
+      await addProject(root, n, {
+        files: { schema: '1', 'gen/a': '1' },
+        config: `export default { tasks: { ${n === own ? build : ''}
+          gen: { dependsOn: ['^build'], inputs: { files: ['schema'] }, outputs: { files: ['gen/**'] }, cache: true,
+            exec: { command: 'sleep 0.1; mkdir -p gen && cat schema > gen/a' } } } }`,
+      })
+    }
+    await Bun.write(at('.gitignore'), '.vx/cache/\ndist\n')
+    vxSync(root, ['lock'])
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'initial')
+    const run = () => vxSync(root, ['run', 'gen', '--all']).text
+    const count = names.length + (own === '' ? 0 : 1)
+    expect(run()).toContain(`local ${count}↑`)
+    expect(run()).toContain(`local ${count}✓`)
+    // Other bytes are not what those before it read: built again once.
+    await Bun.write(at('packages/b/schema'), '2')
+    run()
+    run()
+    expect(run()).toContain(`local ${count}✓`)
+    expect(await readFile(at('packages/b/gen/a'), 'utf8')).toBe('2')
+  },
+  TIMEOUT,
+)

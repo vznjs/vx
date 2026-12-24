@@ -63,6 +63,18 @@ it('adds no wait where no command waits for both, or the task writes nothing her
   ).toEqual({})
 })
 
+it('a writer behind its own package’s build by another of its tasks adds no wait', () => {
+  const nodes = graph(
+    ['ui#build', DEFAULT_BUILD],
+    ['ui#lint', EXEC, ['ui#build']],
+    ['ui#gen', { ...EXEC, cache: true, outputs: { files: ['src/gen/**'] } }, ['ui#lint']],
+    ['app#build', EXEC, ['ui#build', 'ui#gen']],
+    ['app#test', EXEC, ['ui#build']],
+  )
+  expect(ordered(nodes)).toEqual({})
+  expect(nodes.get('app#build')!.deps).toEqual(['ui#build', 'ui#gen'])
+})
+
 it('two packages whose writers wait for each other’s build close no loop', () => {
   const nodes = graph(
     ['a#build', DEFAULT_BUILD],
@@ -248,6 +260,23 @@ it('packages whose tests wait for ^build and ^typecheck keep the plan in proport
   // 8,785 before.
   expect(nodes.size).toBeLessThan(1_200 + 1_000)
   expect(topoOrder(nodes)).toHaveLength(nodes.size)
+})
+
+it('past the limit a build still waits for the writer all its askers wait for', () => {
+  const more = ['x', 'y', 'z']
+  const nodes = graph(
+    ['ui#build', DEFAULT_BUILD],
+    ['ui#typecheck', EXEC],
+    ...more.map((m): [string, object] => [`ui#${m}`, EXEC]),
+    ...more.map((m): [string, object, string[]] => [
+      `app#${m}`,
+      { ...EXEC, cache: true },
+      ['ui#build', 'ui#typecheck', `ui#${m}`],
+    ]),
+  )
+  orderDefaultBuilds(nodes, '/w', new Set(), 0)
+  expect(nodes.get('ui#build')!.deps).toEqual(['ui#typecheck'])
+  expect(nodes.size).toBe(8)
 })
 
 it('a chain of 20,000 default builds is walked, one more node for each at most', () => {

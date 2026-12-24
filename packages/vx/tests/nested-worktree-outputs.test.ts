@@ -2,6 +2,7 @@
 // checkout: a root output written with `**` emptied its folders, committed
 // files too, on every run and in silence.
 
+import { existsSync } from 'node:fs'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, expect, it } from 'bun:test'
@@ -87,6 +88,46 @@ it.each(['examples/demo/api/t', 'examples/*/api/t', '**/api/t'])(
     await put('in', 'one')
     expect(vx('run', 'gen')).toContain('local 1↓')
     expect(await text(`${to}/t`)).toBe('one')
+  },
+  TIMEOUT,
+)
+
+it.each([
+  ['files', `files: ['**/gen/**']`],
+  ['workspaceFiles', `files: [], workspaceFiles: ['**/gen/**']`],
+])(
+  'a clone inside the checkout keeps its files: %s',
+  async (_, outputs) => {
+    await generator(outputs)
+    await put('.gitignore', '.vx/cache\nout\nign\npages\nmodules\nwt\n')
+    vx('lock')
+    gitInitCommit(root)
+    // Ignored, seen by git, and a worktree of a branch with no workspace.
+    for (const dir of ['ign', 'seen']) {
+      await put(`${dir}/x/gen/own.ts`, 'committed')
+      gitInitCommit(path.join(root, dir))
+    }
+    git(root, 'worktree', 'add', '-q', '--orphan', '-b', 'pages', 'pages')
+    // A worktree of a clone below a `modules` folder is no submodule.
+    await put('modules/app/x/gen/own.ts', 'committed')
+    gitInitCommit(path.join(root, 'modules/app'))
+    git(path.join(root, 'modules/app'), 'worktree', 'add', '-q', '-b', 'wt', path.join(root, 'wt'))
+    const dirs = ['ign', 'seen', 'pages', 'wt']
+    for (const dir of dirs) await put(`${dir}/x/gen/new.ts`, 'by hand')
+    // A `gen` with a repository of its own is what the glob names.
+    await put('b/gen/old.ts', 'built before')
+    git(path.join(root, 'b/gen'), 'init', '-q')
+    vx('run', 'gen')
+    await put('in', 'two')
+    vx('run', 'gen')
+    for (const dir of dirs) await put(`${dir}/x/gen/new.ts`, 'newer')
+    await put('in', 'one')
+    expect(vx('run', 'gen')).toContain('local 1↓')
+    expect(await text('a/gen/t')).toBe('one')
+    for (const dir of dirs) expect(await text(`${dir}/x/gen/new.ts`)).toBe('newer')
+    expect(await text('ign/x/gen/own.ts')).toBe('committed')
+    expect(await text('seen/x/gen/own.ts')).toBe('committed')
+    expect(existsSync(path.join(root, 'b/gen/old.ts'))).toBe(false)
   },
   TIMEOUT,
 )

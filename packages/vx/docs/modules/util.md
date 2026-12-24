@@ -760,12 +760,14 @@ export function projectFoldersOf(globs: readonly string[]): string[]
 export function outputExcluded(
   globs: readonly string[],
   scope: 'project' | 'workspace',
+  base?: string, // a project glob's folder: a `**` stops at another repository below it
 ): (rel: string) => boolean
 // What a restore may write: a declared output, not `outputExcluded`
 // (the save side's set)
 export function restorableOutput(
   globs: readonly string[],
   scope?: 'project' | 'workspace',
+  base?: string,
 ): (rel: string) => boolean
 // The directory a `<dir>/**` glob is rooted at, which the glob does not
 // match: its empty root is saved and made as an empty output directory

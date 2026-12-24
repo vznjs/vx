@@ -13,10 +13,13 @@ import type { TaskNode } from '../src/graph/index.js'
 import { commandWindows } from '../src/orchestrator/command-windows.js'
 import type { ExecuteArgs } from '../src/orchestrator/execute-task.js'
 import { fsClockNow } from '../src/memo/index.js'
+import { setFsClockLag } from '../src/memo/fs-clock.js'
 import { KeyedTasks } from '../src/orchestrator/upstream-inputs.js'
 
 let root: string | undefined
 afterEach(async () => {
+  // The faked clock reads as one set back: a lag for every later test here.
+  setFsClockLag(0)
   if (root !== undefined) await rm(root, { recursive: true, force: true })
 })
 
@@ -59,6 +62,7 @@ it('a window opened while a re-check awaits keeps its project checked', async ()
   keyed.ran(args('lib#build'), { facts: [{ path: file, digest: 'A', since: ctime }] }, ctime + 1)
 
   let now = 1_000
+  setFsClockLag(0)
   const clock = spyOn(Date, 'now').mockImplementation(() => now)
   try {
     const checking = keyed.moved(args('app#build'))

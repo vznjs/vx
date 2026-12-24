@@ -144,6 +144,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   underIgnoredOutput(rel: string): boolean
   namedIgnored(abs: string): boolean
   knownIgnored(abs: string): boolean
+  learnsIgnored(root: string, rel: string): boolean
   noteIgnored(root: string, rels: readonly string[]): void
   setIgnored(root: string, paths: readonly string[]): void
   newFilesIgnored(dir: string): boolean
@@ -710,6 +711,7 @@ export function resourceUsageToCpuRss(
 export function restorableOutput(
   globs: readonly string[],
   scope: 'project' | 'workspace' = 'project',
+  base?: string,
 ): (rel: string) => boolean
 == function run (src/orchestrator/run.ts)
 export async function run(options: RunOptions): Promise<RunSummary>

@@ -1074,7 +1074,7 @@ export function reachedFolders(
   const shallow = trees.filter((g) => literalPath(g) === null && !g.split('/').includes('**'))
   if (shallow.length === 0) return []
   const takenBack = anyTaskGlob(asTrees(negative))
-  const excluded = outputExcluded(globs, set.scope ?? 'project')
+  const excluded = outputExcluded(globs, set.scope ?? 'project', base)
   const nested = set.nestedDirs
     .map((d) => path.relative(base, d))
     .filter((r) => r !== '' && !r.startsWith('..'))

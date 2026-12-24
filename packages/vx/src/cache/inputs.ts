@@ -624,6 +624,9 @@ function standingListing(
   let names: Map<string, Set<string>> | undefined
   const ignored = (rel: string): boolean =>
     cache!.underIgnoredOutput(relPosix(cache!.top!, base + rel)) || cache!.knownIgnored(base + rel)
+  // Beside listed files alone: what hides a name deeper may be a folder's rule.
+  const learns = (rel: string): boolean =>
+    known.has(rel.slice(0, Math.max(0, rel.lastIndexOf('/')))) && cache!.learnsIgnored(dir, rel)
   const pathOf = (rel: string): string => (rel === '' ? dir : base + rel)
   const isMoved = (rel: string): boolean => {
     const st = lstatOrAbsent(pathOf(rel))
@@ -667,8 +670,8 @@ function standingListing(
           held++
         } else if (e.isDirectory()) {
           if (known.has(at) || e.name === 'node_modules' || e.name === '.git') continue
-          if (!ignored(at)) stack.push(at)
-        } else if (!ignored(at)) return undefined
+          if (!ignored(at) && !(moved && learns(at))) stack.push(at)
+        } else if (!ignored(at) && !learns(at)) return undefined
       }
       if (held !== (own?.size ?? 0)) return undefined
     }
@@ -1539,8 +1542,9 @@ function outputExcludes(
   positive: readonly string[],
   negative: readonly string[],
   scope: 'project' | 'workspace',
+  base: string,
 ): (rel: string) => boolean {
-  const excluded = outputExcluded(positive, scope)
+  const excluded = outputExcluded(positive, scope, base)
   const back = anyTaskGlob(asTrees(negative))
   return (rel) => excluded(rel) || back(rel)
 }
@@ -1571,7 +1575,7 @@ export function outputWalkTakes(
   outputs: readonly string[],
   nestedProjectDirs: string[],
 ): (rel: string) => boolean {
-  const restorable = restorableOutput(outputs)
+  const restorable = restorableOutput(outputs, 'project', projectDir)
   const nested = inNestedProject(projectDir, nestedProjectDirs)
   return (rel) => restorable(rel) && !nested(rel)
 }
@@ -1651,7 +1655,7 @@ async function scanOutputs(
 ): Promise<{ files: string[]; absent: ReadonlySet<string> }> {
   const { positive, negative } = splitNegations(args.outputs)
   if (positive.length === 0) return { files: [], absent: new Set() }
-  const excluded = outputExcludes(positive, negative, 'project')
+  const excluded = outputExcludes(positive, negative, 'project', args.projectDir)
   const trees = asTrees(positive)
   const absent = refuseDirLinkedOut(
     args.projectDir,
@@ -2790,7 +2794,7 @@ export async function resolveWorkspaceOutputs(
 ): Promise<string[]> {
   const { positive, negative } = splitNegations(args.outputs)
   if (positive.length === 0) return []
-  const excluded = outputExcludes(positive, negative, 'workspace')
+  const excluded = outputExcludes(positive, negative, 'workspace', args.workspaceRoot)
   const trees = asTrees(positive)
   const absent = refuseDirLinkedOut(args.workspaceRoot, trees, 'workspace', args.inputs)
   const scanned = [

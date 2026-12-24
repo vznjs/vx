@@ -1395,7 +1395,7 @@ export function globsHold(
 ): (abs: string) => boolean {
   const files = outputs?.files ?? []
   const wsFiles = outputs?.workspaceFiles ?? []
-  const inProject = files.length === 0 ? undefined : restorableOutput(files, 'project')
+  const inProject = files.length === 0 ? undefined : restorableOutput(files, 'project', projectDir)
   const inRoot = wsFiles.length === 0 ? undefined : restorableOutput(wsFiles, 'workspace')
   return (abs) => {
     const rel = relPosix(projectDir, abs)

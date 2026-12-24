@@ -226,12 +226,25 @@ export function orderDefaultBuilds(
   const second = [...writers.keys()].filter((i) => i > 0 && writers[i] === writers[i - 1])
   for (const row of new Set(below.values()))
     for (const i of second) if (has(row, i)) add(row, i - 1)
+  /** Whether `w` waits for its package's `build` by way of another package alone. */
+  const inCircle = (w: TaskNode, build: TaskNode): boolean => {
+    if (w.projectName !== build.projectName) return false
+    const own = new Set([w])
+    for (const n of own)
+      for (const d of n.deps) {
+        if (d === build.id) return false
+        const dep = nodes.get(d)
+        if (dep?.projectName === w.projectName) own.add(dep)
+      }
+    return true
+  }
   const writersOf = new Map<string, Bits>()
   for (const [i, w] of writers.entries()) {
     const under = below.get(w.id)
     for (const build of writes[i]!) {
-      // One that waits for the build has its own look at the files.
-      if (under !== undefined && has(under, bitOf.get(build.id)!)) continue
+      // One that waits for the build has its own look at the files: not one its
+      // package's circle has wait, beside which every other task keyed the old ones.
+      if (under !== undefined && has(under, bitOf.get(build.id)!) && !inCircle(w, build)) continue
       const own = writersOf.get(build.id) ?? new Uint32Array(words)
       add(own, i)
       writersOf.set(build.id, own)
@@ -322,17 +335,21 @@ export function orderDefaultBuilds(
     if (made + sets.size - 1 > twins && sets.size > 2) {
       const all = both(reach.get(node.id)!, forAll)
       const less = new Set<string>()
+      let most: Bits | undefined
       let common: Bits | undefined
       for (const [key, waits] of sets) {
-        if (within(all, waits)) continue
+        if (within(all, waits)) {
+          most = most === undefined ? waits : both(most, waits)
+          continue
+        }
         less.add(key)
         common = common === undefined ? waits : both(common, waits)
       }
       const few = new Map<string, Bits>()
-      if (less.size < sets.size) few.set(keyOf(all), all)
+      if (most !== undefined) few.set(keyOf(most), most)
       if (common !== undefined) few.set(keyOf(common), common)
-      const [forMost, forLess] = [keyOf(all), common === undefined ? '' : keyOf(common)]
-      fewer.set(node.id, (key) => (less.has(key) ? forLess : forMost))
+      const [forMost, forLess] = [most, common].map((w) => (w === undefined ? '' : keyOf(w)))
+      fewer.set(node.id, (key) => (less.has(key) ? forLess! : forMost!))
       asked.set(node.id, (sets = few))
     }
     made += sets.size - 1
