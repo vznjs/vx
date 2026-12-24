@@ -8,8 +8,8 @@ import { existsSync, readdirSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { indexDb, Cache } from '../src/cache/index.js'
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
+import { indexDb, Cache, taskEntryHashes } from '../src/cache/index.js'
 import { storeIndexOf } from '../src/cache/cache.js'
 import { indexInBatch } from '../src/cache/save.js'
 
@@ -151,4 +151,24 @@ describe('saves in one turn', () => {
       cache.close()
     }
   })
+})
+
+it("a task's own entries are found without reading every other task's", async () => {
+  // As a store of an earlier vx is: without the index, which the next open adds.
+  const old = new Cache(cacheDir)
+  await save(old, 1)
+  indexDb(old).exec('DROP INDEX entries_task')
+  old.close()
+  const cache = new Cache(cacheDir)
+  const { db } = storeIndexOf(cache)
+  const asked = spyOn(db, 'query')
+  expect(taskEntryHashes(cache, 'p1#build')).toEqual(['h1'])
+  const sql = String(asked.mock.calls[0]![0])
+  asked.mockRestore()
+  const plan = db.query(`EXPLAIN QUERY PLAN ${sql}`).all('p1', 'build') as { detail: string }[]
+  expect(plan.map((p) => p.detail).join()).toMatch(
+    /^SEARCH entries USING (COVERING )?INDEX entries_task/,
+  )
+  expect(plan).toHaveLength(1)
+  cache.close()
 })

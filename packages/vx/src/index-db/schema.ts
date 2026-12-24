@@ -84,6 +84,9 @@ export function createTables(db: Database, store: 'main' | 'store' = 'main'): vo
       -- (cache/unswept.ts): the run's root and start.
       unswept        TEXT
     );
+    -- A task's own entries, newest first (taskEntryHashes): read by builds
+    -- and restores, a store holds tens of thousands of others.
+    CREATE INDEX IF NOT EXISTS ${store}.entries_task ON entries(project, task, created_at);
     CREATE INDEX IF NOT EXISTS ${store}.entries_unswept ON entries(hash) WHERE unswept IS NOT NULL;
     -- An entry's stdout, which the <hash>.tar.zst artifact also
     -- carries so it survives a remote round trip; a local hit replays it
