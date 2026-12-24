@@ -1539,8 +1539,9 @@ function outputExcludes(
   positive: readonly string[],
   negative: readonly string[],
   scope: 'project' | 'workspace',
+  base: string,
 ): (rel: string) => boolean {
-  const excluded = outputExcluded(positive, scope)
+  const excluded = outputExcluded(positive, scope, base)
   const back = anyTaskGlob(asTrees(negative))
   return (rel) => excluded(rel) || back(rel)
 }
@@ -1571,7 +1572,7 @@ export function outputWalkTakes(
   outputs: readonly string[],
   nestedProjectDirs: string[],
 ): (rel: string) => boolean {
-  const restorable = restorableOutput(outputs)
+  const restorable = restorableOutput(outputs, 'project', projectDir)
   const nested = inNestedProject(projectDir, nestedProjectDirs)
   return (rel) => restorable(rel) && !nested(rel)
 }
@@ -1651,7 +1652,7 @@ async function scanOutputs(
 ): Promise<{ files: string[]; absent: ReadonlySet<string> }> {
   const { positive, negative } = splitNegations(args.outputs)
   if (positive.length === 0) return { files: [], absent: new Set() }
-  const excluded = outputExcludes(positive, negative, 'project')
+  const excluded = outputExcludes(positive, negative, 'project', args.projectDir)
   const trees = asTrees(positive)
   const absent = refuseDirLinkedOut(
     args.projectDir,
@@ -2790,7 +2791,7 @@ export async function resolveWorkspaceOutputs(
 ): Promise<string[]> {
   const { positive, negative } = splitNegations(args.outputs)
   if (positive.length === 0) return []
-  const excluded = outputExcludes(positive, negative, 'workspace')
+  const excluded = outputExcludes(positive, negative, 'workspace', args.workspaceRoot)
   const trees = asTrees(positive)
   const absent = refuseDirLinkedOut(args.workspaceRoot, trees, 'workspace', args.inputs)
   const scanned = [

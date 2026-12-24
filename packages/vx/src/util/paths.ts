@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
 
@@ -648,9 +649,80 @@ const WORKSPACE_OUTPUT_NEVER = [...OUTPUT_NEVER, '**/vx.lock.json']
  * owns those under its literal dir (`.output/server/node_modules/**`), and so
  * does a root glob of a whole folder (`dist/apps/web/**`) with no project. One
  * reaching them by wildcard alone (`**\/*.js`) never does: its clean deleted
- * every installed `.js`. Save, restore and clean all ask this.
+ * every installed `.js`. Save, restore and clean all ask this. `base`: the
+ * folder project globs lie in; a root glob's is known (`setProjectRels`).
  */
 export function outputExcluded(
+  globs: readonly string[],
+  scope: 'project' | 'workspace',
+  base?: string,
+): (rel: string) => boolean {
+  const reach = outputReach(globs, scope)
+  const strays = strayMatcher(globs, scope === 'workspace' ? [...projectRels.keys()] : base)
+  return strays === undefined ? reach : (rel) => reach(rel) || strays(rel)
+}
+
+/**
+ * Whether only a `**` that wandered into another repository matched `rel`:
+ * `**\/gen/**` emptied the `gen` of a clone inside the checkout, committed files
+ * too. A folder a glob names is its own, whatever repository it is
+ * (`packages/*\/dist/**` over a `dist` on the published branch), and so are a
+ * submodule and a clone that holds a project of this workspace.
+ */
+function strayMatcher(
+  globs: readonly string[],
+  at: readonly string[] | string | undefined,
+): ((rel: string) => boolean) | undefined {
+  const bases = typeof at === 'string' ? [at] : (at ?? [])
+  if (bases.length === 0) return undefined
+  const trees = asTrees(splitNegations(globs).positive).flatMap(braceAlternatives)
+  const wanders = (g: string): boolean =>
+    g
+      .replace(/\/\*\*$/, '')
+      .split('/')
+      .includes('**')
+  const wide = trees.filter(wanders)
+  if (wide.length === 0) return undefined
+  const named = anyTaskGlob(trees.filter((g) => !wanders(g)))
+  const matchers = wide.map((g) => ({ match: anyTaskGlob([g]), from: staticPrefix(g) }))
+  const looked = new Map<string, boolean>()
+  const isOther = (dir: string): boolean => {
+    let is = looked.get(dir)
+    if (is === undefined)
+      looked.set(dir, (is = bases.some((b) => otherRepository(path.join(b, dir)))))
+    return is
+  }
+  return (rel) =>
+    !named(rel) &&
+    matchers.every(({ match, from }) => {
+      if (!match(rel)) return true
+      for (let i = rel.indexOf('/'); i > 0; i = rel.indexOf('/', i + 1)) {
+        const dir = rel.slice(0, i)
+        if (from !== '.' && !dir.startsWith(`${from}/`)) continue
+        // From the folder the glob names down, all is its own.
+        if (match(`${dir}/\0`)) break
+        if (isOther(dir)) return true
+      }
+      return false
+    }) &&
+    matchers.some(({ match }) => match(rel))
+}
+
+/** Whether `dir` is the top of a git checkout that is no part of this workspace. */
+function otherRepository(dir: string): boolean {
+  try {
+    // A submodule's git folder lies in this repository's `modules`.
+    if (/^gitdir:.*[/\\]modules[/\\]/.test(readFileSync(path.join(dir, '.git'), 'utf8')))
+      return false
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EISDIR') return false
+  }
+  for (const [root, holds] of projectRels)
+    if (holds.has(path.relative(root, dir).split(path.sep).join('/'))) return false
+  return true
+}
+
+function outputReach(
   globs: readonly string[],
   scope: 'project' | 'workspace',
 ): (rel: string) => boolean {
@@ -753,9 +825,10 @@ function namesNodeModules(globs: readonly string[]): boolean {
 export function restorableOutput(
   globs: readonly string[],
   scope: 'project' | 'workspace' = 'project',
+  base?: string,
 ): (rel: string) => boolean {
   const isOutput = outputMatcher(globs)
-  const excluded = outputExcluded(globs, scope)
+  const excluded = outputExcluded(globs, scope, base)
   return (rel) => isOutput(rel) && !excluded(rel)
 }
 

@@ -2254,7 +2254,7 @@ function outputMatches(
   const takenBack = anyTaskGlob(asTrees(negative))
   // What the save never takes (an installed file a wildcard reaches, vx's
   // own) is no match: counted, the task passed and saved an empty entry.
-  const excluded = outputExcluded(globs, scope)
+  const excluded = outputExcluded(globs, scope, base)
   const nested = nestedDirs
     .map((d) => path.relative(base, d))
     .filter((r) => r !== '' && !r.startsWith('..'))
@@ -2309,7 +2309,7 @@ export function unsavedOutputMatches(
 ): string[] {
   const { positive, negative } = splitNegations(globs)
   const takenBack = anyTaskGlob(asTrees(negative))
-  const excluded = outputExcluded(globs, scope)
+  const excluded = outputExcluded(globs, scope, base)
   const unsaved = (rel: string): boolean => !takenBack(rel) && excluded(rel)
   return positive.flatMap((g) => {
     const hit = firstMatch(base, g, unsaved)
