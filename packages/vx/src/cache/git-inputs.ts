@@ -1314,17 +1314,21 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     if (this.asksLeft === 0 || this.askedNames.has(key)) return false
     this.askedNames.add(key)
     this.asksLeft--
-    this.noteIgnored(root, [rel], false)
+    this.askIgnored(root, [rel], false)
     return this.knownIgnored(abs)
   }
 
   /**
    * Remember that git ignores `rels`, paths of `root` it was just asked for
-   * and did not name (`unlisted`). It is asked once more, for the rule and because a
+   * and did not name. It is asked once more, for the rule and because a
    * folder may only be empty: a build's undeclared `.cache/` had each
    * task after it list the project.
    */
-  noteIgnored(root: string, rels: readonly string[], unlisted = true): void {
+  noteIgnored(root: string, rels: readonly string[]): void {
+    this.askIgnored(root, rels, true)
+  }
+
+  private askIgnored(root: string, rels: readonly string[], unlisted: boolean): void {
     const asks: { at: string; abs: string; stamp: string; isDir: boolean }[] = []
     for (const rel of rels) {
       const abs = path.join(root, rel)
