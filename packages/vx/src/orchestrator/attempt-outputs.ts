@@ -1789,7 +1789,8 @@ export class OutputGuard {
       // There as the command ended, or git is laying files: not the command's
       // doing (a clean in another terminal, a checkout that has yet to write it
       // back), and what is built on it is not saved either.
-      if (this.judged.has(gone) || indexTaken(this.args.run.gitFilesCache) !== undefined)
+      const lies = lstatOrAbsent(gone) !== undefined
+      if ((this.judged.has(gone) && !lies) || indexTaken(this.args.run.gitFilesCache) !== undefined)
         this.edited = gone
       return this.unsaved(
         `it removed ${relPosix(this.args.run.workspaceRoot, gone)}, a committed file under its outputs, which no hit puts back`,

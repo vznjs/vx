@@ -121,12 +121,13 @@ it(
         exec: { command: 'mkdir -p docs/v2; echo 1 > docs/v2/page; rm -rf docs/latest; ' +
           'if [ $(cat src) = link ]; then ln -s v2 docs/latest; else cp -r docs/v2 docs/latest; fi' },
         inputs: { files: ['src'] }, outputs: { files: ['docs/**'] }, cache: true,
-      } } }`,
+      }, read: { dependsOn: ['build'], exec: { command: 'true' },
+        inputs: { files: [] }, outputs: { files: [] }, cache: true } } }`,
     })
     const git = gitIn(f.root)
     const shape = async (src: string) => {
       await writeFile(path.join(dir, 'src'), src)
-      const { ok } = await run({ cwd: f.root, tasks: ['build'], log: silentLogger(f) })
+      const { ok } = await run({ cwd: f.root, tasks: ['read'], log: silentLogger(f) })
       return [ok, lstatSync(path.join(dir, 'docs/latest')).isSymbolicLink()]
     }
     expect(await shape('folder')).toEqual([true, false])
@@ -134,6 +135,7 @@ it(
     git('commit', '-q', '-m', 'docs')
     for (const src of ['link', 'folder', 'link', 'folder'])
       expect([src, ...(await shape(src))]).toEqual([src, true, src === 'link'])
+    expect(f.log.join('\n')).not.toContain('which its key no longer describes')
   },
   TIMEOUT,
 )

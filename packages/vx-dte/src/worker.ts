@@ -1095,6 +1095,8 @@ async function serve(
         new Map(Object.entries(m.committed).map(([f, blob]) => [path.join(opts.root, f), blob])),
       )
     if (from.length > 0) await layStarts(opts.root, from)
+    const wasPast = pastLink(opts.root)
+    const inPlace = new Set([...found.keys(), ...mine].filter((f) => !wasPast(f)))
     // Built here: the walls, real paths and grants are this machine's.
     const serves = (m.servers ?? []).map((sv) => sv.task)
     // Counted a user once its server is up: `onServer` makes the set.
@@ -1397,11 +1399,14 @@ async function serve(
       )
       return lying.some(held)
     }
+    const isPast = pastLink(opts.root)
+    const there = (f: string): boolean => !isPast(path.join(opts.root, f))
     const changed = [...raw].filter(
       (f) =>
         !asLeft(f) &&
-        // Gone, as an upstream's run left it here or its entry had it.
-        (at.has(f) ||
+        // Gone, as an upstream's run left it here or its entry had it: what
+        // lies behind a link in its folder's place is another file.
+        ((at.has(f) && there(f)) ||
           ![...m.deps.map((d) => d.task), ...(m.made ?? [])].some((id) => goneBy.get(id)?.has(f))),
     )
     // Nor is a dependency's output another task, or this one, changed here
@@ -1443,8 +1448,9 @@ async function serve(
     changed.push(...other)
     const now = await stamps([...found.keys(), ...mine])
     const others = unchanged(found, now)
+    // A link where its folder was leads to another file: this one went.
     const removed = [...found.keys(), ...mine]
-      .filter((f) => !now.has(f))
+      .filter((f) => !now.has(f) || (inPlace.has(f) && isPast(f)))
       .map((f) => path.relative(opts.root, f))
     goneBy.set(m.task, new Set(removed))
     // A committed file reached through a linked output directory (`dist ->
@@ -1470,7 +1476,7 @@ async function serve(
         if (
           laying.has(id) ||
           lay === undefined ||
-          (was ? sameStamp(was, is) : !is && goneBy.get(id)?.has(f) === true)
+          (was ? sameStamp(was, is) : !(is && there(f)) && goneBy.get(id)?.has(f) === true)
         )
           return true
       }
@@ -2220,6 +2226,21 @@ const writesIn = (at: string | undefined, project: string): boolean =>
 /** Whether what writes under `at` ('' anywhere) may write files of `project`. */
 const mayWrite = (at: string | undefined, project: string): boolean =>
   at !== undefined && (at === '' || project === at || project.startsWith(`${at}/`))
+
+/** Whether a folder on the way from `root` to a file is a link, as the disk is now: each is asked once. */
+function pastLink(root: string): (file: string) => boolean {
+  const known = new Map<string, boolean>()
+  const linked = (dir: string): boolean => {
+    if (dir.length <= root.length) return false
+    let is = known.get(dir)
+    if (is === undefined) {
+      is = statAt(dir)?.isSymbolicLink() === true || linked(path.dirname(dir))
+      known.set(dir, is)
+    }
+    return is
+  }
+  return (file) => linked(path.dirname(file))
+}
 
 /** The checkout's tracked files, relative to `root`; none outside git. */
 export function trackedFiles(root: string): Set<string> {
