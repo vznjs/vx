@@ -76,6 +76,7 @@ export {
   normalizeGlob,
   outputMatcher,
   noteOutputsHeld,
+  takenElsewhere,
   outputExcluded,
   outputWritesBegin,
   outputWritesEnded,

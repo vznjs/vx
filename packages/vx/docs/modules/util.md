@@ -771,6 +771,12 @@ export function noteOutputsHeld(
   globs: readonly string[],
   rels: () => readonly string[],
 ): void
+// Whether an output a glob's `**` took in another repository is in that
+// repository's git by now: no restore writes it; undefined where no glob can
+export function takenElsewhere(
+  globs: readonly string[],
+  base: string | undefined,
+): ((rel: string) => boolean) | undefined
 // What a restore may write: a declared output, not `outputExcluded`
 // (the save side's set)
 export function restorableOutput(
