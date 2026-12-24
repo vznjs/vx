@@ -1992,11 +1992,9 @@ export function outputTakenBack(output: string, negatives: readonly string[]): b
   })
 }
 
-const EXTENSION = /[^/]\.[a-z][\w-]*$/i
-
 /** Whether a literal's name ends as a file's does: `a.gen.ts`, not `dist`, `.next` or `v1.2`. */
 function namesFile(glob: string): boolean {
-  return EXTENSION.test(glob) && isLiteralPattern(glob)
+  return /[^/]\.[a-z][\w-]*$/i.test(glob) && isLiteralPattern(glob)
 }
 
 /**
@@ -2840,9 +2838,10 @@ function readsOutputs(
         memo,
         path.join(named!, at === '' ? name : name.slice(reader.rel!.length + 1)),
       )
-      // Nothing there may be a file git ignores (`.env.local`), absent on CI
-      // alone: a name with an extension is one, unless the output names it a folder.
-      return there ?? (EXTENSION.test(name) && !namesFolder(go, name))
+      // Nothing there may be a file git ignores (`.env`), absent on CI alone:
+      // a lock taken beside it must pass there, so only an output that names
+      // it a folder meets it.
+      return there ?? !namesFolder(go, name)
     }
     const meets = (g: string): boolean =>
       outputsOverlap(g, go) &&

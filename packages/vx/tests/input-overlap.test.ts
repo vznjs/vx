@@ -141,7 +141,7 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
   // took the missing name for a folder and refused there alone.
   it('judges a missing file as it does one that is there', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'vx-missing-file-'))
-    await Bun.write(path.join(root, 'here/.env.local'), '')
+    for (const name of ['.env', '.env.local']) await Bun.write(path.join(root, 'here', name), '')
     const outputs = [
       '**/*.tsbuildinfo',
       '**/dist/**',
@@ -150,29 +150,33 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
       '.*/cache/**',
       '*.*/o/**',
     ]
-    for (const out of outputs)
-      for (const at of ['here', 'gone']) {
-        const own = app({ build: task(['src/**'], [out]), check: task(['.env.local'], []) })
-        expect(refusal(own, undefined, { app: path.join(root, at) }, root)).toBeNull()
-        const rooted = {
-          g: { gen: wsTask([], [`${at}/${out}`]) },
-          r: { check: wsTask([`${at}/.env.local`], []) },
+    for (const name of ['.env', '.env.local'])
+      for (const out of outputs)
+        for (const at of ['here', 'gone']) {
+          const own = app({ build: task(['src/**'], [out]), check: task([name], []) })
+          expect(refusal(own, undefined, { app: path.join(root, at) }, root)).toBeNull()
+          const rooted = {
+            g: { gen: wsTask([], [`${at}/${out}`]) },
+            r: { check: wsTask([`${at}/${name}`], []) },
+          }
+          expect(refusal(rooted, undefined, {}, root)).toBeNull()
         }
-        expect(refusal(rooted, undefined, {}, root)).toBeNull()
-      }
     // A folder a glob spells escaped.
     expect(
       refusal(
         app({ build: task(['src/**'], ['**/*.map']), check: task(['\\[id\\]/.env.local'], []) }),
       ),
     ).toBeNull()
-    // CONTROL: names that may be a folder no build has made yet, and one the
-    // output spells as a folder.
+    // CONTROL: a missing name the output spells as a folder, and one that is a folder.
     const gone = (name: string, out: string) =>
       refusal(app({ build: task(['src/**'], [out]), check: task([name], []) }))
-    for (const name of ['gen', '.next']) expect(gone(name, '**/*.js')).toMatch(/^app#check reads /)
-    for (const out of ['A.app/**', 'A.app/a.js', '**/A.app/**', '*.app/**', 'A.app'])
-      expect(gone('A.app', out)).toMatch(/^app#check reads "A\.app"/)
+    for (const name of ['A.app', '.next', 'gen'])
+      for (const out of [`${name}/**`, `${name}/a.js`, `**/${name}/**`, name])
+        expect(gone(name, out)).toMatch(/^app#check reads /)
+    expect(gone('A.app', '*.app/**')).toMatch(/^app#check reads /)
+    await mkdir(path.join(root, 'gen'))
+    const folder = app({ build: task(['src/**'], ['**/*.js']), check: task(['gen'], []) })
+    expect(refusal(folder, undefined, { app: root }, root)).toMatch(/^app#check reads /)
     await rm(root, { recursive: true })
   })
 
