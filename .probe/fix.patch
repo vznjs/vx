@@ -1,0 +1,234 @@
+diff --git a/packages/vx/src/memo/index.ts b/packages/vx/src/memo/index.ts
+index 1ded46a72..5906a339e 100644
+--- a/packages/vx/src/memo/index.ts
++++ b/packages/vx/src/memo/index.ts
+@@ -44,4 +44,4 @@ export {
+   readDigest,
+   timesMayMove,
+ } from './share-bytes.js'
+-export { nameMoved, removalStarted, writtenMs } from './written.js'
++export { folderMovedMs, nameMoved, removalStarted, writtenMs } from './written.js'
+diff --git a/packages/vx/src/memo/written.ts b/packages/vx/src/memo/written.ts
+index ca0f8f51c..f6204af31 100644
+--- a/packages/vx/src/memo/written.ts
++++ b/packages/vx/src/memo/written.ts
+@@ -1,5 +1,6 @@
+ import { type Stats, statSync } from 'node:fs'
+ import path from 'node:path'
++import { lstatOrAbsent } from '../util/index.js'
+ import { FS_CLOCK_TICK_MS } from './fs-clock.js'
+ 
+ /**
+@@ -19,6 +20,22 @@ export function writtenMs(file: string, st: Stats): number {
+   }
+ }
+ 
++/**
++ * When `dir` or a folder above it was last renamed, or 0: a rename moves a
++ * folder's ctime and leaves its mtime, where a file made or removed in it
++ * moves both. `seen` holds each folder's answer.
++ */
++export function folderMovedMs(dir: string, seen: Map<string, number>): number {
++  let at = seen.get(dir)
++  if (at !== undefined) return at
++  const above = path.dirname(dir)
++  at = above === dir ? 0 : folderMovedMs(above, seen)
++  const st = lstatOrAbsent(dir)
++  if (st !== undefined && st.ctimeMs > st.mtimeMs) at = Math.max(at, st.ctimeMs)
++  seen.set(dir, at)
++  return at
++}
++
+ /** Whether a name of the file, made or cleared elsewhere, explains its ctime. */
+ export function nameMoved(st: Stats): boolean {
+   if (!st.isFile()) return false
+diff --git a/packages/vx/src/orchestrator/task-hash.ts b/packages/vx/src/orchestrator/task-hash.ts
+index e746789fa..1891ffebf 100644
+--- a/packages/vx/src/orchestrator/task-hash.ts
++++ b/packages/vx/src/orchestrator/task-hash.ts
+@@ -11,6 +11,7 @@ import type { InputStability, TaskConfig } from '../config.js'
+ import {
+   type FoldMemo,
+   FILE_HASH_RACY_MS,
++  folderMovedMs,
+   maySettle,
+   noticeClockStep,
+   racyWindowMs,
+@@ -738,6 +739,7 @@ export async function movedInput(
+ ): Promise<string | undefined> {
+   noticeClockStep()
+   const suspects: InputFact[] = []
++  const folders = new Map<string, number>()
+   for (const f of facts) {
+     let ctimeMs: number
+     let movedMs: number
+@@ -752,6 +754,10 @@ export async function movedInput(
+     }
+     // Back since the key folded it gone.
+     if (f.digest === ABSENT_INPUT) return f.path
++    // An older file under a folder moved here, which no time of its own tells.
++    const under = folderMovedMs(path.dirname(f.path), folders)
++    if (commandFrom !== undefined && under > commandFrom) return f.path
++    if (under >= f.since - racyWindowMs(under, FILE_HASH_RACY_MS)) suspects.push(f)
+     if (commandFrom !== undefined && writtenDuring(ctimeMs, commandFrom, f.ctimeMs)) {
+       const settled = maySettle(f.path, f.ctimeMs, ctimeMs) && alone?.(f.path, ctimeMs) !== false
+       if (!settled && byBytes?.(f.path, ctimeMs) !== true) return f.path
+@@ -786,6 +792,7 @@ export async function movedInput(
+       return f.path
+     }
+     for (const [abs, st] of reached) {
++      if (folderMovedMs(path.dirname(abs), folders) > commandFrom!) return f.path
+       if (
+         !writtenDuring(st.ctimeMs, commandFrom!, f.behindCtimes?.get(abs)) ||
+         networkDev(abs, st.dev, linkDev)
+diff --git a/packages/vx/src/orchestrator/upstream-inputs.ts b/packages/vx/src/orchestrator/upstream-inputs.ts
+index 228f0445b..219e2be6a 100644
+--- a/packages/vx/src/orchestrator/upstream-inputs.ts
++++ b/packages/vx/src/orchestrator/upstream-inputs.ts
+@@ -39,6 +39,7 @@ import {
+ } from '../cache/index.js'
+ import {
+   FILE_HASH_RACY_MS,
++  folderMovedMs,
+   bothClocksNow,
+   FS_CLOCK_TICK_MS,
+   LINK_MODE,
+@@ -140,7 +141,7 @@ interface Keyed {
+  */
+ type CtimeOf = (file: string) => number | undefined
+ 
+-const ctimeNow: CtimeOf = (file) => {
++const ctimeNow = (file: string): number | undefined => {
+   let st
+   try {
+     st = lstatSync(file)
+@@ -155,13 +156,15 @@ const ctimeNow: CtimeOf = (file) => {
+   }
+ }
+ 
+-/** `ctimeNow`, each file asked once. */
++/** `ctimeNow`, or when a folder above was renamed if that is later; each asked once. */
+ function ctimesOnce(): CtimeOf {
+   const ctimes = new Map<string, number | undefined>()
++  const folders = new Map<string, number>()
+   return (file) => {
+     const had = ctimes.get(file)
+     if (had !== undefined || ctimes.has(file)) return had
+-    const c = ctimeNow(file)
++    const own = ctimeNow(file)
++    const c = own && Math.max(own, folderMovedMs(path.dirname(file), folders))
+     ctimes.set(file, c)
+     return c
+   }
+@@ -633,7 +636,7 @@ export class KeyedTasks {
+   async movedFor(id: string, args: ExecuteArgs): Promise<MovedInput | undefined> {
+     const k = this.keyed.get(id)
+     if (k === undefined || k.args.node.config.exec?.persistent !== undefined) return undefined
+-    return movedInputOf(k, args, ctimeNow)
++    return movedInputOf(k, args, ctimesOnce())
+   }
+ 
+   /**
+@@ -753,7 +756,7 @@ export class KeyedTasks {
+       const k = this.keyed.get(id)
+       if (k === undefined || config.inputs === undefined || config.exec?.persistent !== undefined)
+         continue
+-      const sweep = movedSince(k, k.args, ctimeNow)
++      const sweep = movedSince(k, k.args, ctimesOnce())
+       if ((typeof sweep === 'object' ? await sweep : sweep) !== undefined) moved.add(i)
+     }
+     if (moved.size === 0) return []
+diff --git a/packages/vx/tests/changed-while-it-ran.test.ts b/packages/vx/tests/changed-while-it-ran.test.ts
+index 1b4045c64..19cb89ba1 100644
+--- a/packages/vx/tests/changed-while-it-ran.test.ts
++++ b/packages/vx/tests/changed-while-it-ran.test.ts
+@@ -1,7 +1,7 @@
+ // What a run says and does when a file under a task moved while it ran: the
+ // line names what moved and who moved it, or the advice cannot work.
+ import { existsSync } from 'node:fs'
+-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
++import { mkdir, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises'
+ import path from 'node:path'
+ import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+ import { addProject, makeWorkspace } from './helpers/workspace.js'
+@@ -34,6 +34,80 @@ describe('a file under a task moved while it ran', () => {
+     await rm(root, { recursive: true, force: true })
+   })
+ 
++  // A rename moves no time of the files inside: the entry held the other folder's build.
++  for (const put of ['left', 'put back'] as const)
++    it(`a source folder moved while the task runs, and ${put}: nothing is saved`, async () => {
++      await project(
++        `build: { exec: { command: 'mkdir -p dist; touch dist/on; while [ ! -e dist/go ]; do sleep 0.02; done; cat src/one/a src/two/a > dist/o; touch dist/read; while [ ! -e dist/end ]; do sleep 0.02; done; rm dist/on dist/go dist/read dist/end' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true }`,
++      )
++      for (const n of ['one', 'two']) {
++        await mkdir(path.join(dir, 'src', n))
++        await writeFile(path.join(dir, 'src', n, 'a'), `${n}\n`)
++        await utimes(path.join(dir, 'src', n, 'a'), 1.7e9, 1.7e9)
++      }
++      commit()
++      const at = (f: string) => path.join(dir, f)
++      const until = async (f: string): Promise<void> => {
++        while (!existsSync(at(f))) await Bun.sleep(5)
++      }
++      const swap = async (): Promise<void> => {
++        await rename(at('src/one'), path.join(root, 'aside'))
++        await rename(at('src/two'), at('src/one'))
++        await rename(path.join(root, 'aside'), at('src/two'))
++      }
++      // Older than the run by more than any clock's tick.
++      await Bun.sleep(2_100)
++      const run = vx(root, ['run', 'build', '--all'])
++      await until('dist/on')
++      await swap()
++      await writeFile(at('dist/go'), '')
++      await until('dist/read')
++      if (put === 'put back') await swap()
++      await writeFile(at('dist/end'), '')
++      const r = await run
++      expect(r.code).toBe(0)
++      expect(await readFile(at('dist/o'), 'utf8')).toBe('two\none\n')
++      expect(r.text).toContain('changed after its key was taken')
++      expect(r.text).not.toMatch(/local 1↑/)
++    }, 30_000)
++
++  it("a library's source folder moved, and put back, while the app that reads it builds: nothing is saved", async () => {
++    await project(
++      `build: { dependsOn: ['lib#build'], exec: { command: 'mkdir -p dist; touch dist/on; while [ ! -e dist/go ]; do sleep 0.02; done; cat ../lib/src/one/a ../lib/src/two/a > dist/o; touch dist/read; while [ ! -e dist/end ]; do sleep 0.02; done; rm dist/on dist/go dist/read dist/end' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true }`,
++    )
++    const lib = await addProject(
++      root,
++      'lib',
++      `export default { tasks: { build: { exec: { command: 'mkdir -p dist; echo > dist/o' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true } } }`,
++    )
++    for (const n of ['one', 'two']) {
++      await mkdir(path.join(lib, 'src', n), { recursive: true })
++      await writeFile(path.join(lib, 'src', n, 'a'), `${n}\n`)
++    }
++    commit()
++    const at = (f: string) => path.join(dir, f)
++    const until = async (f: string): Promise<void> => {
++      while (!existsSync(at(f))) await Bun.sleep(5)
++    }
++    const swap = async (): Promise<void> => {
++      await rename(path.join(lib, 'src/one'), path.join(root, 'aside'))
++      await rename(path.join(lib, 'src/two'), path.join(lib, 'src/one'))
++      await rename(path.join(root, 'aside'), path.join(lib, 'src/two'))
++    }
++    await Bun.sleep(2_100)
++    const run = vx(root, ['run', 'app#build'])
++    await until('dist/on')
++    await swap()
++    await writeFile(at('dist/go'), '')
++    await until('dist/read')
++    await swap()
++    await writeFile(at('dist/end'), '')
++    const r = await run
++    expect(r.code).toBe(0)
++    expect(await readFile(at('dist/o'), 'utf8')).toBe('two\none\n')
++    expect(r.text).toContain("an input of lib#build, changed after that task's key was taken")
++  }, 30_000)
++
+   it('names every input the task rewrote, three and a count', async () => {
+     const files = ['a', 'b', 'c', 'd', 'e']
+     await project(
