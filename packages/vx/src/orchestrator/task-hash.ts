@@ -1201,8 +1201,11 @@ async function heldOutputs(
   const held = heldStarts(run, args.cache.memo, args.workspaceRoot, [...found.keys()])
   // A file beside them that no run is known to have left (popped from a stash):
   // a tool that keeps its outputs finds all as they are, or its record names
-  // pages of another version than the ones laid.
-  if (args.node.config.outputs?.clean === false)
+  // pages of another version than the ones laid. So does one that adds to its.
+  const { config, addsToOutputsOf: above } = args.node
+  const keeps = (o: TaskOutcome): boolean =>
+    above!.includes(o.node.id) && o.node.config.outputs?.clean === false
+  if (config.outputs?.clean === false || (above !== undefined && upstreamOf(args).some(keeps)))
     for (const abs of found.keys())
       if (!held.has(abs) && !run.isFiltered(abs) && heldStat(abs) !== undefined) return undefined
   return held.size > 0 ? held : undefined

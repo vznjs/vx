@@ -774,3 +774,32 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a page kept over a stash and pop is not laid again by a later task that writes over it',
+  async () => {
+    const later = (name: string, dep: string, page: string): string =>
+      `{ dependsOn: ['${dep}'], inputs: { files: ['${name}/**'] }, exec: { command: 'cp dist/${page} t && mv t dist/${page} && cp ${name}/x dist/${name}' }, outputs: { files: ['dist/**'] }, cache: true }`
+    await setUp(`{
+      js: ${task('js', "inputs: { files: ['lib/**'] },").replaceAll('.rec-js', 'dist/.rec-js').replace("dist/.rec-js'", "dist/.rec-js lib'")},
+      mid: ${later('mid', 'js', 'a.js')},
+      build: ${later('end', 'mid', 'mid')},
+    }`)
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    for (const f of ['lib/a', 'mid/x', 'end/x']) {
+      await mkdir(path.dirname(path.join(app, f)))
+      await writeFile(path.join(app, f), 'v1')
+    }
+    await run()
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    for (const f of ['lib/a', 'end/x']) await writeFile(path.join(app, f), 'v2')
+    await run()
+    await run()
+    gitIn(root)('stash', '-q')
+    gitIn(root)('stash', 'pop', '-q')
+    await run()
+    expect(holds('a.js')).toBe('v2')
+  },
+  TIMEOUT,
+)
