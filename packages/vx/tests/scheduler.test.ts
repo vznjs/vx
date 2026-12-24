@@ -2035,6 +2035,22 @@ describe('runGraph — an admission policy over the count limit (`admit`)', () =
     expect(peak).toBe(1)
   })
 
+  it('counts the wait for a free place after a download as queue time', async () => {
+    let lend!: (id: string, download: Promise<unknown>) => Promise<void>
+    const out = await runGraph({
+      nodes: nodes(...['a', 'b', 'c'].map((id) => node(id))),
+      concurrency: 1,
+      lends: (fn) => (lend = fn),
+      execute: async (n) => {
+        await lend(n.id, Bun.sleep(10))
+        await Bun.sleep(100)
+        return success(n)
+      },
+    })
+    const waits = [...out.values()].map((o) => o.timing?.queuedMs ?? 0).toSorted((x, y) => x - y)
+    expect(waits[2]).toBeGreaterThanOrEqual(180)
+  })
+
   it('a full exec lane is not scanned under a policy: each ready task is looked at O(1) times', async () => {
     // Every pop asks `exclusive.has`, so its call count is the scan's
     // cost. Scanning past a full lane re-popped the whole frontier per
