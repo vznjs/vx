@@ -4155,9 +4155,11 @@ export function addedInput(
   quick = false,
   /** A file that counts as no input. */
   skip: (abs: string) => boolean = () => false,
+  /** A folder that moved is named, though nothing in it is new. */
+  anyMove = false,
 ): string | undefined {
   for (const l of listings) {
-    const found = addedTo(l, keyFiles, listedAt, quick, skip)
+    const found = addedTo(l, keyFiles, listedAt, quick, skip, anyMove)
     if (found !== undefined) return found
   }
   return undefined
@@ -4196,6 +4198,7 @@ function addedTo(
   listedAt: number,
   quick: boolean,
   skip: (abs: string) => boolean,
+  anyMove: boolean,
 ): string | undefined {
   const candidates: string[] = []
   for (const lit of l.literals) {
@@ -4271,12 +4274,13 @@ function addedTo(
     if (shared && (moved || !quick) && candidates.length === candidatesBefore)
       looks!.saw(folders, asked, lookedAt)
   }
-  if (!candidates.some((c) => mayHoldNew(l, c, keyFiles, skip)))
-    // A name that came and went: a tool's own temp file as a rule, but a file
-    // of the other branch when git switched there and back.
-    return movedDir !== undefined && l.git?.switchedSince(listedAt, movedDir) === true
+  // A name that came and went: a tool's own temp file as a rule, but a file
+  // of the other branch when git switched there and back.
+  const cameAndWent = (): string | undefined =>
+    movedDir !== undefined && (anyMove || l.git?.switchedSince(listedAt, movedDir) === true)
       ? movedDir
       : undefined
+  if (!candidates.some((c) => mayHoldNew(l, c, keyFiles, skip))) return cameAndWent()
   const added = (rel: string): string | undefined => {
     if (isInstalledPath(rel) || l.nested(rel)) return undefined
     const abs = path.resolve(l.root, rel)
@@ -4294,7 +4298,7 @@ function addedTo(
     // Named itself, and not new to this task (saved before it came).
     if (known !== at) ask.push(c)
   }
-  if (ask.length === 0) return undefined
+  if (ask.length === 0) return cameAndWent()
   const env = listingEnv(l.root, l.workspaceRoot)
   const byName = ask.length <= MAX_ASKED_PATHS && ask.every((c) => ownedByRoot(l.root, c))
   const { files } = runGitLsFiles(l.root, env, byName ? ask : undefined)
@@ -4315,7 +4319,8 @@ function addedTo(
     l.root,
     ask.filter((c) => c !== '' && !files.some((f) => f === c || f.startsWith(`${c}/`))),
   )
-  return undefined
+  // Or gone before git looked.
+  return cameAndWent()
 }
 
 /** Paths one `git ls-files` is asked for by name; past it, the whole folder is listed. */

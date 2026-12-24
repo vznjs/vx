@@ -1486,6 +1486,7 @@ export function addedInput(
   listedAt: number, // ms epoch the listings are as old as
   quick?: boolean, // read only the listed directories that moved: no walk of unlisted ones
   skip?: (abs: string) => boolean, // a file that counts as no input
+  anyMove?: boolean, // name a folder that moved, though nothing in it is new
 ): string | undefined
 
 // One sweep's folder reads, shared by every addedInput call inside `fn`: each folder stat'd and listed once.
