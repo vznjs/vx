@@ -80,6 +80,7 @@ export {
   declaresInput,
   underRootGlobs,
   namedIgnoredReach,
+  readsFromDisk,
   namedOutright,
   workspaceFilesReachInto,
   filesToken,

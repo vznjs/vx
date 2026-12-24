@@ -697,7 +697,9 @@ dependency read or a pair the check cannot decide. An output git ignores whole i
 a key reads only what git lists, so a `**/*` reader beside a gitignored
 `**/dist/**` producer keys up front, the same key before and after the
 build. The same holds for a `workspaceFiles` reader over another
-project's ignored output. The run asks git once, beside its walk and only when a reader
+project's ignored output. A folder an entry names where git lists nothing
+is read from disk, so its key waits: `src/gen/**` over a lone
+`src/gen/o.gen.js` git ignores as `*.gen.js`. The run asks git once, beside its walk and only when a reader
 reaches an output: one `git check-ignore` over each such
 output's directory (`dist/`, and a fresh `__vx_probe__/dist/` for a
 glob that starts with `**`), and the walk's listing must hold no file
