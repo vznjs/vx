@@ -1066,3 +1066,28 @@ it('refuses a reader that keys files another machine keeps by their bytes', () =
     "app#gen is exec.remote: 'only', so its files never come to this machine",
   )
 })
+
+// Refused with a sentence that is not true: `src/index.ts` was taken for a
+// folder another package's `*.gen.ts` may lie in, though it is a file on disk.
+it('a named file beside what another package generates may be read', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'vx-overlap-named-'))
+  try {
+    await Bun.write(path.join(root, 'client/src/index.ts'), '')
+    await Bun.write(path.join(root, 'client/src/users/gen.ts'), '')
+    const dirs = { client: path.join(root, 'client'), schema: path.join(root, 'schema') }
+    const reads = (input: string, output: string) =>
+      refusal(
+        { client: { check: task([input], []) }, schema: { gen: wsTask([], [output]) } },
+        undefined,
+        dirs,
+        root,
+      )
+    expect(reads('src/index.ts', 'client/src/**/*.gen.ts')).toBeNull()
+    expect(reads('src/index.ts', 'client/src/*/gen.ts')).toBeNull()
+    // CONTROL: a folder it writes in, and the file itself.
+    expect(reads('src/users', 'client/src/*/gen.ts')).not.toBeNull()
+    expect(reads('src/users/gen.ts', 'client/src/*/gen.ts')).not.toBeNull()
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

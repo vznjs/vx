@@ -2794,11 +2794,9 @@ function readsOutputs(
       (!file || outputCovers(g, go) || readsUnder(g, go)) &&
       !outputTakenBack(g, writer.back ?? []) &&
       (field !== 'files' ||
-        at !== '' ||
-        (writer.at ?? '') !== '' ||
         !isLiteralPattern(g) ||
         outputCovers(go, g) ||
-        !fileIn(memo, path.join(reader.node.projectDir, g)))
+        !fileIn(memo, path.join(reader.node.projectDir, g.slice(at.length))))
     // Each brace alternative on its own, as the key walks them: `{dist,src}/**`
     // names the ignored `dist` as `dist/**` does, and `{tsconfig.json,package.json}`
     // is two files, not a pattern that may write in `**\/dist`.
