@@ -81,3 +81,13 @@ it('a root output reaches the readers of root files only where they may read it'
     await rm(root, { recursive: true, force: true })
   }
 })
+
+// "Not saved" blamed a check that merely ran in the folder.
+it('names the task that declares the file before one that runs beside it', () => {
+  const w = commandWindows()
+  w.open('lib#check', '/ws/lib', 'project')
+  w.open('g#gen', '/ws/g', 'none', ['/ws/lib/src/g.txt'])
+  const now = Date.now()
+  expect(w.writerDuring('app#build', '/ws/lib/src/g.txt', now, now)).toBe('g#gen')
+  expect(w.writerDuring('app#build', '/ws/lib/src/other.txt', now, now)).toBe('lib#check')
+})
