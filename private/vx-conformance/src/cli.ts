@@ -53,7 +53,7 @@ const prefixes = values.case?.split(',') ?? ['']
 const [part, parts] = (values.shard ?? '1/1').split('/').map(Number) as [number, number]
 // Dealt in turn, so each shard gets its share of the slow kinds (watch, timeouts).
 const cases = CASES.filter((c) => prefixes.some((p) => c.id.startsWith(p))).filter(
-  (_, i) => i % parts === part - 1,
+  (c, i) => !(process.env['NOWATCH'] && c.steps.some((s) => 'watch' in s)) && i % parts === part - 1,
 )
 const jobs = Number(values.jobs ?? os.availableParallelism())
 const out =

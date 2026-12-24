@@ -42,6 +42,42 @@ const CI = path.join(
   'src',
   'index.ts',
 )
+const NOOP = process.env.TWIST === 'wsnoop'
+const REM = process.env.TWIST === 'wsrem'
+const RT = process.env.TWIST === 'wsrt'
+const TWIST = process.env.TWIST?.startsWith('ws') ? undefined : process.env.TWIST
+const LIT = process.env.TWIST === 'wslit'
+/** `dist/**` spelled as the folder `dist`, which the docs call the same. */
+const BRACE = process.env.TWIST?.startsWith('wsbrace') === true
+const brace = (g: string) => {
+  const not = g.startsWith('!') ? '!' : ''
+  const b = g.slice(not.length)
+  return /[{},\\]/.test(b) || b === '' ? g : `${not}{${b},zz${Bun.hash(b).toString(36).slice(0, 5)}/x}`
+}
+/** `dist/**` as `./dist/**\/*`, both spellings the docs take for the same. */
+const STAR = process.env.TWIST === 'wsstar'
+const star = (g: string) => {
+  const not = g.startsWith('!') ? '!' : ''
+  const b = g.slice(not.length).replace(/(^|\/)\*\*$/, '$1**/*')
+  return /^(\.\/|\/|\\)/.test(b) || b === '' || b.startsWith('..') ? not + b : `${not}./${b}`
+}
+const lit = (globs: readonly string[]) =>
+  STAR ? globs.map(star) : BRACE
+    ? globs.map(brace)
+    : LIT
+      ? globs.map((g) => (/^!?[^*?{}[\]\\]+\/\*\*$/.test(g) ? g.slice(0, -3) : g))
+      : [...globs]
+const GRANTS = process.env.TWIST === 'wsbraceg'
+const WSOUT = process.env.TWIST === 'wsout'
+const WSIN = process.env.TWIST === 'wsin'
+/** Each project glob given twice, in its folder and from the root, and every list the other way round. */
+const BOTH = process.env.TWIST === 'wsboth'
+const turned = <T,>(l: readonly T[]) => (BOTH ? l.toReversed() : [...l])
+const fromTop = (dir: string, globs: readonly string[]) =>
+  globs.map((g) => {
+    const at = dir === '.' || dir === '' ? '' : `${dir}/`
+    return g.startsWith('!') ? `!${at}${g.slice(1)}` : `${at}${g}`
+  })
 const VX = 'node_modules/.bin/vx'
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -68,7 +104,7 @@ export const vx: Adapter = {
     continue:
       'Nothing runs on a failed dependency: a failure skips its dependents, and `--fail-fast` stops the run.',
   },
-  env: { NO_COLOR: '1' },
+  env: { NO_COLOR: '1', ...(process.env.VXENV ? { VX_INPUTS_STABILITY_STRATEGY: process.env.VXENV } : {}), ...Object.fromEntries((process.env.SETS ?? '').split(',').filter(Boolean).map((x) => x.split('=') as [string, string])) },
   installed: [[VX, 'lock']],
   // A run follows the lock and never re-reads a manifest: `vx lock` is the
   // step after editing one, and where a broken one is refused.
@@ -79,7 +115,7 @@ export const vx: Adapter = {
     await mkdir(path.join(dir, '.vx'), { recursive: true })
     await writeFile(
       path.join(dir, '.vx', 'workspace.mjs'),
-      `import { bun } from ${JSON.stringify(LOCKFILE)}\nimport { sandbox } from ${JSON.stringify(SANDBOX)}\nimport { github } from ${JSON.stringify(CI)}\nexport default { plugins: [bun(), sandbox(), github()]${ws.sharedOutputs ? ', run: { rules: { exclusiveOutputs: false } }' : ''} }\n`,
+      `import { bun } from ${JSON.stringify(LOCKFILE)}\nimport { sandbox } from ${JSON.stringify(SANDBOX)}\nimport { github } from ${JSON.stringify(CI)}${NOOP ? `\nimport { noop } from ${JSON.stringify(LOCKFILE.replace('vx-lockfile', 'vx-noop'))}` : ''}${REM ? `\nimport { remdir } from ${JSON.stringify(LOCKFILE.replace('vx-lockfile', 'vx-remdir'))}` : ''}\nexport default { ${REM ? "cache: { policy: 'local:rw,remote:rw' }, " : ''}plugins: [bun(), sandbox(), github()${NOOP ? ', noop()' : ''}${REM ? ', remdir()' : ''}]${ws.sharedOutputs ? ', run: { rules: { exclusiveOutputs: false } }' : ''} }\n`,
     )
     for (const [name, p] of Object.entries(ws.projects)) {
       const tasks = Object.fromEntries(
@@ -125,14 +161,14 @@ export const vx: Adapter = {
                                   ...(spec.inputs ?? []),
                                   ...(spec.rootInputs ?? []).map((g) => path.join(dir, g)),
                                   ...(spec.sandbox.read ?? []),
-                                ].filter((g) => !g.startsWith('!')),
+                                ].filter((g) => !g.startsWith('!')).map((g) => (GRANTS ? brace(g) : g)),
                                 // The harness marks an isolated task's start and end there.
                                 write: [
                                   ...(spec.outputs ?? []),
                                   ...(spec.rootOutputs ?? []).map((g) => path.join(dir, g)),
                                   ...(spec.sandbox.write ?? []),
                                   `${path.dirname(path.join(dir, ISOLATED_RAN))}/`,
-                                ].filter((g) => !g.startsWith('!')),
+                                ].filter((g) => !g.startsWith('!')).map((g) => (GRANTS ? brace(g) : g)),
                                 ...(spec.sandbox.network ? { network: spec.sandbox.network } : {}),
                               },
                             },
@@ -153,12 +189,35 @@ export const vx: Adapter = {
                         : {}),
                     },
                   }),
-              ...(spec.dependsOn ? { dependsOn: spec.dependsOn } : {}),
+              ...(TWIST !== undefined && TWIST !== '' && TWIST !== 'dry' && run !== undefined
+                ? {
+                    dependsOn: [
+                      ...(spec.dependsOn ?? []),
+                      TWIST === 'own'
+                        ? 'zzown'
+                        : TWIST === 'root' || TWIST === 'outer'
+                          ? 'zz-top#prep'
+                          : 'zz-prep#prep',
+                    ],
+                  }
+                : spec.dependsOn
+                  ? { dependsOn: spec.dependsOn }
+                  : {}),
               ...(files
                 ? {
                     inputs: {
-                      files,
-                      ...(spec.rootInputs ? { workspaceFiles: spec.rootInputs } : {}),
+                      files: WSIN ? [] : turned(lit(files)),
+                      ...(RT ? { workspaceRuntime: ['echo v'] } : {}),
+                      ...((WSIN || BOTH) && files.length > 0
+                        ? {
+                            workspaceFiles: [
+                              ...(spec.rootInputs ?? []),
+                              ...fromTop(projectDir(name, p), files),
+                            ],
+                          }
+                        : spec.rootInputs
+                          ? { workspaceFiles: lit(spec.rootInputs) }
+                          : {}),
                       ...(spec.runtime ? { workspaceRuntime: spec.runtime } : {}),
                       ...(spec.env ? { env: spec.env } : {}),
                       ...(spec.dependencyInputs === false ? { tasks: [] } : {}),
@@ -169,8 +228,17 @@ export const vx: Adapter = {
               ...(run !== undefined && files && (spec.outputs || spec.rootOutputs)
                 ? {
                     outputs: {
-                      files: spec.outputs ?? [],
-                      ...(spec.rootOutputs ? { workspaceFiles: spec.rootOutputs } : {}),
+                      files: WSOUT ? [] : turned(lit(spec.outputs ?? [])),
+                      ...(WSOUT && spec.outputs !== undefined && spec.outputs.length > 0
+                        ? {
+                            workspaceFiles: [
+                              ...(spec.rootOutputs ?? []),
+                              ...fromTop(projectDir(name, p), spec.outputs),
+                            ],
+                          }
+                        : spec.rootOutputs
+                          ? { workspaceFiles: lit(spec.rootOutputs) }
+                          : {}),
                     },
                     ...(spec.cache !== false ? { cache: true } : {}),
                   }
@@ -179,6 +247,29 @@ export const vx: Adapter = {
           ]
         }),
       )
+      // Each name as a pattern that matches it: env, dependsOn, and every key counted by name.
+      if (process.env.TWIST === 'wsname')
+        for (const task of Object.values(tasks) as any[]) {
+          const star = (l?: string[]) => l?.map((n) => (/[*.#]/.test(n) ? n : `${n}*`))
+          if (task.inputs?.env) task.inputs.env = star(task.inputs.env)
+          if (task.exec?.env?.passThrough) task.exec.env.passThrough = star(task.exec.env.passThrough)
+          if (task.dependsOn?.length) {
+            task.dependsOn = star(task.dependsOn)
+            if (task.inputs && task.inputs.tasks === undefined) task.inputs.tasks = ['*#*']
+          }
+        }
+      // Every dependency reached through two nested groups.
+      if (process.env.TWIST === 'wsgroup')
+        for (const [t, task] of Object.entries({ ...tasks }) as [string, any][])
+          if (task.dependsOn?.length) {
+            Object.assign(tasks, {
+              [`zzg-${t}`]: { dependsOn: task.dependsOn },
+              [`zzh-${t}`]: { dependsOn: [`zzg-${t}`] },
+            })
+            task.dependsOn = [`zzh-${t}`]
+          }
+      if (TWIST === 'own' && Object.values(tasks).some((t) => 'exec' in t))
+        Object.assign(tasks, { zzown: { exec: { command: 'sleep 0.2' }, inputs: { files: [] } } })
       // A package with no task needs no config: the lockfile plugin finds it
       // by its manifest, wherever it lies (a folder git ignores too).
       const file = path.join(dir, projectDir(name, p), 'vx.config.mjs')
@@ -191,10 +282,41 @@ export const vx: Adapter = {
         `export default ${JSON.stringify({ name, ...(p.tags ? { tags: p.tags } : {}), tasks }, null, 2)}\n`,
       )
     }
+    if (TWIST === 'prep' || TWIST === 'srv') {
+      await mkdir(path.join(dir, 'packages/zz-prep'), { recursive: true })
+      await writeFile(
+        path.join(dir, 'packages/zz-prep/vx.config.mjs'),
+        `export default { name: 'zz-prep', tasks: { prep: { exec: ${TWIST === 'srv' ? "{ command: 'echo up; exec sleep 600', persistent: { readyWhen: 'up' } }" : "{ command: 'sleep 0.4' }"}, inputs: { files: [] } } } }\n`,
+      )
+    }
+    if (TWIST === 'root' || TWIST === 'outer') {
+      const top = path.join(dir, TWIST === 'root' ? '' : 'packages', 'vx.config.mjs')
+      if (!(await Bun.file(top).exists())) {
+        await mkdir(path.dirname(top), { recursive: true })
+        await writeFile(
+          top,
+          `export default { name: 'zz-top', tasks: { prep: { exec: { command: 'sleep 0.4' }, inputs: { files: ['zz/**'] } } } }\n`,
+        )
+      }
+    }
     return [[VX, 'lock']]
   },
   run: (task, projects, opts = {}) => [
-    VX,
+    ...(TWIST === 'dry'
+      ? [
+          'sh',
+          '-c',
+          `shift; ${VX} run --dry "$@" >/dev/null 2>&1; ${VX} info >/dev/null 2>&1; ${VX} last >/dev/null 2>&1; exec ${VX} run "$@"`,
+          'sh',
+        ]
+      : process.env.TWIST === 'wssolo' && !projects && !opts.select && !opts.also && !opts.args && !opts.dry && !opts.only && Object.values(opts.workspace?.projects ?? {}).some((q) => q.tasks?.[task])
+        ? [
+            'sh',
+            '-c',
+            `shift 2; rc=0; for i in ${Object.entries(opts.workspace!.projects).filter(([, q]) => q.tasks?.[task]).map(([n]) => `'${n}#${task}'`).join(' ')}; do [ "$1" = --all ] && shift; ${VX} run "$i" "$@" || rc=$?; done; exit $rc`,
+            'sh',
+          ]
+        : [VX]),
     'run',
     task,
     ...(opts.also ?? []),

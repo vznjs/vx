@@ -1,3 +1,4 @@
+import { asWatch } from './as-watch.ts'
 import foundAffectedLock from './found-affected-lock.ts'
 import type { Case, Severity } from '../src/spec.ts'
 import affectedGit from './affected-git.ts'
@@ -86,7 +87,7 @@ import runCore from './run-core.ts'
 import severity from './severity.json'
 
 /** Every case, in the results' order. */
-export const CASES: Case[] = [
+const ALL_CASES: Case[] = [
   ...graph,
   ...graphShape,
   ...graphSelect,
@@ -172,6 +173,8 @@ export const CASES: Case[] = [
   ...foundAffectedLock,
   ...committedOutputs,
 ]
+
+export const CASES: Case[] = process.env['WATCHED'] ? asWatch(ALL_CASES) : ALL_CASES
 
 /** Each case's {@link Severity}, by id: what a failure of it costs a user. */
 export const SEVERITY: Record<string, Severity> = severity as Record<string, Severity>

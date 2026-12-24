@@ -336,6 +336,52 @@ export default [
   }),
 
   defineCase({
+    id: 'cache/finder-grouped-server-for-cached-tests-not-started',
+    category: 'cache',
+    kind: 'efficiency',
+    title: 'A server reached through a group is not started when the only test that needs it replays',
+    why: 'x',
+    from: ['persistent'],
+    needs: ['persistent'],
+    workspace: { projects: { api: { tasks: { dev: { command: 'touch up; sleep 60', persistent: true, inputs: [] }, stack: { dependsOn: ['dev'] } } }, web: { tasks: { prep: { command: 'date > stamp', inputs: ['src/**'], cache: false }, e2e: { command: `${until('../api/up')} && mkdir -p dist && cat src/a.txt > dist/out.txt`, dependsOn: ['api#stack', 'prep'], inputs: ['src/**'], outputs: ['dist/**'] } }, files: { 'src/a.txt': 'web\n' } } } },
+    steps: [
+      {
+        run: 'e2e',
+        projects: ['web'],
+        expect: { exit: 0, ran: ['api#dev', 'web#prep', 'web#e2e'], within: 30 },
+      },
+      {
+        run: 'e2e',
+        projects: ['web'],
+        expect: { exit: 0, ran: ['web#prep'], notRan: ['api#dev', 'web#e2e'], within: 30, alone: true },
+      },
+    ],
+  }),
+
+  defineCase({
+    id: 'cache/finder-server-of-a-server-for-cached-tests-not-started',
+    category: 'cache',
+    kind: 'efficiency',
+    title: 'A server another server needs is not started when the only test behind both replays',
+    why: 'x',
+    from: ['persistent'],
+    needs: ['persistent'],
+    workspace: { projects: { api: { tasks: { dev: { command: 'touch up; sleep 60', persistent: true, inputs: [] } } }, ui: { tasks: { dev: { command: 'touch up; sleep 60', persistent: true, inputs: [], dependsOn: ["api#dev"] } } }, web: { tasks: { prep: { command: 'date > stamp', inputs: ['src/**'], cache: false }, e2e: { command: `${until('../ui/up')} && mkdir -p dist && cat src/a.txt > dist/out.txt`, dependsOn: ['ui#dev', 'prep'], inputs: ['src/**'], outputs: ['dist/**'] } }, files: { 'src/a.txt': 'web\n' } } } },
+    steps: [
+      {
+        run: 'e2e',
+        projects: ['web'],
+        expect: { exit: 0, ran: ['api#dev', 'web#prep', 'web#e2e'], within: 30 },
+      },
+      {
+        run: 'e2e',
+        projects: ['web'],
+        expect: { exit: 0, ran: ['web#prep'], notRan: ['api#dev', 'web#e2e'], within: 30, alone: true },
+      },
+    ],
+  }),
+
+  defineCase({
     id: 'cache/server-not-started-for-cached-dependants',
     category: 'cache',
     kind: 'efficiency',

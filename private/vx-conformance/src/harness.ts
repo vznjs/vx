@@ -8,6 +8,7 @@ import {
   chmodSync,
   existsSync,
   lstatSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   realpathSync,
@@ -298,9 +299,12 @@ export async function runCase(c: Case, adapter: Adapter): Promise<Outcome> {
   return await everyPlay(c.races ?? 1, async () => {
     const box = realpathSync(mkdtempSync(path.join(BASE, `conf-${adapter.name}-`)))
     // Files outside the repository sit beside it, in the one directory the run may write.
-    const root = c.workspace.outside ? path.join(box, 'repo') : box
+    const P = process.env['PLACE']
+    const top = P ? path.join(box, 'repo') : box
+    const root = P === 'sub' ? path.join(top, 'front end/ws') : P === 'wt' ? path.join(box,'wt') : c.workspace.outside ? path.join(box, 'repo') : box
+    if (P) mkdirSync(root, { recursive: true })
     try {
-      if (c.workspace.outside) await writeFiles(path.join(box, 'outside'), c.workspace.outside)
+      if (c.workspace.outside) await writeFiles(path.join(root, '..', 'outside'), c.workspace.outside)
       return await play(c, adapter, root, box)
     } finally {
       if (process.env['CONFORMANCE_KEEP']) console.error(`kept ${box}`)
@@ -380,10 +384,14 @@ async function play(c: Case, adapter: Adapter, root: string, box: string): Promi
   await linkTool(root, adapter)
   await adapter.seed?.(caseHome(root))
   // A repository before the tool's own setup: what git ignores is known to it.
-  await setup(['git', 'init', '-q', '-b', 'main'])
+  if (process.env['PLACE'] === 'sub') {
+    await setup(['sh', '-c', 'git init -q -b main ../.. && mkdir -p ../../backend/dist && echo x > ../../backend/dist/a && echo y > ../../README.md && echo node_modules > ../../.gitignore'])
+  } else if (process.env['PLACE'] === 'wt') {
+    await setup(['sh', '-c', 'mkdir -p ../repo && cd ../repo && git init -q -b trunk && git -c user.name=c -c user.email=c@c commit -q --allow-empty -m z && git worktree add -q -b main ../wt2 && mv ../wt2/.git "$OLDPWD/.git" && rm -rf ../wt2 && cd "$OLDPWD" && git worktree repair -q 2>/dev/null; git status >/dev/null'])
+  } else await setup(['git', 'init', '-q', '-b', 'main'])
   await configure(ws)
   await setup(['git', 'add', '-A'])
-  await setup(['git', '-c', 'user.name=c', '-c', 'user.email=c@c', 'commit', '-qm', 'init'])
+  await setup(['git', '-c', 'user.name=c', '-c', 'user.email=c@c', 'commit', '--allow-empty', '-qm', 'init'])
 
   for (const [i, step] of c.steps.entries()) {
     if ('write' in step) {
@@ -557,6 +565,21 @@ async function play(c: Case, adapter: Adapter, root: string, box: string): Promi
             ...tool,
           ]
         : tool
+    const whyIds = Object.entries(ws.projects).flatMap(([n, p]) => Object.entries(p.tasks ?? {}).filter(([, t]) => !t.persistent).map(([t]) => `${n}#${t}`))
+    const whyRun = (m: string) => sandboxed(root, root, ['bun', '/home/user/vxc/why.mjs', m, path.join(root, 'node_modules/.bin/vx'), path.join(root, '.home/why.json'), ...whyIds], { ...adapter.env, ...('env' in step && step.env ? Object.fromEntries(Object.entries(step.env).map(([k, v]) => [k, v.replaceAll('$ROOT', root)])) : {}) }, { hostProc: c.needs?.includes('sandbox') === true, bind: box, boxed })
+    if (process.env['WHY'] && refused === null) await whyRun('snap')
+    if (process.env['AFF'] && refused === null && 'run' in step) {
+      const r2 = await sandboxed(root, root, ['bun', '/home/user/vxc/affc.mjs', 'check', path.join(root, 'node_modules/.bin/vx'), path.join(root, '.home/aff.json'), ...whyIds], { ...adapter.env, AFFENV: JSON.stringify(step.env ?? {}), ...(step.env ? Object.fromEntries(Object.entries(step.env).map(([k, v]) => [k, v.replaceAll('$ROOT', root)])) : {}) }, { hostProc: c.needs?.includes('sandbox') === true, bind: box, boxed })
+      if (/EXTRA/.test(r2.out) || process.env['AFF'] === 'v') console.error('extra', c.id, i + 1, r2.out.trim())
+      if (!r2.out.includes('AFFC-OK')) return { status: 'fail', step: i + 1, detail: r2.out.slice(0, 700), log: r2.out.slice(-3000) }
+    }
+    let plan: { id: string; cacheStatus: string }[] | undefined
+    if (process.env['PRED'] && refused === null && argv === tool && 'run' in step && !step.dry) {
+      const at = argv.indexOf('--')
+      const dry = at < 0 ? [...argv, '--dry', '--format', 'json'] : [...argv.slice(0, at), '--dry', '--format', 'json', ...argv.slice(at)]
+      const r0 = await sandboxed(root, cwd, dry, { ...adapter.env, ...(step.env ? Object.fromEntries(Object.entries(step.env).map(([k, v]) => [k, v.replaceAll('$ROOT', root)])) : {}) }, { hostProc: c.needs?.includes('sandbox') === true, bind: box, boxed })
+      try { plan = JSON.parse(r0.out.slice(r0.out.indexOf('{"'), r0.out.lastIndexOf('}') + 1)).tasks } catch { if (process.env['PRED'] === 'v') console.error('plan?', c.id, i + 1, r0.out.slice(0, 300)) }
+    }
     const r =
       refused === null
         ? await sandboxed(
@@ -564,6 +587,7 @@ async function play(c: Case, adapter: Adapter, root: string, box: string): Promi
             cwd,
             argv,
             {
+              ...(process.env['HOOK'] ? { GIT_INDEX_FILE: path.join(root, '.git/index'), GIT_PREFIX: '', GIT_EXEC_PATH: '/usr/lib/git-core', ...(process.env['HOOK'] === 'dir' ? { GIT_DIR: path.join(root, '.git') } : {}) } : {}),
               ...Object.fromEntries(
                 Object.entries(adapter.env).filter(
                   ([k]) => !(unread && (k === 'NO_COLOR' || adapter.plain?.includes(k))),
@@ -621,8 +645,123 @@ async function play(c: Case, adapter: Adapter, root: string, box: string): Promi
         status: 'fail',
         step: i + 1,
         detail: failed,
+        ...(process.env["SHOW"] ? (console.error(r.out.slice(0, 2500)), {}) : {}),
         log: `$ ${argv.join(' ')}\n${r.out}`.slice(-4000),
       }
+    if (plan !== undefined && r.exit === 0) {
+      const ran = new Set(marks.filter((l) => l.startsWith('+')).map((l) => l.slice(1)))
+      const hit = plan.filter((t) => t.cacheStatus.startsWith('hit') && ran.has(t.id)).map((t) => t.id)
+      const idle = plan.filter((t) => { const [pn, tn] = t.id.split('#'); const spec = ws.projects[pn!]?.tasks?.[tn!]; return spec?.command !== undefined && !spec.persistent && !t.cacheStatus.startsWith('hit') && !ran.has(t.id) }).map((t) => `${t.id}=${t.cacheStatus}`)
+      const none = [...ran].filter((id) => !plan!.some((t) => t.id === id))
+      if (process.env['PRED'] === 'v') console.error('pred', c.id, i + 1, plan.map((t) => `${t.id}=${t.cacheStatus}`).join(' '), 'ran', [...ran].join(' '))
+      if (hit.length + idle.length + none.length > 0) return { status: 'fail', step: i + 1, detail: `PRED said hit, ran: ${hit.join(' ')}; said not, did not run: ${idle.join(' ')}; not in the plan: ${none.join(' ')}`, log: r.out.slice(-3000) }
+    }
+    if (process.env['BACK'] && refused === null && r.exit === 0 && argv === tool && 'run' in step && !step.force && !step.dry && !step.readOnlyCache) {
+      const sh = async (cmd: string) => (await sandboxed(root, root, ['sh', '-c', cmd], {}, { bind: box, boxed })).out
+      const tree = () => sh("find . \\( -name .home -o -name .vx -o -name node_modules -o -name .git \\) -prune -o ! -name '.ran*' ! -name '*.ran' ! -name '.left*' \\( -type f -printf '%p %m ' -exec sh -c 'sha1sum < \"$1\"' _ {} \\; -o -type l -printf '%p -> %l\\n' \\) | LC_ALL=C sort")
+      const LIST = "git -c core.quotePath=false ls-files -co --exclude-standard | sort -u | grep -vE '(^|/)(node_modules|[.]home|[.]ran[^/]*|[.]left[^/]*)(/|$)|[.]ran$' | while IFS= read -r f; do if [ -L \"$f\" ] || [ -f \"$f\" ]; then printf '%s\\n' \"$f\"; fi; done"
+      const save = (n: string) => sh(`mkdir -p .home/bk; ${LIST} > .home/bk/${n}.l; tar -cf .home/bk/${n}.tar -T .home/bk/${n}.l`)
+      const load = (n: string) => sh(`${LIST} > .home/bk/now.l; while IFS= read -r f; do rm -f "$f"; done < .home/bk/now.l; tar -xmf .home/bk/${n}.tar`)
+      const e2 = { ...adapter.env, ...(step.env ? Object.fromEntries(Object.entries(step.env).map(([k, v]) => [k, v.replaceAll('$ROOT', root)])) : {}) }
+      const now = { argv: argv.join(' '), env: e2, tree: await tree(), n: `s${i}` }
+      await save(now.n)
+      const g = globalThis as unknown as Record<string, typeof now | undefined>
+      const prev = g[`back ${root}`]
+      const same = JSON.stringify(prev?.env) === JSON.stringify(e2)
+      if (prev !== undefined && prev.argv === now.argv && same)
+        for (const to of [prev, now]) {
+          await load(to.n)
+          for (const f of [RAN, ISOLATED_RAN]) await rm(path.join(root, f), { force: true })
+          await mkdir(path.dirname(path.join(root, ISOLATED_RAN)), { recursive: true })
+          const r2 = await sandboxed(root, cwd, argv, e2, { hostProc: c.needs?.includes('sandbox') === true, bind: box, boxed })
+          const after = await tree()
+          const m2: string[] = []
+          for (const f of [RAN, ISOLATED_RAN]) m2.push(...((await readMaybe(path.join(root, f))) ?? '').split('\n').filter((l) => l.startsWith('+')))
+          const bad = m2.filter((l) => { const [pn, tn] = l.slice(1).split('#'); const t = ws.projects[pn!]?.tasks?.[tn!]; return t && t.cache !== false && !t.persistent && (t.inputs || t.rootInputs || t.runtime) && (t.outputs || t.rootOutputs) })
+          const A = new Set(to.tree.split('\n')), B = new Set(after.split('\n'))
+          const diff = [...A].filter((l) => !B.has(l)).map((l) => '-' + l).concat([...B].filter((l) => !A.has(l)).map((l) => '+' + l))
+          if (r2.exit !== 0 || diff.length > 0 || bad.length > 0)
+            return { status: 'fail', step: i + 1, detail: `BACK ${to === prev ? 'back' : 'forth'} exit ${r2.exit} reran ${bad.join(' ')} ${diff.slice(0, 6).join(' ; ')}`, log: `${r.out}\n----\n${r2.out}\n${diff.join('\n')}`.slice(-4000) }
+        }
+      g[`back ${root}`] = now
+    }
+    if (process.env['COPY'] && refused === null && r.exit === 0 && argv === tool && 'run' in step && !step.force && !step.dry && !step.readOnlyCache) {
+      const box2 = realpathSync(mkdtempSync(path.join(BASE, `conf-copy-`)))
+      const root2 = box2 + root.slice(box.length)
+      const mv = (x: string) => x.replaceAll(box, box2)
+      try {
+        const cpArgs = process.env['COPY'] === 'plain' ? ['cp', '-rP'] : ['cp', '-a']
+        Bun.spawnSync([...cpArgs, `${box}/.`, box2])
+        const treeAt = async (rt: string, bx: string) => (await sandboxed(rt, rt, ['sh', '-c', "find . \\( -name .home -o -name .vx -o -name node_modules -o -name .git \\) -prune -o ! -name '.ran*' ! -name '*.ran' ! -name '.left*' \\( -type f -printf '%p ' -exec sh -c 'sha1sum < \"$1\"' _ {} \\; -o -type l -printf '%p -> %l\\n' \\) | LC_ALL=C sort"], {}, { bind: bx, boxed })).out
+        const e2 = Object.fromEntries(Object.entries({ ...adapter.env, ...(step.env ? Object.fromEntries(Object.entries(step.env).map(([k, v]) => [k, v.replaceAll('$ROOT', root)])) : {}) }).map(([k, v]) => [k, mv(String(v))]))
+        for (const f of [RAN, ISOLATED_RAN]) await rm(path.join(root2, f), { force: true })
+        await mkdir(path.dirname(path.join(root2, ISOLATED_RAN)), { recursive: true })
+        const before = await treeAt(root2, box2)
+        const r2 = await sandboxed(root2, mv(cwd), argv.map(mv), e2, { hostProc: c.needs?.includes('sandbox') === true, bind: box2, boxed })
+        const after = await treeAt(root2, box2)
+        const m2: string[] = []
+        for (const f of [RAN, ISOLATED_RAN]) m2.push(...((await readMaybe(path.join(root2, f))) ?? '').split('\n').filter((l) => l.startsWith('+')))
+        const bad = m2.filter((l) => { const [pn, tn] = l.slice(1).split('#'); const t = ws.projects[pn!]?.tasks?.[tn!]; return t && t.cache !== false && !t.persistent && (t.inputs || t.rootInputs || t.runtime) && (t.outputs || t.rootOutputs) })
+        const A = new Set(before.split('\n')), B = new Set(after.split('\n'))
+        const diff = [...A].filter((l) => !B.has(l)).map((l) => '-' + l).concat([...B].filter((l) => !A.has(l)).map((l) => '+' + l))
+        if (r2.exit !== 0 || diff.length > 0 || bad.length > 0)
+          return { status: 'fail', step: i + 1, detail: `COPY exit ${r2.exit} reran ${bad.join(' ')} ${diff.slice(0, 6).join(' ; ')}`, log: `${r.out}\n----\n${r2.out}\n${diff.join('\n')}`.slice(-4000) }
+      } finally {
+        removeBox(box2)
+      }
+    }
+    if (process.env['WIPE'] && refused === null && r.exit === 0 && argv === tool && 'run' in step && !step.force && !step.dry && !step.readOnlyCache) {
+      const tree = async () => (await sandboxed(root, root, ['sh', '-c', "find . \\( -name .home -o -name .vx -o -name node_modules -o -name .git \\) -prune -o ! -name '.ran*' ! -name '*.ran' ! -name '.left*' \\( -type f -printf '%p %m ' -exec sh -c 'sha1sum < \"$1\"' _ {} \\; -o -type l -printf '%p -> %l\\n' -o -type d -printf '%p/\\n' \\) | LC_ALL=C sort"], {}, { bind: box, boxed })).out
+      const before = await tree()
+      await sandboxed(root, root, ['sh', '-c', process.env['WIPE'] === 'mess' ? "git ls-files -oi --exclude-standard | grep -vE '(^|/)(node_modules|[.]vx|[.]home|[.]ran[^/]*|[.]left[^/]*)(/|$)|[.]ran$' | while IFS= read -r f; do [ -L \"$f\" ] || echo mess >> \"$f\"; done" : 'git clean -qfdX -e "!node_modules" -e "!.vx" -e "!.vx/cache" -e "!.vx/cache/**" -e "!.home" -e "!.home/**" -e "!.ran*" -e "!*.ran"' + ((process.env['WIPE'] === 'remote' || process.env['WIPE'] === 'late') ? '; rm -rf .vx/cache; find .home -mindepth 1 -maxdepth 1 ! -name .rem -exec rm -rf {} +; : > .ran' : '')], {}, { bind: box, boxed })
+      const wiped = await tree()
+      const e2 = { ...adapter.env, ...(step.env ? Object.fromEntries(Object.entries(step.env).map(([k, v]) => [k, v.replaceAll('$ROOT', root)])) : {}) }
+      if (process.env['WIPE'] === 'late') {
+        const r0 = await sandboxed(root, cwd, argv, { ...e2, VX_CACHE_DOWNLOAD: process.env['LATE'] ?? 'none' }, { hostProc: c.needs?.includes('sandbox') === true, bind: box, boxed })
+        if (r0.exit !== 0) return { status: 'fail', step: i + 1, detail: `LATE exit ${r0.exit}`, log: `${r.out}\n----\n${r0.out}`.slice(-4000) }
+      }
+      const r2 = await sandboxed(root, cwd, argv, e2, { hostProc: c.needs?.includes('sandbox') === true, bind: box, boxed })
+      const after = await tree()
+      const marks2 = process.env['WIPE'] !== 'remote' && process.env['WIPE'] !== 'late' ? [] : ((await readMaybe(path.join(root, RAN))) ?? '').split('\n').filter((l) => l.startsWith('+')).filter((l) => { const [pn, tn] = l.slice(1).split('#'); const t = ws.projects[pn!]?.tasks?.[tn!]; return t && t.cache !== false && !t.persistent && (t.inputs || t.rootInputs || t.runtime) && (t.outputs || t.rootOutputs) })
+      if (marks2.length > 0) return { status: 'fail', step: i + 1, detail: `REMOTE reran ${marks2.join(' ')} exit ${r2.exit} tree ${after === before}`, log: `${r.out}\n----\n${r2.out}`.slice(-4000) }
+      if (r2.exit !== 0 || after !== before) {
+        const A = new Set(before.split('\n')), B = new Set(after.split('\n'))
+        const diff = [...A].filter((l) => !B.has(l)).map((l) => '-' + l).concat([...B].filter((l) => !A.has(l)).map((l) => '+' + l))
+        return { status: 'fail', step: i + 1, detail: `WIPE exit ${r2.exit} wiped ${before !== wiped} ${diff.slice(0, 6).join(' ; ')}`, log: `${r.out}\n----\n${r2.out}\n${diff.join('\n')}`.slice(-4000) }
+      }
+    }
+    if (process.env['AFF'] && refused === null && 'run' in step) { const r3 = await sandboxed(root, root, ['bun', '/home/user/vxc/affc.mjs', 'snap', path.join(root, 'node_modules/.bin/vx'), path.join(root, '.home/aff.json'), ...whyIds], { ...adapter.env, AFFENV: JSON.stringify(step.env ?? {}), ...(step.env ? Object.fromEntries(Object.entries(step.env).map(([k, v]) => [k, v.replaceAll('$ROOT', root)])) : {}) }, { hostProc: c.needs?.includes('sandbox') === true, bind: box, boxed }); if (!r3.out.includes('AFFC-OK snap')) console.error('snap', c.id, i + 1, r3.out.trim().slice(0, 300)) }
+    if (process.env['WHY'] && refused === null && 'run' in step) {
+      const r2 = await whyRun('check')
+      if (!r2.out.includes('WHY-OK')) return { status: 'fail', step: i + 1, detail: `WHY ${r2.out.slice(0, 700)}`, log: `${r.out}\n----\n${r2.out}`.slice(-3000) }
+    }
+    if (process.env['CWDC'] && refused === null && 'run' in step) {
+      const r2 = await sandboxed(root, root, ['bun', '/home/user/vxc/cwdc.mjs', path.join(root, 'node_modules/.bin/vx'), ...whyIds], { ...adapter.env, ...(step.env ? Object.fromEntries(Object.entries(step.env).map(([k, v]) => [k, v.replaceAll('$ROOT', root)])) : {}) }, { hostProc: c.needs?.includes('sandbox') === true, bind: box, boxed })
+      if (process.env['CWDC'] === 'v') console.error(c.id, r2.out)
+      if (!r2.out.includes('CWDC-OK')) return { status: 'fail', step: i + 1, detail: `${r2.out.slice(0, 900)}`, log: r2.out.slice(-3000) }
+    }
+    if (process.env['LOCKC'] && refused === null && r.exit === 0 && 'run' in step) {
+      const r2 = await sandboxed(root, root, ['bun', '/home/user/vxc/lockc.mjs'], { ...adapter.env, ...(step.env ? Object.fromEntries(Object.entries(step.env).map(([k, v]) => [k, v.replaceAll('$ROOT', root)])) : {}) }, { hostProc: c.needs?.includes('sandbox') === true, bind: box, boxed })
+      if (!r2.out.includes('LOCKC-OK')) return { status: 'fail', step: i + 1, detail: `${r2.out.slice(0, 700)}`, log: r2.out.slice(-3000) }
+    }
+    if (process.env['SCOPE'] && refused === null && 'run' in step) {
+      const ids = Object.entries(ws.projects).flatMap(([n, p]) => Object.entries(p.tasks ?? {}).filter(([, t]) => !t.persistent).map(([t]) => `${n}#${t}`))
+      const r2 = await sandboxed(root, root, ['bun', '/home/user/vxc/scoped.mjs', path.join(root, 'node_modules/.bin/vx'), ...ids], { ...adapter.env, ...(step.env ? Object.fromEntries(Object.entries(step.env).map(([k, v]) => [k, v.replaceAll('$ROOT', root)])) : {}) }, { hostProc: c.needs?.includes('sandbox') === true, bind: box, boxed })
+      if (!r2.out.includes('SCOPED-OK')) return { status: 'fail', step: i + 1, detail: `SCOPE ${r2.out.slice(0, 700)}`, log: r2.out.slice(-3000) }
+    }
+    if (process.env['IDEM'] && refused === null && r.exit === 0 && argv === tool && 'run' in step && !step.force && !step.dry && !step.readOnlyCache) {
+      const tree = async () => (await sandboxed(root, root, ['sh', '-c', "find . -name .home -prune -o -name .vx -prune -o -name node_modules -prune -o -name .git -prune -o -type f ! -name '.ran*' ! -name '*.ran' -exec sha1sum {} + | sort -k2"], {}, { bind: box, boxed })).out
+      const before = await tree()
+      await rm(path.join(root, RAN), { force: true })
+      await rm(path.join(root, ISOLATED_RAN), { force: true })
+      const r2 = await sandboxed(root, cwd, argv, { ...adapter.env, ...(step.env ? Object.fromEntries(Object.entries(step.env).map(([k, v]) => [k, v.replaceAll('$ROOT', root)])) : {}) }, { hostProc: c.needs?.includes('sandbox') === true, bind: box, boxed })
+      const m2: string[] = []
+      for (const f of [RAN, ISOLATED_RAN]) m2.push(...((await readMaybe(path.join(root, f))) ?? '').split('\n').filter((l) => l.startsWith('+')))
+      const bad = m2.filter((l) => { const [pn, tn] = l.slice(1).split('#'); const t = ws.projects[pn!]?.tasks?.[tn!]; return t && t.cache !== false && !t.persistent && (t.inputs || t.rootInputs || t.runtime) && (t.outputs || t.rootOutputs) })
+      const after = await tree()
+      if (bad.length || r2.exit !== 0 || (after !== before && m2.length === 0))
+        return { status: 'fail', step: i + 1, detail: `IDEM reran ${bad.join(' ')} exit ${r2.exit} tree ${after === before}`, log: `${r.out}\n----\n${r2.out}\n${after === before ? '' : before + '\n--\n' + after}`.slice(-4000) }
+    }
   }
   return { status: 'pass' }
 }
