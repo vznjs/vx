@@ -944,6 +944,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'vx-migrate/remote-retry',
     'vx-migrate/script-command',
     'vx-migrate/script-hooks-skipped',
+    'vx-migrate/script-shell',
     'vx-migrate/scripts',
     'vx-migrate/scripts-lerna-packages',
     'vx-migrate/scripts-lifecycle-build',

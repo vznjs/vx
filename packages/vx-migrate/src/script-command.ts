@@ -375,6 +375,33 @@ export function pnpmSynced(
   return named.has(name) ? pnpmRun(name) : undefined
 }
 
+/**
+ * `command` in the shell the repo has its scripts run by (`script-shell`), or
+ * undefined where that is sh: `src/{a,b}.ts` named one file in dash, green.
+ * Forwarded arguments follow it, as they follow the script.
+ */
+export function inScriptShell(
+  command: string,
+  dir: string,
+  memo: Map<string, Owner>,
+): string | undefined {
+  const { manager, at } = ownerOf(dir, memo)
+  // Bun and Yarn 2+ run a script by a shell of their own.
+  if (manager !== 'npm' && manager !== 'pnpm' && manager !== 'yarn') return undefined
+  let shell: unknown
+  if (manager === 'pnpm')
+    try {
+      shell = yamlRecord(readIn(at, 'pnpm-workspace.yaml'))?.['scriptShell']
+    } catch {}
+  shell ??= /^\s*script-shell\s*=\s*["']?([^"'\n]*?)["']?\s*$/m.exec(
+    readIn(at, '.npmrc') ?? '',
+  )?.[1]
+  // Another one (`pwsh`, `fish`) reads no `"$@"`.
+  if (typeof shell !== 'string' || !/^(?:[\w./-]*\/)?(?:bash|zsh|ksh)$/.test(shell))
+    return undefined
+  return `${shell} -c ${shellQuote(takesArgs(command) ? `${command} "$@"` : command)} ${path.basename(shell)}`
+}
+
 /** The scripts each pnpm workspace syncs after, read once per mapping (its `memo`). */
 const syncedBy = new WeakMap<Map<string, Owner>, Map<string, ReadonlySet<unknown>>>()
 

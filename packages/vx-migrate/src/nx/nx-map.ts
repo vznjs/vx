@@ -31,6 +31,7 @@ import { withoutTakenBackBut } from '../glob-grammar.js'
 import { manifestGraph, type ManifestGraph } from '../manifest-graph.js'
 import { guardOutputs, mapRunCommands, NX_ENV_READY, shellQuote } from '../nx-command.js'
 import {
+  inScriptShell,
   pnpmSynced,
   npmConfigVars,
   npmVarsNamed,
@@ -326,6 +327,8 @@ type MapOpts = MapNxOptions & {
   readonly pnp: boolean
   /** `pnpmSynced` of a script in a directory. */
   readonly synced: (script: string, dir: string) => string | undefined
+  /** `inScriptShell` of a command in a directory. */
+  readonly inShell: (command: string, dir: string) => string | undefined
   /** The manager owning a directory, where it runs `pre` / `post` hooks; false where none (`runsScriptHooks`). */
   readonly hooks: (dir: string) => string | false
   /** Tasks per `syncGenerators` list, said once in the notes. */
@@ -426,6 +429,7 @@ export async function mapNxWorkspace(
     ),
     pnp: yarnPnp(root),
     synced: (script, dir) => pnpmSynced(script, dir, hookMemo),
+    inShell: (command, dir) => inScriptShell(command, dir, hookMemo),
     hooks: (dir) => runsScriptHooks(dir, hookMemo) ?? false,
     syncTasks: new Map(),
     ignoredOutputs:
@@ -1042,6 +1046,7 @@ function buildTask(
     dotenv,
     opts.pnp,
     (script) => opts.synced(script, meta.dir),
+    (command) => opts.inShell(command, meta.dir),
     opts.hooks(meta.dir),
     meta.packageJson,
     opts.manifestField,
@@ -1619,6 +1624,7 @@ function mapCommand(
   dotenv: TaskDotenv,
   pnp: boolean,
   syncedRun: (script: string) => string | undefined,
+  inShell: (command: string) => string | undefined,
   hooks: string | false,
   manifest: { readonly name?: unknown; readonly version?: unknown },
   manifestField: MapNxOptions['manifestField'],
@@ -1718,7 +1724,11 @@ function mapCommand(
         const runs = shell(guardOutputs(synced, outputsOptions), undefined).command
         return { ...mapped, env: {}, runs, runsScript: true }
       }
-      return runByManager(command, script) ? { ...mapped, runsScript: true } : mapped
+      if (runByManager(command, script)) return { ...mapped, runsScript: true }
+      const inOwn = inShell(command)
+      return inOwn === undefined
+        ? mapped
+        : { ...mapped, runs: shell(guardOutputs(inOwn, outputsOptions), undefined).command }
     }
     todos.push(
       body === undefined
