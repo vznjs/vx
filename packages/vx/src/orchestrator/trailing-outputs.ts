@@ -6,19 +6,10 @@
 // it waits (`settle`).
 
 import path from 'node:path'
+import type { ListedAtStart } from '../cache/index.js'
 import { isGroupTask, type TaskNode } from '../graph/index.js'
 import { lstatOrAbsent, relPosix, thrownMessage } from '../util/index.js'
 import { foldersAbove, headsOf } from './stable-keys.js'
-
-/** What git listed as the run began, root-relative. */
-export interface ListedAtStart {
-  /** The tracked links. */
-  readonly links: readonly string[]
-  /** The untracked and edited files; undefined when git did not say. */
-  readonly loose: readonly string[] | undefined
-  /** The ignored paths, a folder with its `/`. */
-  readonly ignored: readonly string[]
-}
 
 /** What keys still to be taken may read of the files that land meanwhile. */
 export interface LateKeys {

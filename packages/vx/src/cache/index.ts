@@ -125,6 +125,7 @@ export {
   lazyGitEnumeration,
   type LazyGitEnumeration,
   type GitEnumeration,
+  type ListedAtStart,
   type BlobSizeMemo,
   broughtByGit,
   ofACommit,

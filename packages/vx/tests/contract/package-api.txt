@@ -137,8 +137,9 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   switchedSince(sinceMs: number, dir: string): boolean
   ignoredOutputs: ReadonlySet<string>
   outputLinks: readonly string[]
-  listedAtStart:
-    |
+  listedAtStart: ListedAtStart | undefined
+  readerLinks: ReadonlyMap<string, string>
+  noteNew(asked: string, file: string): void
   knownNew(asked: string): string | undefined
   underIgnoredOutput(rel: string): boolean
   namedIgnored(abs: string): boolean
@@ -1667,6 +1668,12 @@ type KnownExecs<T extends ProjectConfig> = {
 export interface LentAccess {
   readonly token: string
   readonly expiresAt?: number
+}
+== type ListedAtStart (src/cache/git-inputs.ts)
+export interface ListedAtStart {
+  readonly links: readonly string[]
+  readonly loose: readonly string[] | undefined
+  readonly ignored: readonly string[]
 }
 == type LocalHistory (src/history/history.ts)
 export interface LocalHistory extends HistoryProvider {

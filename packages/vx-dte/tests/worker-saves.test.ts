@@ -248,10 +248,11 @@ for (const [how, page, cached] of [
         `dependsOn: ['lib#build'], ${CACHED.replace('dist', 'out')}`,
       )} } }`,
     })
-    expect(await dte('app#build')).not.toContain('[vx] app#build')
+    const said = async (): Promise<string> => Bun.stripANSI(await dte('app#build'))
+    expect(await said()).not.toContain('[vx] app#build')
     await sh(['git', 'checkout', '-q', '.'])
     await sh(['git', 'clean', '-fdXq', 'app'])
-    expect(await dte('app#build')).toMatch(/└─ app#build ── .*restored/)
+    expect(await said()).toMatch(/└─ app#build ── .*restored/)
     expect(await readFile(path.join(root, 'app/out/o'), 'utf8')).toBe('new\nnew\n')
   }, 60_000)
 

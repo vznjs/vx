@@ -1,0 +1,150 @@
+// What a worker may save under a key whose files, or whose outputs, lie behind a link.
+
+import { expect, it } from 'bun:test'
+import { readFile, symlink, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { namesPastLinks } from '../src/outputs.js'
+import { CACHED, commit, dte, root, sh, task, workspace } from './worker-fixture.js'
+
+const read = (f: string): Promise<string> => readFile(path.join(root, f), 'utf8')
+
+it('saves a build that names an uncached task’s output below a link', async () => {
+  await workspace({
+    '.gitignore': 'dist\ngen\n.vx/cache\n',
+    'lib/schema': 'one\n',
+    'lib/vx.config.mjs': `export default { name: 'lib', tasks: { gen: ${task('mkdir -p gen && cat schema > gen/v', "outputs: { files: ['gen/**'] }")} } }`,
+    'app/src/a': 'a',
+    'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
+      'mkdir -p dist && cat lnk/gen/v > dist/o',
+      `dependsOn: ['lib#gen'], ${CACHED.replace("'src/**'] }", "'src/**'], workspaceFiles: ['app/lnk/gen/**'], tasks: [] }")}`,
+    )} } }`,
+  })
+  await symlink('../lib', path.join(root, 'app/lnk'))
+  await commit()
+  const out = await dte('app#build')
+  expect(out).not.toContain('is not saved')
+  expect(await read('app/dist/o')).toBe('one\n')
+}, 60_000)
+
+for (const [as, reads] of [
+  ['that link', 'lib/dist/**'],
+  ['its real folder', 'lib/gen/**'],
+] as const)
+  it(`saves a build of an output declared through a link, read by ${as}`, async () => {
+    await workspace({
+      '.gitignore': 'app/dist\ngen\n.vx/cache\n',
+      'lib/schema': 'one\n',
+      'lib/vx.config.mjs': `export default { name: 'lib', tasks: { gen: ${task('mkdir -p gen && cat schema > gen/v', "outputs: { files: ['dist/**'] }")} } }`,
+      'app/src/a': 'a',
+      'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
+        'mkdir -p dist && cat ../lib/dist/v > dist/o',
+        `dependsOn: ['lib#gen'], ${CACHED.replace("'src/**'] }", `'src/**'], workspaceFiles: ['${reads}'], tasks: [] }`)}`,
+      )} } }`,
+    })
+    await symlink('gen', path.join(root, 'lib/dist'))
+    await commit()
+    expect(await dte('app#build')).not.toContain('is not saved')
+    expect(await read('app/dist/o')).toBe('one\n')
+    await writeFile(path.join(root, 'lib/schema'), 'two\n')
+    await commit()
+    await dte('app#build')
+    expect(await read('app/dist/o')).toBe('two\n')
+    expect(await dte('app#build')).toContain('up-to-date')
+  }, 60_000)
+
+it('saves no result that read ignored files through a link, which an uncached task made', async () => {
+  await workspace({
+    '.gitignore': 'dist\ntypes\n.vx/cache\n',
+    'lib/schema': 'one\n',
+    'lib/vx.config.mjs': `export default { name: 'lib', tasks: { gen: ${task('mkdir -p types && cat schema > types/t')} } }`,
+    'app/src/a': 'a',
+    'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
+      'mkdir -p dist && cat ../lib/types/t > dist/o',
+      `dependsOn: ['lib#gen'], ${CACHED.replace("'src/**'] }", "'src/**'], workspaceFiles: ['shared/**'], tasks: [] }")}`,
+    )} } }`,
+  })
+  await symlink('lib/types', path.join(root, 'shared'))
+  await commit()
+  await dte('app#build')
+  expect(await read('app/dist/o')).toBe('one\n')
+  await writeFile(path.join(root, 'lib/schema'), 'two\n')
+  await commit()
+  await dte('app#build')
+  expect(await read('app/dist/o')).toBe('two\n')
+}, 60_000)
+
+it('builds again behind a generator that rewrote a committed file read through a link', async () => {
+  await workspace({
+    'lib/schema': 'one\n',
+    'lib/types/t': 'one\n',
+    'lib/vx.config.mjs': `export default { name: 'lib', tasks: { gen: ${task('cat schema > types/t')} } }`,
+    'app/src/a': 'a',
+    'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
+      'mkdir -p dist && cat ../types/t > dist/o',
+      `dependsOn: ['lib#gen'], ${CACHED.replace("'src/**'] }", "'src/**'], workspaceFiles: ['types/**'], tasks: [] }")}`,
+    )} } }`,
+  })
+  await symlink('lib/types', path.join(root, 'types'))
+  await commit()
+  await dte('app#build')
+  expect(await read('app/dist/o')).toBe('one\n')
+  await writeFile(path.join(root, 'lib/schema'), 'two\n')
+  await commit()
+  await dte('app#build')
+  expect(await read('app/dist/o')).toBe('two\n')
+}, 60_000)
+
+it('takes from the cache behind a formatter of generated files read through a link', async () => {
+  await workspace({
+    'lib/schema': 'one\n',
+    'lib/types/t': 'fmt one\n',
+    'lib/rules': 'r',
+    'lib/vx.config.mjs': `export default { name: 'lib', tasks: {
+      gen: ${task('cat schema > types/t')},
+      fmt: ${task('sed -i "s/^/fmt /" types/t', "dependsOn: ['gen'], inputs: { files: ['rules'] }, outputs: { files: ['types/t'] }, cache: true")},
+    } }`,
+    'app/src/a': 'a',
+    'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
+      'mkdir -p dist && cat ../types/t > dist/o && date +%s%N > dist/at',
+      `dependsOn: ['lib#fmt'], ${CACHED.replace("'src/**'] }", "'src/**'], workspaceFiles: ['types/**'], tasks: [] }")}`,
+    )} } }`,
+  })
+  await symlink('lib/types', path.join(root, 'types'))
+  await commit()
+  await dte('app#build')
+  expect(await read('app/dist/o')).toBe('fmt one\n')
+  const built = await read('app/dist/at')
+  await sh(['git', 'checkout', '-q', '.'])
+  await dte('app#build')
+  expect(await read('app/dist/at')).toBe(built)
+}, 60_000)
+
+it('builds and saves nothing of a task refused for a link into a project whose files are still to come', async () => {
+  await workspace({
+    '.gitignore': 'dist\ngen\n.vx/cache\n',
+    'lib/src/a': 'a',
+    'lib/vx.config.mjs': `export default { name: 'lib', tasks: { gen: ${task('mkdir -p gen && echo one > gen/v', CACHED.replace('dist', 'gen'))} } }`,
+    'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
+      'mkdir -p dist && cat ../lib/gen/v > dist/o',
+      `dependsOn: ['lib#gen'], ${CACHED.replace("'src/**'] }", "'lnk/**'], tasks: [] }")}`,
+    )} } }`,
+  })
+  await symlink('../lib/gen', path.join(root, 'app/lnk'))
+  await commit()
+  const refused = 'app#build reads app/lnk in inputs.files, a link into the project lib'
+  await expect(dte('app#build')).rejects.toThrow(refused)
+  await sh(['git', 'clean', '-fdXq', 'app', 'lib'])
+  await expect(dte('app#build')).rejects.toThrow(refused)
+}, 60_000)
+
+it('tells an output declared through a link by where it lies, but none it excludes', async () => {
+  await workspace({ 'lib/gen/v': '', 'lib/gen/v.map': '' })
+  await symlink('gen', path.join(root, 'lib/dist'))
+  const has = namesPastLinks(root, 'lib', { files: ['dist/**', '!**/*.map'], workspaceFiles: [] })
+  expect(['dist/v', 'gen/v', 'gen/v.map', 'src/v'].map((f) => has(`lib/${f}`))).toEqual([
+    true,
+    true,
+    false,
+    false,
+  ])
+}, 60_000)

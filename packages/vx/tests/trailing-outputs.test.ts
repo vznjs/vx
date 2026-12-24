@@ -7,13 +7,9 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'bun:test'
+import type { ListedAtStart } from '../src/cache/index.js'
 import type { TaskNode } from '../src/graph/index.js'
-import {
-  lateKeys,
-  type ListedAtStart,
-  trailable,
-  TrailingOutputs,
-} from '../src/orchestrator/trailing-outputs.js'
+import { lateKeys, trailable, TrailingOutputs } from '../src/orchestrator/trailing-outputs.js'
 import { localWorkspaceSource } from './helpers/local-workspace.js'
 import { pluginSource } from './helpers/plugin.js'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
