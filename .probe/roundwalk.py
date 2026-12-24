@@ -123,6 +123,32 @@ def b_restore():
     """a hit of the old key laid while its page is committed"""
     commit(); edit()
     run(); commit(); edit()
+def b_kills():
+    """two to five runs in a row that never end well, text saved between and during them, the source sometimes put back"""
+    global src
+    first=src; how=[]
+    for _ in range(R.randint(2,5)):
+        x=R.choice(['kill','kill','killretry','fail','none']); how.append(x)
+        if R.random()<.5: edit()
+        elif R.random()<.3: w('p/src/d/a.txt',first); src=first
+        if R.random()<.4: write(); how[-1]+='+t'
+        pt=R.choice(['start1','wrote1'])
+        if x=='kill':
+            P=start('hold_'+pt)
+            if until(P,pt):
+                if R.random()<.5: write(); how[-1]+='@'+pt
+                kill(P)
+            end(P)
+        elif x=='killretry':
+            pt=pt.replace('1','2'); P=start('hold_'+pt,'fail1')
+            if until(P,pt):
+                if R.random()<.5: write(); how[-1]+='@'+pt
+                kill(P)
+            end(P)
+        elif x=='fail': run('fail1','fail2')
+        if R.random()<.15: commit(); how[-1]+=' commit'
+        if R.random()<.15: shutil.rmtree(W+'/p/dist',ignore_errors=True); how[-1]+=' rmdist'
+    H[-1]+=' ('+', '.join(how)+')'
 B=[b_none,b_text,b_killed,b_killedtext,b_failed,b_hit,b_rmdist,b_commit,b_stash,b_restore]
 def d_none(): run()
 def d_text1():   # text saved while a passing build waits, before it writes
@@ -197,6 +223,7 @@ def d_multi():
         rel('hold_'+p)
     end(P)
 D=[d_none,d_text1,d_text2,d_failtext,d_retrytext,d_bothfail,d_killretry,d_killtext,d_edit,d_back,d_folder,d_gitdist,d_gitsrc,d_commit,d_stash]
+if os.environ.get('KILLS')=='1': B=[b_kills]; D=[d_none,d_text2,d_killretry,d_edit]
 if os.environ.get('MULTI')=='1': D=[d_multi]
 if os.environ.get('ONLY'): D=[d for d in D if d.__name__ in os.environ['ONLY'].split(',')]
 if os.environ.get('SKIP'): D=[d for d in D if d.__name__ not in os.environ['SKIP'].split(',')]

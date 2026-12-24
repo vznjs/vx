@@ -1,5 +1,5 @@
 B="bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --compile-autoload-package-json --compile-autoload-tsconfig packages/vx/src/bin.ts --outfile"
-git fetch -q --depth 1 origin 39d38bfe1b980d52f193bdcafd27abcd171be217 && git worktree add -q --detach /tmp/pr 39d38bfe1b980d52f193bdcafd27abcd171be217
+git fetch -q --depth 1 origin c2f117a090b411614b3f948ea277ff60b450303c && git worktree add -q --detach /tmp/pr c2f117a090b411614b3f948ea277ff60b450303c
 (cd /tmp/pr && bun install --frozen-lockfile > /dev/null 2>&1; $B /tmp/vxpr | tail -1)
 one() { n=$1; shift; echo "$n | $* | $(env "$@" 2>&1 | grep -E '^(ok|WRONG|FAILS|HANG|WATCH|Trace)|Error|^\[vx\]' | cut -c1-600)"; }
 R="python3 .probe/roundwalk.py /tmp/vxpr"; W="python3 .probe/watchround.py /tmp/vxpr"
