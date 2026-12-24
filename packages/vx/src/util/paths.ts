@@ -1,6 +1,8 @@
 import { existsSync, lstatSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
+import { gitEnv } from './hide-env.js'
+import { executablePath } from './which.js'
 
 const IS_POSIX = path.sep === '/'
 
@@ -719,13 +721,13 @@ export function noteOutputsHeld(
 
 /**
  * Whether only a `**` that wandered into another repository matched `rel`, and no
- * task made it: `**\/gen/**` emptied the `gen` of a clone inside the checkout,
+ * task made it, or that repository keeps it in git: `**\/gen/**` emptied the `gen` of a clone inside the checkout,
  * committed files too, and a hit wrote old ones over a person's. A folder a
  * glob names is its own, whatever repository it is (`packages/*\/dist/**` over
  * a `dist` on the published branch), and so are a submodule and a clone that
  * holds a project of this workspace.
  */
-function strayMatcher(
+export function strayMatcher(
   globs: readonly string[],
   base: string | undefined,
 ): ((rel: string) => boolean) | undefined {
@@ -748,26 +750,47 @@ function strayMatcher(
     if (is === undefined) looked.set(dir, (is = otherRepository(path.join(base, dir))))
     return is
   }
+  const lists = new Map<string, ReadonlySet<string> | undefined>()
+  /** Whether the repository at `dir` keeps `rel`; yes where git cannot say. */
+  const keeps = (dir: string, rel: string): boolean => {
+    if (!lists.has(dir)) lists.set(dir, trackedFiles(path.join(base, dir)))
+    return lists.get(dir)?.has(rel.slice(dir.length + 1)) ?? true
+  }
   return (rel) => {
     if (named(rel)) return false
     let stray = false
     for (const { match, from, made } of matchers) {
       if (!match(rel)) continue
-      let other = false
-      for (let i = rel.indexOf('/'); i > 0 && !other; i = rel.indexOf('/', i + 1)) {
+      let other: string | undefined
+      for (let i = rel.indexOf('/'); i > 0 && other === undefined; i = rel.indexOf('/', i + 1)) {
         const dir = rel.slice(0, i)
         if (from !== '.' && !dir.startsWith(`${from}/`)) continue
         // From the folder the glob names down, all is its own.
         if (match(`${dir}/\0`)) break
-        other = isOther(dir)
+        if (isOther(dir)) other = dir
       }
-      if (!other || made?.rels.has(rel) === true) return false
-      const at = made === undefined ? undefined : ctimeOf(path.join(base, rel))
-      if (at !== undefined && at >= made!.from && at <= made!.to) return false
+      if (other === undefined) return false
       stray = true
+      if (made === undefined) continue
+      const at = made.rels.has(rel) ? undefined : (ctimeOf(path.join(base, rel)) ?? -1)
+      if (at !== undefined && (at < made.from || at > made.to)) continue
+      // A person's save or a pull there falls in the command's time too.
+      if (!keeps(other, rel)) return false
     }
     return stray
   }
+}
+
+/** The files the repository at `dir` has in git; undefined where it cannot say. */
+function trackedFiles(dir: string): ReadonlySet<string> | undefined {
+  const proc = Bun.spawnSync({
+    cmd: [executablePath('git'), 'ls-files', '-z'],
+    cwd: dir,
+    env: gitEnv(),
+    stdout: 'pipe',
+    stderr: 'ignore',
+  })
+  return proc.exitCode === 0 ? new Set(proc.stdout.toString().split('\0')) : undefined
 }
 
 function ctimeOf(abs: string): number | undefined {

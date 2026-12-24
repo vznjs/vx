@@ -169,6 +169,44 @@ it.each([
   TIMEOUT,
 )
 
+// vx took a save, or a pull, that fell in the command's time for the task's own
+// file, and a later hit wrote that text over a newer one.
+it.each(['files', 'workspaceFiles'])(
+  'a committed file saved in a clone while the task runs is not its output: %s',
+  async (kind) => {
+    const globs = `['**/gen/**']`
+    await generator(kind === 'files' ? `files: ${globs}` : `files: [], ${kind}: ${globs}`)
+    const config = await text('vx.config.mjs')
+    // The command stands for the person too: it saves the file while it runs.
+    await put(
+      'vx.config.mjs',
+      config.replace(
+        'cp in a/gen/t',
+        'cp in a/gen/t && cp in sdk/x/gen/t && cp in sdk/x/gen/own.ts',
+      ),
+    )
+    await put('.gitignore', '.vx/cache\nout\ngen\nsdk\n')
+    vx('lock')
+    await put('sdk/x/gen/own.ts', 'committed')
+    gitInitCommit(path.join(root, 'sdk'))
+    gitInitCommit(root)
+    vx('run', 'gen')
+    await put('in', 'two')
+    vx('run', 'gen')
+    await put('sdk/x/gen/own.ts', 'newer')
+    await put('in', 'one')
+    expect(vx('run', 'gen')).toContain('local 1↓')
+    expect([await text('sdk/x/gen/t'), await text('sdk/x/gen/own.ts')]).toEqual(['one', 'newer'])
+    // Committed there, what the task made is that repository's as well.
+    git(path.join(root, 'sdk'), 'add', '-A')
+    await put('sdk/x/gen/t', 'edited')
+    vx('run', 'gen')
+    expect(vx('run', 'gen')).toContain('local 1✓')
+    expect(await text('sdk/x/gen/t')).toBe('edited')
+  },
+  TIMEOUT,
+)
+
 it(
   'a worker, which plans nothing, finds the worktrees too',
   async () => {

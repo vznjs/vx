@@ -2066,8 +2066,10 @@ each path.
 - A git worktree inside the checkout that holds the workspace, such as
   `.claude/worktrees/feat`: no output glob from outside matches under it.
 - `**/gen/**` with another repository inside the checkout, such as a clone
-  in `vendor/lib`: the `**` takes only what the task itself wrote there,
-  so the clean never deletes that repository's files.
+  in `vendor/lib`: the `**` takes only what the task itself wrote there
+  and that repository does not have in git.
+- So neither the clean nor a hit touches your work in it. To write files it
+  has in git, name the folder: `vendor/lib/gen/**`.
 - A submodule, or a clone that holds a project of yours: `**` goes on in.
 - An outer input glob still matches inside a nested workspace, so an edit
   there re-keys the outer task.

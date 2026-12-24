@@ -44,6 +44,7 @@ import {
   restorableOutput,
   maskStreams,
   noteOutputsHeld,
+  strayMatcher,
   secretMask,
   span,
   splitNegations,
@@ -179,7 +180,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
   // awaited between them: the clean's own walk would only repeat it.
   let walked: { proj: Tree; ws: Tree } | undefined
   if (anyOutputs) {
-    const expected = hit.outputRows ?? []
+    const expected = withoutStrays(args, hit.outputRows ?? [])
     if (expected.length > 0) {
       // Two namespaces in the rows: bare rels are project outputs,
       // `workspace-outputs/<rel>` rows anchor at the workspace root.
@@ -1394,6 +1395,24 @@ function noteHeld(args: ExecuteArgs, rows: readonly { path: string }[]): void {
   noteOutputsHeld(args.node.projectDir, files, () => rows.map((r) => r.path))
   noteOutputsHeld(args.run.workspaceRoot, workspaceFiles, () =>
     rows.filter((r) => r.path.startsWith(prefix)).map((r) => r.path.slice(prefix.length)),
+  )
+}
+
+/**
+ * `rows` less what another repository took into its git since: no restore
+ * writes those, so they do not make the tree stale.
+ */
+function withoutStrays<R extends { path: string }>(
+  args: ExecuteArgs,
+  rows: readonly R[],
+): readonly R[] {
+  const { files = [], workspaceFiles = [] } = args.node.config.outputs ?? {}
+  const own = strayMatcher(files, args.node.projectDir)
+  const ws = strayMatcher(workspaceFiles, args.run.workspaceRoot)
+  if (own === undefined && ws === undefined) return rows
+  const prefix = WORKSPACE_OUTPUT_PREFIX
+  return rows.filter(({ path: p }) =>
+    p.startsWith(prefix) ? ws?.(p.slice(prefix.length)) !== true : own?.(p) !== true,
   )
 }
 
