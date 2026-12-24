@@ -1637,9 +1637,10 @@ function collideAcross(
         return
       }
       if (reaches(ws.id, files.id)) {
-        const own = wsGlobs.map((g) =>
-          at === '' ? g : g.startsWith(`${at}/`) ? g.slice(at.length + 1) : null,
-        )
+        const own = wsGlobs.map((spelled) => {
+          const g = spelled.replace(/^\.\//, '')
+          return at === '' ? g : g.startsWith(`${at}/`) ? g.slice(at.length + 1) : null
+        })
         if (own.every((g): g is string => g !== null)) {
           ;(ws.addsToOutputsOf ??= []).push(files.id)
           ;(files.outputsAddedToBy ??= []).push(...own)
