@@ -1,3 +1,66 @@
+diff --git a/packages/vx/src/cli/watch-fs.ts b/packages/vx/src/cli/watch-fs.ts
+index 6e179e6c9..3dc269669 100644
+--- a/packages/vx/src/cli/watch-fs.ts
++++ b/packages/vx/src/cli/watch-fs.ts
+@@ -490,7 +490,8 @@ function treeWatcher(
+   // was handled sends no second event (20 of 20, Bun 1.4.4): `git stash
+   // -u` then `pop`, or a rebase over the commit that adds a directory,
+   // left it unwatched until watch was restarted. A gone name is looked at
+-  // once more, past that moment.
++  // once more, past that moment, and so is a new folder: replaced twice in
++  // that moment, the watch stayed on the one in between.
+   const again = new Set<string>()
+   const lookAgain = (rel: string, name: string): void => {
+     const child = rel === '' ? name : `${rel}/${name}`
+@@ -498,13 +499,17 @@ function treeWatcher(
+     again.add(child)
+     setTimeout(() => {
+       again.delete(child)
+-      if (closed || watchers.has(child) || !watchers.has(rel)) return
++      if (closed || !watchers.has(rel)) return
+       let st: fs.Stats
+       try {
+         st = fs.lstatSync(path.join(root, child))
+       } catch {
+         return
+       }
++      if (watchers.has(child)) {
++        if (held.get(child) === folderId(st)) return
++        drop(child)
++      }
+       listener(child)
+       if (st.isDirectory()) watchDir(child, true)
+     }, LOOK_AGAIN_MS).unref()
+@@ -541,6 +546,7 @@ function treeWatcher(
+           drop(child)
+         }
+         watchDir(child, true)
++        lookAgain(rel, name)
+       }
+       const { id, handle } = watchFolder(abs, onEvent, () => drop(rel))
+       watchers.set(rel, handle)
+diff --git a/packages/vx/src/cli/watch-judge.ts b/packages/vx/src/cli/watch-judge.ts
+index cf89a0b3c..b6621f0de 100644
+--- a/packages/vx/src/cli/watch-judge.ts
++++ b/packages/vx/src/cli/watch-judge.ts
+@@ -392,7 +392,16 @@ export class ChangeJudge {
+    */
+   unseen(moved: readonly (string | null)[]): void {
+     for (const abs of moved)
+-      for (const p of abs === null ? [...this.pending.keys()] : [abs]) this.lastState.set(p, UNSEEN)
++      for (const p of abs === null ? [...this.pending.keys()] : [abs]) {
++        this.lastState.set(p, UNSEEN)
++        // macOS names only the folder that was put in place of another.
++        if (this.pending.has(p)) continue
++        for (const [dir, label] of this.pending)
++          if (p.startsWith(dir + path.sep)) {
++            this.pending.set(p, label)
++            break
++          }
++      }
+   }
+ 
+   /**
 diff --git a/packages/vx/src/memo/index.ts b/packages/vx/src/memo/index.ts
 index 1ded46a72..5906a339e 100644
 --- a/packages/vx/src/memo/index.ts
@@ -232,3 +295,39 @@ index 1b4045c64..19cb89ba1 100644
    it('names every input the task rewrote, three and a count', async () => {
      const files = ['a', 'b', 'c', 'd', 'e']
      await project(
+diff --git a/packages/vx/tests/watch-tree-linux.test.ts b/packages/vx/tests/watch-tree-linux.test.ts
+index 401332685..5966db065 100644
+--- a/packages/vx/tests/watch-tree-linux.test.ts
++++ b/packages/vx/tests/watch-tree-linux.test.ts
+@@ -72,6 +72,31 @@ describe.skipIf(process.platform !== 'linux')('the recursive arm on Linux', () =
+     }
+   })
+ 
++  // Bun drops an event that repeats the last one for its name in the same
++  // moment: the watch stayed on the version in between, and went deaf.
++  it('a folder replaced twice in a moment is watched as it ends up', async () => {
++    const t = await armed(async (dir) => {
++      await mkdir(path.join(dir, 'gen'))
++    })
++    const aside = await mkdtemp(path.join(os.tmpdir(), 'vx-tree-aside-'))
++    const gen = path.join(t.dir, 'gen')
++    try {
++      for (let round = 0; round < 60; round++) {
++        for (const n of [1, 2]) {
++          fs.mkdirSync(path.join(aside, `new${round}-${n}`))
++          fs.renameSync(gen, path.join(aside, `old${round}-${n}`))
++          fs.renameSync(path.join(aside, `new${round}-${n}`), gen)
++          await Bun.sleep(n === 1 ? round % 3 : 80)
++        }
++        await writeFile(path.join(gen, `f${round}`), 'x')
++        await until(() => t.seen.includes(`gen/f${round}`), `the write of round ${round}`)
++      }
++    } finally {
++      await t.end()
++      await rm(aside, { recursive: true, force: true })
++    }
++  }, 30_000)
++
+   // Each folder gone compared itself with every watch left: a build that
+   // clears 20,000 output folders stood still for many seconds under watch.
+   it('a tree removed costs each folder its own watch, not a look at all of them', async () => {
