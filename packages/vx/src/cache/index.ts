@@ -132,6 +132,7 @@ export {
   broughtByGit,
   ofACommit,
   indexOids,
+  stagedDeletions,
   storedOids,
   writeBlobsTo,
   liesAsRecorded,
