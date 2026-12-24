@@ -724,11 +724,11 @@ export class KeyedTasks {
    * rewrote a committed file on a worker had its reader hit the last commit's
    * build.
    */
-  keyedElsewhere(node: TaskNode, folded: readonly TaskOutcome[], root: string): boolean {
+  keyedElsewhere(node: TaskNode, folded: () => readonly TaskOutcome[], root: string): boolean {
     if (this.elsewhere.size === 0) return false
     if (this.misnamed.has(node.id)) return true
     const found =
-      folded.some((u) => this.misnamed.has(u.node.id)) ||
+      folded().some((u) => this.misnamed.has(u.node.id)) ||
       this.readsElsewhere(node, relPosix(root, node.projectDir), root)
     if (found) this.misnamed.add(node.id)
     return found

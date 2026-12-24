@@ -2074,10 +2074,13 @@ function reportWritten(
   files: readonly string[],
   w: NonNullable<Parameters<typeof cleanOutputs>[0]['written']>,
 ): void {
+  if (files.length === 0) return
+  const { windows } = w
+  if (windows.length === 0) return
   for (const f of files) {
     const at = lstatOrAbsent(f)?.mtimeMs
     if (at === undefined) continue
-    const i = w.windows.findIndex(([from, to]) => at >= from && at <= to)
+    const i = windows.findIndex(([from, to]) => at >= from && at <= to)
     if (i >= 0) w.onWritten(f, i)
   }
 }

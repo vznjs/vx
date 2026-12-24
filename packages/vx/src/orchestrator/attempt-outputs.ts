@@ -1902,17 +1902,21 @@ function upstreamWrites(
   attempt: number,
   base: string,
 ): { written: Parameters<typeof cleanOutputs>[0]['written']; say: () => void } {
-  const writers = attempt === 1 ? ranBefore(args) : []
+  // Asked at the first file a clean deletes: the walk passes every group below the task.
+  let known: ReturnType<typeof ranBefore> | undefined
+  const writers = (): ReturnType<typeof ranBefore> => (known ??= ranBefore(args))
   const found = new Map<string, string[]>()
   const { id: self } = args.node
   return {
     written:
-      writers.length === 0
+      attempt !== 1
         ? undefined
         : {
-            windows: writers.map((w) => w.window),
+            get windows() {
+              return writers().map((w) => w.window)
+            },
             onWritten: (abs, i) => {
-              const id = writers[i]!.id
+              const id = writers()[i]!.id
               let files = found.get(id)
               if (files === undefined) found.set(id, (files = []))
               files.push(relPosix(base, abs))

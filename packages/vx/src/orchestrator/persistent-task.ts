@@ -95,10 +95,10 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
   // Carried to what folds this server's key, as a task's outcome carries it:
   // without it a dependant behind a keyed server saved under a key that
   // folds a keyless one, an entry no later run reads.
-  const { keylessBy, foldedTasks } = keylessOf(node, args.upstream)
+  const { keylessBy, unkeyed: unkeyedTask } = keylessOf(node, args.upstream)
   // Nor may one be saved under the key of a server started on files its key
   // does not describe.
-  const unkeyed = foldedTasks.some((u) => u.cache?.unkeyed === true)
+  const unkeyed = unkeyedTask !== undefined
   const keyless =
     keylessBy === undefined && !unkeyed
       ? {}
