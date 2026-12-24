@@ -34,6 +34,7 @@ import {
   gitDirty,
   gitFiles,
   gitIgnored,
+  indexStamp,
   isLink,
   gitIgnoredDirs,
   makeFence,
@@ -2042,18 +2043,6 @@ const plural = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' 
 export function lockStamp(workspaceRoot: string): string {
   try {
     const st = fs.statSync(path.join(workspaceRoot, LOCKFILE_NAME))
-    return `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`
-  } catch {
-    return ''
-  }
-}
-
-/** Git's index file's identity, `''` when there is none: a commit, checkout, stash or reset rewrites it. */
-export function indexStamp(workspaceRoot: string): string {
-  const index = repoFacts(workspaceRoot)?.indexFile
-  if (index === undefined) return ''
-  try {
-    const st = fs.statSync(path.resolve(workspaceRoot, index))
     return `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`
   } catch {
     return ''

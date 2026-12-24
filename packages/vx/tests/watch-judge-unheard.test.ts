@@ -5,6 +5,8 @@
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { gitFiles } from '../src/cli/watch-filter.js'
+import { gitIn } from './helpers/workspace.js'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
 import { ChangeJudge } from '../src/cli/watch-judge.js'
 import { fsClockNow } from '../src/memo/index.js'
@@ -106,4 +108,76 @@ it('a file deleted from a folder that came in whole is a change; a write probe i
   // CONTROL: vim's, in a folder there from the start.
   judge.pending.set(path.join(src, '4913'), 'src/4913')
   expect(judge.judge()).toBeUndefined()
+})
+
+/** A cycle whose command writes the committed page, `back` putting the old one there again; what the next judgements find. */
+async function pageCycles(back: 'during' | 'after', byGit: boolean, cycles = 1) {
+  const page = path.join(root, 'page.html')
+  await writeFile(page, 'old')
+  const git = gitIn(root)
+  git('config', 'user.email', 'a@b.c')
+  git('config', 'user.name', 'a')
+  git('add', '-A')
+  git('commit', '-qm', 'page')
+  const atArm = gitFiles(root)!
+  const judge = new ChangeJudge({
+    workspaceRoot: root,
+    armedAt: fsClockNow(root),
+    held: () => false,
+    uncached: () => new Set(),
+    existedAtArm: atArm.listed,
+    trackedAtArm: atArm.tracked,
+    declaredOutput: (p) => p === page,
+  })
+  judge.seed(page)
+  const found: (string | undefined)[] = []
+  judge.begin(fsClockNow(root))
+  for (let i = 0; i < cycles; i++) {
+    const cycle = judge.cycle!
+    // A write's time runs up to a tick behind the clock that dates the cycle.
+    await Bun.sleep(20)
+    const close = cycle.windows.open('build', root, 'project')
+    const heard = (): void => {
+      judge.pending.set(page, 'page.html')
+      judge.sawEvent(page)
+    }
+    const old = async (): Promise<void> => {
+      if (byGit) git('checkout', '--', 'page.html')
+      else await writeFile(page, 'old')
+      heard()
+    }
+    await writeFile(page, `new ${i}`)
+    heard()
+    if (back === 'during') await old()
+    close()
+    cycle.to = Date.now() + 1
+    if (back === 'after') {
+      await Bun.sleep(100)
+      await old()
+    }
+    found.push(judge.judge())
+    // No change: the loop is idle, and the next save starts a cycle.
+    if (found.at(-1) === undefined) judge.begin(fsClockNow(root))
+  }
+  return found
+}
+
+for (const back of ['during', 'after'] as const) {
+  it(`a committed output git takes back ${back} the run is a change`, async () => {
+    expect(await pageCycles(back, true)).toEqual(['page.html'])
+  })
+
+  it(`the same page written again ${back} the run, git untouched, is none`, async () => {
+    expect(await pageCycles(back, false)).toEqual([undefined])
+  })
+}
+
+it('an output taken back every cycle starts three in a row, not a loop', async () => {
+  expect(await pageCycles('during', true, 5)).toEqual([
+    'page.html',
+    'page.html',
+    'page.html',
+    undefined,
+    'page.html',
+  ])
 })

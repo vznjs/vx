@@ -4,6 +4,7 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import { repoFacts } from '../cache/index.js'
 import {
   checkIgnoreSync,
   asTrees,
@@ -837,5 +838,17 @@ export function isLink(abs: string): boolean {
     return fs.lstatSync(abs).isSymbolicLink()
   } catch {
     return false
+  }
+}
+
+/** Git's index file's identity, `''` when there is none: a commit, checkout, stash or reset rewrites it. */
+export function indexStamp(workspaceRoot: string): string {
+  const index = repoFacts(workspaceRoot)?.indexFile
+  if (index === undefined) return ''
+  try {
+    const st = fs.statSync(path.resolve(workspaceRoot, index))
+    return `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`
+  } catch {
+    return ''
   }
 }

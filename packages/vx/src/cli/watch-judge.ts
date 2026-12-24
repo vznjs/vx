@@ -9,7 +9,7 @@ import { filesBehind } from '../cache/index.js'
 import { commandWindows, type CommandWindows } from '../orchestrator/index.js'
 import { printable, xxh3 } from '../util/index.js'
 import * as ui from '../ui/index.js'
-import { gitIgnored, gitSpeller, gitTracks } from './watch-filter.js'
+import { gitIgnored, gitSpeller, gitTracks, indexStamp } from './watch-filter.js'
 import { WATCH_PROBE, modifiedBefore } from './watch-fs.js'
 
 const ABSENT = -1n
@@ -287,6 +287,14 @@ export class ChangeJudge {
   /** The same, by folder, where each cycle's file is another one: a log named by its time. */
   private readonly filesIn = { dir: '', n: 0 }
   private readonly noticed = new Set<string>()
+  /** Committed outputs this cycle's commands rewrote (`outputWritten`). */
+  private readonly rewritten = new Set<string>()
+  /** Those that then stood as before the cycle, or were written after its run: git's doing if its index moved. */
+  private readonly maybeTakenBack = new Set<string>()
+  private indexAtBegin = ''
+  /** How many cycles in a row each output git took back has started: this one's, and the last one's. */
+  private takenBack = new Map<string, number>()
+  private takenBackLast = new Map<string, number>()
   /** The inputs the last cycle's run moved under its keys (`drifted`). */
   private driftedLast = new Set<string>()
   /** What a path written before the cycle began was when its late event came (a poll's). */
@@ -361,6 +369,13 @@ export class ChangeJudge {
     // Written before the cycle began and heard after it, a poll's sweep being up
     // to one interval late: the run read this state, and no judgement saw it.
     if (t < c.from) this.late.set(abs, settledState(abs))
+    if (
+      t > c.to &&
+      this.lastState.has(abs) &&
+      c.windows.writerDuring('', abs, c.from, c.to) !== undefined &&
+      this.committedOutput(abs)
+    )
+      this.maybeTakenBack.add(abs)
     if (t < c.from || t > c.to) return
     // Heard late, a deletion may be any command's of the cycle that has ended
     // since: a task emptying a folder a later one fills ran the loop for ever.
@@ -377,10 +392,45 @@ export class ChangeJudge {
         !this.serverMayHaveWritten(abs)
       )
         this.movedMidCycle.add(abs)
+      if (was !== undefined && was >= 0n) this.outputWritten(abs, was)
       return
     }
     if (this.serverMayHaveWritten(abs)) return
     this.lastState.set(abs, UNSEEN)
+  }
+
+  private committedOutput(abs: string): boolean {
+    return this.ctx.declaredOutput?.(abs) === true && this.tracked(abs)
+  }
+
+  /**
+   * A committed output written while its command ran: rewritten, then as it
+   * stood before the cycle (`was`). `git checkout -- dist` does that, and so
+   * does a tool that writes the same page every run; git's index tells them
+   * apart (`takeBacks`).
+   */
+  private outputWritten(abs: string, was: bigint): void {
+    if (!this.committedOutput(abs)) return
+    if (settledState(abs) !== was) this.rewritten.add(abs)
+    else if (this.rewritten.has(abs)) this.maybeTakenBack.add(abs)
+  }
+
+  /**
+   * Outputs git took back under the run, or after it and before this
+   * judgement, are changes whatever they settle to: judged against the state
+   * before the run, the old page read as "the same" and stood. Three cycles in
+   * a row at most: an editor's `git status` moves the index as well, and beside
+   * a tool that rewrites its page in steps the loop would never end.
+   */
+  private takeBacks(): void {
+    if (this.maybeTakenBack.size > 0 && indexStamp(this.ctx.workspaceRoot) !== this.indexAtBegin)
+      for (const abs of this.maybeTakenBack) {
+        const n = (this.takenBackLast.get(abs) ?? 0) + 1
+        if (n > 3) continue
+        this.takenBack.set(abs, n)
+        this.lastState.set(abs, UNSEEN)
+      }
+    this.maybeTakenBack.clear()
   }
 
   /**
@@ -660,6 +710,11 @@ export class ChangeJudge {
 
   /** A cycle starts at `at` (`cycle`), its copies' states as its run reads them (`resettle`). */
   begin(at: number = this.ctx.clock?.() ?? Date.now()): void {
+    this.rewritten.clear()
+    this.maybeTakenBack.clear()
+    this.takenBackLast = this.takenBack
+    this.takenBack = new Map()
+    this.indexAtBegin = indexStamp(this.ctx.workspaceRoot)
     this.cycle = { from: at, to: Infinity, windows: commandWindows() }
     this.resettle()
   }
@@ -669,6 +724,7 @@ export class ChangeJudge {
     const at = this.ctx.clock?.() ?? Date.now()
     const ignored = gitIgnored(this.ctx.workspaceRoot, [...this.pending.keys()])
     const spell = gitSpeller(this.ctx.workspaceRoot)
+    this.takeBacks()
     let first: string | undefined
     let firstAbs: string | undefined
     let firstIsFile = false
