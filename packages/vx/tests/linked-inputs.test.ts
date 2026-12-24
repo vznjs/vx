@@ -34,6 +34,7 @@ const logger: Logger = {
 }
 
 beforeEach(async () => {
+  said = []
   root = await makeWorkspace({ prefix: 'vx-linked-' })
   outside = await mkdtemp(path.join(os.tmpdir(), 'vx-linked-outside-'))
   await mkdir(path.join(root, 'shared'), { recursive: true })
@@ -1489,3 +1490,84 @@ function bound(
     },
   )
 }
+
+// vx fills an uncached library's folder again on each run, so the folder's time
+// was always new, and everything above the package with the link ran each run.
+it.each([
+  ['the library', '../../lib/gen', false],
+  ['a link at the root', '../../../gen', false],
+  ['the library, in a workspace behind a link', '../../lib/gen', true],
+])(
+  'a package over one that links to an uncached library, through %s, is built once',
+  async (_, to, behind) => {
+    const project = (name: string, command: string, more: string): Promise<string> =>
+      addProject(root, name, {
+        files: { own: name },
+        config: `export default { tasks: { build: { exec: { command: '${command}' }, ${more} } } }`,
+      })
+    const lib = await project(
+      'lib',
+      'mkdir -p gen && cp own gen/t',
+      `inputs: { files: ['own'] }, outputs: { files: ['gen/**'] }`,
+    )
+    const over = (dep: string): string =>
+      `dependsOn: ['${dep}#build'], inputs: { files: ['own', 'src/**'] }, outputs: { files: ['out.txt'] }, cache: true`
+    const ui = await project('ui', 'cat own src/gen/t > out.txt', over('lib'))
+    const top = await project('top', 'cat own ../ui/out.txt > out.txt', over('ui'))
+    await mkdir(path.join(ui, 'src'))
+    await symlink(to, path.join(ui, 'src/gen'))
+    await symlink('packages/lib/gen', path.join(root, 'gen'))
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\nout.txt\npackages/lib/gen\n')
+    const cwd = behind ? path.join(root, 'here') : root
+    if (behind) await symlink('.', cwd)
+    commit('all')
+    const ran = async (): Promise<string[]> => {
+      const r = await run({ cwd, tasks: ['top#build'], log: logger })
+      return r.outcomes.filter((o) => o.status === 'success').map((o) => o.node.projectName)
+    }
+    expect((await ran()).toSorted()).toEqual(['lib', 'top', 'ui'])
+    expect(await ran()).toEqual(['lib'])
+    await writeFile(path.join(top, 'own'), 'edited')
+    expect((await ran()).toSorted()).toEqual(['lib', 'top'])
+    expect(await ran()).toEqual(['lib'])
+    await writeFile(path.join(lib, 'own'), 'edited')
+    expect((await ran()).toSorted()).toEqual(['lib', 'top', 'ui'])
+    expect(await readFile(path.join(top, 'out.txt'), 'utf8')).toBe('editeduiedited')
+  },
+  TIMEOUT,
+)
+
+it(
+  'the last file behind a link, deleted while a task may write there, is no saved build',
+  async () => {
+    const project = (name: string, command: string, more: string): Promise<string> =>
+      addProject(root, name, {
+        files: { own: name },
+        config: `export default { tasks: { build: {
+          exec: { command: '${command}' }, inputs: { files: ['own', 'src/**'] }, ${more} } } }`,
+      })
+    const saved = `outputs: { files: ['out.txt'] }, cache: true`
+    const ui = await project('ui', 'cat own src/hand/f > out.txt', saved)
+    // Stands for the person who deletes the file, while a task runs that may
+    // write beside it. It fails: it leaves nothing there.
+    await project(
+      'rm',
+      'rm ../../hand/f',
+      `dependsOn: ['ui#build'], outputs: { files: [], workspaceFiles: ['hand/m*'], clean: false }`,
+    )
+    const top = await project(
+      'top',
+      'sleep 0.5; cat own ../ui/out.txt > out.txt',
+      `dependsOn: ['ui#build'], ${saved}`,
+    )
+    await mkdir(path.join(root, 'hand'))
+    await writeFile(path.join(root, 'hand/f'), 'by hand')
+    await mkdir(path.join(ui, 'src'))
+    await symlink('../../../hand', path.join(ui, 'src/hand'))
+    commit('all')
+    await run({ cwd: root, tasks: ['top#build', 'rm#build'], log: logger })
+    expect(await readFile(path.join(top, 'out.txt'), 'utf8')).toBe('topuiby hand')
+    expect(said.filter((l) => l.includes('top#build') && l.includes('not saved'))).toHaveLength(1)
+  },
+  TIMEOUT,
+)

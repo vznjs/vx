@@ -736,11 +736,12 @@ it("an uncached codegen's write into a dependency's inputs leaves the dependant 
 
 // The note of what the run wrote names the real file, and the link was asked for.
 it.each([
-  ['saved', true],
-  ['unsaved after an edit beside it mid-run', false],
+  ['saved', true, false],
+  ['saved in a workspace behind a link', true, true],
+  ['unsaved after an edit beside it mid-run', false, false],
 ])(
   "an uncached codegen's write behind a linked input leaves the dependant %s",
-  async (_, saved) => {
+  async (_, saved, behind) => {
     await addProject(root, 'lib', {
       config: `export default { tasks: {
       gen: { exec: { command: 'sleep 0.1; cat schema > ../../conf/gen.txt' }, inputs: { files: ['schema'] }, outputs: { files: [], workspaceFiles: ['conf/gen.txt'] } },
@@ -760,10 +761,12 @@ it.each([
     })
     await Bun.write(path.join(root, 'conf/hand'), 'H\n')
     await symlink('conf', path.join(root, 'lnk'))
+    const cwd = behind ? path.join(root, 'here') : root
+    if (behind) await symlink('.', cwd)
     git(root, 'add', '-A')
     git(root, 'commit', '-qm', 'init')
     const build = async (): Promise<string | undefined> => {
-      const r = await run({ cwd: root, tasks: ['app#build'], log: logger })
+      const r = await run({ cwd, tasks: ['app#build'], log: logger })
       expect(r.ok).toBe(true)
       return r.outcomes.find((o) => o.node.id === 'app#build')?.status
     }
