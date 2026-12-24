@@ -752,6 +752,9 @@ export function outputMatcher(globs: readonly string[]): (rel: string) => boolea
 // directory of a glob that matches it (`.output/**`), for a workspace glob
 // one that holds no project (`setProjectRels`, set as a run loads them)
 export function setProjectRels(workspaceRoot: string, rels: readonly string[]): void
+// The folders root globs start in that hold a project: what a distributed run
+// sends its workers, which load no projects
+export function projectFoldersOf(globs: readonly string[]): string[]
 export function outputExcluded(
   globs: readonly string[],
   scope: 'project' | 'workspace',

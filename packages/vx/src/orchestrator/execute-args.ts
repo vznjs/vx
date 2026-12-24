@@ -89,5 +89,6 @@ export function hashArgsOf(args: ExecuteArgs): ComputeHashArgs {
     gitFilesCache: run.gitFilesCache,
     hashCache: run.hashCache,
     closure: run.closure,
+    trailing: run.trailing,
   }
 }

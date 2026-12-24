@@ -1,10 +1,11 @@
 // What a worker may save under a key whose files, or whose outputs, lie behind a link.
 
 import { expect, it } from 'bun:test'
-import { readFile, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { CORE_BIN, DTE, LOCAL } from './local-e2e-fixture.js'
 import { namesPastLinks } from '../src/outputs.js'
-import { CACHED, commit, dte, root, sh, task, workspace } from './worker-fixture.js'
+import { CACHED, commit, dte, root, sh, task, withStore, workspace } from './worker-fixture.js'
 
 const read = (f: string): Promise<string> => readFile(path.join(root, f), 'utf8')
 
@@ -147,4 +148,131 @@ it('tells an output declared through a link by where it lies, but none it exclud
     false,
     false,
   ])
+}, 60_000)
+
+// The remote's build of the first task was not the run's, so a worker asked for
+// it twice: laid the second time over the page the second task had written since,
+// it gave the app the committed page, green and saved (2026-12-24).
+it('builds an app from the last of two tasks that fill one committed folder', async () => {
+  const page = (n: number, deps: string): string =>
+    task(
+      `mkdir -p dist; cp src/${n} dist/${n}`,
+      `dependsOn: [${deps}], inputs: { files: ['src/${n}'] }, outputs: { files: ['dist/**'], clean: false }, cache: true`,
+    )
+  await withStore(async () => {
+    await workspace({}, true)
+    const run = () =>
+      sh([CORE_BIN, 'run', 'app#build'], {
+        VX_DTE_RUN: crypto.randomUUID(),
+        VX_CACHE_POLICY: 'local:rw,remote:rw',
+      })
+    const at = (f: string): string => path.join(root, f)
+    const config = await readFile(at('.vx/workspace.mjs'), 'utf8')
+    const files = {
+      '.vx/workspace.mjs': config.replace(
+        'default {',
+        'default { run: { rules: { exclusiveOutputs: false } },',
+      ),
+      '.gitignore': '.vx/cache\nout\n',
+      'lib/vx.config.mjs': `export default { name: 'lib', tasks: { one: ${page(1, '')}, two: ${page(2, "'one'")} } }`,
+      'lib/src/1': '1',
+      'lib/src/2': 'old',
+      'app/src/a': 'a',
+      'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
+        'mkdir -p out; cp ../lib/dist/* out/',
+        `dependsOn: ['lib#two'], inputs: { files: ['src/**'] }, outputs: { files: ['out/**'] }, cache: true`,
+      )} } }`,
+    }
+    for (const [f, text] of Object.entries(files)) {
+      await mkdir(path.dirname(at(f)), { recursive: true })
+      await writeFile(at(f), text)
+    }
+    await commit()
+    await run()
+    await commit()
+    await writeFile(at('lib/src/2'), 'new')
+    await run()
+    expect(await readFile(at('app/out/2'), 'utf8')).toBe('new')
+    await sh([CORE_BIN, 'run', 'lib#one', '--force', '--cache-policy', 'local:rw,remote:'])
+    await writeFile(at('app/src/a'), 'b')
+    await run()
+    expect(await readFile(at('app/out/2'), 'utf8')).toBe('new')
+    // The second one run by the same worker, not laid.
+    await sh([CORE_BIN, 'run', 'lib#one', '--force', '--cache-policy', 'local:rw,remote:'])
+    await writeFile(at('lib/src/2'), 'newer')
+    await run()
+    expect(await readFile(at('app/out/2'), 'utf8')).toBe('newer')
+  })
+}, 60_000)
+
+// Its files went into the link's entry, which put them back over every later build of them.
+it('refuses an output that is a link into another task’s, as one machine does', async () => {
+  const gen = task('mkdir -p gen && cat src/x > gen/x', CACHED.replace('dist', 'gen'))
+  const link = task(
+    'rm -f current && ln -s gen current',
+    "dependsOn: ['gen'], inputs: { files: ['vx.config.mjs'], tasks: [] }, outputs: { files: ['current'] }, cache: true",
+  )
+  await workspace({
+    '.gitignore': 'gen\ncurrent\n.vx/cache\n',
+    'lib/src/x': 'one\n',
+    'lib/vx.config.mjs': `export default { name: 'lib', tasks: { gen: ${gen}, link: ${link} } }`,
+  })
+  await expect(dte('lib#link')).rejects.toThrow(
+    'so the output "current" lands at "gen", inside lib#gen\'s "gen/**"',
+  )
+}, 60_000)
+
+// A run learns the projects as it loads them, and a worker loads none: it
+// took the packages installed there for old outputs, and removed them.
+it('keeps what is installed in a package another task generates', async () => {
+  const has = 'cat ../sdk/node_modules/dep/v'
+  const gen = task(
+    `${has} > /dev/null && mkdir -p ../sdk/src && cat src/x > ../sdk/src/x`,
+    "inputs: { files: ['src/**'] }, outputs: { files: [], workspaceFiles: ['sdk/**', '!sdk/dist/**', '!sdk/{package.json,vx.config.mjs,own}'] }, cache: true",
+  )
+  const build = task(
+    `mkdir -p dist && ${has} > dist/dep && cat src/x own > dist/x`,
+    "dependsOn: ['lib#gen'], inputs: { files: ['own'] }, outputs: { files: ['dist/**'] }, cache: true",
+  )
+  const install = 'mkdir -p sdk/node_modules/dep && echo in > sdk/node_modules/dep/v'
+  await workspace({
+    '.gitignore': 'dist\nsdk/src\nnode_modules\n.vx/cache\n',
+    '.vx/workspace.mjs': `import { dte } from ${JSON.stringify(DTE)}
+import { local } from ${JSON.stringify(LOCAL)}
+export default { plugins: [dte({ workers: { linux: { machines: { small: { max: 1, cpu: 2, memory: '1GB' } } } }, adapter: local({ prepare: '${install}' }) })] }
+`,
+    'package.json': JSON.stringify({ name: 'ws', private: true, workspaces: ['lib', 'sdk'] }),
+    'lib/package.json': JSON.stringify({ name: 'lib' }),
+    'lib/src/x': 'one\n',
+    'lib/vx.config.mjs': `export default { name: 'lib', tasks: { gen: ${gen} } }`,
+    'sdk/own': 'a\n',
+    'sdk/package.json': JSON.stringify({ name: 'sdk' }),
+    'sdk/vx.config.mjs': `export default { name: 'sdk', tasks: { build: ${build} } }`,
+  })
+  await dte('sdk#build')
+  expect([await read('sdk/dist/dep'), await read('sdk/dist/x')]).toEqual(['in\n', 'one\na\n'])
+  // Its generated files laid there from the cache, not made.
+  await writeFile(path.join(root, 'sdk/own'), 'b\n')
+  await commit()
+  await dte('sdk#build')
+  expect([await read('sdk/dist/dep'), await read('sdk/dist/x')]).toEqual(['in\n', 'one\nb\n'])
+}, 60_000)
+
+// Told by the link's own name, which the glob does not match, the first text was every later run's hit.
+it('saves no build that linked a shared folder into its sources', async () => {
+  await workspace({
+    'shared/deep/x.txt': 'one\n',
+    'app/src/in.txt': 'a\n',
+    'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
+      'ln -sfn ../../shared src/v && mkdir -p dist && cat src/v/deep/x.txt > dist/o',
+      CACHED.replace('src/**', 'src/**/*.txt'),
+    )} } }`,
+  })
+  expect(await dte('app#build')).toContain('app/src/v/deep/x.txt')
+  expect(await read('app/dist/o')).toBe('one\n')
+  await sh(['git', 'clean', '-fdq', 'app'])
+  await writeFile(path.join(root, 'shared/deep/x.txt'), 'two\n')
+  await commit()
+  await dte('app#build')
+  expect(await read('app/dist/o')).toBe('two\n')
 }, 60_000)

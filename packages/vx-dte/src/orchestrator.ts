@@ -14,6 +14,7 @@ import { chmod, lstat, mkdir, readFile, readlink, rm, writeFile } from 'node:fs/
 import path from 'node:path'
 import {
   hostPlatform,
+  projectFoldersOf,
   ui,
   UserError,
   withForwardArgs,
@@ -2159,6 +2160,9 @@ export class Orchestrator extends RunReport<Worker> {
       a.has.add(req.taskId)
       const node = nodes?.get(req.taskId)
       const keyed = hostKeyed(req, node?.config.inputs?.env)
+      const projects = projectFoldersOf(
+        [...deps, req].flatMap((d) => [...d.outputs.workspaceFiles]),
+      )
       const env = defined(req.env, req.envDefine, keyed)
       const unset = keyed.filter((k) => req.env[k] === undefined && !(k in req.envDefine))
       const order = {
@@ -2187,6 +2191,7 @@ export class Orchestrator extends RunReport<Worker> {
         ...this.differs(a, made),
         ...this.readBy(nodes, req.taskId),
         nested: node === undefined ? [] : wallsOf(node, this.o.root),
+        ...(projects.length === 0 ? {} : { projects }),
         command: withForwardArgs(req.command, req.forwardArgs),
         cwd: path.relative(this.o.root, req.cwd),
         project: node === undefined ? '' : path.relative(this.o.root, node.projectDir),
