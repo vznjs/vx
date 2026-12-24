@@ -9,7 +9,7 @@ import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
-import { localWorkspaceSource } from './helpers/local-workspace.js'
+import { localWorkspaceSource, workspaceWith } from './helpers/local-workspace.js'
 import { run } from './helpers/orchestrator.js'
 
 let root: string
@@ -58,3 +58,43 @@ it('a found output differing only in case from a restored one leaves the restore
   expect(readdirSync(dist).map((n) => n.toLowerCase())).toEqual(['out.txt'])
   expect(readFileSync(path.join(dist, 'out.txt'), 'utf8')).toBe('built\n')
 })
+
+// What the other build left was cleared after the restore by its own spelling,
+// and took the pages just laid. Tasks that share an output folder alone.
+for (const [what, page] of [
+  ['page', '$n.$t'],
+  ['folder', '$n/$t'],
+] as const)
+  it(`a ${what} renamed in letter case and back is there after a hit of tasks that share dist`, async () => {
+    await Bun.write(
+      path.join(root, '.vx/workspace.mjs'),
+      workspaceWith('run: { rules: { exclusiveOutputs: false } }'),
+    )
+    const adds = (t: string, dep: string): string =>
+      `${t}: { dependsOn: ['${dep}'], cache: true, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] },
+        exec: { command: 'n=$(cat src/x); t=${t}; mkdir -p "$(dirname dist/${page})"; echo $n > dist/${page}' } }`
+    await writeFile(
+      path.join(app, 'vx.config.mjs'),
+      `export default { tasks: {
+        base: { cache: true, inputs: { files: [] }, outputs: { files: ['dist/**'] },
+          exec: { command: 'mkdir -p dist; echo base > dist/base' } },
+        ${adds('js', 'base')}, ${adds('b', 'js')} } }`,
+    )
+    const dist = path.join(app, 'dist')
+    const pages = async (name: string): Promise<string[]> => {
+      await writeFile(path.join(app, 'src', 'x'), name)
+      expect((await build()).ok).toBe(true)
+      return readdirSync(dist, { recursive: true }).map(String).sort()
+    }
+    // Each built with nothing there, so by its own spelling.
+    const upper = await pages('Button')
+    await rm(dist, { recursive: true })
+    const lower = await pages('button')
+    const names = (n: string): string[] =>
+      ['base', ...(what === 'folder' ? [n, `${n}/b`, `${n}/js`] : [`${n}.b`, `${n}.js`])].sort()
+    expect([upper, lower]).toEqual([names('Button'), names('button')])
+    for (let i = 0; i < 2; i++) {
+      expect(await pages('Button')).toEqual(upper)
+      expect(await pages('button')).toEqual(lower)
+    }
+  }, 30_000)
