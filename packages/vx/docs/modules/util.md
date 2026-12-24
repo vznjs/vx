@@ -1101,6 +1101,7 @@ export function isDiskFull(err: unknown): err is NodeJS.ErrnoException // ENOSPC
 export const DISK_FULL_HINT: string
 export function isFsRefusal(err: unknown): err is NodeJS.ErrnoException // either of the two, or ENAMETOOLONG (an output past PATH_MAX)
 export function fsRefusalHint(err: NodeJS.ErrnoException): string
+export function fsRefusal(err: unknown): UserError | undefined // the one line of an `isFsRefusal`, for a tool with an entry of its own; undefined for any other
 export function isOutOfFds(err: unknown): err is NodeJS.ErrnoException // EMFILE, ENFILE
 export const OUT_OF_FDS_HINT: string // "raise the limit (ulimit -n 4096)"
 export function isTmpdirRefusal(err: unknown): err is NodeJS.ErrnoException // a path under os.tmpdir() missing, a file, or unwritable

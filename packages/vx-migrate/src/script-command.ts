@@ -344,7 +344,7 @@ export function npmConfigVars(manifest: {
 }
 
 /** `yarn run <name>`, the name one shell word: `a b` ran script `a` with an argument. */
-export function yarnRun(name: string): string {
+function yarnRun(name: string): string {
   return `yarn run ${shellQuote(name)}`
 }
 
