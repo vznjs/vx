@@ -462,22 +462,20 @@ export function tscTakesConfig(
   read: ReadText,
   dir: string,
   scripts: readonly string[],
-  names: readonly string[],
+  /** The name it would have: `vx.config.ts` or `vx.config.mts`. */
+  name: string,
 ): { ts: boolean; js: { file: string; excludes: boolean }[] } {
-  const files = new Map<string, Flags>()
-  for (const s of scripts)
-    for (const { file, flags } of tscProjects(read, dir, s))
-      if (path.dirname(file) === dir) files.set(file, flags)
-  for (const n of names)
-    if (/^tsconfig\..+\.json$/.test(n) && !files.has(path.join(dir, n)))
-      files.set(path.join(dir, n), {})
+  const compiled = scripts
+    .flatMap((s) => tscProjects(read, dir, s))
+    .filter(({ file }) => path.dirname(file) === dir)
+  compiled.push({ file: path.join(dir, 'tsconfig.build.json'), build: false, flags: {} })
   let ts = false
-  const js: { file: string; excludes: boolean }[] = []
-  for (const [file, flags] of files) {
+  const js = new Map<string, { file: string; excludes: boolean }>()
+  for (const { file, flags } of compiled) {
     if (projectOf(read, file, false, flags)?.noEmit !== false) continue
-    if (takesIn(read, file, path.join(dir, 'vx.config.ts')) !== null) ts = true
+    if (takesIn(read, file, path.join(dir, name)) !== null) ts = true
     const mjs = takesIn(read, file, path.join(dir, 'vx.config.mjs'))
-    if (mjs?.js === true) js.push({ file: path.basename(file), excludes: mjs.excludes })
+    if (mjs?.js === true) js.set(file, { file: path.basename(file), excludes: mjs.excludes })
   }
-  return { ts, js }
+  return { ts, js: [...js.values()] }
 }

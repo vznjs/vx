@@ -17,7 +17,6 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
-  readdirSync,
   readFileSync,
   readlinkSync,
   realpathSync,
@@ -957,7 +956,7 @@ const configTaken = (m: PackageMeta): ReturnType<typeof tscTakesConfig> =>
     Object.values((m.packageJson as { scripts?: Record<string, unknown> }).scripts ?? {}).filter(
       (s): s is string => typeof s === 'string',
     ),
-    readdirSync(m.dir),
+    m.packageJson.type === 'module' ? 'vx.config.ts' : 'vx.config.mts',
   )
 
 /** The tsconfigs that compile the config under any name: only the repo can leave it out. */

@@ -17,6 +17,7 @@ import {
   UserError,
   writeNoFollow,
 } from '../util/index.js'
+import { ownFilesCovered } from './config-schema.js'
 import { WORKSPACE_CONFIG_FILENAMES } from './project-loader.js'
 import { PROJECT_CONFIG_FILENAMES } from './workspace.js'
 
@@ -766,9 +767,9 @@ function projectConfigName(
 }
 
 /**
- * The plan takes the config back from an output as `!vx.config.<format>`; for
- * `.mts` the take-back names it, or a `*` output covers it and `vx lock`
- * refuses.
+ * The plan takes the config back from an output as `!vx.config.<format>`; one
+ * written under another name is taken back by that name, or `vx lock` refuses
+ * the output that covers it.
  */
 function ownConfigNamed(
   p: GeneratedProject,
@@ -781,8 +782,12 @@ function ownConfigNamed(
     ...p,
     tasks: p.tasks.map((t) => {
       const outputs = t.task?.['outputs'] as { files?: unknown } | undefined
-      if (!Array.isArray(outputs?.files) || !outputs.files.includes(planned)) return t
-      const files = outputs.files.map((f: unknown) => (f === planned ? `!${name}` : f))
+      if (!Array.isArray(outputs?.files)) return t
+      const files = outputs.files.filter((f: unknown) => f !== planned)
+      const covers = (f: unknown): boolean =>
+        typeof f === 'string' && !f.startsWith('!') && ownFilesCovered(f, name).includes(name)
+      if (files.some(covers)) files.push(`!${name}`)
+      else if (files.length === outputs.files.length) return t
       return { ...t, task: { ...t.task, outputs: { ...outputs, files } } }
     }),
   }

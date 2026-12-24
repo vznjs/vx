@@ -3,7 +3,7 @@
 // run, or failed the build with TS6059 where `rootDir` is `src`.
 
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
@@ -63,18 +63,25 @@ it('writes a config tsc leaves out where the build compiles the whole folder', a
   })
   await pkg('d', 'tsc', { 'tsconfig.json': { extends: '../../tsconfig.all.json' } })
   await pkg('e', 'tsc', { 'tsconfig.json': { include: ['.'] } })
+  await pkg('f', 'tsc', { 'tsconfig.json': { exclude: ['*.config.ts'] } })
+  await write('packages/g/package.json', {
+    name: 'g',
+    scripts: { build: 'tsc', typecheck: 'tsc --noEmit' },
+  })
+  await write('packages/g/tsconfig.json', {})
   // Not.
   await pkg('p', 'tsc', { 'tsconfig.json': { include: ['src'] } })
   await pkg('q', 'tsc --noEmit', { 'tsconfig.json': {} })
   await pkg('r', 'vite build', { 'tsconfig.json': {} })
   await pkg('s', 'tsc', { 'tsconfig.json': { files: ['src/index.ts'] } })
-  await pkg('t', 'tsc', { 'tsconfig.json': { exclude: ['*.config.ts'] } })
+  await pkg('t', 'tsc', { 'tsconfig.json': { exclude: ['*.config.*'] } })
+  await write('packages/r/tsconfig.eslint.json', {})
   await pkg('u', 'tsc', { 'tsconfig.json': { include: ['src/**/*', 'types/*.ts'] } })
   const out = await migrate()
   const mjs = ['vx.config.mjs']
   const mts = ['vx.config.mts']
   expect(await configs()).toEqual({
-    ...{ a: mjs, b: mjs, c: mjs, d: mjs, e: mjs },
+    ...{ a: mjs, b: mjs, c: mjs, d: mjs, e: mjs, f: mjs, g: mjs },
     ...{ p: mts, q: mts, r: mts, s: mts, t: mts, u: mts },
   })
   expect(out).not.toContain('compiles each file')
@@ -105,4 +112,25 @@ it("builds what it built before, by the repo's own compiler", async () => {
   const p = Bun.spawnSync(['node', tsc], { cwd: path.join(root, 'packages/a') })
   expect(p.stdout.toString()).toBe('')
   expect(existsSync(path.join(root, 'packages/a/dist/index.js'))).toBe(true)
+}, 60_000)
+
+it('takes the config back from an output that covers its new name', async () => {
+  await write('turbo.json', { tasks: { build: { outputs: ['*.mjs', 'dist/**'] } } })
+  await write('package.json', {
+    name: 'root',
+    private: true,
+    workspaces: ['packages/*'],
+    devDependencies: { turbo: '*' },
+  })
+  await pkg('a', 'tsc', { 'tsconfig.json': {} })
+  // Without git's list no wildcard output is kept.
+  for (const args of [
+    ['init', '-q'],
+    ['add', '-A'],
+  ])
+    Bun.spawnSync(['git', ...args], { cwd: root })
+  await migrate()
+  expect(await readFile(path.join(root, 'packages/a/vx.config.mjs'), 'utf8')).toContain(
+    "'!vx.config.mjs'",
+  )
 }, 60_000)
