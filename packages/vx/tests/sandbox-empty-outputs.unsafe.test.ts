@@ -77,4 +77,32 @@ describe.skipIf(!available)('the missing-output failure of a sandboxed task', ()
       "[vx] app#build: outputs matched no files (build/**) — the command exited 0 but never wrote it, so the task fails and nothing is cached: write it, or fix the pattern — the sandbox grants no read of the project's folder, only what exec.sandbox.allow.read names, so a command that lists it (a build's include, a test runner) found nothing else: grant read: ['.'], or what it lists",
     ])
   })
+
+  // The file beside it is `types`', which declares it: the advice gave two
+  // tasks one output, and `vx lock` refuses that.
+  it('names no file another task declares', async () => {
+    const task = (command: string, write: string, outputs: string) => ({
+      exec: { command, sandbox: { allow: { read: ['src/'], write: [write] } } },
+      inputs: { files: ['src/**'] },
+      outputs: { files: [outputs] },
+    })
+    const tasks = {
+      types: task(
+        'mkdir -p dist/types; cp src/a.txt dist/types/i.d.ts',
+        'dist/types/',
+        'dist/types',
+      ),
+      js: { ...task('true', 'dist/', 'dist/js/**'), dependsOn: ['types'] },
+    }
+    await addProject(root, 'app', {
+      files: { 'src/a.txt': 'a' },
+      config: `export default ${JSON.stringify({ tasks })}`,
+    })
+    const lines: string[] = []
+    const warn = (l: string) => lines.push(l)
+    const log = new Proxy({}, { get: (_, k) => (k === 'warn' ? warn : () => undefined) }) as Logger
+    await run({ cwd: root, tasks: ['js'], log, handleSignals: false })
+    const said = lines.filter((l) => l.includes('matched no files')).join()
+    expect([said.includes('app#js'), said.includes('it wrote dist')]).toEqual([true, false])
+  })
 })

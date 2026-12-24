@@ -20,7 +20,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { initSandbox, resetSandbox } from '@vzn/vx-sandbox/testing'
 import { resolveSandboxConfig } from '@vzn/vx-sandbox/testing'
-import { runSandboxed } from '@vzn/vx-sandbox/testing'
+import { readsThatMayGo, runSandboxed } from '@vzn/vx-sandbox/testing'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
 
 const available = await sandboxAvailable('sandbox mount race test')
@@ -128,3 +128,19 @@ describe.skipIf(!available || process.platform !== 'linux' || realBwrap === null
     }, 30_000)
   },
 )
+
+// A temp file beside the task, removed between vx's look at the folder and
+// bwrap's mount of it: `Can't find source path`, on the retry too.
+describe('readsThatMayGo', () => {
+  it('lets a read grant’s mount pass over a path gone, but for one under a writable mount', () => {
+    const line =
+      'bwrap --ro-bind / / --tmpfs /w --bind /w/p/dist /w/p/dist --bind /w/q /w/q ' +
+      "--ro-bind '/w/p/a b' '/w/p/a b' --ro-bind /w/q/.git /w/q/.git --ro-bind /x /w/p/v " +
+      '--ro-bind /w/p/c /w/p/c -- sh -c "--ro-bind /w/p/c /w/p/c"'
+    expect(readsThatMayGo(line, ['/w/p/a b', '/w/p/c', '/w/q/.git', '/w/p/v'])).toBe(
+      line
+        .replace("--ro-bind '/w/p/a b'", "--ro-bind-try '/w/p/a b'")
+        .replace('--ro-bind /w/p/c', '--ro-bind-try /w/p/c'),
+    )
+  })
+})

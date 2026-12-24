@@ -234,7 +234,13 @@ describe.skipIf(!available || process.platform !== 'linux')('allow.writeRoot', (
     const fx = { root, log: [] as string[], err: [] as string[] }
     const r = await run({ cwd: root, tasks: ['//#t'], log: silentLogger(fx) })
     expect(r.outcomes.map((o) => o.status)).toEqual(['failed'])
-    expect(fx.log.join('\n')).toContain(`the grant binding ${root} would make`)
+    const said = fx.log.join('\n')
+    expect(said).toContain(`the grant binding ${root} would make`)
+    // A pattern, advised elsewhere, meets this same line in the root.
+    expect(said).toContain(
+      'or let the task write the root: `sandbox: { allow: { writeRoot: true } }`.',
+    )
+    expect(said).not.toContain('or a pattern')
   })
 
   // A wall a project took bwrap 2.4 s at 1,000, by the square, and past

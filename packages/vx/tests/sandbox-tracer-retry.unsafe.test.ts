@@ -169,7 +169,10 @@ describe.skipIf(!available || process.platform !== 'linux' || realStrace === nul
       await mkdir(path.join(outside, 'site'), { recursive: true })
       await writeFile(path.join(outside, 'site/keep'), 'k')
       await mkdir(path.join(dir, 'build'))
-      await run('rm -rf build; ln -s outside build', undefined, undefined, ['build/site/'])
+      // Refused, as the next run's grant would lead through the link.
+      await expect(
+        run('rm -rf build; ln -s outside build', undefined, undefined, ['build/site/']),
+      ).rejects.toThrow('left a file or a link at `build`')
       expect(await readFile(path.join(outside, 'site/keep'), 'utf8')).toBe('k')
     })
 

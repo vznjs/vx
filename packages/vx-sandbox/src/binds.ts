@@ -24,6 +24,7 @@ import {
   utimesSync,
   statSync,
   symlinkSync,
+  unlinkSync,
   type Stats,
   writeFileSync,
 } from 'node:fs'
@@ -36,7 +37,6 @@ import type { ResolvedSandboxConfig, SandboxedRunArgs } from '@vzn/vx'
 const {
   atOrUnder,
   globOf,
-  isMountableLiteral,
   isUnderAny,
   localBindingOn,
   namedHead,
@@ -1043,6 +1043,13 @@ export const unquoted = (word: string): string =>
     (_, a: string | undefined, b: string | undefined, c: string | undefined) => a ?? b ?? c!,
   )
 
+interface Staged {
+  /** The line, with the stage bound in it. */
+  wrapped: string
+  restore: () => string[]
+  dirs: readonly string[]
+}
+
 type StageOpts = {
   cwd: string
   allowRead: readonly string[]
@@ -1055,6 +1062,8 @@ type StageOpts = {
   owned: readonly string[]
   /** Another task writes in them too: what is there is copied, not linked (`linkTree`). */
   shared?: boolean
+  /** `ExecuteSandbox.committedOutputs`: one replaced on the host meanwhile stays (`settleInto`). */
+  committed?: ReadonlyMap<string, string | undefined> | undefined
   /** Folders the command starts without, while empty (`startsWithout`). */
   without?: readonly string[] | undefined
   /** The task's directory, where `cwd` is another: the stage lies in its `.vx`, never one beside an output. */
@@ -1094,7 +1103,8 @@ function stagePlan(
   // tree over the first threw, and nothing was staged.
   let mounts: ReadonlySet<string> | undefined
   const dirs = [...new Set(opts.granted)].filter((g) => {
-    if (path.dirname(g) !== cwd || !isMountableLiteral(g) || !owned.includes(g)) return false
+    if (path.dirname(g) !== cwd || /[*?]/.test(g.slice(namedHead(g).length)) || !owned.includes(g))
+      return false
     if (opts.linked?.some((l) => l.target === g || atOrUnder(l.target, g))) return false
     try {
       const st = lstatSync(g)
@@ -1263,6 +1273,19 @@ function wroteIn(dir: string, laid: Laid): boolean {
   })
 }
 
+/** Whether the host's `at` is another file than the one laid in the stage as `from`, with another text than git's `oid`. */
+function anotherNow(from: string, at: string, laid: Laid, oid: string | undefined): boolean {
+  const host = laid.get(from)?.host
+  const st = lstatOrAbsent(at)
+  if (host === undefined || st === undefined) return false
+  if (st.ino === host.ino && st.birthtimeMs === host.birthtimeMs) return false
+  if (oid === undefined || !st.isFile()) return true
+  // Written anew as it was (`git switch other && git switch -`): no one's text is lost.
+  const bytes = readFileSync(at)
+  const now = new Bun.CryptoHasher(oid.length === 64 ? 'sha256' : 'sha1')
+  return now.update(`blob ${bytes.length}\0`).update(bytes).digest('hex') !== oid
+}
+
 /** Removes from the host's `at` what the task removed from the stage's `from`: what lay there as it started, and nothing put there since, which `theirs` takes. A save in place goes with it: a task's own write before the removal looks the same. */
 function takeAway(from: string, at: string, laid: Laid, theirs: string[]): void {
   const st = lstatOrAbsent(at)
@@ -1297,7 +1320,13 @@ function takeAway(from: string, at: string, laid: Laid, theirs: string[]): void 
  * or a person may have replaced, added or removed files in `to` while it ran,
  * and a `git pull` during a docs build was undone.
  */
-function settleInto(from: string, to: string, laid: Laid, theirs: string[]): void {
+function settleInto(
+  from: string,
+  to: string,
+  laid: Laid,
+  theirs: string[],
+  committed?: ReadonlyMap<string, string | undefined>,
+): void {
   // The task may have left either read-only (`chmod 555`), and its mode is an output's.
   const mode = lstatSync(from).mode & 0o7777
   chmodSync(from, mode | 0o700)
@@ -1308,7 +1337,7 @@ function settleInto(from: string, to: string, laid: Laid, theirs: string[]): voi
     const new_ = kept.get(e.name)
     if (new_ === undefined) takeAway(at, path.join(to, e.name), laid, theirs)
     else if (new_.isDirectory() && e.isDirectory()) {
-      settleInto(at, path.join(to, e.name), laid, theirs)
+      settleInto(at, path.join(to, e.name), laid, theirs, committed)
       kept.delete(e.name)
     } else if (new_.isDirectory() !== e.isDirectory()) {
       const there = path.join(to, e.name)
@@ -1320,14 +1349,21 @@ function settleInto(from: string, to: string, laid: Laid, theirs: string[]): voi
   for (const [name, e] of kept) {
     const at = path.join(from, name)
     if (!e.isDirectory()) {
-      if (!asLaid(at, laid)) renameSync(at, path.join(to, name))
+      if (asLaid(at, laid)) continue
+      const there = path.join(to, name)
+      // A committed page is another file since (a `git pull`): the task wrote from
+      // the one before, and its result would undo that. A file git does not hold
+      // is the last writer's, as with no sandbox.
+      if (committed?.has(there) === true && anotherNow(at, there, laid, committed.get(there)))
+        theirs.push(there)
+      else renameSync(at, there)
       continue
     }
     if (!wroteIn(at, laid)) continue
     if (laidFolder(at, laid)) {
       // The host's was removed meanwhile: only what the task wrote comes back.
       mkdirSync(path.join(to, name))
-      settleInto(at, path.join(to, name), laid, theirs)
+      settleInto(at, path.join(to, name), laid, theirs, committed)
       continue
     }
     const held = lstatSync(at).mode & 0o7777
@@ -1359,10 +1395,7 @@ function settleInto(from: string, to: string, laid: Laid, theirs: string[]): voi
  * restore, which throws when a replace fails and returns what others put in
  * the directories meanwhile, or undefined where nothing is staged.
  */
-export function stagedOutputs(
-  wrapped: string,
-  opts: StageOpts,
-): { wrapped: string; restore: () => string[]; dirs: readonly string[] } | undefined {
+export function stagedOutputs(wrapped: string, opts: StageOpts): Staged | undefined {
   const plan = stagePlan(wrapped, opts)
   if (plan === undefined) return undefined
   const { dirs, words, end, mask, remounts, stageRoot } = plan
@@ -1395,14 +1428,14 @@ export function stagedOutputs(
         // The host's folder stays the folder it was: a server standing in it,
         // or a watcher of it, held the old, deleted one after a rename.
         else if (lstatOrAbsent(d)?.isDirectory() === true) {
-          settleInto(fresh, d, laid, theirs)
+          settleInto(fresh, d, laid, theirs, opts.committed)
           // Made by the task, and vx's only while untouched (`sweepMadeFolders`).
           if (opts.without?.includes(d) === true) utimesSync(d, made.atime, new Date())
         } else if (!laid.has(fresh)) renameDirAcross(fresh, d)
         else if (wroteIn(fresh, laid)) {
           // Refused where a link or a file took its place: the task may write neither.
           mkdirSync(d)
-          settleInto(fresh, d, laid, theirs)
+          settleInto(fresh, d, laid, theirs, opts.committed)
         }
       } catch {
         failed.push(d)
@@ -1416,12 +1449,7 @@ export function stagedOutputs(
     }
     if (failed.length > 0)
       throw new Error(`vx: could not put the task's output back in place: ${failed.join(', ')}`)
-    if (replaced.length > 0) {
-      const names = replaced.map((n) => `\`${n}\``).join(', ')
-      throw new UserError(
-        `the task left a file or a link at ${names}, which its write grant and outputs name as a folder: write inside the folder, or grant and declare the file`,
-      )
-    }
+    if (replaced.length > 0) throw notAFolder(replaced)
     return theirs
   }
   try {
@@ -1477,7 +1505,7 @@ export function stagedOutputs(
 export function stagedEverywhere(
   wrapped: string,
   opts: StageOpts,
-): { wrapped: string; restore?: () => string[]; dirs: readonly string[] } {
+): Omit<Staged, 'restore'> & Partial<Staged> {
   const beside = new Set((opts.without ?? []).map((d) => path.dirname(d)))
   beside.delete(opts.cwd)
   const parents = [...beside].sort((a, b) => b.length - a.length)
@@ -1526,25 +1554,38 @@ export function stagedEverywhere(
  * Linux: the folders a command starts without that `stagedOutputs` did not
  * stage, because a grant beside them (`write: ['dist/', 'log.txt']`) binds
  * the task's whole directory: that bind lets the task make and remove them,
- * so their own is dropped and the empty folder goes.
+ * so their own is dropped and the empty folder goes. A folder the outputs
+ * claim whole (`claimed`) stays, and loses its mount too: `rm -rf dist` met
+ * "Device or resource busy" there, and `cp -r public dist` landed in it.
  */
-export function withoutFolders(wrapped: string, without: readonly string[]): string {
+export function withoutFolders(
+  wrapped: string,
+  without: readonly string[],
+  claimed: readonly string[] = [],
+): { wrapped: string; freed: string[] } {
   const words = [...wrapped.matchAll(SHELL_WORD)]
   const end = words.findIndex((w) => w[0] === '--')
-  if (end === -1) return wrapped
+  if (end === -1) return { wrapped, freed: [] }
   const at = words.slice(0, end).map((w) => unquoted(w[0]))
   const drop = new Set<number>()
-  for (const d of without) {
+  const freed: string[] = []
+  for (const d of [...without, ...claimed]) {
     const over = at.findLastIndex(
       (w, i) =>
         w === '--bind' && at[i + 1] === at[i + 2] && at[i + 1] !== d && atOrUnder(d, at[i + 1]!),
     )
     if (over === -1) continue
     const own: number[] = []
+    const named: number[] = []
     const held = at.some((w, i) => {
       if (!path.isAbsolute(w)) return false
       if (w === d && at[i - 1] === '--bind' && at[i + 1] === d) return own.push(i - 1) === 0
       if (w === d && at[i - 2] === '--bind' && at[i - 1] === d) return false
+      // Named as an entry of a pattern (`*`, `globEntries`), not laid in it.
+      if (w === d && at[i - 1] === '--dir') {
+        if (i > over) named.push(...(at[i - 3] === '--perms' ? [i - 3, i - 2] : []), i - 1, i)
+        return false
+      }
       // Something else is laid in it, or over it after the bind.
       if (atOrUnder(w, d)) return true
       if (i <= over + 2 || !atOrUnder(d, w)) return false
@@ -1553,22 +1594,85 @@ export function withoutFolders(wrapped: string, without: readonly string[]): str
       return at[i - 1] === '--tmpfs' || /^--(?:ro-)?bind(?:-try)?$/.test(at[i - 2]!)
     })
     if (held) continue
-    try {
-      rmdirSync(d)
-    } catch {
-      continue
-    }
+    if (claimed.includes(d)) {
+      // Not mounted itself, or a file: nothing to free.
+      if (own.length === 0 || lstatOrAbsent(d)?.isDirectory() !== true) continue
+    } else
+      try {
+        rmdirSync(d)
+      } catch {
+        continue
+      }
+    freed.push(d)
     for (const i of own)
       drop
         .add(i)
         .add(i + 1)
         .add(i + 2)
+    for (const i of named) drop.add(i)
   }
   let out = ''
   let last = 0
   for (const i of [...drop].sort((a, b) => a - b)) {
     out += wrapped.slice(last, words[i]!.index)
     last = words[i]!.index + words[i]![0].length
+  }
+  return { wrapped: out + wrapped.slice(last), freed }
+}
+
+/**
+ * Refuses a link the task left at a folder `withoutFolders` freed, or above it,
+ * and takes it away: the next run's grant of that folder would lead where it
+ * does. `freed` are real paths, so a link on one is new; what lies behind it
+ * is not the task's, and is not looked at.
+ */
+export function noLinksAt(freed: readonly string[], cwd: string): void {
+  const replaced = new Set<string>()
+  for (const d of freed) {
+    let at = '/'
+    for (const name of d.split('/')) {
+      at = path.join(at, name)
+      if (lstatOrAbsent(at)?.isSymbolicLink() !== true) continue
+      replaced.add(at)
+      if (at === d || atOrUnder(at, cwd)) unlinkSync(at)
+      break
+    }
+  }
+  if (replaced.size > 0) throw notAFolder([...replaced])
+}
+
+const notAFolder = (at: readonly string[]): Error =>
+  new UserError(
+    `the task left a file or a link at ${at.map((d) => `\`${path.basename(d)}\``).join(', ')}, which its write grant and outputs name as a folder: write inside the folder, or grant and declare the file`,
+  )
+
+/**
+ * Linux: the line with each read grant's mount of a path in no writable one
+ * made to pass over a path gone by then. A folder with a write grant in it is
+ * mounted entry by entry (`punchWritePaths`), and bwrap refused to start when
+ * a temp file beside the task was removed at that moment, the retry too. Under
+ * a writable mount it may be a wall, so there it stays as strict as it was.
+ */
+export function readsThatMayGo(wrapped: string, reads: readonly string[]): string {
+  const granted = new Set(reads)
+  const words = [...wrapped.matchAll(SHELL_WORD)]
+  const at = (i: number): string => unquoted(words[i]?.[0] ?? '')
+  const writable = new Set<string>()
+  const binds: number[] = []
+  for (let i = 0; i < words.length && words[i]![0] !== '--'; i++) {
+    const op = words[i]![0]
+    if (op !== '--bind' && op !== '--ro-bind') continue
+    if (at(i + 1) !== at(i + 2)) continue
+    if (op === '--bind') writable.add(at(i + 1))
+    else if (granted.has(at(i + 1))) binds.push(i)
+  }
+  let out = ''
+  let last = 0
+  for (const i of binds) {
+    if (isUnderAny(at(i + 1), writable)) continue
+    const end = words[i]!.index + words[i]![0].length
+    out += `${wrapped.slice(last, end)}-try`
+    last = end
   }
   return out + wrapped.slice(last)
 }

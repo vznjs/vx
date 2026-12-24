@@ -37,6 +37,8 @@ export interface ResolvedSandboxConfig {
    * entry, never the contents, as seatbelt's exact match gives.
    */
   globEntries?: readonly string[]
+  /** Linux: the folder of each read pattern, also of one that matched nothing yet (`readsOthersOutputs`). */
+  readGlobHeads?: readonly string[]
   /**
    * Folders vx made for a write grant that an output names itself (`dist`),
    * absolute: empty, the command starts without them, as outside the sandbox.
@@ -208,6 +210,13 @@ export interface ExecuteSandbox {
    * this process; a request sent elsewhere goes without it.
    */
   readonly outputOwners?: () => Promise<{ root: string; owners: readonly OutputOwnerOf[] }>
+  /**
+   * The outputs git holds (absolute), as the command starts from them: one git or
+   * an editor replaces meanwhile is kept, not the task's version of it, unless
+   * it is the same text: the blob id beside it, where it starts as git has it.
+   * Only in this process, like `outputOwners`.
+   */
+  readonly committedOutputs?: ReadonlyMap<string, string | undefined>
   /**
    * An uncached task's input files (workspace-relative), resolved only when
    * the note on a pass that never saw its inputs asks: no file list is

@@ -65,7 +65,9 @@ import {
   widenedEntries,
   withLinkedWrites,
   stagedEverywhere,
+  noLinksAt,
   withoutFolders,
+  readsThatMayGo,
   stageableGrants,
 } from './binds.js'
 import { type ReadViews, readViews, withReadViews } from './views.js'
@@ -74,7 +76,7 @@ import {
   keptReadOnly,
   listedFolders,
   missingFolderWrites,
-  observedWrites,
+  tracedWrites,
   parseStraceViolations,
   refusedConnections,
   refusedWrites,
@@ -279,6 +281,7 @@ export async function wrapSandboxedCommand(
     | 'envDefine'
     | 'ownedOutputs'
     | 'sharedOutputs'
+    | 'committedOutputs'
   > &
     Pick<SandboxedRunArgs, 'baseAllowRead' | 'baseDenyRead'> & {
       /** Report the command's refused reads to descriptor TRACE_FD (Linux; `traceFor`). */
@@ -304,6 +307,10 @@ export async function wrapSandboxedCommand(
   live: readonly string[]
   /** Moves the output directories staged for the task back (`stagedOutputs`): once, after it ends. */
   unstage?: () => string[]
+  /** The folders `withoutFolders` freed: no link once the task ended (`noLinksAt`). */
+  freed: readonly string[]
+  /** `committedOutputs`, by their real paths. */
+  committed?: ReadonlyMap<string, string | undefined> | undefined
   /** The write grants staged (`stagedOutputs`): the task may remove these, no other grant. */
   staged: readonly string[]
   /** The mandatory write denies under the write grants (`mandatoryDenyHits`). */
@@ -769,6 +776,18 @@ async function wrapIn(
   }
   if (process.platform === 'linux') wrapped = withFolderModes(wrapped)
   const without = startsWithout(args.config)
+  // The stage and its binds are spelled by real paths.
+  const realDir = new Map<string, string>()
+  const real = (p: string): string => {
+    const dir = path.dirname(p)
+    const at = realDir.get(dir) ?? toRealPath(dir)
+    realDir.set(dir, at)
+    return path.join(at, path.basename(p))
+  }
+  const committed =
+    args.committedOutputs === undefined
+      ? undefined
+      : new Map([...args.committedOutputs].map(([p, oid]) => [real(p), oid]))
   const staged = stagedEverywhere(wrapped, {
     cwd: baselines.cwd,
     allowRead: filesystem.allowRead!,
@@ -777,6 +796,7 @@ async function wrapIn(
     linked: args.config.linkedWrites,
     owned: args.ownedOutputs ?? [],
     shared: args.sharedOutputs === true,
+    committed,
     without,
     tag,
   })
@@ -790,9 +810,16 @@ async function wrapIn(
       linked: args.config.linkedWrites,
     })
   wrapped = staged.wrapped
-  const unstaged = without.filter((d) => !staged.dirs.includes(d))
-  if (process.platform === 'linux' && unstaged.length > 0)
-    wrapped = withoutFolders(wrapped, unstaged)
+  let freed: readonly string[] = []
+  if (process.platform === 'linux') {
+    const unstaged = without.filter((d) => !staged.dirs.includes(d))
+    const claimed = (args.ownedOutputs ?? [])
+      .map(toRealPath)
+      .filter((d) => !without.includes(d) && !staged.dirs.includes(d))
+    if (unstaged.length + claimed.length > 0)
+      ({ wrapped, freed } = withoutFolders(wrapped, unstaged, claimed))
+    wrapped = readsThatMayGo(wrapped, filesystem.allowRead!)
+  }
   try {
     if (profile !== undefined) unlinkOnExit(argsProfileFile(tag))
     wrapped = collapseArgsProfile(wrapped, profile, argsProfileFile(tag))
@@ -817,6 +844,8 @@ async function wrapIn(
     live: viewed.live,
     ...(staged.restore === undefined ? {} : { unstage: staged.restore }),
     staged: staged.dirs,
+    committed,
+    freed,
     kept,
     unmasked,
     ...(keptScan === undefined ? {} : { keptScan: { ...keptScan, hits: keptHits } }),
@@ -1097,7 +1126,10 @@ async function prepareAttempt(
     trace !== false &&
     ((args.unkeyedReads?.length ?? 0) > 0 ||
       (args.uncoveredReads?.length ?? 0) > 0 ||
-      (await readsOthersOutputs(args, args.config.allowRead).catch(() => false)))
+      (await readsOthersOutputs(args, [
+        ...args.config.allowRead,
+        ...(args.config.readGlobHeads ?? []),
+      ]).catch(() => false)))
   const tracePaths = trace && (widened.size > 0 || othersTraced)
   let wrap: Wrap
   try {
@@ -1426,15 +1458,16 @@ async function attemptDenials(
   // Keyed by what SRT wrapped, the in-sandbox group wrapper included, not
   // by the tagged command macOS is keyed by. Under vx's observer the writes
   // are in the trace, not the store.
-  const writeRecords =
+  const writes: { records: string[]; plain?: ReadonlySet<number> } =
     process.platform !== 'linux'
-      ? []
+      ? { records: [] }
       : prepared.wrap.observed
-        ? observedWrites(trace, {
+        ? tracedWrites(trace, {
             writable: (await loadSrt()).getDefaultWritePaths(),
             within: args.cwd,
           })
-        : records.map((v) => v.line)
+        : { records: records.map((v) => v.line) }
+  const writeRecords = writes.records
   const refused =
     process.platform === 'linux'
       ? refusedWrites(
@@ -1455,6 +1488,7 @@ async function attemptDenials(
           args.config.rootWrite,
           scratch,
           [...new Set(prepared.wrap.staged.map((d) => path.dirname(d)))],
+          writes.plain,
         )
       : []
   const inGit = (p: string): boolean =>
@@ -1629,6 +1663,15 @@ function madeKept(
   ]
 }
 
+/** Puts the staged outputs back; a link in place of one goes on every way out. */
+function restored(wrap: Wrap): string[] {
+  try {
+    return wrap.unstage?.() ?? []
+  } finally {
+    noLinksAt(wrap.freed, wrap.baselines.cwd)
+  }
+}
+
 /**
  * One attempt of `runSandboxed`: wrap, spawn, wait, read the denials, add
  * the hints.
@@ -1673,7 +1716,7 @@ async function runSandboxedOnce(args: SandboxedRunArgs): Promise<AttemptResult> 
     if (!('result' in started)) ended = await awaitAttempt(args, started.spawned, tag)
   } catch (err) {
     try {
-      prepared.wrap.unstage?.()
+      restored(prepared.wrap)
     } catch {
       // The attempt's own failure is the one to say.
     }
@@ -1682,7 +1725,7 @@ async function runSandboxedOnce(args: SandboxedRunArgs): Promise<AttemptResult> 
   let unstaged: unknown
   let theirs: string[] = []
   try {
-    theirs = prepared.wrap.unstage?.() ?? []
+    theirs = restored(prepared.wrap)
   } catch (err) {
     unstaged = err
   }
@@ -1718,7 +1761,10 @@ async function runSandboxedOnce(args: SandboxedRunArgs): Promise<AttemptResult> 
   await addHints(args, ended, denials, baselines)
   afterCommand(SandboxManager)
   const { exitCode, timeout, looked, signs } = ended
-  const { observed } = prepared.wrap
+  const { observed, committed } = prepared.wrap
+  // What a server the task asks wrote there may be its own. A committed file
+  // kept over the task's version is not, and must not be saved for it.
+  const foreign = asksOutside(args.config) ? theirs.filter((p) => committed?.has(p)) : theirs
   const observerSaid =
     observed && exitCode === OBSERVER_FAILED
       ? (signs.observerSaid ?? OBSERVER_OWN_ERROR.exec(signs.partial)?.[1])
@@ -1729,10 +1775,10 @@ async function runSandboxedOnce(args: SandboxedRunArgs): Promise<AttemptResult> 
     stdout: ended.stdout,
     stderr: ended.stderr,
     violations: denials.violations,
-    ...(theirs.length === 0 || asksOutside(args.config)
+    ...(foreign.length === 0
       ? {}
       : {
-          foreignOutputs: theirs.map((p) =>
+          foreignOutputs: foreign.map((p) =>
             path.resolve(args.cwd, path.relative(baselines.cwd, p)),
           ),
         }),

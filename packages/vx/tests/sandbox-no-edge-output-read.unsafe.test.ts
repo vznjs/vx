@@ -40,7 +40,12 @@ describe.skipIf(process.platform !== 'linux' || !available)(
       await rm(fixture.root, { recursive: true, force: true })
     })
 
-    const lines = async (dependsOn: string, built = true, excludeDependencies?: 'all') => {
+    const lines = async (
+      dependsOn: string,
+      built = true,
+      excludeDependencies?: 'all',
+      read = '.',
+    ) => {
       await addProject(fixture.root, 'p', {
         files: { 'src/a.txt': 'A\n' },
         config: `export default { tasks: {
@@ -56,7 +61,7 @@ describe.skipIf(process.platform !== 'linux' || !available)(
             ${dependsOn}
             exec: {
               command: 'mkdir -p out && cat dist/o.txt > out/t.txt',
-              sandbox: { allow: { read: ['.'], write: ['out/'] } },
+              sandbox: { allow: { read: ['src/', '${read}'], write: ['out/'] } },
             },
             inputs: { files: ['src/**'] },
             outputs: { files: ['out/**'] },
@@ -95,6 +100,15 @@ describe.skipIf(process.platform !== 'linux' || !available)(
       'names the edge when the output was not there yet',
       async () => {
         expect(await lines('', false)).toContain(MISSED)
+      },
+      TIMEOUT,
+    )
+
+    // A pattern that matched nothing yet left no grant to judge.
+    it(
+      'names it under a pattern too',
+      async () => {
+        expect(await lines('', false, undefined, 'dist/*.txt')).toContain(MISSED)
       },
       TIMEOUT,
     )

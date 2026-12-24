@@ -1457,7 +1457,7 @@ import type { ProjectConfig } from '@vzn/vx/config'
 - So a deleted `dist` would stay deleted under a green `up-to-date` run.
 - A guessed `dist/**` would restore the wrong tree for every package that writes elsewhere.
 - The block the TODO shows names `dist/**`, or the default output of the framework the command runs:
-  - `.next/**` minus `!.next/cache/**` for `next build`
+  - `.next/**` minus `!.next/cache/**` and `!.next/dev/**` (a running `next dev`) for `next build`
   - `.output/**` for Nuxt
   - `build/**` for Remix, React Router, Create React App and Docusaurus
   - `public/**` for Gatsby

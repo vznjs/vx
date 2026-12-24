@@ -952,6 +952,7 @@ export interface ExecuteSandbox {
   readonly dependencyReported?: readonly string[]
   readonly readableDeps?: readonly ReadableOutputs[]
   readonly outputOwners?: () => Promise<{ root: string; owners: readonly OutputOwnerOf[] }>
+  readonly committedOutputs?: ReadonlyMap<string, string | undefined>
   readonly inputFiles?: () => Promise<readonly string[]>
   readonly unkeyedReads?: readonly { readonly path: string; readonly tasks: readonly string[] }[]
   readonly unkeyedClaims?: readonly UnkeyedClaim[]
@@ -2792,6 +2793,7 @@ export interface ResolvedSandboxConfig {
   pendingWrites?: readonly string[]
   writeGlobs?: readonly string[]
   globEntries?: readonly string[]
+  readGlobHeads?: readonly string[]
   startsWithout?: readonly string[]
   linkedWrites?: readonly { readonly link: string; readonly target: string }[]
   linkedReads?: readonly { readonly at: string; readonly text: string }[]
@@ -3322,6 +3324,7 @@ export interface SandboxedRunArgs {
   readonly upstreamOutputs?: readonly string[]
   readonly ownedOutputs?: readonly string[]
   readonly sharedOutputs?: true
+  readonly committedOutputs?: ReadonlyMap<string, string | undefined>
   readonly outputOwners?: ExecuteSandbox['outputOwners']
   readonly keyedFiles?: readonly InputFile[]
   readonly inputFiles?: () => Promise<readonly string[]>

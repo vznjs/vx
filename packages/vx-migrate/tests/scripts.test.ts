@@ -797,9 +797,9 @@ describe('migrateScripts', () => {
         ?.todos.find((d) => d.startsWith('cache: add'))
       return /outputs: \{ files: \[(.*?)\] \}/.exec(todo ?? '')?.[1]
     }
-    expect(outputs({ build: 'next build' })).toBe("'.next/**', '!.next/cache/**'")
+    expect(outputs({ build: 'next build' })).toBe("'.next/**', '!.next/cache/**', '!.next/dev/**'")
     expect(outputs({ build: 'prisma generate && next build --turbo' })).toBe(
-      "'.next/**', '!.next/cache/**'",
+      "'.next/**', '!.next/cache/**', '!.next/dev/**'",
     )
     expect(outputs({ build: 'nuxt build' })).toBe("'.output/**'")
     expect(outputs({ build: 'nuxi build' })).toBe("'.output/**'")
@@ -811,7 +811,7 @@ describe('migrateScripts', () => {
     expect(outputs({ build: 'storybook build' })).toBe("'storybook-static/**'")
     // The worker a delegating `build` reaches reads its own command.
     expect(outputs({ build: 'npm run b', b: 'next build' }, 'b')).toBe(
-      "'.next/**', '!.next/cache/**'",
+      "'.next/**', '!.next/cache/**', '!.next/dev/**'",
     )
     // D-90: no tool above, so the dir the command writes or cleans (ky's
     // `distribution`); a hidden dir, a file, a glob, or a scratch dir the
