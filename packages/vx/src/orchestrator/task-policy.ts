@@ -5,7 +5,7 @@ import type { ExecConfig, InputsConfig, InputStability } from '../config.js'
 import { type CachePolicy, FULL_CACHE_POLICY } from '../cache/index.js'
 import { standInsOf, type TaskOutcome } from '../graph/index.js'
 import type { ExecuteArgs, RunContext } from './execute-task.js'
-import { isKeyless } from './task-hash.js'
+import { isKeyless, keepsOutputs } from './task-hash.js'
 import { expandGroupUpstream, filterUpstreamHashes } from './upstream.js'
 import { taskTimeoutMs } from './task-process.js'
 
@@ -172,7 +172,7 @@ export function taskPolicy(args: ExecuteArgs): TaskPolicy {
   const remoteOff = (axis: 'remoteRead' | 'remoteWrite'): boolean =>
     cache.hasRemote === true && !policy[axis]
   const additive = (node.addsToOutputsOf?.length ?? 0) > 0
-  const keepOutputs = (cfgOut?.clean ?? args.run.cleanOutputs ?? true) === false
+  const keepOutputs = keepsOutputs(args.node, args.run.cleanOutputs)
   const retriesSet = exec.retries !== undefined || args.run.retries !== undefined
   const maxAttempts = 1 + (exec.retries ?? args.run.retries ?? 0)
   return {

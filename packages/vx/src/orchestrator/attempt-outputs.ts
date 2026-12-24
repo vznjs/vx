@@ -144,6 +144,7 @@ import {
   heldBlobs,
   heldStat,
   keepsFolder,
+  keepsOutputs,
   outputFolders,
   pageStaysGone,
   goneOutputs,
@@ -381,7 +382,7 @@ export class OutputGuard {
     if (!keepOutputs && attempt === 1 && held !== undefined) {
       const outside = node.outsideAdders ?? []
       for (const a of [...(args.run.overlapping?.get(node.id) ?? []), ...outside]) {
-        if (a.config.cache !== true || a.config.outputs?.clean !== false) continue
+        if (a.config.cache !== true || !keepsOutputs(a, args.run.cleanOutputs)) continue
         // One not in this run lays no page with it: committed so, it named one that isn't there.
         if (!pageStaysGone({ node: a, ...args.run }, held, [], outside.includes(a))) continue
         // One of this task's own that that one wrote again is laid as ever.
@@ -759,8 +760,8 @@ export class OutputGuard {
     known = held,
   ): Promise<{ page: (f: string) => boolean; named: (f: string) => boolean } | undefined> {
     const { node, run } = this.args
-    const adders = (run.overlapping?.get(node.id) ?? []).filter(
-      (a) => a.config.outputs?.clean === false,
+    const adders = (run.overlapping?.get(node.id) ?? []).filter((a) =>
+      keepsOutputs(a, run.cleanOutputs),
     )
     if (adders.length === 0) return undefined
     if (!(held !== undefined && (await this.fromEdit(held))) && !(await this.strayRecord(known)))
@@ -1643,7 +1644,7 @@ export class OutputGuard {
     }
     const adders = [node, ...(run.overlapping?.get(node.id) ?? [])]
     for (const w of later) {
-      if ((w.config.outputs?.clean ?? run.cleanOutputs ?? true) === false) continue
+      if (keepsOutputs(w, run.cleanOutputs)) continue
       // One a task between them keeps, and has no need to write: its tool's record
       // names it still.
       const between = adders
@@ -1651,7 +1652,7 @@ export class OutputGuard {
           (a) =>
             a.id !== w.id &&
             a.config.cache === true &&
-            a.config.outputs?.clean === false &&
+            keepsOutputs(a, run.cleanOutputs) &&
             w.addsToOutputsOf?.includes(a.id) === true,
         )
         .map((a) => entriesHold(this.args, a, false))

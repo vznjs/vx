@@ -1273,6 +1273,7 @@ export interface SaveMissArgs {
   outputDirSnapshots?: OutputDirSnapshot[] | undefined // queued for the snapshots when present (`snapshotWhileRunning`)
   deferSave?: ((save: () => Promise<void>, taskId: string) => Promise<boolean>) | undefined // the run's save lane; resolves when the save settles, true when it landed
   ranElsewhere?: boolean | undefined // another machine ran it: files the store's own entry laid keep that entry
+  keepsOutputs?: boolean | undefined // `outputs.clean: false`, its own or the workspace's
   measure?: boolean | undefined // a telemetry sink listens: time the save, stat its artifact
   outputsMissing?: (() => boolean) | undefined // the attempt's outputs check asked again: only empty folders it refuses save nothing
   writtenOver?: (() => string | undefined) | undefined // a committed output written over since the save was decided: said, nothing saved

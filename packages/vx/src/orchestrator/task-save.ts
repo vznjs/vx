@@ -178,6 +178,7 @@ export async function applySave(
           outputDirSnapshots: args.run.outputDirSnapshots,
           deferSave: args.run.deferSave,
           ...(args.executor.capabilities?.remote === true ? { ranElsewhere: true } : {}),
+          keepsOutputs: policy.keepOutputs,
           // A sink listens: say what the save cost.
           measure: args.run.explainMiss !== undefined,
           // Only where the attempt checked this disk: an executor that ran it

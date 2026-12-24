@@ -69,6 +69,7 @@ import {
   inputListingOf,
   keyFoundAbsent,
   keySnapshotOf,
+  keepsOutputs,
   movedInput,
 } from './task-hash.js'
 import { namesThroughLinks } from './stable-keys.js'
@@ -413,7 +414,8 @@ export class KeyedTasks {
     const i = this.index.get(id)
     if (i !== undefined) this.keyedBit[i] = 1
     this.mark(id)
-    if ((args.node.config.outputs?.clean ?? args.run.cleanOutputs ?? true) === false)
+    // The workspace's setting reaches a task with no command too, which has no outputs.
+    if (args.node.config.exec !== undefined && keepsOutputs(args.node, args.run.cleanOutputs))
       this.keepers.add(id)
   }
 

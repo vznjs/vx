@@ -264,6 +264,8 @@ export interface SaveMissArgs {
   deferSave?: ((save: () => Promise<void>, taskId: string) => Promise<boolean>) | undefined
   /** Another machine ran it: its files here may be the ones the cache's own entry laid. */
   ranElsewhere?: boolean | undefined
+  /** `outputs.clean: false`, its own or the workspace's (`TaskPolicy.keepOutputs`). */
+  keepsOutputs?: boolean | undefined
   /** Time the save and size its artifact, for a telemetry sink: one stat. */
   measure?: boolean | undefined
   /** The attempt's outputs check, asked again (`missingOutputs`): whether it would refuse the disk now. */
@@ -708,9 +710,7 @@ function laidOnly(a: SaveMissArgs): {
   workspace: (tree: Tree) => Tree
 } {
   const rows =
-    a.ranElsewhere === true && a.node.config.outputs?.clean === false
-      ? laidRows(a.cache, a.node.id)
-      : undefined
+    a.ranElsewhere === true && a.keepsOutputs === true ? laidRows(a.cache, a.node.id) : undefined
   if (rows === undefined) return { project: (t) => t, workspace: (t) => t }
   const names = new Set(rows.map((r) => r.path.replace(/\/$/, '')))
   const only = (base: string, prefix: string) => (tree: Tree) => {

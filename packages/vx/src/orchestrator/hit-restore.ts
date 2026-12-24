@@ -74,7 +74,7 @@ import { noteKept, noteOwnFiles, tookFiles } from './kept-notes.js'
 import { laidRows } from './laid-rows.js'
 import { entryHolds, isAddersMark, markAdders } from './miss-save.js'
 import { decodeOutputLog } from './output-log.js'
-import { goneOutputs, goneSources, heldStarts, heldStat } from './task-hash.js'
+import { goneOutputs, goneSources, heldStarts, heldStat, keepsOutputs } from './task-hash.js'
 import { taskPolicy } from './task-policy.js'
 import { expandGroupUpstream } from './upstream.js'
 
@@ -1053,7 +1053,7 @@ function pagesOfPopped(
 ): ((abs: string) => boolean) | undefined {
   const { gitFilesCache: git, cache, workspaceRoot, overlapping } = args.run
   const keepers = (overlapping?.get(args.node.id) ?? []).filter(
-    (a) => a.config.cache === true && a.config.outputs?.clean === false,
+    (a) => a.config.cache === true && keepsOutputs(a, args.run.cleanOutputs),
   )
   if (git === undefined || git.stagedOids.size === 0 || keepers.length === 0) return undefined
   const names = keepers.map((a) => entriesHold(args, a, false))
@@ -1185,9 +1185,7 @@ export function keptAbove(args: ExecuteArgs, above: ReadonlySet<string>): (abs: 
   const holds = [...(seenOf.get(run)?.values() ?? [])]
     .filter(
       (o) =>
-        above.has(o.node.id) &&
-        !isCacheHit(o.status) &&
-        (o.node.config.outputs?.clean ?? run.cleanOutputs ?? true) === false,
+        above.has(o.node.id) && !isCacheHit(o.status) && keepsOutputs(o.node, run.cleanOutputs),
     )
     .map((o) =>
       o.node.config.cache === true
@@ -1387,7 +1385,8 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
     return (
       !own.has(abs) ||
       by.some(
-        ({ d }) => d.node.config.outputs?.clean !== false || foldersNamed(args, d.node).has(abs),
+        ({ d }) =>
+          !keepsOutputs(d.node, args.run.cleanOutputs) || foldersNamed(args, d.node).has(abs),
       )
     )
   }
@@ -1420,7 +1419,7 @@ function leftAloneBy(args: ExecuteArgs, d: TaskOutcome): (abs: string) => boolea
   if (pre === undefined) return () => false
   // One that keeps its folder wrote its files in earlier runs: they stay its
   // own though a dependant wrote them again.
-  const keeps = (d.node.config.outputs?.clean ?? args.run.cleanOutputs ?? true) === false
+  const keeps = keepsOutputs(d.node, args.run.cleanOutputs)
   const own = entriesHold(args, d.node, !keeps)
   return (abs) => {
     const was = pre.get(abs)
@@ -1803,7 +1802,7 @@ function hitOutcome(restore: RestoreHitArgs, restored: boolean): TaskOutcome {
   const { args, hash, hit, cacheOpStart, taskStartNs } = restore
   const { node, log } = args
   // Its outputs are whole again: a page a person deletes later stays away.
-  if (node.config.outputs?.clean === false && hit.exitCode === 0)
+  if (keepsOutputs(node, args.run.cleanOutputs) && hit.exitCode === 0)
     noteWiped(args.run.workspaceRoot, node.id, false)
   // Read here, once: a local entry reads its log from the index on access.
   const stored =
