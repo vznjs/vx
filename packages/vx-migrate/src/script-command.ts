@@ -55,35 +55,63 @@ export function npmVarsNamed(command: string): string[] {
 const NOT_FROM_OUTSIDE =
   /^(?:npm_\w+|INIT_CWD|PROJECT_CWD|PATH|HOME|SHELL|USER|LOGNAME|TMPDIR|TEMP|TMP|LANG|LC_ALL|LC_CTYPE|TERM|COLORTERM|FORCE_COLOR|NO_COLOR|CI|NODE_OPTIONS|PWD|OLDPWD|IFS|PPID|RANDOM|LINENO|SECONDS|OPTARG|OPTIND)$/
 
+/** Where a command starts: the script's start, behind an operator, or behind a keyword. */
+const AT_COMMAND = String.raw`(?:^|[;&|(){}\n]|\b(?:do|then|else)\s)\s*`
+const ASSIGNS = new RegExp(
+  `${AT_COMMAND}(?:(?:export|local|readonly)\\s+)?([A-Za-z_]\\w*)\\+?=`,
+  'g',
+)
+const FILLS = new RegExp(
+  `${AT_COMMAND}(?:while\\s+)?(?:for|read(?:\\s+-\\w+)*)\\s+([A-Za-z_]\\w*)`,
+  'g',
+)
+
 /**
  * The variables a command reads from the shell that starts it (`$BUMP`,
  * `${API_URL:-x}`): a task sees only what it lists, so `${BUMP:-patch}` took
  * its default under a green run. None in single quotes or behind a `\`, nor
- * one the command sets itself (`X=1; …$X`, `for t in …`, `read t`).
+ * one the command has set by then (`X=1; …$X`, `for t in …`, `read t`);
+ * `PORT=${PORT:-1}` reads the shell's. One too many costs nothing.
  */
 export function shellVarsNamed(command: string): string[] {
+  // `bare` is `text` with what double quotes hold blanked: no command starts there.
   let text = ''
+  let bare = ''
   let double = false
   for (let i = 0; i < command.length; i++) {
     const c = command[i]!
-    if (c === '\\') i++
-    else if (c === "'" && !double) {
+    if (c === '\\') {
+      i++
+      text += '_'
+      bare += '_'
+    } else if (c === "'" && !double) {
       const end = command.indexOf("'", i + 1)
       if (end === -1) break
       i = end
+      text += '_'
+      bare += '_'
     } else {
       if (c === '"') double = !double
       text += c
+      bare += double || c === '"' ? '_' : c
     }
   }
-  const own = new Set(
-    [
-      ...text.matchAll(/(?:^|[\s;&|(){])(?:export\s+)?([A-Za-z_]\w*)\+?=/g),
-      ...text.matchAll(/\b(?:for|read(?:\s+-\w+)*)\s+([A-Za-z_]\w*)/g),
-    ].map((m) => m[1]!),
-  )
-  const named = [...text.matchAll(/\$(?:\{#?)?([A-Za-z_]\w*)/g)].map((m) => m[1]!)
-  return [...new Set(named)].filter((v) => !own.has(v) && !NOT_FROM_OUTSIDE.test(v))
+  // From where each name is the command's own.
+  const own = new Map<string, number>()
+  const set = (name: string, at: number): void => {
+    if (at < (own.get(name) ?? Infinity)) own.set(name, at)
+  }
+  for (const m of bare.matchAll(ASSIGNS)) {
+    const from = m.index + m[0].length
+    // Behind the statement: `X=1 cmd $X` reads the shell's too.
+    const end = bare.slice(from).search(/[;&|\n]/)
+    if (end !== -1) set(m[1]!, from + end)
+  }
+  for (const m of bare.matchAll(FILLS)) set(m[1]!, m.index + m[0].length)
+  const read = [...text.matchAll(/\$(?:\{#?)?([A-Za-z_]\w*)/g)]
+    .filter((m) => m.index < (own.get(m[1]!) ?? Infinity))
+    .map((m) => m[1]!)
+  return [...new Set(read)].filter((v) => !NOT_FROM_OUTSIDE.test(v))
 }
 
 const YARN_RUN_BUILTIN = /(^|&&|\|\||;|\(|\|)\s*run\s/

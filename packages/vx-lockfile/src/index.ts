@@ -633,7 +633,7 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
         if (others.length === 1) {
           const { name, file } = others[0]!
           throw new UserError(
-            `${manager.name}() reads ${manager.files.join(' or ')}, and ${ctx.workspaceRoot} has ${file} instead — replace ${manager.name}() with ${name}() in .vx/workspace.ts`,
+            `${manager.name}() reads ${manager.files.join(' or ')}, and ${ctx.workspaceRoot} has ${file} instead — declare ${name}() in place of ${manager.name}() in .vx/workspace.ts, or run \`${manager.name} install\` if you are moving to it`,
           )
         }
         // Core's word for the edges this leaves out names the plugin, not the file.
@@ -644,7 +644,13 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
       }
       const { file } = read
       let importers =
-        manager.name === 'pnpm' ? withoutLeft(read.importers, await named) : read.importers
+        manager.name === 'pnpm'
+          ? withoutLeft(
+              read.importers,
+              await named,
+              ctx.projects.map((p) => importerOf(ctx.workspaceRoot, p.dir)),
+            )
+          : read.importers
       // A lockfile older than the manifests drops edges: a workspace it does
       // not list yet (a renamed folder, lerna's 31 added Nx projects) is named
       // by its path with none, and a dependency added to package.json before
@@ -726,23 +732,28 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
 
 /**
  * The importers but those pnpm-workspace.yaml no longer names: a frozen
- * install passes over their entries, and pnpm runs no script there. One that
- * another importer links stays, as that link is keyed by the edge to it.
+ * install passes over their entries, and pnpm runs no script there. One with a
+ * vx config of its own stays, as does one that a kept importer reaches: the
+ * edge is what orders and keys it.
  */
 function withoutLeft(
   importers: ReadonlyMap<string, LockfileImporter>,
   globs: readonly string[],
+  projects: readonly string[],
 ): ReadonlyMap<string, LockfileImporter> {
   if (globs.length === 0) return importers
   const names = matcherOf(globs.filter((g) => !g.startsWith('!')))
   const excluded = matcherOf(globs.filter((g) => g.startsWith('!')).map((g) => g.slice(1)))
-  const member = (dir: string): boolean => dir === '.' || (names(dir) && !excluded(dir))
+  const own = new Set(['.', ...projects])
+  const member = (dir: string): boolean => own.has(dir) || (names(dir) && !excluded(dir))
   const kept = new Set([...importers.keys()].filter(member))
   if (kept.size === importers.size) return importers
   // A set grows while it is walked: what a kept one links is walked too.
-  for (const dir of kept)
-    for (const target of Object.values(importers.get(dir)?.deps ?? {}))
+  for (const dir of kept) {
+    const { deps, peers, transitive } = importers.get(dir)!
+    for (const target of [...Object.values(deps), ...Object.values(peers), ...(transitive ?? [])])
       if (importers.has(target)) kept.add(target)
+  }
   return new Map([...importers].filter(([dir]) => kept.has(dir)))
 }
 

@@ -1083,6 +1083,9 @@ describe('migrateScripts', () => {
         own: 'export X=1; for t in a b; do echo $t $X; done; read -r l; echo $l',
         quoted: "node -e 'console.log(`$A`)' \\$B $1 $$ $?",
         both: 'echo $npm_package_name $TAG',
+        itself: 'PORT=${PORT:-3000} serve; docker run -e TOKEN=$TOKEN img',
+        words: 'echo "waiting for TARGET; read X" && deploy $TARGET $X',
+        inner: 'npm run release && run-s bo*',
       },
       { name: 'app', version: '1.0.0' },
     )
@@ -1094,7 +1097,14 @@ describe('migrateScripts', () => {
       own: undefined,
       quoted: undefined,
       both: { passThrough: ['TAG'], define: { npm_package_name: { raw: 'pkg.name' } } },
+      itself: { passThrough: ['PORT', 'TOKEN'] },
+      words: { passThrough: ['TARGET', 'X'] },
+      inner: { passThrough: ['BUMP', 'TAG'] },
     })
+    // Not in the key as passed: the cache block to paste names it.
+    expect(p?.tasks.find((t) => t.name === 'build')?.todos.join()).toContain(
+      "inputs: { files: ['**'], env: ['STAGE'] }",
+    )
   })
 
   it('a script reading $npm_package_* gets it defined, from the manifest (D-34)', () => {

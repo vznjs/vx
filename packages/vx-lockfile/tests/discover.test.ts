@@ -251,7 +251,7 @@ describe('discover', () => {
   it('refuses where another manager wrote the only lockfile, and names its plugin', async () => {
     await writeFile(path.join(root, 'pnpm-lock.yaml'), PNPM)
     await expect(discover(npm())).rejects.toThrow(
-      `npm() reads npm-shrinkwrap.json or package-lock.json, and ${root} has pnpm-lock.yaml instead — replace npm() with pnpm() in .vx/workspace.ts`,
+      `npm() reads npm-shrinkwrap.json or package-lock.json, and ${root} has pnpm-lock.yaml instead — declare pnpm() in place of npm() in .vx/workspace.ts, or run \`npm install\` if you are moving to it`,
     )
     // Two others say nothing of which one is in use.
     await writeFile(path.join(root, 'yarn.lock'), YARN)
@@ -261,9 +261,12 @@ describe('discover', () => {
   // `pnpm install --frozen-lockfile` keeps the entry and exits 0; pnpm runs nothing there.
   it('pnpm: an importer pnpm-workspace.yaml no longer names is no project', async () => {
     await writeFile(path.join(root, 'pnpm-lock.yaml'), PNPM)
-    const named = async (yaml: string): Promise<string[]> => {
+    // The manifests alone: core found a config at the root, or in `configs` too.
+    const metas = await projects()
+    const named = async (yaml: string, configs: string[] = []): Promise<string[]> => {
       await writeFile(path.join(root, 'pnpm-workspace.yaml'), yaml)
-      return (await discover(pnpm())).map((e) => e.dir).sort()
+      const found = metas.filter((m) => ['', ...configs].includes(path.relative(root, m.dir)))
+      return (await discover(pnpm(), found)).map((e) => e.dir).sort()
     }
     const all = EXPECTED.map((e) => e.dir).sort()
     expect(await named('packages: [./packages/*/]\n')).toEqual(all)
@@ -276,6 +279,8 @@ describe('discover', () => {
     ])
     // `c` links `d`, and `d` its peer `a`: left out, the edges would key nothing.
     expect(await named('packages: [packages/b, packages/c]\n')).toEqual(all)
+    // One with a config still runs, so it keeps its edges.
+    expect(await named('packages: [packages/b]\n', ['packages/c'])).toEqual(all)
   })
 
   // pnpm 12.25 under gitBranchLockfile wrote pnpm-lock.<branch>.yaml alone,

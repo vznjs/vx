@@ -185,7 +185,11 @@ function placeBuildInfo(
  * lists: pasted as `src/**`, a Vite app's `index.html` and config were in no
  * key and an edit to either replayed the old build.
  */
-function cacheTodo(command: string, buildInfo: BuildInfo = NO_BUILD_INFO): string {
+function cacheTodo(
+  command: string,
+  buildInfo: BuildInfo = NO_BUILD_INFO,
+  env: readonly string[] = [],
+): string {
   // Padded, separators as spaces: `next build && …` and `(next build)` match.
   const words = ` ${command.replace(/[;&|()]/g, ' ')} `
   const hit = BUILD_OUTPUTS.find(([re]) => re.test(words))
@@ -201,7 +205,7 @@ function cacheTodo(command: string, buildInfo: BuildInfo = NO_BUILD_INFO): strin
     buildInfo.workspaceFiles.length === 0
       ? ''
       : `, workspaceFiles: [${quoted(buildInfo.workspaceFiles)}]`
-  return `cache: add \`inputs: { files: ['**'] }, outputs: { files: [${quoted([...dirs, ...outside])}]${workspace} }, cache: true\` with this package's real outputs, and narrow the inputs to what it reads — without it the task always runs, and so does every task that depends on it; a block with EMPTY outputs would be a cached no-op, not an uncached task`
+  return `cache: add \`inputs: { files: ['**']${env.length === 0 ? '' : `, env: [${quoted(env)}]`} }, outputs: { files: [${quoted([...dirs, ...outside])}]${workspace} }, cache: true\` with this package's real outputs, and narrow the inputs to what it reads — without it the task always runs, and so does every task that depends on it; a block with EMPTY outputs would be a cached no-op, not an uncached task`
 }
 
 // `lint` is not here: a linter reads sources, and an edge to `build` serialises
@@ -891,6 +895,28 @@ function scriptRefs(command: string, scripts: readonly (readonly [string, string
 }
 
 /**
+ * The shell's variables a script reads, itself, in its hooks or in a script it
+ * runs: `release: npm run bump && …` runs `bump` with what the task was given.
+ */
+function shellVarsOf(
+  name: string,
+  scripts: Readonly<Record<string, unknown>>,
+  list: readonly (readonly [string, string])[],
+): string[] {
+  const seen = new Set([`pre${name}`, name, `post${name}`])
+  const vars = new Set<string>()
+  // A set grows while it is walked.
+  for (const n of seen) {
+    const command = scripts[n]
+    if (typeof command !== 'string') continue
+    for (const v of shellVarsNamed(command)) vars.add(v)
+    for (const ref of scriptRefs(command, list))
+      for (const r of [`pre${ref}`, ref, `post${ref}`]) seen.add(r)
+  }
+  return [...vars]
+}
+
+/**
  * The scripts that run the members, directly or through another of these
  * scripts: vite's `ci-docs` (`pnpm build && pnpm docs-build`) runs each
  * member's build through the root's own `build` (`pnpm -r … run build`).
@@ -1287,18 +1313,7 @@ export function migrateScripts(
         filesRead(meta.dir),
         berry,
       )
-      // The scripts' own text: a folded command holds vx's variables too.
-      const outside = [
-        ...new Set(
-          [
-            hook(`pre${name}`) && scripts[`pre${name}`],
-            own,
-            hook(`post${name}`) && scripts[`post${name}`],
-          ]
-            .filter((c) => typeof c === 'string')
-            .flatMap(shellVarsNamed),
-        ),
-      ]
+      const outside = shellVarsOf(name, scripts, text)
       if (Object.keys(npm.define).length > 0 || outside.length > 0)
         exec['env'] = {
           ...(outside.length > 0 ? { passThrough: outside } : {}),
@@ -1317,7 +1332,7 @@ export function migrateScripts(
       }
       if (name === 'build') {
         task['dependsOn'] = ['^build']
-        todos.push(cacheTodo(own, buildInfoOf(own)))
+        todos.push(cacheTodo(own, buildInfoOf(own), shellVarsOf(name, scripts, text)))
         const reach = undeclaredTscTodo(tsc.read, meta, metas, own, root?.dir)
         if (reach !== null) todos.push(reach)
       } else if (AFTER_BUILD.has(name) && hasBuild) {
