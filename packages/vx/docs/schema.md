@@ -2041,7 +2041,8 @@ each path.
   `dist/apps/web` too, as long as no project lies there.
 - `workspaceFiles: ['packages/sdk/**']` leaves `packages/sdk/node_modules`
   alone when your workspace's package list names `packages/sdk` and git
-  holds its `package.json`: what is installed there is no output.
+  holds its `package.json`: what is installed there is no output. The same for a
+  generated package that git ignores.
 
 **Project boundaries.**
 
