@@ -10,7 +10,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
 import { gitIn, makeWorkspace } from './helpers/workspace.js'
-import { GitFilesCache } from '../src/cache/index.js'
+import { GitFilesCache, underRootGlobs } from '../src/cache/index.js'
 
 const BIN = path.resolve(import.meta.dir, 'helpers', 'vx-locked.ts')
 
@@ -147,4 +147,18 @@ it('a declaration walks only the paths under its heads, untracked ones listed la
   other.set('/w', sorted)
   other.setOids('/w', oidsOf(sorted))
   expect(other.declarationDigest('/w', sorted, 'b', takes, ['b'])).toBe(digest!)
+})
+
+// `config/<name>*.json` in each of 4,000 packages: each looked through the
+// files of all of them on every run.
+it('a name pattern is asked of the names that begin as it does alone', () => {
+  const rels = Array.from({ length: 200 }, (_, i) => `config/app${i}.json`)
+  expect(underRootGlobs(rels, ['config/app7*.json'])).toHaveLength(11)
+  expect(underRootGlobs(['config', ...rels], ['config/app199?json'])).toEqual([
+    'config',
+    'config/app199.json',
+  ])
+  // A link beside the pattern's folder may lead to what it matches.
+  expect(underRootGlobs(['config/other'], ['config/app*/a.json'])).toEqual(['config/other'])
+  expect(underRootGlobs(rels, ['*.json'])).toBe(rels)
 })

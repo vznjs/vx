@@ -9,6 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { run } from './helpers/orchestrator.js'
+import { ignoredByGlobs } from '../src/util/index.js'
 import { localWorkspaceSource } from './helpers/local-workspace.js'
 
 let root: string
@@ -132,4 +133,17 @@ describe('a glob input that matches a git-ignored file', () => {
     await writeFile(path.join(app, 'vx.lock.json.tmp-12'), '{}\n')
     expect(await runTask('own')).toEqual([])
   })
+})
+
+it('sees a file that came since the folder was listed', async () => {
+  root = await mkdtemp(path.join(os.tmpdir(), 'vx-ignored-list-'))
+  const names = () => ignoredByGlobs(['cfg/app*.env'], root, root, []).map(([, rel]) => rel)
+  await mkdir(path.join(root, 'cfg'))
+  await writeFile(path.join(root, 'cfg/app.env'), '')
+  await writeFile(path.join(root, 'cfg/other.env'), '')
+  await Bun.sleep(2_100)
+  expect(names()).toEqual(['cfg/app.env'])
+  await writeFile(path.join(root, 'cfg/app2.env'), '')
+  expect(names().sort()).toEqual(['cfg/app.env', 'cfg/app2.env'])
+  await rm(root, { recursive: true, force: true })
 })

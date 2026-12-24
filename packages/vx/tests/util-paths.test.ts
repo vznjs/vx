@@ -38,6 +38,7 @@ import {
   normalizeGlob,
   outputMatcher,
   relPosix as relPosixViaBarrel,
+  fixedStart,
   staticPrefix,
   anyTaskGlob,
   taskGlob,
@@ -1149,5 +1150,21 @@ describe("a task glob's scan finds what its match takes", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+})
+
+describe('fixedStart', () => {
+  it('ends at the first character a match may change', () => {
+    for (const [glob, start] of [
+      ['config/app*.json', 'config/app'],
+      ['./config//app?.json', 'config/app'],
+      ['config/app.json', 'config/app.json'],
+      ['app/\\[id\\]/page*', 'app/[id]/page'],
+      ['src/{a,b}', 'src/'],
+      ['src/a@(b|c)', 'src/a'],
+      ['src/a@b*', 'src/a@b'],
+      ['**/x', ''],
+    ] as const)
+      expect([glob, fixedStart(glob)]).toEqual([glob, start])
   })
 })

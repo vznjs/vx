@@ -111,6 +111,17 @@ export function staticPrefix(rawGlob: string): string {
     : g.slice(0, prefix.length).replace(/\\(.)/g, '$1')
 }
 
+/**
+ * The characters every path `glob` matches starts with, past its last whole
+ * folder too: `config/app` of `config/app*.json`.
+ */
+export function fixedStart(glob: string): string {
+  const g = normalizeGlob(glob)
+  // `Bun.Glob` reads `a@(b)` as an extglob.
+  const at = g.replace(/\\./g, '\0\0').search(/[*?{}[\]\\]|[@+!](?=\()/)
+  return (at === -1 ? g : g.slice(0, at)).replace(/\\(.)/g, '$1')
+}
+
 /** Whether output `glob` may leave a file in folder `rel`, both from the root. */
 export function mayWriteIn(glob: string, rel: string): boolean {
   const dirs = rel === '' ? [] : rel.split('/')
