@@ -5,6 +5,7 @@ import { lstatSync, readFileSync, rmSync, readdirSync } from 'node:fs'
 import { appendFile, readdir, readFile, rm, symlink } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it, spyOn } from 'bun:test'
+import { Cache } from '../src/cache/index.js'
 import { ofACommit, writeBlobsTo } from '../src/cache/git-inputs.js'
 import { OutputGuard } from '../src/orchestrator/attempt-outputs.js'
 import { identityOf } from '../src/orchestrator/committed-notes.js'
@@ -685,3 +686,155 @@ for (const [what, command] of [
     },
     TIMEOUT,
   )
+
+it(
+  'a page taken from another branch right after the command wrote it is not saved',
+  async () => {
+    // The command stands in for the user who runs git before it ends.
+    await adder(
+      '',
+      'cat src/a.txt > .t1; mv .t1 out/list; sleep 0.1; if [ -f .tgit ]; then rm .tgit; git checkout -q other -- out/list; fi',
+    )
+    git(root, 'branch', 'other')
+    build()
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'built')
+    await Bun.write(at('src/a.txt'), 'b\n')
+    await Bun.write(at('.tgit'), '')
+    expect(build()).toContain('not saved')
+    expect(await list()).toBe('base')
+    build()
+    expect(await list()).toBe('b')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page git puts back while an uncached task that keeps its folder runs is in no entry above it',
+  async () => {
+    // The command of `gen` stands in for the user who runs git before it ends.
+    const mine = `inputs: { files: ['src/a.txt'] }, outputs: { files: ['out/**'], clean: false }`
+    await writeLocalWorkspace(root)
+    await Bun.write(
+      at('vx.config.mjs'),
+      `export default { tasks: {
+         gen: { exec: { command: 'cat src/a.txt > out/list; sleep 0.1; if [ -f .tgit ]; then rm .tgit; git checkout -q -- out; fi' }, ${mine} },
+         build: { dependsOn: ['gen'], exec: { command: 'mkdir -p app; cat out/list > app/list' },
+           inputs: { files: ['src/b.txt'] }, outputs: { files: ['app/**'] }, cache: true } } }`,
+    )
+    for (const [f, text] of [
+      ['src/a.txt', 'b'],
+      ['src/b.txt', 'b'],
+      ['out/list', 'a'],
+    ] as const)
+      await Bun.write(at(f), `${text}\n`)
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'built')
+    await Bun.write(at('.tgit'), '')
+    expect(build()).toContain('nothing built on it is saved')
+    build()
+    expect(await readFile(at('app/list'), 'utf8')).toBe('b\n')
+  },
+  TIMEOUT,
+)
+
+it(
+  'text taken from another branch as the first of two tasks in a page ends stays',
+  async () => {
+    // Each task keeps the hand-written line and writes its own. The first one's
+    // command stands in for the user who runs git before it ends.
+    const line = (name: string, more = '') =>
+      `cat out/list > .t1; grep -v ^${name} .t1 > out/list; echo ${name} $(cat src/${name}) >> out/list${more}`
+    const outputs = `outputs: { files: ['out/**'] }, cache: true`
+    const took = '; sleep 0.1; if [ -f .tgit ]; then rm .tgit; git checkout -q other -- out; fi'
+    await writeLocalWorkspace(root)
+    await Bun.write(
+      at('.vx/workspace.ts'),
+      'export default { plugins: [], run: { rules: { exclusiveOutputs: false } } }\n',
+    )
+    await Bun.write(
+      at('vx.config.mjs'),
+      `export default { tasks: {
+         gen: { exec: { command: '${line('gen', took)}' }, inputs: { files: ['src/gen'] }, ${outputs} },
+         build: { dependsOn: ['gen'], exec: { command: '${line('toc')}' }, inputs: { files: ['src/toc'] }, ${outputs} } } }`,
+    )
+    await Bun.write(at('src/gen'), 'a\n')
+    await Bun.write(at('src/toc'), 'a\n')
+    await Bun.write(at('out/list'), 'theirs\n')
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'theirs')
+    git(root, 'branch', 'other')
+    await Bun.write(at('out/list'), 'mine\n')
+    build()
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'mine')
+    build()
+    await Bun.write(at('src/gen'), 'b\n')
+    await Bun.write(at('.tgit'), '')
+    expect(build()).toContain('not saved')
+    for (const _ of [1, 2]) {
+      build()
+      expect(await list()).toBe('theirs gen b toc a')
+    }
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page the command writes while `git add` holds the index lock is saved',
+  async () => {
+    await adder(
+      '',
+      `if [ -f .tgit ]; then rm .tgit; git add -A & while [ ! -e .git/index.lock ]; do sleep 0.01; done; cat src/a.txt > .t1; mv .t1 out/list; wait; else cat src/a.txt > out/list; fi`,
+    )
+    // Git reads it for a second, before it comes to `out`.
+    git(root, 'config', 'filter.slow.clean', 'sleep 1; cat')
+    await Bun.write(at('.gitattributes'), 'aslow filter=slow\n')
+    await Bun.write(at('aslow'), 'old\n')
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'slow')
+    build()
+    await Bun.write(at('src/a.txt'), 'b\n')
+    build()
+    await Bun.write(at('src/a.txt'), 'c\n')
+    await Bun.write(at('aslow'), 'new\n')
+    await Bun.write(at('.tgit'), '')
+    expect(build()).not.toContain('not saved')
+    expect(await list()).toBe('c')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page saved while a hit is laid beside it stays, also in the next run',
+  async () => {
+    await adder('', 'cat src/a.txt > out/list')
+    await Bun.write(at('out/guide'), 'guide\n')
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'guide')
+    const a = await Bun.file(at('src/a.txt')).text()
+    await Bun.write(at('src/a.txt'), 'bb\n')
+    build()
+    await Bun.write(at('src/a.txt'), a)
+    build()
+    await Bun.write(at('src/a.txt'), 'bb\n')
+    const { restoreOutputs } = Cache.prototype
+    const spy = spyOn(Cache.prototype, 'restoreOutputs').mockImplementation(async function (
+      this: Cache,
+      ...args
+    ) {
+      await restoreOutputs.apply(this, args)
+      await Bun.write(at('out/guide'), 'typed\n')
+    })
+    try {
+      await run({ cwd: root, tasks: ['build'], log: nullLogger })
+    } finally {
+      spy.mockRestore()
+    }
+    const guide = () => readFile(at('out/guide'), 'utf8')
+    expect([await list(), await guide()]).toEqual(['bb', 'typed\n'])
+    build()
+    expect(await guide()).toBe('typed\n')
+  },
+  TIMEOUT,
+)

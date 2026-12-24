@@ -32,16 +32,36 @@ for (const [what, stage, undo] of [
       build()
       for (const args of stage) git(root, ...args)
       build()
-      const built = await list()
       git(root, ...undo)
       build()
-      expect(await list()).toBe(built)
+      // As a clean checkout builds: what the task made and git held since is no edit.
+      expect(await list()).toBe('base b')
       await Bun.write(at('src/a.txt'), 'c\n')
       build()
-      expect(await list()).toBe('base b c')
+      expect(await list()).toBe('base c')
     },
     TIMEOUT,
   )
+
+it(
+  'a build stashed for a run of the older source is a hit once popped',
+  async () => {
+    // Writes the file whole, as a generator does.
+    await adder('', 'cat src/a.txt > out/list')
+    build()
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'built')
+    build()
+    await Bun.write(at('src/a.txt'), 'b\n')
+    build()
+    git(root, 'stash', '-q')
+    expect(build()).toMatch(HIT)
+    git(root, 'stash', 'pop', '-q')
+    expect(await list()).toBe('b')
+    expect(build()).toMatch(HIT)
+  },
+  TIMEOUT,
+)
 
 for (const [what, attr] of [
   ['line ends', 'text eol=crlf'],
@@ -715,3 +735,37 @@ it('an uncached command that passed stays passed where its outputs cannot be lis
     looked.mockRestore()
   }
 })
+
+it('a page a worker removed from a folder tasks share is no longer read as git holds it', async () => {
+  await Bun.write(at('out/list'), 'base\n')
+  const marked: string[] = []
+  const gitFilesCache = {
+    markWorkspaceOutputsChanged: (_: string, rels: string[]) => marked.push(...rels),
+  }
+  const guard = {
+    committedKept: [],
+    removedBefore: new Set(),
+    stampedBefore: new Map([at('out/list'), at('out/gone')].map((f) => [f, {}])),
+    args: { run: { workspaceRoot: root, gitFilesCache } },
+  }
+  expect(OutputGuard.prototype.markWent.call(guard as never)).toEqual([])
+  expect(marked).toEqual(['out/gone'])
+})
+
+it(
+  'a note follows a page whose change time a build moves and nothing else of',
+  async () => {
+    // As the sandbox does, which links each page into its own copy of the folder.
+    await adder('', 'cat src/a.txt > out/list; ln out/page .tl; rm .tl')
+    build()
+    const st = lstatSync(at('out/page'))
+    noteCommitted(root, [{ abs: at('out/page'), left: 'laid' }], undefined)
+    expect(noteAt(root, at('out/page'), st)).toBeDefined()
+    await Bun.write(at('src/a.txt'), 'b\n')
+    build()
+    const now = lstatSync(at('out/page'))
+    expect(now.ctimeMs).not.toBe(st.ctimeMs)
+    expect(noteAt(root, at('out/page'), now)).toBeDefined()
+  },
+  TIMEOUT,
+)

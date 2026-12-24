@@ -286,6 +286,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'watch-rules',
     'watch-server-boot-writes',
     'watch-signals',
+    'watch-stash-pop-committed',
     'watch-symlink-retarget',
     'watch-transient-file',
     'watch-tree-linux',

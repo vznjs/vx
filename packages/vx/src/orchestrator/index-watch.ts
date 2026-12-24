@@ -114,10 +114,13 @@ export class IndexWatch {
     return undefined
   }
 
-  /** The ones of `files` that git may have made, by when they were made. */
-  async mayHaveMade(root: string, files: ReadonlyMap<string, Stats>): Promise<Set<string>> {
+  /** The ones of `files` that git may have made, by when they were made: true where it did. */
+  async mayHaveMade(
+    root: string,
+    files: ReadonlyMap<string, Stats>,
+  ): Promise<Map<string, boolean>> {
     await this.settle()
-    const out = new Set<string>()
+    const out = new Map<string, boolean>()
     const within = new Map<Index, string[]>()
     for (const [abs, st] of files) {
       // Git makes a new file. Zero where the disk keeps no such time.
@@ -130,7 +133,7 @@ export class IndexWatch {
         if (from !== 0 && at >= from && fd !== undefined)
           within.set(index, [...(within.get(index) ?? []), abs])
         else if (at >= (from === 0 ? before : this.unsure(i) ? Math.min(before, from) : from))
-          out.add(abs)
+          out.set(abs, false)
       }
     }
     for (const [{ fd }, asked] of within) {
@@ -139,8 +142,9 @@ export class IndexWatch {
         const { ino, mtimeMs } = files.get(abs)!
         const is = recorded.get(abs)
         // The index keeps 32 bits of an inode; a `chmod` since moved the ctime.
-        if (is === undefined || (is.ino === ino % 2 ** 32 && Math.abs(is.mtimeMs - mtimeMs) < 0.01))
-          out.add(abs)
+        if (is === undefined) out.set(abs, out.get(abs) ?? false)
+        else if (is.ino === ino % 2 ** 32 && Math.abs(is.mtimeMs - mtimeMs) < 0.01)
+          out.set(abs, true)
       }
     }
     return out

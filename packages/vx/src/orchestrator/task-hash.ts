@@ -7,6 +7,7 @@ import {
   leftAlone,
   notedCommitted,
   removedLast,
+  cameBack,
   wipedSince,
   wroteLast,
 } from './committed-notes.js'
@@ -1237,11 +1238,34 @@ async function heldOutputs(
   // a tool that keeps its outputs finds all as they are, or its record names
   // pages of another version than the ones laid. So does one that adds to its.
   const { config, addsToOutputsOf: above } = args.node
+  let left: ReadonlySet<string> | undefined
   const keeps = (o: TaskOutcome): boolean =>
     above!.includes(o.node.id) && o.node.config.outputs?.clean === false
   if (config.outputs?.clean === false || (above !== undefined && upstreamOf(args).some(keeps)))
     for (const abs of found.keys())
-      if (!held.has(abs) && !run.isFiltered(abs) && heldStat(abs) !== undefined) return undefined
+      if (
+        !held.has(abs) &&
+        !run.isFiltered(abs) &&
+        heldStat(abs) !== undefined &&
+        // A page of theirs, which this task never writes, is no pass's of it.
+        !(left ??= leftAlone(args.workspaceRoot, args.node.id) ?? new Set()).has(
+          relPosix(args.workspaceRoot, abs),
+        )
+      ) {
+        // A page is gone and its source is not: git's version of it goes back, with
+        // the record that is of it.
+        if (goneStarts(args) !== undefined && !inputGone(args)) break
+        return undefined
+      }
+  // A person deleted a source and its page, and the source is back: git's version
+  // of a tool's record would name that page as built. It starts from what lies there.
+  if (
+    (above?.length ?? 0) === 0 &&
+    (args.node.outputsAddedToBy?.length ?? 0) === 0 &&
+    cameBack(args.workspaceRoot, args.node.id, args.gitFilesCache) &&
+    pageStaysGone(args, goneStarts(args) ?? new Map(), [])
+  )
+    return undefined
   return held.size > 0 ? held : undefined
 }
 
@@ -1284,10 +1308,14 @@ export const keepsFolder = (abs: string, oid: string): boolean =>
  * starts from that, as in a clean checkout. Keyed without them the build was
  * saved under a key no later run asks, and the next one built again.
  */
-function goneStarts(args: ComputeHashArgs): ReadonlyMap<string, string> | undefined {
+function goneStarts(
+  args: ComputeHashArgs,
+  uncached = false,
+): ReadonlyMap<string, string> | undefined {
   const run = args.gitFilesCache
   const { config } = args.node
-  if (run === undefined || run.stagedOids.size === 0 || config.cache !== true) return undefined
+  if (run === undefined || run.stagedOids.size === 0) return undefined
+  if (config.cache !== true && !uncached) return undefined
   if (config.outputs === undefined || config.exec === undefined) return undefined
   const gone = goneFrom(run).files
   if (gone.length === 0) return undefined
@@ -1318,11 +1346,14 @@ function goneStarts(args: ComputeHashArgs): ReadonlyMap<string, string> | undefi
   const fromNothing =
     !beside && !keeps && !shared && !wipedSince(root, id) && [...(mine?.keys() ?? [])].every(under)
   // What it wrote last is gone too, though `dist` is there: another step filled it since.
+  // Not one a task it shares the folder with removed, as its source went.
   const partGone =
     shared &&
     [...(mine?.keys() ?? [])].some(
       (abs) =>
-        heldStat(abs) === undefined && !removedLast(root, id, abs) && wroteLast(root, id, abs),
+        heldStat(abs) === undefined &&
+        ![id, ...others].some((o) => removedLast(root, o, abs)) &&
+        wroteLast(root, id, abs),
     )
   const held = new Map<string, string>()
   for (const [abs, oid] of mine ?? []) {
@@ -1360,12 +1391,42 @@ function goneStarts(args: ComputeHashArgs): ReadonlyMap<string, string> | undefi
   return held.size > 0 ? held : undefined
 }
 
+/** The committed files gone from the task's project, its outputs aside. */
+export function goneSources({
+  node,
+  workspaceRoot,
+  gitFilesCache: run,
+}: Pick<ComputeHashArgs, 'node' | 'workspaceRoot' | 'gitFilesCache'>): readonly string[] {
+  if (run === undefined) return []
+  const { config, projectDir } = node
+  const gone = goneFrom(run).files.filter((f) => f.startsWith(projectDir + path.sep))
+  if (gone.length === 0) return gone
+  const mine = committedOutputOids(config, projectDir, workspaceRoot, gone, run.stagedOids, true)
+  return gone.filter((f) => mine?.has(f) !== true && heldStat(f) === undefined)
+}
+
+/** Whether one of `goneSources` is a file the task's inputs name: a page's source. */
+export function inputGone(args: Parameters<typeof goneSources>[0]): boolean {
+  const { config, projectDir } = args.node
+  const files = config.inputs?.files ?? []
+  const wsFiles = config.inputs?.workspaceFiles ?? []
+  const gone = goneSources(args)
+  if (gone.length === 0) return false
+  const inProject = outputMatcher(files)
+  const inRoot = outputMatcher(wsFiles)
+  return gone.some(
+    (abs) => inProject(relPosix(projectDir, abs)) || inRoot(relPosix(args.workspaceRoot, abs)),
+  )
+}
+
 /** Whether a committed output of the task's is gone that `held` doesn't lay back. */
 export function pageStaysGone(
   args: Pick<ComputeHashArgs, 'node' | 'workspaceRoot' | 'gitFilesCache'>,
   held: ReadonlyMap<string, string>,
   /** The tasks that add to its outputs. */
   adders: readonly TaskNode[],
+  /** It is not in this run, which so lays no page of its. */
+  outside = false,
 ): boolean {
   const { node, workspaceRoot, gitFilesCache: run } = args
   if (run === undefined) return false
@@ -1374,7 +1435,10 @@ export function pageStaysGone(
   const { config, projectDir } = node
   const mine = committedOutputOids(config, projectDir, workspaceRoot, gone, run.stagedOids, true)
   // One a task's own pass removed has no source: a record that names it is right.
-  const tasks = [node.id, ...(node.addsToOutputsOf ?? []), ...adders.map((a) => a.id)]
+  // An uncached one's comes back with its source, and no start of it is laid
+  // (`goneStarts`).
+  const own = config.cache === true && !outside ? [node.id] : []
+  const tasks = [...own, ...(node.addsToOutputsOf ?? []), ...adders.map((a) => a.id)]
   return [...(mine?.keys() ?? [])].some(
     (abs) =>
       !held.has(abs) &&
@@ -1464,9 +1528,13 @@ export async function heldOutputsUnkeyed(
   args: ComputeHashArgs,
 ): Promise<ReadonlyMap<string, string> | undefined> {
   const staged = args.gitFilesCache?.stagedOids
-  return staged === undefined || staged.size === 0
-    ? undefined
-    : heldOutputs(args, changedNames(staged))
+  if (staged === undefined || staged.size === 0) return undefined
+  const held = await heldOutputs(args, changedNames(staged))
+  if (args.node.config.cache === true) return held
+  // A page its last pass removed goes back with its source, and the record that names it.
+  if (!cameBack(args.workspaceRoot, args.node.id, args.gitFilesCache)) return held
+  const gone = goneStarts(args, true)
+  return gone === undefined ? held : new Map([...gone, ...(held ?? [])])
 }
 
 /**
