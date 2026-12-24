@@ -28,7 +28,7 @@ import {
   npmVarsNamed,
   type Owner,
   readsLifecycleEvent,
-  managerRun,
+  pnpmSynced,
   runByManager,
   runsScriptHooks,
   scriptCommand,
@@ -1581,7 +1581,7 @@ export async function mapTurboWorkspace(
           name,
           script as string,
           scripts,
-          managerRun(name, meta.dir, pnp, hookMemo),
+          pnp,
           runsScriptHooks(meta.dir, hookMemo) ?? false,
           opts.manifestField === undefined ||
             opts.filesRead?.(meta.dir).has('npm_lifecycle_event') === true,
@@ -1606,6 +1606,9 @@ export async function mapTurboWorkspace(
         { name: meta.name, persistentAt, withOf },
         inferredOf.get(meta.name) ?? [],
       )
+      const synced = override === undefined ? pnpmSynced(name, meta.dir, hookMemo) : undefined
+      if (synced !== undefined && mapped.task !== null)
+        (mapped.task['exec'] as { command: string }).command = synced
       if (override === undefined && mapped.task !== null)
         npmScriptEnv(mapped.task, name, command === script, meta, opts)
       tasks.push(mapped)

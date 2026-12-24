@@ -44,6 +44,7 @@ import {
   nearest,
   normalizeGlob,
   printable,
+  realpathOf,
   relPosix,
   UserError,
 } from '../util/index.js'
@@ -124,10 +125,18 @@ function ignoredLinkInputs(
     ),
   )
   // Of a folder git lists, its own listing names the links.
+  const top = realpathOf(root)
   if (unseen !== undefined)
     for (const rel of wild) {
       if (rel === '' || !isIgnored(rel) || links.has(rel)) continue
-      for (const link of linksIn(path.join(root, rel))) links.add(relPosix(root, link))
+      for (const link of linksIn(path.join(root, rel))) {
+        // One to a path git ignores (`dist/latest -> a.txt`) selects as little as that path.
+        let target: string | undefined
+        try {
+          target = relPosix(top, realpathOf(link))
+        } catch {}
+        if (target === undefined || !isIgnored(target)) links.add(relPosix(root, link))
+      }
     }
   return [...links]
 }

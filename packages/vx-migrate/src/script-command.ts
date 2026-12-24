@@ -61,14 +61,13 @@ export function scriptCommand(
   name: string,
   body: string,
   scripts: Readonly<Record<string, unknown>> = {},
-  /** The command, where the manager must run the script itself (`managerRun`). */
-  whole?: string,
+  pnp = false,
   /** `runsScriptHooks`'s manager, or false where it runs no `pre` / `post` hook. */
   hooks: boolean | string = true,
   /** `foldScriptHooks`'s `events`. */
   events = false,
 ): string {
-  if (whole !== undefined) return whole
+  if (pnp) return yarnRun(name)
   const hook = (h: string): string | undefined =>
     runsHook(hooks, h, body) && usable(scripts[h]) ? scripts[h] : undefined
   const parts = [hook(`pre${name}`), body, hook(`post${name}`)]
@@ -294,35 +293,49 @@ export function runByManager(command: string, name: string): boolean {
 }
 
 /**
- * The whole command of a script its manager must run itself: each one under
- * Plug'n'Play, and under pnpm one that `syncInjectedDepsAfterScripts` names.
- * After it pnpm copies the package into the projects that install it injected;
- * inlined, those built with the old copy, green.
+ * The command of a script `syncInjectedDepsAfterScripts` names: after it pnpm
+ * copies the package into the projects that install it injected; inlined,
+ * those built with the old copy, green. The mappers read the script's own text
+ * for all else they decide and put this in its place last.
  */
-export function managerRun(
+export function pnpmSynced(
   name: string,
   dir: string,
-  pnp: boolean,
   memo: Map<string, Owner>,
 ): string | undefined {
-  if (pnp) return yarnRun(name)
   const { manager, at } = ownerOf(dir, memo)
   if (manager !== 'pnpm') return undefined
   let synced = syncedBy.get(memo)
   if (synced === undefined) syncedBy.set(memo, (synced = new Map()))
   let named = synced.get(at)
-  if (named === undefined) {
-    let list: unknown
-    try {
-      list = yamlRecord(readIn(at, 'pnpm-workspace.yaml'))?.['syncInjectedDepsAfterScripts']
-    } catch {}
-    synced.set(at, (named = Array.isArray(list) ? list : []))
-  }
-  return named.includes(name) ? pnpmRun(name) : undefined
+  if (named === undefined) synced.set(at, (named = syncedScripts(at)))
+  return named.has(name) ? pnpmRun(name) : undefined
 }
 
 /** The scripts each pnpm workspace syncs after, read once per mapping (its `memo`). */
-const syncedBy = new WeakMap<Map<string, Owner>, Map<string, readonly unknown[]>>()
+const syncedBy = new WeakMap<Map<string, Owner>, Map<string, ReadonlySet<unknown>>>()
+
+/** Named anywhere pnpm reads it: one too many only costs pnpm's start. */
+function syncedScripts(root: string): ReadonlySet<unknown> {
+  const key = 'syncInjectedDepsAfterScripts'
+  const yaml = readIn(root, 'pnpm-workspace.yaml')
+  const from = (text: string | undefined): unknown[] => {
+    try {
+      const list = yamlRecord(text)?.[key]
+      return Array.isArray(list) ? list : []
+    } catch {
+      return []
+    }
+  }
+  const npmrc = readIn(root, '.npmrc') ?? ''
+  return new Set([
+    ...from(yaml),
+    ...pnpmIncludes(yaml, key).flatMap((file) => from(readIn(root, file))),
+    ...[...npmrc.matchAll(/^\s*sync-injected-deps-after-scripts(?:\[\])?\s*=\s*(.+?)\s*$/gm)].map(
+      (m) => m[1],
+    ),
+  ])
+}
 
 /**
  * Yarn ≥ 2 links Plug'n'Play unless `.yarnrc.yml` names another `nodeLinker`.
@@ -393,12 +406,7 @@ function pnpmSkipsHooks(yaml: string | undefined, dir: string): boolean {
     }
   }
   if (off(yaml)) return true
-  return pnpmIncludes(yaml)
-    .filter(
-      ([, settings]) =>
-        settings === '*' || (Array.isArray(settings) && settings.includes('enablePrePostScripts')),
-    )
-    .some(([file]) => off(readIn(dir, file)))
+  return pnpmIncludes(yaml, 'enablePrePostScripts').some((file) => off(readIn(dir, file)))
 }
 
 function yamlRecord(text: string | undefined): Record<string, unknown> | undefined {
@@ -409,8 +417,8 @@ function yamlRecord(text: string | undefined): Record<string, unknown> | undefin
     : undefined
 }
 
-/** Each local file `pnpm-workspace.yaml`'s `include` names, with the settings it delegates. */
-function pnpmIncludes(yaml: string | undefined): [string, unknown][] {
+/** Each local file `pnpm-workspace.yaml`'s `include` delegates `setting` to; all with none given. */
+function pnpmIncludes(yaml: string | undefined, setting?: string): string[] {
   if (yaml === undefined || !yaml.includes('include')) return []
   let include: unknown
   try {
@@ -419,13 +427,20 @@ function pnpmIncludes(yaml: string | undefined): [string, unknown][] {
     return []
   }
   if (include === null || typeof include !== 'object' || Array.isArray(include)) return []
-  return Object.entries(include).filter(([file]) => /^\.\.?\//.test(file))
+  return Object.entries(include).flatMap(([file, settings]) =>
+    /^\.\.?\//.test(file) &&
+    (setting === undefined ||
+      settings === '*' ||
+      (Array.isArray(settings) && settings.includes(setting)))
+      ? [file]
+      : [],
+  )
 }
 
 /** The texts of the files `pnpm-workspace.yaml` includes: whether hooks run reads them too. */
 export function pnpmIncludeTexts(root: string): string[] {
   return pnpmIncludes(readIn(root, 'pnpm-workspace.yaml')).map(
-    ([file]) => readIn(root, file) ?? '\0absent',
+    (file) => readIn(root, file) ?? '\0absent',
   )
 }
 

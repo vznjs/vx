@@ -185,12 +185,17 @@ it('a run selects an edit behind a git-ignored link its inputs name', async () =
     ['h', "'{src,made}/**'"],
     ['i', "'made/*.txt'"],
     ['j', "'made/v/d/**'"],
+    // Its own link leads to another file git ignores: no diff says it moved.
+    ['k', "'made/own/**'"],
   ] as const) {
     await addProject(root, name, { config: config(files), files: { 'src/own.txt': name } })
     await symlink('../../../shared/x.txt', path.join(root, `packages/${name}/src/made.txt`))
     await mkdir(path.join(root, `packages/${name}/made`))
     await symlink('../../../shared/x.txt', path.join(root, `packages/${name}/made/x.txt`))
     await symlink('../../../shared', path.join(root, `packages/${name}/made/v`))
+    await mkdir(path.join(root, `packages/${name}/made/own`))
+    await writeFile(path.join(root, `packages/${name}/made/own/a.txt`), 'A')
+    await symlink('a.txt', path.join(root, `packages/${name}/made/own/latest`))
   }
   await writeFile(path.join(root, '.gitignore'), 'made.txt\nmade/\n')
   await lock(root)
