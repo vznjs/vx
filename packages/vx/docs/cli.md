@@ -2772,6 +2772,7 @@ Every other flag is `vx run`'s ([Flags](#flags)).
 **A task that writes into its own project**
 
 - `rm -rf dist && vite build` costs one extra cycle, not an endless loop, when the bytes it leaves are the same.
+- So do two `vx watch` over it: each looks at a committed output once the other's run has ended.
 - A file it rewrites with different bytes every run (a pid file, a timestamped log) must be git-ignored or declared an output.
 - Otherwise the loop re-runs on it. After three such cycles in a row, watch names the path and the remedy, once, and keeps going.
 - Your saves to a source file during three slow runs in a row look the same. When a task's inputs name the file, the notice says it may be you.

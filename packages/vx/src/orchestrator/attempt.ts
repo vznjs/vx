@@ -507,6 +507,7 @@ async function runAttempt(
         node.projectDir,
         commandWriteReach(node, args.run.workspaceRoot, args.nestedProjectDirs),
         rootOutputDirs(args.run.workspaceRoot, cfg.outputs?.workspaceFiles),
+        cfg.cache === true,
       ) ?? (() => {}))
   if (!refused) {
     args.run.executing?.(node.id)

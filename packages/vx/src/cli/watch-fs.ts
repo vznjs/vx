@@ -5,6 +5,7 @@
 import { isUtf8 } from 'node:buffer'
 import fs from 'node:fs'
 import path from 'node:path'
+import { FS_CLOCK_TICK_MS } from '../memo/index.js'
 import * as ui from '../ui/index.js'
 import { limitSetting } from '../util/index.js'
 
@@ -487,7 +488,8 @@ function treeWatcher(
       return false
     }
   }
-  const armedAt = Date.now()
+  // A write's time runs up to a tick behind the clock.
+  const armedAt = Date.now() - FS_CLOCK_TICK_MS
   let closed = false
   let armed = false
   let warned = false
