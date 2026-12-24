@@ -283,7 +283,7 @@ If some jobs should not distribute, such as a release, leave `relay` out and set
 - Of equal choices, a task goes to the busiest worker, so workers fill and the rest leave.
 - A task no worker can take, such as one whose `exec.platforms` no machine offers, stops the run before any task starts.
 - A task that reads what an uncached task left on another kind of machine stops the run before any task starts. Cache the upstream, or run both alike.
-- A publish or deploy that other tasks wait for declares `outputs: { files: [] }`, so it runs once. One that leaves it out may run once on each of several workers: vx can't know that it wrote nothing there.
+- A publish or deploy that other tasks wait for declares `outputs: { files: [] }`, so it runs once. One that leaves it out may run on several workers: vx can't know that it wrote nothing.
 - An uncached task that uses a server, such as a database migration, runs on each worker that takes a task after it with that server: each worker starts its own.
 - A server a task depends on (a persistent task) starts on that task's worker, and stops when no task there needs it.
 - A worker that is idle, and that the rest of the run cannot keep busy, leaves.
