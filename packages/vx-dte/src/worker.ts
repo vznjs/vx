@@ -1450,12 +1450,17 @@ async function serve(
     // One another task changed that nothing its key folds declares is not in it.
     const ofIt = new Set([...strays, ...left, ...behind, ...added, ...rebuilt, ...other])
     let unkeyed = false
+    const outputsOf = new Map<string, (file: string) => boolean>()
     /** Whether another task's output lies in `f` as that task left it, or is still to: the run has it from there. */
     const anothers = async (f: string): Promise<boolean> => {
       for (const [id, d] of [...laying, ...placed, ...restored]) {
-        if (id === m.task || !names(d.project, d.outputs)(f)) continue
+        if (id === m.task) continue
+        let its = outputsOf.get(id)
+        if (its === undefined)
+          outputsOf.set(id, (its = namesPastLinks(opts.root, d.project, d.outputs)))
+        if (!its(f)) continue
         const lay = await lie.get(id)
-        const was = lay?.get(f)
+        const was = lay?.get(f) ?? [...(lay ?? [])].find(([name]) => past(name) === f)?.[1]
         const is = stampsOf(opts.root, [f]).get(f)
         if (
           laying.has(id) ||
