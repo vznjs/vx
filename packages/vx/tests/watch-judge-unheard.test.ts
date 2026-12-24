@@ -5,6 +5,8 @@
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { gitFiles } from '../src/cli/watch-filter.js'
+import { gitIn } from './helpers/workspace.js'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
 import { ChangeJudge } from '../src/cli/watch-judge.js'
 import { fsClockNow } from '../src/memo/index.js'
@@ -106,4 +108,129 @@ it('a file deleted from a folder that came in whole is a change; a write probe i
   // CONTROL: vim's, in a folder there from the start.
   judge.pending.set(path.join(src, '4913'), 'src/4913')
   expect(judge.judge()).toBeUndefined()
+})
+
+/** A cycle whose command writes the committed page, `back` putting the old one there again; what the next judgements find. */
+async function pageCycles(
+  back: 'during' | 'after',
+  byGit: boolean | 'locked',
+  cycles = 1,
+  edited = false,
+) {
+  const page = path.join(root, 'page.html')
+  await writeFile(page, 'old')
+  const git = gitIn(root)
+  git('config', 'user.email', 'a@b.c')
+  git('config', 'user.name', 'a')
+  git('add', '-A')
+  git('commit', '-qm', 'page')
+  const atArm = gitFiles(root)!
+  const judge = new ChangeJudge({
+    workspaceRoot: root,
+    armedAt: fsClockNow(root),
+    held: () => false,
+    uncached: () => new Set(),
+    existedAtArm: atArm.listed,
+    trackedAtArm: atArm.tracked,
+    declaredOutput: (p) => p === page,
+  })
+  judge.seed(page)
+  const found: (string | undefined)[] = []
+  judge.begin(fsClockNow(root))
+  for (let i = 0; i < cycles; i++) {
+    const cycle = judge.cycle!
+    // A write's time runs up to a tick behind the clock that dates the cycle.
+    await Bun.sleep(20)
+    const close = cycle.windows.open('build', root, 'project')
+    const heard = (): void => {
+      judge.pending.set(page, 'page.html')
+      judge.sawEvent(page)
+    }
+    const old = async (): Promise<void> => {
+      if (byGit === true) git('checkout', '--', 'page.html')
+      else await writeFile(page, 'old')
+      if (byGit === 'locked') await writeFile(path.join(root, '.git/index.lock'), '')
+      heard()
+    }
+    await writeFile(page, `new ${i}`)
+    heard()
+    if (back === 'during') await old()
+    close()
+    cycle.to = Date.now() + 1
+    if (back === 'after') {
+      await Bun.sleep(100)
+      await old()
+    }
+    if (edited) {
+      const src = path.join(root, 'src.txt')
+      await writeFile(src, `${i}`)
+      judge.pending.set(src, 'src.txt')
+    }
+    found.push(judge.judge())
+    // No change: the loop is idle, and the next save starts a cycle.
+    if (found.at(-1) === undefined) judge.begin(fsClockNow(root))
+  }
+  return found
+}
+
+for (const back of ['during', 'after'] as const) {
+  it(`a committed output git takes back ${back} the run is a change`, async () => {
+    expect(await pageCycles(back, true)).toEqual(['page.html'])
+  })
+
+  it(`the same page written again ${back} the run, git untouched, is none`, async () => {
+    expect(await pageCycles(back, false)).toEqual([undefined])
+  })
+}
+
+it('a committed output taken back by a git command still at work is a change', async () => {
+  expect(await pageCycles('after', 'locked')).toEqual(['page.html'])
+})
+
+it('an output taken back every cycle starts one more, not a loop', async () => {
+  expect(await pageCycles('during', true, 3)).toEqual(['page.html', undefined, 'page.html'])
+})
+
+it('an edit judged with the output lets git take it back again', async () => {
+  expect(await pageCycles('during', true, 3, true)).toEqual(Array(3).fill('page.html (+1 more)'))
+})
+
+// Counted a page, two that took turns started a cycle for ever: a `git status`
+// beside a build that empties its committed folder first.
+it('two outputs taken back in turns start one more cycle, not a loop', async () => {
+  const pages = ['a.html', 'b.html'].map((f) => path.join(root, f))
+  for (const p of pages) await writeFile(p, 'old')
+  const git = gitIn(root)
+  git('config', 'user.email', 'a@b.c')
+  git('config', 'user.name', 'a')
+  git('add', '-A')
+  git('commit', '-qm', 'pages')
+  const atArm = gitFiles(root)!
+  const judge = new ChangeJudge({
+    workspaceRoot: root,
+    armedAt: fsClockNow(root),
+    held: () => false,
+    uncached: () => new Set(),
+    existedAtArm: atArm.listed,
+    trackedAtArm: atArm.tracked,
+    declaredOutput: (p) => pages.includes(p),
+  })
+  for (const p of pages) judge.seed(p)
+  const found: (string | undefined)[] = []
+  judge.begin(fsClockNow(root))
+  for (let i = 0; i < 2; i++) {
+    const page = pages[i % 2]!
+    const cycle = judge.cycle!
+    await Bun.sleep(20)
+    const close = cycle.windows.open('build', root, 'project')
+    for (const write of [() => writeFile(page, `new ${i}`), () => git('checkout', '--', '.')]) {
+      await write()
+      judge.pending.set(page, path.basename(page))
+      judge.sawEvent(page)
+    }
+    close()
+    cycle.to = Date.now() + 1
+    found.push(judge.judge())
+  }
+  expect(found).toEqual(['a.html', undefined])
 })

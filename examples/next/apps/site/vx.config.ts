@@ -7,7 +7,7 @@ export default defineProject({
       dependsOn: ['^build'],
       exec: { command: 'next build', env: { define: { NEXT_TELEMETRY_DISABLED: '1' } } },
       inputs: { files: ['app/**', 'next.config.js'] },
-      outputs: { files: ['.next/**', '!.next/cache/**'] },
+      outputs: { files: ['.next/**', '!.next/cache/**', '!.next/dev/**'] },
       cache: true,
     },
     lint: {
