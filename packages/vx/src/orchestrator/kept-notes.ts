@@ -59,9 +59,21 @@ export function leftHalfWay(args: ExecuteArgs): boolean {
 /** The exit codes of a command that was told to stop: `timeout`'s, SIGINT and SIGTERM. */
 const STOPPED = new Set([124, 130, 143])
 
+/** The tasks whose files git changed beside their command. */
+const mixed = new WeakSet<ExecuteArgs>()
+
+/** Git changed files a keeper's command was working on: its tool's record tells of files that went, so the next one starts clean. */
+export function noteMixed(args: ExecuteArgs): void {
+  mixed.add(args)
+}
+
 /** A keeper's command ended: one that did not end by itself leaves its note to the next run. */
 export function keepNote(args: ExecuteArgs, hash: string, out: TaskOutcome): void {
   if (ended.has(args)) noteEnded(args)
+  if (mixed.has(args)) {
+    const kept = args.run.keyedTasks && notesOf.get(args.run.keyedTasks)
+    if (kept?.written.delete(fileOf(args)) === true) return
+  }
   const stopped =
     out.status === 'aborted' || out.timedOut === true || STOPPED.has(out.exitCode ?? 0)
   if (!stopped && (out.exitCode ?? 0) <= 128) return

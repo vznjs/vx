@@ -115,6 +115,7 @@ import {
   lastEnded,
   lastOwnFiles,
   leftHalfWay,
+  noteMixed,
   noteOwnFiles,
   tookFiles,
 } from './kept-notes.js'
@@ -974,10 +975,27 @@ export class OutputGuard {
     }
     const moved = await this.movedUnder(wrote.filter((w) => w.left !== true).map((w) => w.abs))
     this.moved = [...moved][0]
+    // Git took it away with the commit that held it (a reset, a switch): what is left is no build.
+    if (this.moved === undefined && removed.length > 0 && this.headMoved())
+      this.moved = path.join(root, removed[0]!)
+    if (
+      this.policy.keepOutputs &&
+      this.args.run.gitFilesCache?.indexMoved() === true &&
+      (this.moved !== undefined || this.headMoved() || (await this.putBackByGit()) !== undefined)
+    )
+      noteMixed(this.args)
     noteCommitted(
       root,
       // With no note its bytes are the next command's start: no text goes.
-      wrote.map((w) => (moved.has(w.abs) || this.thrownAway.has(w.abs) ? { ...w, seen: '' } : w)),
+      wrote.map((w) => {
+        if (this.thrownAway.has(w.abs)) return { ...w, seen: '' }
+        if (!moved.has(w.abs)) return w
+        // One the last pass left alone may be a user's save.
+        if (!this.policy.keepOutputs || w.unsure === true) return { ...w, seen: '' }
+        // A keeper's tool trusts its own record: taken for an edit, it would stay.
+        keepOverwritten(root, w.abs)
+        return { ...w, start: undefined, moved: true }
+      }),
       this.args.run.gitFilesCache,
     )
     dropRunning(root, this.args.node.id, starts.keys())
