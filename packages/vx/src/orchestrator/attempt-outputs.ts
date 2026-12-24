@@ -122,7 +122,14 @@ import {
 } from './kept-notes.js'
 import { IndexWatch } from './index-watch.js'
 import { bracketLiteralHint } from './miss-save.js'
-import { EMPTY_BLOB, heldBlobs, heldStat, outputFolders, wipedFolders } from './task-hash.js'
+import {
+  EMPTY_BLOB,
+  heldBlobs,
+  heldStat,
+  outputFolders,
+  pageStaysGone,
+  wipedFolders,
+} from './task-hash.js'
 import type { TaskPolicy } from './task-policy.js'
 
 /** The files a save stores as the task's own; absent fields mean all it declares. */
@@ -152,6 +159,9 @@ function wayBlocked(root: string, abs: string, seen: Map<string, boolean>): bool
   }
   return is
 }
+
+/** By run: the tasks whose command went on from what lay there, git's versions not laid. */
+const leftAsIs = new WeakMap<object, Set<string>>()
 
 /** vx's own work on the outputs, around a command that exited `exitCode`. */
 export async function outputsStep<T>(
@@ -290,6 +300,20 @@ export class OutputGuard {
     // An additive one never cleans by glob (its upstream's files are there):
     // its retry removes what the failed attempt added, whatever the cache
     // policy, as an exclusive task's clean does.
+    // Laid again, a tool's record would name pages that are not there: ones git
+    // holds none of (an edit of theirs popped from a stash), or that stay gone.
+    if (keepOutputs && attempt === 1 && held !== undefined)
+      if (
+        this.fromEdit(held) ||
+        pageStaysGone({ node, ...args.run }, held, args.run.overlapping?.get(node.id) ?? [])
+      ) {
+        held = undefined
+        leftAsIs.set(args.run, (leftAsIs.get(args.run) ?? new Set()).add(node.id))
+      }
+    // Nor does one that adds to such a task's lay a page that task went on from.
+    const asIs = leftAsIs.get(args.run)
+    if (asIs !== undefined && node.addsToOutputsOf?.some((id) => asIs.has(id)) === true)
+      held = held && new Map([...held].filter(([abs]) => heldStat(abs) === undefined))
     const stamps = additive && (write || cleans)
     const clean =
       cleans &&
@@ -360,12 +384,17 @@ export class OutputGuard {
       // that consumer's key unchanged while the file is gone from disk.
       const endClean = span('miss: clean outputs')
       const watch = upstreamWrites(args, attempt, node.projectDir)
+      const spared = await this.sparedPages(held)
       const cleanedRels = await cleanOutputs({
         ...cleanArgs,
+        ...(spared === undefined
+          ? {}
+          : { committed: (f: string) => cleanArgs.committed(f) || spared(f) }),
         beforeRun: true,
         kept: this.committedKept,
         written: watch.written,
       })
+      if (spared !== undefined) this.committedKept = this.committedKept.filter(cleanArgs.committed)
       endClean()
       watch.say()
       args.run.gitFilesCache?.markOutputsChanged(node.projectDir, cleanedRels)
@@ -506,6 +535,31 @@ export class OutputGuard {
         to.push({ glob, ws })
       }
     return { some, absent }
+  }
+
+  private fromEdit(held: ReadonlyMap<string, string>): boolean {
+    const git = this.args.run.gitFilesCache
+    return [...held].some(([abs, id]) => {
+      const oid = git?.stagedOids.get(abs)
+      return oid !== undefined && oid !== id && heldStat(abs) !== undefined
+    })
+  }
+
+  /**
+   * The pages a dependant that keeps its outputs made here, where its tool's
+   * record is one no clean takes (`strayRecord`): it names them still.
+   */
+  private async sparedPages(
+    held?: ReadonlyMap<string, string>,
+  ): Promise<((f: string) => boolean) | undefined> {
+    const { node, run } = this.args
+    const adders = (run.overlapping?.get(node.id) ?? []).filter(
+      (a) => a.config.outputs?.clean === false,
+    )
+    if (adders.length === 0 || !(await this.strayRecord(held))) return undefined
+    const own = entriesHold(this.args, node, false)
+    const theirs = adders.map((a) => entriesHold(this.args, a, false))
+    return (f) => !own(f) && theirs.some((names) => names(f))
   }
 
   /**
@@ -827,6 +881,10 @@ export class OutputGuard {
       // Laid by a task before this one: its start stays what that task's was.
       if (laid?.(abs) === true && noteAt(run.workspaceRoot, abs, st) === undefined) {
         this.passedBy.set(abs, identityOf(st))
+        // Of the same bytes and a new date (`git stash pop`), its doubt is that task's still.
+        const oid = git.cleanAtListing(abs) ?? git.stagedOid(abs)
+        if (noteOfBytes(run.workspaceRoot, abs, oid) !== undefined)
+          this.noted.add(relPosix(run.workspaceRoot, abs))
         continue
       }
       if (laid?.(abs) === true) this.noted.add(relPosix(run.workspaceRoot, abs))

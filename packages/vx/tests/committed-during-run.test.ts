@@ -5,7 +5,7 @@ import { mkdir, readFile, rm } from 'node:fs/promises'
 import { existsSync, readdirSync } from 'node:fs'
 import { expect, it } from 'bun:test'
 import { at, freshEach, HIT, root, TIMEOUT } from './helpers/committed-adder.js'
-import { writeLocalWorkspace } from './helpers/local-workspace.js'
+import { workspaceWith, writeLocalWorkspace } from './helpers/local-workspace.js'
 import { vxSync } from './helpers/vx.js'
 import { git } from './helpers/workspace.js'
 
@@ -107,6 +107,37 @@ it(
     expect(build()).not.toMatch(HIT)
     expect(await text('out/a')).toBe('a\n')
     expect(existsSync(at('.tsrc'))).toBe(false)
+  },
+  TIMEOUT,
+)
+
+it(
+  'text saved in a page while the first of two tasks ran is kept with a word after a stash and pop',
+  async () => {
+    const line = (word: string): string =>
+      `grep -v ^${word} docs/list > .t; echo ${word} >> .t; cat .t > docs/list; rm .t`
+    await setUp(
+      `{ dependsOn: ['docs'], exec: { command: '${line('TOC')}' },
+         inputs: { files: ['src/b'] }, outputs: { files: ['docs/**'] } },
+       docs: { exec: { command: '[ ! -e .tgo ] || { rm .tgo; echo mine > docs/page; }; ${line('GEN')}' },
+         inputs: { files: ['src/a'] }, outputs: { files: ['docs/**'] }, cache: true }`,
+      { 'src/a': 'a\n', 'src/b': 'b\n', 'docs/list': 'one\nGEN\nTOC\n', 'docs/page': 'page\n' },
+    )
+    await Bun.write(
+      at('.vx/workspace.mjs'),
+      workspaceWith('run: { rules: { exclusiveOutputs: false } }'),
+    )
+    git(root, 'commit', '-q', '-a', '-m', 'rules')
+    await Bun.write(at('src/a'), 'a2\n')
+    await Bun.write(at('.tgo'), '')
+    build()
+    build()
+    git(root, 'stash', '-q')
+    git(root, 'stash', 'pop', '-q')
+    build()
+    await Bun.write(at('docs/list'), 'two\nGEN\nTOC\n')
+    expect(build()).toContain('what it held is kept')
+    expect(await text('.vx/cache/committed/replaced/docs/page')).toBe('mine\n')
   },
   TIMEOUT,
 )

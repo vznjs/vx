@@ -565,3 +565,82 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a new page of a folder two kept tasks share stays for the build after that one too',
+  async () => {
+    const kept = (ext: string, more: string): string =>
+      task(ext, more).replaceAll('.rec-', 'dist/.rec-')
+    await setUp(`{
+      js: ${kept('js', "inputs: { files: ['lib/**'] },").replace('dist/.rec-js', 'dist/.rec-js lib')},
+      build: ${kept('d', "dependsOn: ['js'], inputs: { files: ['src/**'] },")},
+    }`)
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    await mkdir(path.join(app, 'lib'))
+    await writeFile(path.join(app, 'lib/a'), 'v1')
+    await run()
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    await writeFile(path.join(app, 'lib/b'), 'v1')
+    await run()
+    gitIn(root)('stash', '-q', '-u')
+    await run()
+    gitIn(root)('stash', 'pop', '-q')
+    await run()
+    await writeFile(path.join(app, 'lib/a'), 'v2')
+    await run()
+    expect([holds('a.js'), holds('b.js')]).toEqual(['v2', 'v1'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a first task that cleans the folder leaves the pages a popped record names',
+  async () => {
+    const plain = (name: string, more: string): string =>
+      `{ ${more} inputs: { files: ['${name}/**'] }, exec: { command: 'mkdir -p dist && cp ${name}/x dist/${name}' }, outputs: { files: ['dist/**'] }, cache: true }`
+    await setUp(`{
+      first: ${plain('lib', '')},
+      kept: ${task('d', "dependsOn: ['first'], inputs: { files: ['src/**'] },").replaceAll('.rec-d', 'dist/.rec-d')},
+      build: ${plain('end', "dependsOn: ['kept'],")},
+    }`)
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    for (const f of ['lib/x', 'end/x']) {
+      await mkdir(path.dirname(path.join(app, f)))
+      await writeFile(path.join(app, f), 'v1')
+    }
+    await run()
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    await src('three', 'v1')
+    await run()
+    gitIn(root)('stash', '-q', '-u')
+    await run()
+    gitIn(root)('stash', 'pop', '-q')
+    await writeFile(path.join(app, 'lib/x'), 'v2')
+    await run()
+    expect(dist()).toEqual(['.rec-d', 'end', 'lib', 'one.d', 'three.d', 'two.d'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a source that went with the committed folder brings its page back',
+  async () => {
+    await setUp(
+      `{ build: ${task('js', "inputs: { files: ['src/**'] },").replaceAll('.rec-', 'dist/.rec-')} }`,
+    )
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    await run()
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    await unlink(path.join(app, 'src/two'))
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await run()
+    expect(dist()).toEqual(['.rec-js', 'one.js'])
+    await src('two', 'v1')
+    await run()
+    expect(dist()).toEqual(['.rec-js', 'one.js', 'two.js'])
+  },
+  TIMEOUT,
+)

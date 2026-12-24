@@ -1316,6 +1316,29 @@ function goneStarts(args: ComputeHashArgs): ReadonlyMap<string, string> | undefi
   return held.size > 0 ? held : undefined
 }
 
+/** Whether a committed output of the task's is gone that `held` doesn't lay back. */
+export function pageStaysGone(
+  args: Pick<ComputeHashArgs, 'node' | 'workspaceRoot' | 'gitFilesCache'>,
+  held: ReadonlyMap<string, string>,
+  /** The tasks that add to its outputs. */
+  adders: readonly TaskNode[],
+): boolean {
+  const { node, workspaceRoot, gitFilesCache: run } = args
+  if (run === undefined) return false
+  const gone = goneFrom(run).files
+  if (gone.length === 0) return false
+  const { config, projectDir } = node
+  const mine = committedOutputOids(config, projectDir, workspaceRoot, gone, run.stagedOids, true)
+  // One a task's own pass removed has no source: a record that names it is right.
+  const tasks = [node.id, ...(node.addsToOutputsOf ?? []), ...adders.map((a) => a.id)]
+  return [...(mine?.keys() ?? [])].some(
+    (abs) =>
+      !held.has(abs) &&
+      heldStat(abs) === undefined &&
+      !tasks.some((id) => removedLast(workspaceRoot, id, abs)),
+  )
+}
+
 export function outputFolders(config: TaskConfig, projectDir: string, root: string): string[] {
   const under = (globs: readonly string[] | undefined, base: string): string[] =>
     (globs ?? [])
