@@ -27,7 +27,7 @@ import {
 import { docker, dte } from '../src/index.js'
 import { errorLine } from '../src/host.js'
 import { local } from './local-adapter.ts'
-import { bytes, changedSinceParent, homeOf, needOf, pace, serversOf } from '../src/plugin.js'
+import { bytes, changedSinceParent, homeOf, needOf, pace } from '../src/plugin.js'
 import { isUserError, type Platform, UserError } from '@vzn/vx'
 import {
   type CacheFacts,
@@ -37,8 +37,8 @@ import {
   type TaskNode,
   ui,
 } from '@vzn/vx'
-import { Orchestrator, runKey, wallsOf } from '../src/orchestrator.js'
-import { type Need, type PlanTask, type Size, sized } from '../src/plan/model.js'
+import { apart, Orchestrator, runKey, wallsOf } from '../src/orchestrator.js'
+import { type Need, type PlanTask, serversOf, type Size, sized } from '../src/plan/model.js'
 import { advise } from '../src/plan/advise.js'
 import { replay } from '../src/plan/replay.js'
 import { playAside } from '../src/replays.js'
@@ -4755,6 +4755,155 @@ it('an uncached sandboxed task with no write grant leaves nothing: its dependant
   } finally {
     await h.stop()
   }
+})
+
+/** An uncached task with its own `exec` and config. */
+const uncached = (
+  id: string,
+  deps: string[],
+  exec: Record<string, unknown> = {},
+  config: Record<string, unknown> = {},
+) =>
+  [
+    id,
+    { id, deps, projectDir: '/ws', config: { ...config, exec: { command: 'x', ...exec } } },
+  ] as unknown as readonly [string, TaskNode]
+const NO_WRITE = { sandbox: { allow: { read: ['.'] } } }
+const SERVER = { persistent: { readyWhen: 'up' } }
+
+// Idle workers started a library's publish while the first still ran: one
+// version went out three times, or the registry refused the second (12-24).
+it('an uncached task that declares no files runs once, whatever waits for it', async () => {
+  const readers = ['r1', 'r2', 'r3', 'r4']
+  const h = await harness(
+    new Map([
+      uncached('g', [], {}, { outputs: { files: [] } }),
+      ...readers.map((r) => node(r, ['g'])),
+    ]),
+  )
+  try {
+    const a = await h.worker(1, 'a')
+    const b = await h.worker(1, 'b')
+    const sent: [string[], string[]] = [[], []]
+    void serving(a, sent[0])
+    void serving(b, sent[1])
+    await h.o.execute(h.req('g'))
+    await Promise.all(readers.map((r) => h.o.execute(h.req(r))))
+    expect(sent.flat().sort()).toEqual(['g', ...readers])
+    expect(sent.every((s) => s.length > 0)).toBe(true)
+  } finally {
+    await h.stop()
+  }
+})
+
+// Each worker starts its own database: a sandboxed migration ran on one, and
+// the tests on the others met no tables (12-24).
+it.each([
+  ['sandboxed with no write grant', NO_WRITE, {}],
+  ['declaring no files', {}, { outputs: { files: [] } }],
+])(
+  'a migration %s runs on each worker whose server a task after it uses',
+  async (_, exec, config) => {
+    const h = await harness(
+      new Map([
+        uncached('db', [], SERVER),
+        uncached('g', ['db'], exec, config),
+        node('x'),
+        node('u', ['db', 'g']),
+      ]),
+    )
+    try {
+      const a = await h.worker(1, 'a')
+      const g = h.o.execute(h.req('g'))
+      expect(await a.batches()).toEqual([['g']])
+      await a.finish('g', runKey(R, 'g'))
+      await g
+      void h.o.execute(h.req('x'))
+      expect(await a.batches()).toEqual([['x']])
+      const b = await h.worker(1, 'b')
+      void h.o.execute(h.req('u'))
+      expect(await b.batches()).toEqual([['g']])
+      await b.finish('g', runKey(R, 'g', 1))
+      expect(await b.batches()).toEqual([['u']])
+    } finally {
+      await h.stop()
+    }
+  },
+)
+
+it('a task that used a server leaves nothing a task without that server needs', async () => {
+  const h = await harness(
+    new Map([
+      uncached('db', [], SERVER),
+      uncached('e2e', ['db'], NO_WRITE),
+      node('x'),
+      node('u', ['e2e']),
+    ]),
+  )
+  try {
+    const a = await h.worker(1, 'a')
+    const e2e = h.o.execute(h.req('e2e'))
+    expect(await a.batches()).toEqual([['e2e']])
+    await a.finish('e2e', runKey(R, 'e2e'))
+    await e2e
+    void h.o.execute(h.req('x'))
+    expect(await a.batches()).toEqual([['x']])
+    const b = await h.worker(1, 'b')
+    void h.o.execute(h.req('u'))
+    expect(await b.batches()).toEqual([['u']])
+  } finally {
+    await h.stop()
+  }
+})
+
+// `u` needs only the files of `gen`, but a copy of `gen` needs the tables.
+it('a copy that needs a migration has it run there first', async () => {
+  const h = await harness(
+    new Map([
+      uncached('db', [], SERVER),
+      uncached('g', ['db'], NO_WRITE),
+      node('gen', ['db', 'g']),
+      node('x'),
+      node('u', ['gen']),
+    ]),
+  )
+  try {
+    const a = await h.worker(1, 'a')
+    for (const id of ['g', 'gen']) {
+      const done = h.o.execute(h.req(id))
+      expect(await a.batches()).toEqual([[id]])
+      await a.finish(id, runKey(R, id))
+      await done
+    }
+    void h.o.execute(h.req('x'))
+    expect(await a.batches()).toEqual([['x']])
+    const b = await h.worker(1, 'b')
+    void h.o.execute(h.req('u'))
+    for (const id of ['g', 'gen']) {
+      expect(await b.batches()).toEqual([[id]])
+      await b.finish(id, runKey(R, id, 1))
+    }
+    expect(await b.batches()).toEqual([['u']])
+  } finally {
+    await h.stop()
+  }
+})
+
+it('a task needs what a server it uses was set up with, and refuses a place without it', () => {
+  const [, u] = uncached('u', ['web'])
+  const nodes = new Map([
+    uncached('db', [], SERVER),
+    uncached('g', ['db'], { ...NO_WRITE, worker: 'big' }),
+    uncached('web', ['g'], SERVER),
+    ['u', u] as const,
+  ])
+  expect(apart(nodes, () => true)).toEqual({ upstream: 'g', dependant: 'u' })
+  // Published from the worker that may: what follows it runs anywhere.
+  const once = new Map([
+    uncached('g', [], { worker: 'big' }, { outputs: { files: [] } }),
+    uncached('u', ['g']),
+  ])
+  expect(apart(once, () => true)).toBeUndefined()
 })
 
 // A dependant's sandbox list was walked on the orchestrator, so it waited
