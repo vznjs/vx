@@ -35,6 +35,9 @@ const KNOWN = new Set([
   '8d7cfc1d7d37f857a031a64cd9430ec2d0abd59a',
   // #6595's sign-in fix, pushed before its subject was cut: 75 chars.
   'e84c1f7be6da08ee5f79296baa8a3dd2ea6f2232',
+  // Two lock follow-ups in #6638's branch, on main since #6626: 74 and 76 chars.
+  'd298cd3fcfa2a42088843865c09e366f6916f16a',
+  '9085725183292485369a3ee702c457bfc91b319d',
   // #6445's module page commit, pushed before its subject was cut: 72 chars.
   '1d91d23eedee0e3576586f140b24bebf6fa8cc42',
   // The shared-store rows fix, pushed before its subject was cut: 72 chars.
