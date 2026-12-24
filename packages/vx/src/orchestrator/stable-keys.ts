@@ -827,7 +827,6 @@ export function gatedOutputs(
       if (!glob.startsWith('!'))
         for (const alt of braceAlternatives(glob)) po.add(alt, literalPrefix(alt))
   }
-  if (outputsOf.size === 0) return out
   // Most projects take back the same outputs with the same entries: asked once.
   const taken = new Map<string, boolean>()
   const takenBack = (o: string, back: readonly string[]): boolean => {
@@ -862,15 +861,20 @@ export function gatedOutputs(
     if (rootedOutputs === undefined) {
       rootedOutputs = new ProjectOutputs()
       for (const m of nodes.values()) {
-        const files = m.config.outputs?.files
-        if (files === undefined || files.length === 0) continue
         const rel = relPosix(workspaceRoot, m.projectDir)
-        for (const glob of files.flatMap(outputAlternatives)) {
+        for (const glob of (m.config.outputs?.files ?? []).flatMap(outputAlternatives)) {
           if (glob.startsWith('!')) continue
           const rooted = rel === '' ? glob : `${rel}/${glob}`
           if (owner.has(rooted)) continue
           owner.set(rooted, { projectDir: m.projectDir, glob })
           rootedOutputs.add(rooted, literalPrefix(rooted))
+        }
+        // A root output too: unasked, a reader of a root `dist` git ignores had
+        // git list the whole repository after each build that wrote there.
+        for (const glob of (m.config.outputs?.workspaceFiles ?? []).flatMap(outputAlternatives)) {
+          if (glob.startsWith('!') || owner.has(glob)) continue
+          owner.set(glob, { projectDir: workspaceRoot, glob })
+          rootedOutputs.add(glob, literalPrefix(glob))
         }
       }
     }
