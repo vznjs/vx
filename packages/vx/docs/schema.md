@@ -1993,6 +1993,8 @@ each path.
 
 - `dist/index.js`, `dist`: a literal path must exist. One that matches
   nothing fails the task.
+- `dist/index.{js,d.ts}`: braces are a glob, so one of the two is enough.
+  Name both files to require both.
 - `['dist/**', '.next/**']`: a glob may match nothing beside one that
   matched, so one list fits a `vite build` app and a Next app alike.
 - `['dist/**']` with nothing written: a task that declares outputs and
