@@ -771,9 +771,9 @@ export function noteOutputsHeld(
   globs: readonly string[],
   rels: () => readonly string[],
 ): void
-// Whether a glob's `**` took a file of another repository that the task did not
-// make, or that repository has in git; undefined where no glob can
-export function strayMatcher(
+// Whether an output a glob's `**` took in another repository is in that
+// repository's git by now: no restore writes it; undefined where no glob can
+export function takenElsewhere(
   globs: readonly string[],
   base: string | undefined,
 ): ((rel: string) => boolean) | undefined

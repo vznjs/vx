@@ -44,7 +44,7 @@ import {
   restorableOutput,
   maskStreams,
   noteOutputsHeld,
-  strayMatcher,
+  takenElsewhere,
   secretMask,
   span,
   splitNegations,
@@ -179,8 +179,9 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
   // The walk that found the tree stale, handed to the clean when nothing was
   // awaited between them: the clean's own walk would only repeat it.
   let walked: { proj: Tree; ws: Tree } | undefined
+  const ownRows = anyOutputs ? withoutTaken(args, hit.outputRows ?? []) : []
   if (anyOutputs) {
-    const expected = withoutStrays(args, hit.outputRows ?? [])
+    const expected = ownRows
     if (expected.length > 0) {
       // Two namespaces in the rows: bare rels are project outputs,
       // `workspace-outputs/<rel>` rows anchor at the workspace root.
@@ -359,7 +360,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
   // spared. A stray under the glob still falls through to the clean, as strict
   // ownership requires.
   if (anyOutputs && !skipRestore) {
-    const expected = hit.outputRows ?? []
+    const expected = ownRows
     if (expected.length === 0) {
       const endGlob = span('output glob')
       const actual = await resolveOutputTree({
@@ -1402,13 +1403,13 @@ function noteHeld(args: ExecuteArgs, rows: readonly { path: string }[]): void {
  * `rows` less what another repository took into its git since: no restore
  * writes those, so they do not make the tree stale.
  */
-function withoutStrays<R extends { path: string }>(
+function withoutTaken<R extends { path: string }>(
   args: ExecuteArgs,
   rows: readonly R[],
 ): readonly R[] {
   const { files = [], workspaceFiles = [] } = args.node.config.outputs ?? {}
-  const own = strayMatcher(files, args.node.projectDir)
-  const ws = strayMatcher(workspaceFiles, args.run.workspaceRoot)
+  const own = takenElsewhere(files, args.node.projectDir)
+  const ws = takenElsewhere(workspaceFiles, args.run.workspaceRoot)
   if (own === undefined && ws === undefined) return rows
   const prefix = WORKSPACE_OUTPUT_PREFIX
   return rows.filter(({ path: p }) =>

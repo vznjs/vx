@@ -35,6 +35,7 @@ import {
   renameOver,
   restorableOutput,
   restorableOutputDir,
+  takenElsewhere,
   restoredMode,
   settleEach,
   span,
@@ -182,6 +183,19 @@ export function declaredName(declared: DeclaredOutputs): (name: string, dir?: bo
       : name.startsWith(WORKSPACE_OUTPUT_PREFIX)
         ? (dir ? isWsDir : isWsFile)(name.slice(WORKSPACE_OUTPUT_PREFIX.length))
         : true
+}
+
+/** Whether another repository in the checkout has the output at a path in its git (`takenElsewhere`). */
+function takenAt(
+  declared: DeclaredOutputs,
+  projectDir: string,
+  workspaceRoot: string | undefined,
+): ((abs: string) => boolean) | undefined {
+  const own = takenElsewhere(declared.files, projectDir)
+  const ws = takenElsewhere(declared.workspaceFiles, workspaceRoot)
+  if (own === undefined && ws === undefined) return undefined
+  return (abs) =>
+    own?.(relPosix(projectDir, abs)) === true || ws?.(relPosix(workspaceRoot!, abs)) === true
 }
 
 /** A restore's ENOENT on a path it was laying out: the outputs moved under it, so it restores again. */
@@ -1170,7 +1184,12 @@ async function restoreOutputsOnce(
   // at ingest, so a missing declared size is allowed; the ceiling applies to
   // both.
   const tree = treeIno === undefined ? undefined : treePathOf(ix, hash)
-  const written = new Dated(outputs?.datedAt, outputs?.savedOver, outputs?.laid)
+  const taken = outputs === undefined ? undefined : takenAt(outputs, projectDir, workspaceRoot)
+  const savedOver =
+    taken === undefined
+      ? outputs?.savedOver
+      : (abs: string): boolean => taken(abs) || outputs?.savedOver?.(abs) === true
+  const written = new Dated(outputs?.datedAt, savedOver, outputs?.laid)
   const aside = new Map<string, string>()
   let restored = false
   const endExtract = span('restore: extract')

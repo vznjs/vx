@@ -7,7 +7,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, expect, it } from 'bun:test'
 import { workerRuntime } from '../src/orchestrator/worker-runtime.js'
-import { restorableOutput, setNestedWorktrees } from '../src/util/index.js'
+import { restorableOutput, setNestedWorktrees, takenElsewhere } from '../src/util/index.js'
 import { git, gitInitCommit, makeWorkspace } from './helpers/workspace.js'
 import { vxSync } from './helpers/vx.js'
 
@@ -203,9 +203,39 @@ it.each(['files', 'workspaceFiles'])(
     vx('run', 'gen')
     expect(vx('run', 'gen')).toContain('local 1✓')
     expect(await text('sdk/x/gen/t')).toBe('edited')
+    // Nor does the hit of another entry write there: it was written over.
+    await put('in', 'two')
+    expect(vx('run', 'gen')).toContain('local 1↓')
+    expect([await text('a/gen/t'), await text('sdk/x/gen/t')]).toEqual(['two', 'edited'])
   },
   TIMEOUT,
 )
+
+it.each([
+  // `git commit -a` hands its hooks the index of the repository outside.
+  ['in a git hook', { GIT_INDEX_FILE: '' }, false],
+  // What nobody can tell for the task's own is left alone.
+  ['with no git to ask', { PATH: '/nowhere' }, true],
+])('a clone is asked what it has in git %s', async (_, env, unknown) => {
+  root = await makeWorkspace({ prefix: 'vx-nested-git-' })
+  await put('sdk/gen/own.ts', 'committed')
+  gitInitCommit(path.join(root, 'sdk'))
+  await put('sdk/gen/new.ts', 'made')
+  await put('.gitignore', 'sdk\n')
+  gitInitCommit(root)
+  const vars: Record<string, string> =
+    'PATH' in env ? env : { GIT_INDEX_FILE: path.join(root, '.git/index') }
+  const was = Object.keys(vars).map((k) => [k, process.env[k]] as const)
+  Object.assign(process.env, vars)
+  try {
+    const taken = takenElsewhere(['**/gen/**'], root)!
+    expect([taken('sdk/gen/own.ts'), taken('sdk/gen/new.ts')]).toEqual([true, unknown])
+  } finally {
+    for (const [k, v] of was)
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+  }
+})
 
 it(
   'a worker, which plans nothing, finds the worktrees too',

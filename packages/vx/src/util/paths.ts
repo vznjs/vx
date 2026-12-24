@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
-import { gitEnv } from './hide-env.js'
+import { outsideRepoEnv } from './hide-env.js'
 import { executablePath } from './which.js'
 
 const IS_POSIX = path.sep === '/'
@@ -723,14 +723,19 @@ export function noteOutputsHeld(
  * Whether only a `**` that wandered into another repository matched `rel`, and no
  * task made it, or that repository keeps it in git: `**\/gen/**` emptied the `gen` of a clone inside the checkout,
  * committed files too, and a hit wrote old ones over a person's. A folder a
- * glob names is its own, whatever repository it is (`packages/*\/dist/**` over
- * a `dist` on the published branch), and so are a submodule and a clone that
- * holds a project of this workspace.
+ * glob names is its own, whatever repository it is (`packages/*\/dist/**
+ * Where a `**` of `globs` wandered into another repository: the folder of the
+ * one it took `rel` in, or undefined where the task's own globs reach it. A
+ * folder a glob names is its own, whatever repository it is (`packages/*\/dist/**`
+ * over a `dist` on the published branch), and so are a submodule and a clone
+ * that holds a project of this workspace.
  */
-export function strayMatcher(
+function wanderedInto(
   globs: readonly string[],
   base: string | undefined,
-): ((rel: string) => boolean) | undefined {
+):
+  | { by: readonly string[]; into: (rel: string) => { dir: string; by: Set<string> } | undefined }
+  | undefined {
   if (base === undefined) return undefined
   const wide = wandering(globs)
   if (wide.length === 0) return undefined
@@ -738,11 +743,7 @@ export function strayMatcher(
   const treesOf = (gs: readonly string[]): string[] => asTrees(gs).flatMap(braceAlternatives)
   const named = anyTaskGlob(treesOf(positive.filter((g) => !wide.includes(g))))
   const matchers = wide.flatMap((of) =>
-    treesOf([of]).map((g) => ({
-      match: anyTaskGlob([g]),
-      from: staticPrefix(g),
-      made: madeElsewhere.get(madeKey(base, of)),
-    })),
+    treesOf([of]).map((g) => ({ of, match: anyTaskGlob([g]), from: staticPrefix(g) })),
   )
   const looked = new Map<string, boolean>()
   const isOther = (dir: string): boolean => {
@@ -750,16 +751,10 @@ export function strayMatcher(
     if (is === undefined) looked.set(dir, (is = otherRepository(path.join(base, dir))))
     return is
   }
-  const lists = new Map<string, ReadonlySet<string> | undefined>()
-  /** Whether the repository at `dir` keeps `rel`; yes where git cannot say. */
-  const keeps = (dir: string, rel: string): boolean => {
-    if (!lists.has(dir)) lists.set(dir, trackedFiles(path.join(base, dir)))
-    return lists.get(dir)?.has(rel.slice(dir.length + 1)) ?? true
-  }
-  return (rel) => {
-    if (named(rel)) return false
-    let stray = false
-    for (const { match, from, made } of matchers) {
+  const into = (rel: string): { dir: string; by: Set<string> } | undefined => {
+    if (named(rel)) return undefined
+    let found: { dir: string; by: Set<string> } | undefined
+    for (const { of, match, from } of matchers) {
       if (!match(rel)) continue
       let other: string | undefined
       for (let i = rel.indexOf('/'); i > 0 && other === undefined; i = rel.indexOf('/', i + 1)) {
@@ -769,28 +764,86 @@ export function strayMatcher(
         if (match(`${dir}/\0`)) break
         if (isOther(dir)) other = dir
       }
-      if (other === undefined) return false
-      stray = true
-      if (made === undefined) continue
-      const at = made.rels.has(rel) ? undefined : (ctimeOf(path.join(base, rel)) ?? -1)
-      if (at !== undefined && (at < made.from || at > made.to)) continue
-      // A person's save or a pull there falls in the command's time too.
-      if (!keeps(other, rel)) return false
+      if (other === undefined) return undefined
+      found ??= { dir: other, by: new Set() }
+      found.by.add(of)
     }
-    return stray
+    return found
+  }
+  return { by: wide, into }
+}
+
+/** Whether the repository at `dir` in `base` has `rel` in git; yes where git cannot say. */
+function keptIn(base: string): (dir: string, rel: string) => boolean {
+  const lists = new Map<string, ReadonlySet<string> | undefined>()
+  return (dir, rel) => {
+    if (!lists.has(dir)) lists.set(dir, trackedFiles(path.join(base, dir)))
+    return lists.get(dir)?.has(rel.slice(dir.length + 1)) ?? true
+  }
+}
+
+/**
+ * Whether only a `**` that wandered into another repository matched `rel`, and no
+ * task made it, or that repository keeps it in git: `**\/gen/**` emptied the
+ * `gen` of a clone inside the checkout, committed files too, and a hit wrote
+ * old ones over a person's.
+ */
+function strayMatcher(
+  globs: readonly string[],
+  base: string | undefined,
+): ((rel: string) => boolean) | undefined {
+  const wandered = wanderedInto(globs, base)
+  if (base === undefined || wandered === undefined) return undefined
+  const madeBy = new Map(wandered.by.map((g) => [g, madeElsewhere.get(madeKey(base, g))]))
+  const keeps = keptIn(base)
+  return (rel) => {
+    const other = wandered.into(rel)
+    if (other === undefined) return false
+    let ms: number | undefined
+    const made = [...other.by].some((g) => {
+      const by = madeBy.get(g)
+      if (by === undefined || by.rels.has(rel)) return by !== undefined
+      ms ??= ctimeOf(path.join(base, rel)) ?? -1
+      return ms >= by.from && ms <= by.to
+    })
+    // A person's save or a pull there falls in the command's time too.
+    return !made || keeps(other.dir, rel)
+  }
+}
+
+/**
+ * Whether an output a task made in another repository, as an entry names it, is
+ * in that repository's git by now: a person's, which no restore writes.
+ * Undefined where no glob wanders.
+ */
+export function takenElsewhere(
+  globs: readonly string[],
+  base: string | undefined,
+): ((rel: string) => boolean) | undefined {
+  const wandered = wanderedInto(globs, base)
+  if (base === undefined || wandered === undefined) return undefined
+  const keeps = keptIn(base)
+  return (rel) => {
+    const other = wandered.into(rel)
+    return other !== undefined && keeps(other.dir, rel)
   }
 }
 
 /** The files the repository at `dir` has in git; undefined where it cannot say. */
 function trackedFiles(dir: string): ReadonlySet<string> | undefined {
-  const proc = Bun.spawnSync({
-    cmd: [executablePath('git'), 'ls-files', '-z'],
-    cwd: dir,
-    env: gitEnv(),
-    stdout: 'pipe',
-    stderr: 'ignore',
-  })
-  return proc.exitCode === 0 ? new Set(proc.stdout.toString().split('\0')) : undefined
+  try {
+    const proc = Bun.spawnSync({
+      cmd: [executablePath('git'), 'ls-files', '-z'],
+      cwd: dir,
+      env: outsideRepoEnv(),
+      stdout: 'pipe',
+      stderr: 'ignore',
+    })
+    return proc.exitCode === 0 ? new Set(proc.stdout.toString().split('\0')) : undefined
+  } catch {
+    // quiet: no git on PATH
+    return undefined
+  }
 }
 
 function ctimeOf(abs: string): number | undefined {
