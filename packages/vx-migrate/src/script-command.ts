@@ -378,28 +378,56 @@ export function pnpmSynced(
 /**
  * `command` in the shell the repo has its scripts run by (`script-shell`), or
  * undefined where that is sh: `src/{a,b}.ts` named one file in dash, green.
- * Forwarded arguments follow it, as they follow the script.
  */
 export function inScriptShell(
   command: string,
   dir: string,
   memo: Map<string, Owner>,
 ): string | undefined {
+  const shell = scriptShell(dir, memo)
+  // Another one (`pwsh`, `fish`) reads none of this.
+  if (shell === undefined || !/^(?:[\w./-]*\/)?(?:bash|zsh|ksh)$/.test(shell)) return undefined
+  // Forwarded arguments are the script's text, as the manager appends them:
+  // `"$@"` where that means the same, else each quoted, no part's own `$1`.
+  const text =
+    command.startsWith('vx_script() {') || (plain(command) && endsInWord(command))
+      ? `${command} "$@"`
+      : `a=; for x do a="$a $(printf %q "$x")"; done; set --; eval ${shellQuote(command)}"$a"`
+  return `${shell} -c ${shellQuote(text)} ${path.basename(shell)}`
+}
+
+/** `takesArgs`, and a brace list ends a word too: `src/{a,b}`. */
+const endsInWord = (command: string): boolean =>
+  takesArgs(command) || /\{[^\s{}]*(?:,|\.\.)[^\s{}]*\}$/.test(command)
+
+function scriptShell(dir: string, memo: Map<string, Owner>): string | undefined {
   const { manager, at } = ownerOf(dir, memo)
   // Bun and Yarn 2+ run a script by a shell of their own.
   if (manager !== 'npm' && manager !== 'pnpm' && manager !== 'yarn') return undefined
-  let shell: unknown
-  if (manager === 'pnpm')
-    try {
-      shell = yamlRecord(readIn(at, 'pnpm-workspace.yaml'))?.['scriptShell']
-    } catch {}
-  shell ??= /^\s*script-shell\s*=\s*["']?([^"'\n]*?)["']?\s*$/m.exec(
-    readIn(at, '.npmrc') ?? '',
-  )?.[1]
-  // Another one (`pwsh`, `fish`) reads no `"$@"`.
-  if (typeof shell !== 'string' || !/^(?:[\w./-]*\/)?(?:bash|zsh|ksh)$/.test(shell))
-    return undefined
-  return `${shell} -c ${shellQuote(takesArgs(command) ? `${command} "$@"` : command)} ${path.basename(shell)}`
+  if (manager === 'pnpm') {
+    const yaml = readIn(at, 'pnpm-workspace.yaml')
+    const files = [yaml, ...pnpmIncludes(yaml, 'scriptShell').map((file) => readIn(at, file))]
+    for (const text of files)
+      try {
+        const named = yamlRecord(text)?.['scriptShell']
+        if (typeof named === 'string') return named
+      } catch {}
+  }
+  const yarnrc = manager === 'yarn' ? readIn(at, '.yarnrc') : undefined
+  return (
+    /^\s*"?script-shell"?\s+"?([^"\n]+?)"?\s*$/m.exec(yarnrc ?? '')?.[1] ??
+    /^\s*script-shell\s*=\s*["']?([^"'\n]*?)["']?\s*$/m.exec(npmrcOf(dir, at) ?? '')?.[1]
+  )
+}
+
+/** The repo's `.npmrc`: beside the lockfile, or with none the nearest up to the git root. */
+function npmrcOf(dir: string, at: string): string | undefined {
+  if (path.dirname(at) !== at) return readIn(at, '.npmrc')
+  for (let d = dir; path.dirname(d) !== d; d = path.dirname(d)) {
+    const text = readIn(d, '.npmrc')
+    if (text !== undefined || existsSync(path.join(d, '.git'))) return text
+  }
+  return undefined
 }
 
 /** The scripts each pnpm workspace syncs after, read once per mapping (its `memo`). */

@@ -13,10 +13,12 @@ import { ownSplice } from './helpers/turbo-own.js'
 
 const LIST = `printf '%s ' {a,b}.ts`
 
-async function commands(
+type Exec = { command: string; env?: object }
+
+async function execs(
   files: Record<string, string>,
   scripts: Record<string, string> = { build: LIST },
-): Promise<Record<string, string | undefined>> {
+): Promise<Record<string, Exec | undefined>> {
   const root = await mkdtemp(path.join(tmpdir(), 'vx-script-shell-'))
   try {
     const dir = path.join(root, 'packages', 'lib')
@@ -42,13 +44,18 @@ async function commands(
     return Object.fromEntries(
       Object.entries(plans).map(([from, plan]) => {
         const task = plan.projects[0]!.tasks.find((t) => t.name === 'build')!.task
-        return [from, (task as { exec?: { command: string } }).exec?.command]
+        return [from, (task as { exec?: Exec }).exec]
       }),
     )
   } finally {
     await rm(root, { recursive: true, force: true })
   }
 }
+
+const commands = async (
+  ...args: Parameters<typeof execs>
+): Promise<Record<string, string | undefined>> =>
+  Object.fromEntries(Object.entries(await execs(...args)).map(([from, e]) => [from, e?.command]))
 
 /** What sh prints of each, the forwarded arguments after it as vx puts them. */
 const printed = (all: Record<string, string | undefined>, args = ''): Set<string> =>
@@ -65,6 +72,14 @@ it('runs a script by the shell its repo sets, with the arguments after it', asyn
     { 'yarn.lock': '# yarn lockfile v1\n', '.npmrc': 'script-shell=bash' },
     { ...pnpm, '.npmrc': 'script-shell=bash' },
     { ...pnpm, 'pnpm-workspace.yaml': 'packages: [packages/*]\nscriptShell: bash\n' },
+    {
+      ...pnpm,
+      'pnpm-workspace.yaml': "packages: [packages/*]\ninclude: { ./more.yaml: '*' }\n",
+      'more.yaml': 'scriptShell: bash\n',
+    },
+    { 'yarn.lock': '# yarn lockfile v1\n', '.yarnrc': 'script-shell "/bin/bash"\n' },
+    // No lockfile: up to the repository's root, never the home folder's.
+    { '.npmrc': 'script-shell=bash\npackage-lock=false\n' },
   ]) {
     const all = await commands(files)
     expect(Object.values(all).every((c) => /bash -c /.test(c!))).toBe(true)
@@ -79,6 +94,32 @@ it('keeps the hooks around it, and one that no argument can follow', async () =>
   expect(printed(hooked, ' c')).toEqual(new Set(['p q\na.ts b.ts c z\n']))
   const closed = await commands(bash, { build: 'if [[ a == a* ]]; then echo yes; fi' })
   expect(printed(closed)).toEqual(new Set(['yes\n']))
+})
+
+it('appends the arguments as text, as the manager does', async () => {
+  const bash = { 'package-lock.json': '{}', '.npmrc': 'script-shell=bash' }
+  for (const [build, args, says] of [
+    ['echo src/{a,b}', ' --fix', 'src/a src/b --fix\n'],
+    ['set -- q; echo "$@"', ` 'a  b' ''`, 'q a  b \n'],
+    ['echo "[$1]"', ' x', '[] x\n'],
+    ['echo a # why', ' x', 'a\n'],
+    ['echo "${HOME:+h}"', ` "it's"`, "h it's\n"],
+  ] as const)
+    expect([build, printed(await commands(bash, { build }), args)]).toEqual([
+      build,
+      new Set([says]),
+    ])
+})
+
+it("keeps the variable a script's own words ask for", async () => {
+  const files = { 'package-lock.json': '{}', '.npmrc': 'script-shell=bash' }
+  const all = await execs(files, { build: 'wireit' })
+  expect(Object.values(all)).toMatchObject(
+    ['scripts', 'turbo', 'nx'].map(() => ({
+      command: `bash -c 'wireit "$@"' bash`,
+      env: { define: { npm_lifecycle_event: 'build' } },
+    })),
+  )
 })
 
 it('leaves the command as it is under sh, a shell with no "$@", and Bun', async () => {

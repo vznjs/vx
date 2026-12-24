@@ -1608,13 +1608,13 @@ export async function mapTurboWorkspace(
         inferredOf.get(meta.name) ?? [],
       )
       const exec = mapped.task?.['exec'] as { command: string } | undefined
-      if (override === undefined && exec !== undefined)
-        exec.command =
-          pnpmSynced(name, meta.dir, hookMemo) ??
-          inScriptShell(exec.command, meta.dir, hookMemo) ??
-          exec.command
-      if (override === undefined && mapped.task !== null)
-        npmScriptEnv(mapped.task, name, command === script, meta, opts)
+      if (override === undefined && exec !== undefined) {
+        const synced = pnpmSynced(name, meta.dir, hookMemo)
+        exec.command = synced ?? exec.command
+        npmScriptEnv(mapped.task!, name, command === script, meta, opts)
+        if (synced === undefined)
+          exec.command = inScriptShell(exec.command, meta.dir, hookMemo) ?? exec.command
+      }
       tasks.push(mapped)
     }
     excludeSiblingOutputs(resolveSharedOutputs(tasks), true, meta.dir)
