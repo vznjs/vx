@@ -29,8 +29,7 @@ import {
   sweepMadeFolders,
   type WriteReach,
 } from '../sandbox/index.js'
-import { relPosix, rootedGlob, setNestedWorkspaces, setProjectRels } from '../util/index.js'
-import { lockedNestedWorkspaces } from '../workspace/index.js'
+import { relPosix, rootedGlob, setNestedWorktrees, setProjectRels } from '../util/index.js'
 import { localFloor, type LocalFloor } from './local-floor.js'
 import { worktreeWalls } from './worktree-walls.js'
 
@@ -135,10 +134,10 @@ export function workerRuntime(opts: {
   }>
 }): WorkerRuntime {
   const { root, tasks } = opts
-  setNestedWorkspaces(root, [
-    ...lockedNestedWorkspaces(root),
-    ...worktreeWalls(root).map((dir) => relPosix(root, dir)),
-  ])
+  setNestedWorktrees(
+    root,
+    worktreeWalls(root).map((dir) => relPosix(root, dir)),
+  )
   if (tasks !== undefined)
     setLinkedOutputClash(root, {
       tasks: (projectDir) =>

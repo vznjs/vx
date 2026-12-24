@@ -752,8 +752,8 @@ export function outputMatcher(globs: readonly string[]): (rel: string) => boolea
 // directory of a glob that matches it (`.output/**`), for a workspace glob
 // one that holds no project (`setProjectRels`, set as a run loads them)
 export function setProjectRels(workspaceRoot: string, rels: readonly string[]): void
-// The workspaces nested in this one: no `outputs.workspaceFiles` reaches into one.
-export function setNestedWorkspaces(workspaceRoot: string, rels: readonly string[]): void
+// The git worktrees inside this checkout: no `outputs.workspaceFiles` from outside reaches into one.
+export function setNestedWorktrees(workspaceRoot: string, rels: readonly string[]): void
 // The folders root globs start in that hold a project: what a distributed run
 // sends its workers, which load no projects
 export function projectFoldersOf(globs: readonly string[]): string[]

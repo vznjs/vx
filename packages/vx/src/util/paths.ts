@@ -655,8 +655,8 @@ export function outputExcluded(
   scope: 'project' | 'workspace',
 ): (rel: string) => boolean {
   const named = anyTaskGlob(scope === 'project' ? OUTPUT_NEVER : WORKSPACE_OUTPUT_NEVER)
-  const nested = scope === 'project' ? [] : [...nestedRels.values()].flat()
-  // A glob that starts in one names it: a sync task writes `examples/basic/src/api.ts` on purpose.
+  const nested = scope === 'project' ? [] : [...worktreeRels.values()].flat()
+  // A glob that starts in one names it: written there on purpose.
   const inside =
     nested.length === 0
       ? []
@@ -681,18 +681,19 @@ export function outputExcluded(
   return (rel) => never(rel) || (installed(rel) && !owners.some((own) => own(rel)))
 }
 
-/** Per workspace, the folders of the workspaces nested in it, closed by a `/`. */
-const nestedRels = new Map<string, readonly string[]>()
+/** Per workspace, the folders of the git worktrees inside it, closed by a `/`. */
+const worktreeRels = new Map<string, readonly string[]>()
 
 /**
- * Set as a run loads: each nested workspace's folder, relative to
- * `workspaceRoot`. No root output that starts outside reaches into one: a `**`
- * cleaned the files of a worktree checked out inside this one.
+ * Set as a run loads: the folder of each git worktree inside this checkout,
+ * relative to `workspaceRoot`. No root output that starts outside reaches into
+ * one: a `**` cleaned its files. An example with a workspace of its own is this
+ * checkout's, and a root output writes there.
  */
-export function setNestedWorkspaces(workspaceRoot: string, rels: readonly string[]): void {
-  if (rels.length === 0) nestedRels.delete(workspaceRoot)
+export function setNestedWorktrees(workspaceRoot: string, rels: readonly string[]): void {
+  if (rels.length === 0) worktreeRels.delete(workspaceRoot)
   else
-    nestedRels.set(
+    worktreeRels.set(
       workspaceRoot,
       rels.map((rel) => `${rel}/`),
     )
