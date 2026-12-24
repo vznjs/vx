@@ -262,5 +262,41 @@ describe.skipIf(process.platform !== 'linux')('the recursive arm on Linux', () =
         await rm(dir, { recursive: true, force: true })
       }
     })
+
+    // Never told, a file there read as one that never was when it was deleted
+    // later: no build, and `dist` kept its page.
+    it('files that came as the limit was met are told, the older ones are not', async () => {
+      const dir = await mkdtemp(path.join(os.tmpdir(), 'vx-tree-limit-'))
+      const aside = await mkdtemp(path.join(os.tmpdir(), 'vx-tree-aside-'))
+      // Moved in whole, a folder's files keep the times they had.
+      fs.mkdirSync(path.join(aside, 'moved', 'deep'), { recursive: true })
+      fs.writeFileSync(path.join(aside, 'moved', 'deep', 'f.txt'), 'x')
+      fs.mkdirSync(path.join(dir, 'src'))
+      fs.writeFileSync(path.join(dir, 'src', 'old.txt'), 'x')
+      await Bun.sleep(30)
+      const real = fs.watch.bind(fs)
+      let refuse = false
+      vi.spyOn(fs, 'watch').mockImplementation(((...args: Parameters<typeof fs.watch>) => {
+        if (refuse) throw Object.assign(new Error('ENOSPC: no space left'), { code: 'ENOSPC' })
+        return real(...args)
+      }) as typeof fs.watch)
+      const seen: string[] = []
+      const pool = new WatcherPool(() => false)
+      try {
+        pool.arm(dir, true, (f) => seen.push(f))
+        await pool.proved()
+        refuse = true
+        fs.renameSync(path.join(aside, 'moved'), path.join(dir, 'moved'))
+        fs.writeFileSync(path.join(dir, 'src', 'new.txt'), 'x')
+        await until(() => seen.includes('moved/deep/f.txt'), 'a file in the unwatched directory')
+        await until(() => seen.includes('src/new.txt'), 'a file made as the watches closed')
+        await Bun.sleep(400)
+        expect(seen).not.toContain('src/old.txt')
+      } finally {
+        pool.closeAll()
+        await rm(dir, { recursive: true, force: true })
+        await rm(aside, { recursive: true, force: true })
+      }
+    })
   })
 })
