@@ -3,6 +3,7 @@
 // the end check of the claimed files saw nothing, and the entry built
 // against the new patch stood under the old patch's key. Once the patch
 // went back, every hit replayed it.
+import { writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -147,6 +148,24 @@ it("a lockfile another branch brought, seen while the run goes, is still the end
   back.switched = false
   expect(await back.holds()).toBe(true)
 })
+
+it.each([true, false])(
+  'a look forgets no write a task makes meanwhile, a patch moved: %p',
+  async (patched) => {
+    const lockfile = path.join(root, 'deps.lock')
+    const read = new Map([['deps.lock', new Uint8Array(await readFile(lockfile))]])
+    const extras = new Map([['patches/p.patch', 'another']])
+    // Written just now, so the look finds it moved too, once it has read it.
+    if (patched) await writeFile(path.join(root, 'patches', 'p.patch'), 'two')
+    const watch = new FingerprintWatch(root, ['deps.lock'], read, Date.now(), extras)
+    const look = watch.holds()
+    writeFileSync(lockfile, 'packages/a=a2\n')
+    watch.wrote()
+    expect(watch.moved()).toEqual(['deps.lock'])
+    expect(await look).toBe(false)
+    expect(watch.moved()).toEqual(['deps.lock'])
+  },
+)
 
 // `"wasm": "file:../../crates/wasm/pkg"`, a folder a task builds: its files
 // moved the hash every key folds, so each CI job dropped all it had saved.
