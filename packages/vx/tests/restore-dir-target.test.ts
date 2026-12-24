@@ -1,11 +1,13 @@
 // A restore leaves each output as it was or as the entry: a target that is a
 // directory fails its rename, so it is refused before any rename lands.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
 import { extractArtifactStream, packArtifact } from '../src/cache/archive.js'
+import { summarized } from './helpers/parity.js'
 import { streamOf } from './helpers/stream.js'
+import { makeWorkspace } from './helpers/workspace.js'
 
 let root: string
 let proj: string
@@ -30,8 +32,8 @@ it('a directory where the entry holds a file replaces no output before it fails'
     ]),
   })
   writeFileSync(path.join(proj, 'dist', 'a.txt'), 'old a')
-  // `dist/**` covers this empty directory, and the clean takes files only.
   mkdirSync(path.join(proj, 'dist', 'z.txt'))
+  writeFileSync(path.join(proj, 'dist', 'z.txt', 'own'), 'by hand')
   const err = await extractArtifactStream(
     streamOf(tar),
     proj,
@@ -42,3 +44,38 @@ it('a directory where the entry holds a file replaces no output before it fails'
   ).catch((e: NodeJS.ErrnoException) => e.code)
   expect([err, readFileSync(path.join(proj, 'dist', 'a.txt'), 'utf8')]).toEqual(['EISDIR', 'old a'])
 })
+
+it.each([
+  ['file', 'cp in dist/assets', (p: string) => readFileSync(p, 'utf8'), 'one'],
+  ['link', 'ln -s ../in dist/assets', (p: string) => readlinkSync(p), '../in'],
+])(
+  'a step that puts a %s where the build left an empty folder comes back on a hit',
+  async (_, put, read, want) => {
+    rmSync(root, { recursive: true })
+    root = await makeWorkspace({ prefix: 'vx-restore-dir-target-' })
+    writeFileSync(path.join(root, 'in'), 'one')
+    writeFileSync(
+      path.join(root, 'vx.config.mjs'),
+      `const task = (command, more) => ({ exec: { command }, inputs: { files: ['in'] }, cache: true, ...more })
+       export default { name: 'r', tasks: {
+         build: task('mkdir -p dist/assets && cp in dist/index', { outputs: { files: ['dist/**'] } }),
+         pack: task('rm -rf dist/assets && ${put}', {
+           dependsOn: ['build'], outputs: { files: ['dist/**'], clean: false },
+         }),
+       } }\n`,
+    )
+    writeFileSync(
+      path.join(root, '.vx/workspace.mjs'),
+      `export default { run: { rules: { exclusiveOutputs: false } } }\n`,
+    )
+    const run = async () => {
+      const r = await summarized(root, ['pack'])
+      return [r.code, read(path.join(root, 'dist/assets'))]
+    }
+    expect(await run()).toEqual([0, want])
+    expect(await run()).toEqual([0, want])
+    rmSync(path.join(root, 'dist'), { recursive: true })
+    expect(await run()).toEqual([0, want])
+  },
+  60_000,
+)
