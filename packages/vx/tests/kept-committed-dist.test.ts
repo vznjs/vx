@@ -494,6 +494,29 @@ it(
   TIMEOUT,
 )
 
+it(
+  'an empty page a build made for a deleted source goes with the dist',
+  async () => {
+    await setUp(
+      `{ build: ${PLAIN('', 'mkdir -p dist; for f in src/*; do grep -v ^type $f > dist/${f##*/}; done; true').replace('inc.mjs', 'src/**')} }`,
+    )
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    await src('types', 'type T = 1')
+    await run()
+    expect(holds('types')).toBe('')
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    await run()
+    await rm(path.join(app, 'src/types'))
+    await run()
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await run()
+    expect(dist()).not.toContain('types')
+    expect(dist()).not.toEqual([])
+  },
+  TIMEOUT,
+)
+
 const text = (file: string, to: string) => writeFile(path.join(app, file), `${to}\n`)
 
 /** Three tools that fill one committed `dist` in turn, each with a record of its own there. */

@@ -1243,10 +1243,14 @@ function goneFrom(run: GitFilesCache): Gone {
 }
 
 /** Git's id of an empty file, SHA-1 and SHA-256. */
-export const EMPTY_BLOB: ReadonlySet<string> = new Set([
+const EMPTY_BLOB: ReadonlySet<string> = new Set([
   'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391',
   '473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813',
 ])
+
+/** An empty dotfile (`dist/.gitkeep`) keeps its folder in git. Any other empty file may be a page: a compiler writes one for a module of types. */
+export const keepsFolder = (abs: string, oid: string): boolean =>
+  EMPTY_BLOB.has(oid) && path.basename(abs).startsWith('.')
 
 /**
  * The task's committed outputs that are not there (`rm -rf dist`, a clean
@@ -1289,8 +1293,7 @@ function goneStarts(args: ComputeHashArgs): ReadonlyMap<string, string> | undefi
   const held = new Map<string, string>()
   for (const [abs, oid] of mine ?? []) {
     if (heldStat(abs) !== undefined) continue
-    // An empty file (`dist/.gitkeep`) is no page of a deleted source.
-    if (EMPTY_BLOB.has(oid) && under(abs) && !removedLast(root, id, abs)) {
+    if (keepsFolder(abs, oid) && under(abs) && !removedLast(root, id, abs)) {
       if (!run.isFiltered(abs)) held.set(abs, oid)
       continue
     }

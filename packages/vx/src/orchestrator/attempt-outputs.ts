@@ -123,9 +123,9 @@ import {
 import { IndexWatch } from './index-watch.js'
 import { bracketLiteralHint } from './miss-save.js'
 import {
-  EMPTY_BLOB,
   heldBlobs,
   heldStat,
+  keepsFolder,
   outputFolders,
   pageStaysGone,
   wipedFolders,
@@ -830,7 +830,7 @@ export class OutputGuard {
           const before = removedLast(root, taskId, abs)
           if (before) this.removedBefore.add(abs)
           const whole =
-            this.policy.keepOutputs || (inWiped(abs) ? beside || EMPTY_BLOB.has(oid) : before)
+            this.policy.keepOutputs || (inWiped(abs) ? beside || keepsFolder(abs, oid) : before)
           ;(whole ? this.putBack : this.gone).add(abs)
         }
     }
