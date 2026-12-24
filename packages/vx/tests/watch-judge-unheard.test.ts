@@ -110,6 +110,31 @@ it('a file deleted from a folder that came in whole is a change; a write probe i
   expect(judge.judge()).toBeUndefined()
 })
 
+it('a save that gives a file the text it had before its folder was moved away and back is a change', async () => {
+  const [dir, away] = [path.join(root, 'app'), path.join(root, 'away')]
+  const file = path.join(dir, 'a.txt')
+  await mkdir(dir)
+  await writeFile(file, '1')
+  const judge = judgeOf([dir, file])
+  for (const p of [dir, file]) judge.seed(p)
+  const heard = (abs: string): string | undefined => {
+    judge.pending.set(abs, path.relative(root, abs))
+    return judge.judge()
+  }
+  await writeFile(file, '2')
+  expect(heard(file)).toBe('app/a.txt')
+  // `git stash` after `git mv`: the folder's own events alone are told.
+  await rename(dir, away)
+  expect(heard(dir)).toBe('app')
+  await mkdir(dir)
+  await writeFile(file, '1')
+  expect(heard(dir)).toBe('app')
+  await writeFile(file, '2')
+  expect(heard(file)).toBe('app/a.txt')
+  // CONTROL: heard again with nothing written.
+  expect(heard(file)).toBeUndefined()
+})
+
 it('a folder put in place of another during the run, heard as the folder alone, runs again once the run names a file in it', async () => {
   const [edit, dir, next] = ['src.txt', 'lib', 'next'].map((n) => path.join(root, n)) as [
     string,

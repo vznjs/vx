@@ -552,6 +552,20 @@ export class ChangeJudge {
     const state = this.stateOf(abs)
     const prev = this.lastState.get(abs)
     this.lastState.set(abs, state)
+    // A folder that went or was put in place of another is one event, none on
+    // its files: a save giving one the bytes seen before that read as no change.
+    // Not in a recorded dependency copy: each cycle records that anew (`resettle`).
+    if (state === ABSENT || isDirectory(abs)) {
+      const extras = this.ctx.extras?.() ?? []
+      for (const p of this.lastState.keys())
+        if (
+          p.startsWith(abs + path.sep) &&
+          !isUnder(extras, p) &&
+          this.moved(p) &&
+          !this.writtenDuringLastCycle(p)
+        )
+          this.lastState.set(p, UNSEEN)
+    }
     // A name not valid UTF-8 reaches a watcher with U+FFFD for its bad
     // bytes, a path no file has: read as gone, its edit started no cycle,
     // where `vx run` refuses the key. The run names it.
