@@ -154,6 +154,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   markUndecodable(absPaths: readonly string[]): void
   setPresent(root: string, absPaths: readonly string[]): void
   presentAtSnapshot(abs: string): boolean
+  setGone(absPaths: readonly string[]): void
+  goneAtSnapshot(abs: string): boolean
   setWorkspaceRoot(root: string): void
   get worktreeDirty(): boolean | null
   setWorktreeDirty(dirty: boolean | null): void

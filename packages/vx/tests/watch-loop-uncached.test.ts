@@ -4,7 +4,7 @@
 // Fixture and markers: `helpers/watch-loop.ts`; the edit-cycle claims are
 // `watch-loop.test.ts`.
 
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { describe, expect, it } from 'bun:test'
 import {
@@ -129,5 +129,81 @@ describe('vx watch loop (e2e): undeclared outputs', () => {
     // One redundant cycle, for the task's own file: its bytes are unknown till seen.
     expect(await executions(f.log)).toBeLessThanOrEqual(before + 2)
     expect(await readFile(path.join(f.dir, 'docs', 'guide'), 'utf8')).toBe('mine\n')
+  }, 40_000)
+
+  // Each watch judged the committed file while the other's run was half-way
+  // through it and built again, in turn, twice a second until one was stopped.
+  it('two watches over one uncached task that writes a committed file come to rest after an edit', async () => {
+    await writeFile(
+      path.join(f.dir, 'vx.config.mjs'),
+      `export default { tasks: { build: { exec: { command: 'sleep 0.3; cat src/a.txt > api && echo run >> ${f.log}' }, inputs: { files: ['src/**'] }, outputs: { files: ['api'] } } } }\n`,
+    )
+    await writeFile(path.join(f.dir, 'api'), 'a1\n')
+    const git = gitIn(f.root)
+    git('add', '-A')
+    git('commit', '-q', '-m', 'api')
+    f.watch = startWatch(f.root)
+    const w = f.watch
+    await until(() => w.out().includes('watching '), 'the watching marker')
+    const second = startWatch(f.root)
+    try {
+      await until(() => second.out().includes('watching '), 'the second watching marker')
+      await Bun.sleep(2 * SETTLE_MS)
+      const before = await executions(f.log)
+      await writeFile(path.join(f.dir, 'src', 'a.txt'), 'a2\n')
+      await until(async () => (await executions(f.log)) >= before + 2, 'a build by each watch')
+      await Bun.sleep(4 * SETTLE_MS)
+      const rested = await executions(f.log)
+      await Bun.sleep(3 * SETTLE_MS)
+      expect(await executions(f.log)).toBe(rested)
+      expect(await readFile(path.join(f.dir, 'api'), 'utf8')).toBe('a2\n')
+    } finally {
+      second.proc.kill('SIGTERM')
+      await second.proc.exited
+    }
+  }, 60_000)
+
+  // Any write to an ignored file while a cycle ran was the run's own, so a
+  // `.env.local` saved while the tests ran was never built. A cached task
+  // declares what it writes; the log it does not costs one cycle, once.
+  it('an ignored file saved while a cached task runs is built; a log that task rewrites costs one cycle, once', async () => {
+    const env = path.join(f.dir, '.env.local')
+    const [gate, on] = [`${f.log}.gate`, `${f.log}.on`]
+    await writeFile(path.join(f.dir, '.gitignore'), '.env.local\nout.txt\ntest.log\n')
+    await writeFile(env, 'KEY=1\n')
+    await writeFile(path.join(f.dir, 'test.log'), '')
+    await writeFile(
+      path.join(f.dir, 'vx.config.mjs'),
+      `export default { tasks: {
+        build: { exec: { command: 'cat .env.local > out.txt; echo run >> ${f.log}' } },
+        test: {
+          exec: { command: 'date +%s%N > test.log; if [ -f ${gate} ]; then touch ${on}; while [ -f ${gate} ]; do sleep 0.02; done; fi' },
+          dependsOn: ['build'], inputs: { files: ['src/**'], tasks: [] }, outputs: { files: [] }, cache: true,
+        },
+      } }\n`,
+    )
+    f.watch = startWatch(f.root, ['--all'], {}, 'test')
+    const w = f.watch
+    await until(() => w.out().includes('watching '), 'the watching marker')
+    await Bun.sleep(SETTLE_MS)
+    const src = path.join(f.dir, 'src', 'a.txt')
+    // The log's one cycle.
+    await writeFile(src, 'a2\n')
+    await Bun.sleep(4 * SETTLE_MS)
+    const first = await executions(f.log)
+    await writeFile(src, 'a3\n')
+    await until(async () => (await executions(f.log)) > first, 'the second edit')
+    await Bun.sleep(4 * SETTLE_MS)
+    expect(await executions(f.log)).toBe(first + 1)
+
+    await writeFile(gate, '')
+    await writeFile(src, 'a4\n')
+    await until(() => Bun.file(on).exists(), 'the test to run')
+    await Bun.sleep(300)
+    await writeFile(env, 'KEY=2\n')
+    await Bun.sleep(300)
+    await rm(gate)
+    const out = (): Promise<string> => readFile(path.join(f.dir, 'out.txt'), 'utf8')
+    await until(async () => (await out()) === 'KEY=2\n', 'the build of the saved file')
   }, 40_000)
 })

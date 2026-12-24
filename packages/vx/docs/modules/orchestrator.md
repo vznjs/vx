@@ -67,6 +67,11 @@ export function acquireRunLock(
 export function refuseInsideRun(workspaceRoot: string, dir?: string): void
 // The same of a store that run holds: another worktree's clean, or `--global`.
 export function refuseStoreOfOuterRun(stores: readonly string[]): Promise<void>
+// Resolves once no other process holds the lock, taking nothing: `vx watch` before it judges a committed output one may be writing.
+export function otherRunEnds(
+  workspaceRoot: string,
+  opts: { signal: AbortSignal; wait: (line: string) => void; dir?: string },
+): Promise<void>
 // The run a kill ended before it wrote its rows, which `vx last` names; null while the lock's holder lives.
 export function killedRun(
   workspaceRoot: string,

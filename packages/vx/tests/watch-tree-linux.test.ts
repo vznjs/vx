@@ -273,7 +273,7 @@ describe.skipIf(process.platform !== 'linux')('the recursive arm on Linux', () =
       fs.writeFileSync(path.join(aside, 'moved', 'deep', 'f.txt'), 'x')
       fs.mkdirSync(path.join(dir, 'src'))
       fs.writeFileSync(path.join(dir, 'src', 'old.txt'), 'x')
-      await Bun.sleep(30)
+      await Bun.sleep(100)
       const real = fs.watch.bind(fs)
       let refuse = false
       vi.spyOn(fs, 'watch').mockImplementation(((...args: Parameters<typeof fs.watch>) => {

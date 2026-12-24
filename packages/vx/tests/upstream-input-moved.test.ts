@@ -784,6 +784,54 @@ it.each([
   30_000,
 )
 
+// lib's generator writes a git-ignored file beside the source, which moves
+// their folder in every run: a source deleted and not committed read as one
+// that went during the run, and app was built again each time.
+for (const back of [false, true])
+  it(`a dependant is ${back ? 'not saved over an input put back, then deleted mid-run' : 'saved while a deleted input is not committed'}`, async () => {
+    const wait = (name: string): string =>
+      `touch ${marks}/${name}; while [ ! -f ${marks}/go-${name} ]; do sleep 0.01; done`
+    const lib = await addProject(root, 'lib', {
+      config: `export default { tasks: {
+      gen: { exec: { command: '${wait('gen')}; echo g > src/gen' }, inputs: { files: [] }, outputs: { files: ['src/gen'] } },
+      build: { exec: { command: 'true' }, dependsOn: ['gen'], inputs: { files: ['src/**', '!src/gen'] }, outputs: { files: [] }, cache: true },
+      gate: { exec: { command: '${wait('gate')}' }, dependsOn: ['build'], inputs: { files: [] } },
+    } }`,
+      files: { 'src/a.t': 'A\n', 'src/b.t': 'B\n', '.gitignore': 'src/gen\n' },
+    })
+    const app = await addProject(root, 'app', {
+      config: `export default { tasks: { build: {
+      exec: { command: 'mkdir -p dist && cat ../lib/src/*.t > dist/o' },
+      dependsOn: ['lib#build', 'lib#gate'], inputs: { files: ['src/**'], tasks: ['lib#build'] },
+      outputs: { files: ['dist/**'] }, cache: true,
+    } } }`,
+      files: { 'src/a': 'x\n' },
+    })
+    git(root, 'add', '-A')
+    git(root, 'commit', '-qm', 'init')
+    const b = path.join(lib, 'src/b.t')
+    await rm(b)
+    const at = async (name: string, act: () => Promise<void>): Promise<void> => {
+      while (!existsSync(path.join(marks, name))) await Bun.sleep(5)
+      if (back) await act()
+      await writeFile(path.join(marks, `go-${name}`), '')
+    }
+    // lib#build is a hit in the run that counts: its key is older than the generator's write.
+    const go = ['go-gen', 'go-gate'].map((f) => path.join(marks, f))
+    for (const f of go) await writeFile(f, '')
+    if (back) git(root, 'stash', '-q')
+    expect((await run({ cwd: root, tasks: ['app#build'], log: logger })).ok).toBe(true)
+    if (back) git(root, 'stash', 'pop', '-q')
+    await writeFile(path.join(app, 'src/a'), 'y\n')
+    for (const f of [...go, path.join(marks, 'gen'), path.join(marks, 'gate')]) await rm(f)
+    const running = run({ cwd: root, tasks: ['app#build'], log: logger })
+    await at('gen', () => writeFile(b, 'B\n'))
+    await at('gate', () => rm(b))
+    const { ok, outcomes } = await running
+    expect(ok).toBe(true)
+    expect(outcomes.find((o) => o.node.id === 'app#build')?.cache?.saved === true).toBe(!back)
+  }, 30_000)
+
 // Nothing above it is saved, so what lies under each task is nobody's to ask:
 // a shared file saved during a run of 800 packages took 8 s of CPU, not 3.6.
 it('a task over one whose input moved looks at nothing under it', async () => {

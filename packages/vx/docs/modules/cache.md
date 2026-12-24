@@ -2189,6 +2189,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     scan?: readonly string[] | null, // where its entries start: only paths that begin so, or above one, are asked, found in a sorted copy when git listed untracked paths last; null for anywhere
   ): string | undefined // filesDigest of the workspace paths a workspaceFiles declaration may take in
   statOf(abs: string): Stats | undefined // a path's lstat, once until a partition moves
+  setGone(absPaths: readonly string[]): void
+  goneAtSnapshot(abs: string): boolean // git's status listed it deleted as the run began, and no `statOf` met it since
   identityOf(abs: string): string | undefined // a file's key identity (`hashFile`'s answer), once until the run marks a write to it
   get factsEpoch(): number // moves with every write the run marks
   learnIdentities(ids: ReadonlyMap<string, string>, epoch: number): void // kept only if no write since `epoch`
