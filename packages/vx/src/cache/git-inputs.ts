@@ -1121,6 +1121,14 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    * each such link and what it names, workspace-relative.
    */
   outputLinks: readonly string[] = []
+  /** The links, loose files and ignored paths git listed as the run began (`keysApart`). */
+  listedAtStart:
+    | {
+        readonly links: readonly string[]
+        readonly loose: readonly string[] | undefined
+        readonly ignored: readonly string[]
+      }
+    | undefined
   /** Each link a reader may meet a dependency's outputs through, and what it names (`readerLinks`). */
   readerLinks: ReadonlyMap<string, string> = new Map()
   private ignoredHeads: { of: ReadonlySet<string>; heads: ReadonlySet<string> } | undefined

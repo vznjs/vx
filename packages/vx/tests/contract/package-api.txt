@@ -137,8 +137,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   switchedSince(sinceMs: number, dir: string): boolean
   ignoredOutputs: ReadonlySet<string>
   outputLinks: readonly string[]
-  readerLinks: ReadonlyMap<string, string>
-  noteNew(asked: string, file: string): void
+  listedAtStart:
+    |
   knownNew(asked: string): string | undefined
   underIgnoredOutput(rel: string): boolean
   namedIgnored(abs: string): boolean
