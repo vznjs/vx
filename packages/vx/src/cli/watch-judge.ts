@@ -223,6 +223,8 @@ export interface JudgeContext {
 
 /** Runs in a row that find an input in another state and put back, before it is taken for a tool's write. */
 const TRIED_RUNS = 4
+/** How many cycles in a row write a `guess` before it is theirs: past the third, `judge` has named it. */
+const GUESSED_CYCLES = 4
 /** No person undoes an edit faster (ms); a tool's half-written file stands for less. */
 const TRY_MS = 200
 
@@ -328,6 +330,28 @@ export class ChangeJudge {
   /** Whether this loop has a state of `abs`. */
   saw(abs: string): boolean {
     return this.lastState.has(abs)
+  }
+
+  /**
+   * `abs` changed under the initial run while a command that may have written
+   * it ran: an edit, or that command's own. A cycle builds it. Written again
+   * in each of the next cycles, it is the command's (`rewrittenGuess`): a build
+   * stamping the time into a tracked file ran for ever with no edit made.
+   */
+  guess(abs: string): void {
+    this.guessed.set(abs, 0)
+  }
+
+  /** Each `guess`, by the cycles in a row that wrote it since. */
+  private readonly guessed = new Map<string, number>()
+
+  /** Whether a changed `guess` is the task's own. One a cycle since left alone is a person's. */
+  private rewrittenGuess(abs: string, byUser: boolean): boolean {
+    const n = this.guessed.get(abs)
+    if (n === undefined) return false
+    const row = !byUser && this.writtenDuringLastCycle(abs) ? n + 1 : 0
+    this.guessed.set(abs, row)
+    return row >= GUESSED_CYCLES
   }
 
   /** `abs` moved under the initial run and stands as before: a run that moves it again ends the chain (`drifted`). */
@@ -883,7 +907,10 @@ export class ChangeJudge {
     const changed: string[] = []
     for (const [p, l] of this.pending) {
       if (ignored.has(p) && !editForUncached(p)) continue
+      // Read before `sameState` records over it: no command of the cycle can have written this one.
+      const byUser = this.lastState.get(p) === UNSEEN
       if (this.sameState(p, ignored.has(p), spell)) continue
+      if (this.rewrittenGuess(p, byUser)) continue
       changed.push(p)
       if (!fs.existsSync(p)) {
         goneCount++
@@ -937,6 +964,9 @@ export class ChangeJudge {
     // changes, and an event can land after the judgement that read its write;
     // resetting on either, the storm ran on unnamed (macOS CI).
     if (firstAbs === undefined) return named
+    // One known as the task's own is not in `changed`, and stays known beside another file's edit.
+    for (const p of this.guessed.keys())
+      if (!changed.includes(p) && !this.writtenDuringLastCycle(p)) this.guessed.delete(p)
     this.begin(at)
     const byServer = this.ctx.held()
     if (!this.writtenDuringLastCycle(firstAbs, true)) {
