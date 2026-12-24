@@ -361,6 +361,13 @@ class WatchLoop {
   private interruptTimer: ReturnType<typeof setTimeout> | null = null
   /** The server's own writes among the paths that stopped the cycles in a row that waited on readiness. */
   private stoppedLast = new Set<string>()
+  /**
+   * Writes taken for the server's own, in files git does not ignore: a
+   * person's new file, saved twice, looks the same.
+   */
+  private dropped: { label: string; paths: string[] } | undefined
+  /** This cycle runs for `dropped` alone: what it drops in turn starts none. */
+  private forDropped = false
   /** Files `heardSinceRun` found inside a command's window, at an arm the initial run was still behind. */
   private inWindowAtArm: string[] = []
   /** Git's index moved between the initial run's start and the arm. */
@@ -679,7 +686,13 @@ class WatchLoop {
       // a file of its own with new bytes, stopped each boot by the other's
       // write, and restarted forever.
       for (const p of own) this.stoppedLast.add(p)
-      if (again) return
+      if (again) {
+        const ignored = gitIgnored(this.workspaceRoot, own)
+        const paths = own.filter((p) => !ignored.has(p))
+        if (paths.length > 0)
+          this.dropped = { label, paths: [...(this.dropped?.paths ?? []), ...paths] }
+        return
+      }
       this.interruptedBy = label
       // A server still starting goes on when the edit cannot reach it: the
       // next cycle builds the rest and waits on it. A slow one never came up
@@ -869,21 +882,33 @@ class WatchLoop {
         // after the run, under the label of what actually arrived.
         this.current = undefined
         if (this.stop.aborted) break
-        if (this.interruptedBy === undefined) this.stoppedLast = new Set()
+        // The next cycle builds them too, one more where no edit starts one.
+        const dropped = this.forDropped ? undefined : this.dropped
+        this.dropped = undefined
+        this.forDropped = false
+        const nextLabel = (edit: string | undefined): string | undefined => {
+          if (dropped === undefined) return edit
+          // Nothing named stands for everything (`KeptResults.forCycle`).
+          if (edit === undefined || changes.changed.length > 0)
+            changes.changed = [...changes.changed, ...dropped.paths]
+          this.forDropped = edit === undefined
+          return edit ?? dropped.label
+        }
+        if (this.interruptedBy === undefined && dropped === undefined) this.stoppedLast = new Set()
         // Only a judgement makes a retry.
         changes.retry = false
         if (this.interruptedBy !== undefined) {
-          label = this.interruptedBy
+          label = nextLabel(this.interruptedBy)
           this.interruptedBy = undefined
           continue
         }
         if (changes.pending.size === 0) {
-          if (drifted === undefined) break
-          label = drifted
+          label = nextLabel(drifted)
+          if (label === undefined) break
           continue
         }
         await Bun.sleep(debounceMs())
-        label = changes.judge()
+        label = nextLabel(changes.judge())
       }
     } finally {
       this.running = false
