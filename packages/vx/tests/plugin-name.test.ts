@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url'
 import { afterAll, describe, expect, it } from 'bun:test'
 import { definePlugin } from '../src/index.js'
 import { askedCore, skewNote } from '../src/workspace/plugin-skew.js'
+import { UserError } from '../src/util/index.js'
 import { pluginFailure, sandboxOf } from '../src/orchestrator/plugin-host.js'
 import { loadWorkspaceConfig } from '../src/workspace/index.js'
 import { PLUGIN_IMPORT, pluginOrigin, pluginSource, testPlugin } from './helpers/plugin.js'
@@ -220,7 +221,7 @@ describe('a plugin that asks for another core', () => {
         )
       const bug = new TypeError('stagePutBack is not a function')
       const said =
-        /^plugin '@vzn\/vx-sandbox' failed in sandbox: stagePutBack is not a function.* — @vzn\/vx-sandbox 0\.0\.670 runs under vx 0\.0\.671: `vx upgrade` moves them together$/
+        /^plugin '@vzn\/vx-sandbox' failed in sandbox\.(?:runSandboxed|taskTmpRoot): stagePutBack is not a function.* — @vzn\/vx-sandbox 0\.0\.670 runs under vx 0\.0\.671: `vx upgrade` moves them together$/
       expect(await run(bug, '0.0.671')).toMatch(said)
       expect(() =>
         (
@@ -232,6 +233,43 @@ describe('a plugin that asks for another core', () => {
     } finally {
       askedCore.delete('@vzn/vx-sandbox')
     }
+  })
+
+  // It was "a bug in vx, report it", for every run.
+  it("a team's own sandbox plugin is named where it breaks", async () => {
+    const own = (sandbox: object) => sandboxOf([{ name: 'my-box', sandbox } as never])!
+    const setEnv = new Set(['A'])
+    const box = own({
+      setEnv,
+      prepareSandbox() {
+        throw new Error('arm broke')
+      },
+      runSandboxed: () => Promise.reject(new Error('box broke')),
+      probeSandbox: () => Promise.reject(new UserError('no box here')),
+      tmpUnderDev() {
+        return (this as { setEnv?: unknown }).setEnv === setEnv ? '/dev/x' : undefined
+      },
+    })
+    expect(() => box.prepareSandbox([])).toThrow(
+      "plugin 'my-box' failed in sandbox.prepareSandbox: arm broke",
+    )
+    expect(() => box.networkPatternRefusal([])).toThrow(
+      "plugin 'my-box' has no sandbox.networkPatternRefusal, which vx needs",
+    )
+    const said = (p: Promise<unknown>) => p.catch((e: Error) => [e instanceof UserError, e.message])
+    expect(await said(box.runSandboxed({} as never))).toEqual([
+      true,
+      "plugin 'my-box' failed in sandbox.runSandboxed: box broke",
+    ])
+    expect(await said(box.probeSandbox())).toEqual([true, 'no box here'])
+    const empty = own({ runSandboxed: () => Promise.resolve(undefined) })
+    expect(await said(empty.runSandboxed({} as never))).toEqual([
+      true,
+      "plugin 'my-box' failed in sandbox.runSandboxed: returned undefined, not the task's result",
+    ])
+    // CONTROL: what works is handed over.
+    expect([box.setEnv.has('A'), box.tmpUnderDev()]).toEqual([true, '/dev/x'])
+    expect(own(Object.freeze({ tmpUnderDev: () => '/dev/y' })).tmpUnderDev()).toBe('/dev/y')
   })
 
   it('rides a plugin bug, never its own refusal', () => {

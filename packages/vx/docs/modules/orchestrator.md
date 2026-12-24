@@ -3812,8 +3812,9 @@ nothing runs and caches here.
 
 - `hasHook(plugins, hook)` — the zero-cost gate: does any plugin
   declare the stage.
-- `sandboxOf(plugins)` → the declared sandbox plugin's runtime. One of
-  another release than core names both versions when it breaks.
+- `sandboxOf(plugins)` → the declared sandbox plugin's runtime. A team's
+  own names the plugin and the method when it breaks or lacks one; vx's
+  own of another release than core names both versions.
 - `pluginFailure(plugin, hook, err)` → the `UserError` naming a
   plugin's throw, as every stage and a plugin verb (`hook` is
   `command '<verb>'`) word it.
