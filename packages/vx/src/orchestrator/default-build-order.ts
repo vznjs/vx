@@ -335,17 +335,21 @@ export function orderDefaultBuilds(
     if (made + sets.size - 1 > twins && sets.size > 2) {
       const all = both(reach.get(node.id)!, forAll)
       const less = new Set<string>()
+      let most: Bits | undefined
       let common: Bits | undefined
       for (const [key, waits] of sets) {
-        if (within(all, waits)) continue
+        if (within(all, waits)) {
+          most = most === undefined ? waits : both(most, waits)
+          continue
+        }
         less.add(key)
         common = common === undefined ? waits : both(common, waits)
       }
       const few = new Map<string, Bits>()
-      if (less.size < sets.size) few.set(keyOf(all), all)
+      if (most !== undefined) few.set(keyOf(most), most)
       if (common !== undefined) few.set(keyOf(common), common)
-      const [forMost, forLess] = [keyOf(all), common === undefined ? '' : keyOf(common)]
-      fewer.set(node.id, (key) => (less.has(key) ? forLess : forMost))
+      const [forMost, forLess] = [most, common].map((w) => (w === undefined ? '' : keyOf(w)))
+      fewer.set(node.id, (key) => (less.has(key) ? forLess! : forMost!))
       asked.set(node.id, (sets = few))
     }
     made += sets.size - 1

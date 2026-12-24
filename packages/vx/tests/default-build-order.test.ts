@@ -262,6 +262,23 @@ it('packages whose tests wait for ^build and ^typecheck keep the plan in proport
   expect(topoOrder(nodes)).toHaveLength(nodes.size)
 })
 
+it('past the limit a build still waits for the writer all its askers wait for', () => {
+  const more = ['x', 'y', 'z']
+  const nodes = graph(
+    ['ui#build', DEFAULT_BUILD],
+    ['ui#typecheck', EXEC],
+    ...more.map((m): [string, object] => [`ui#${m}`, EXEC]),
+    ...more.map((m): [string, object, string[]] => [
+      `app#${m}`,
+      { ...EXEC, cache: true },
+      ['ui#build', 'ui#typecheck', `ui#${m}`],
+    ]),
+  )
+  orderDefaultBuilds(nodes, '/w', new Set(), 0)
+  expect(nodes.get('ui#build')!.deps).toEqual(['ui#typecheck'])
+  expect(nodes.size).toBe(8)
+})
+
 it('a chain of 20,000 default builds is walked, one more node for each at most', () => {
   const ids = Array.from({ length: 20_000 }, (_, i) => `p${i}#build`)
   const nodes = graph(
