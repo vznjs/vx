@@ -13,7 +13,7 @@ import {
   owedIfStranded,
   relPosix,
   restorableOutput,
-  setNestedWorkspaces,
+  setNestedWorktrees,
   setProjectRels,
   rootedGlob,
   type SecretBroker,
@@ -741,13 +741,11 @@ async function judgeRequests(options: CoreRunOptions, ws: Workspace, scope: Scop
   // its files under its default `build`, so a parent's glob that folded or
   // cleaned them crossed a boundary.
   const nestedDirsByProject = computeNestedProjectDirs(projectMetas)
-  const nestedWorkspaces = [
-    ...(discoveryOf(projectMetas).walls ?? []),
-    ...worktreeWalls(ws.workspaceRoot),
-  ]
-  setNestedWorkspaces(
+  const worktrees = worktreeWalls(ws.workspaceRoot)
+  const nestedWorkspaces = [...(discoveryOf(projectMetas).walls ?? []), ...worktrees]
+  setNestedWorktrees(
     ws.workspaceRoot,
-    nestedWorkspaces.map((dir) => relPosix(ws.workspaceRoot, dir)),
+    worktrees.map((dir) => relPosix(ws.workspaceRoot, dir)),
   )
   if (nestedWorkspaces.length > 0)
     outputWalls.set(nestedDirsByProject, computeNestedProjectDirs(projectMetas, nestedWorkspaces))

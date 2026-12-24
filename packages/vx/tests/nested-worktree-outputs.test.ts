@@ -2,19 +2,18 @@
 // checkout: a root output written with `**` emptied its folders, committed
 // files too, on every run and in silence.
 
-import { existsSync } from 'node:fs'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, expect, it } from 'bun:test'
 import { workerRuntime } from '../src/orchestrator/worker-runtime.js'
-import { restorableOutput, setNestedWorkspaces } from '../src/util/index.js'
+import { restorableOutput, setNestedWorktrees } from '../src/util/index.js'
 import { git, gitInitCommit, makeWorkspace } from './helpers/workspace.js'
 import { vxSync } from './helpers/vx.js'
 
 const TIMEOUT = 60_000
 let root = ''
 afterEach(async () => {
-  setNestedWorkspaces(root, [])
+  setNestedWorktrees(root, [])
   await rm(root, { recursive: true, force: true })
 })
 
@@ -71,18 +70,15 @@ it.each([
   TIMEOUT,
 )
 
-it(
-  'a root output that starts inside a nested workspace is written there',
-  async () => {
-    await generator(`files: [], workspaceFiles: ['**/gen/**', 'examples/{demo,x}/api/**']`)
+it.each(['examples/demo/api/t', 'examples/*/api/t', '**/api/t'])(
+  'the root output %s reaches into an example with a workspace of its own',
+  async (glob) => {
+    await generator(`files: [], workspaceFiles: ['${glob}']`)
     const config = path.join(root, 'vx.config.mjs')
+    const to = 'examples/demo/api'
     const s = await readFile(config, 'utf8')
-    await writeFile(
-      config,
-      s.replace('mkdir -p', 'mkdir -p examples/demo/api && cp in examples/demo/api/t && mkdir -p'),
-    )
+    await writeFile(config, s.replace(/mkdir -p .* out\/t/, `mkdir -p ${to} && cp in ${to}/t`))
     await put('examples/demo/.vx/workspace.mjs', 'export default {}\n')
-    await put('examples/demo/gen/own.ts', 'by hand')
     vx('lock')
     gitInitCommit(root)
     vx('run', 'gen')
@@ -90,35 +86,28 @@ it(
     vx('run', 'gen')
     await put('in', 'one')
     expect(vx('run', 'gen')).toContain('local 1↓')
-    expect(await text('examples/demo/api/t')).toBe('one')
-    expect(await text('examples/demo/gen/own.ts')).toBe('by hand')
+    expect(await text(`${to}/t`)).toBe('one')
   },
   TIMEOUT,
 )
 
 it(
-  'a workspace nested in this one keeps its files under a root output',
+  'a worker, which plans nothing, finds the worktrees too',
   async () => {
     await generator(`files: [], workspaceFiles: ['**/gen/**']`)
-    await put('examples/demo/.vx/workspace.mjs', 'export default {}\n')
-    await put('examples/demo/gen/own.ts', 'by hand')
     vx('lock')
     gitInitCommit(root)
-    vx('run', 'gen')
-    expect(await text('examples/demo/gen/own.ts')).toBe('by hand')
-    expect(existsSync(path.join(root, 'a/gen/t'))).toBe(true)
     git(root, 'worktree', 'add', '-q', '-b', 'feat', '.claude/worktrees/feat')
     // A checkout of a branch with no workspace is an output like any folder.
     git(root, 'worktree', 'add', '-q', '--orphan', '-b', 'pages', 'pages')
-    // A worker, which plans nothing, reads the same from the lock and from git.
-    const lock = path.join(root, '.vx/projects.lock')
-    await writeFile(lock, `\uFEFF${await readFile(lock, 'utf8')}`)
-    setNestedWorkspaces(root, [])
-    const take = (rel: string): boolean => restorableOutput(['**/gen/**'], 'workspace')(rel)
-    expect(take('examples/demo/gen/own.ts')).toBe(true)
+    const take = (rel: string, glob = '**/gen/**'): boolean =>
+      restorableOutput([glob], 'workspace')(rel)
+    expect(take('.claude/worktrees/feat/gen/t')).toBe(true)
     await workerRuntime({ root }).close()
-    const files = ['examples/demo', '.claude/worktrees/feat', 'pages', 'a']
-    expect(files.map((dir) => take(`${dir}/gen/t`))).toEqual([false, false, true, true])
+    const dirs = ['.claude/worktrees/feat', 'pages', 'a']
+    expect(dirs.map((dir) => take(`${dir}/gen/t`))).toEqual([false, true, true])
+    // Named by a glob that starts in it, on purpose.
+    expect(take('.claude/worktrees/feat/gen/t', '.claude/worktrees/feat/gen/**')).toBe(true)
   },
   TIMEOUT,
 )
