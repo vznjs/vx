@@ -311,13 +311,14 @@ it('inputs a run rewrites a cycle apart end the chain together', async () => {
 
 // A person tries a line and undoes it while a build runs, then once more in the
 // next: taken for the task's own rewrite, the output of the second try stood.
-// One heard half-written, a server's file and a task's output still come to
-// rest after the second run, a tool that takes its time after the fourth.
+// One heard half-written and a task's output still come to rest after the
+// second run, a tool or a server that takes its time after the fourth.
 it.each([
   ['a person', false, false, 250, 4],
   ['a person, after a first run that failed,', false, false, 250, 4],
   ['a tool', false, false, 0, 2],
-  ['a server', true, false, 250, 2],
+  ['a person, in a new file beside a server,', true, false, 250, 4],
+  ['a server', true, false, 0, 2],
   ['a generator', false, true, 250, 2],
 ])(
   'an input %s moves and puts back in every run ends the chain',
