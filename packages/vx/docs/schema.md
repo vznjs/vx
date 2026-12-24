@@ -1927,9 +1927,9 @@ interface TaskOutputs {
 - `outputs` on a task with no `cache`: dependants' sandbox reads work the
   same. Nothing is saved or restored.
 - `files: []` there says it writes no file: spread over workers, it runs once
-  (a publish, a deploy). Leave `outputs` out when it changes files in place, or
-  leaves something outside the project that a later task needs, such as a
-  container image: that stays on its machine.
+  (a publish, a deploy).
+- Leave `outputs` out when it changes files in place, or makes something a
+  later task needs on the same machine, such as a container image.
 - vx cleans them before each run, as for a cached task, `--no-cache`
   included. `clean: false` opts out.
 - `clean: false` keeps the outputs on a miss (or any run of an uncached task) instead of deleting them first,
