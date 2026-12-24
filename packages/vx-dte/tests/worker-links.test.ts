@@ -252,3 +252,22 @@ export default { plugins: [dte({ workers: { linux: { machines: { small: { max: 1
   await dte('sdk#build')
   expect([await read('sdk/dist/dep'), await read('sdk/dist/x')]).toEqual(['in\n', 'one\nb\n'])
 }, 60_000)
+
+// Told by the link's own name, which the glob does not match, the first text was every later run's hit.
+it('saves no build that linked a shared folder into its sources', async () => {
+  await workspace({
+    'shared/deep/x.txt': 'one\n',
+    'app/src/in.txt': 'a\n',
+    'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
+      'ln -sfn ../../shared src/v && mkdir -p dist && cat src/v/deep/x.txt > dist/o',
+      CACHED.replace('src/**', 'src/**/*.txt'),
+    )} } }`,
+  })
+  expect(await dte('app#build')).toContain('app/src/v/deep/x.txt')
+  expect(await read('app/dist/o')).toBe('one\n')
+  await sh(['git', 'clean', '-fdq', 'app'])
+  await writeFile(path.join(root, 'shared/deep/x.txt'), 'two\n')
+  await commit()
+  await dte('app#build')
+  expect(await read('app/dist/o')).toBe('two\n')
+}, 60_000)

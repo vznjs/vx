@@ -47,6 +47,7 @@ import {
   type WiredResult,
 } from './messages.js'
 import {
+  firstBehind,
   leftUnder,
   names,
   namesPastLinks,
@@ -1320,10 +1321,21 @@ async function serve(
     ])
     const since = (f: string): boolean =>
       !own(f) && !cachedDeps.some((of) => of(f)) && writtenSince(path.join(opts.root, f), ranFrom)
+    // `src/**/*.txt` names what lies behind a link made here, not the link.
+    const behind: string[] = []
+    if (m.key !== undefined)
+      for (const f of new Set([...left, ...added.filter(since)])) {
+        if (keyedFiles.input(m, f, 'untracked')) continue
+        const read = await firstBehind(opts.root, path.join(opts.root, f), (rel) =>
+          keyedFiles.input(m, `${f}/${rel}`, 'untracked'),
+        )
+        if (read !== undefined) behind.push(`${f}/${read}`)
+      }
     const raw = new Set([
       ...edited.filter((f) => f === '.' || !own(f)),
       ...strays,
       ...left,
+      ...behind,
       // Written and put back while it ran, as a `prepack` does its
       // `package.json`: git sees nothing, and the command may have read it.
       // Under `'mutable'` only another command's write counts.
@@ -1395,7 +1407,7 @@ async function serve(
     // such entry; nor does this.
     const linked = committed.filter((f) => !tracked.has(f))
     // One another task changed that nothing its key folds declares is not in it.
-    const ofIt = new Set([...strays, ...left, ...added, ...rebuilt, ...other])
+    const ofIt = new Set([...strays, ...left, ...behind, ...added, ...rebuilt, ...other])
     let unkeyed = false
     /** Whether another task's output lies in `f` as that task left it, or is still to: the run has it from there. */
     const anothers = async (f: string): Promise<boolean> => {

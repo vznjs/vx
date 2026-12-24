@@ -332,6 +332,47 @@ export const realOf = (p: string): string | undefined => {
   }
 }
 
+/** Folders core follows no link into. */
+const NOT_BEHIND = new Set(['.git', 'node_modules'])
+
+/**
+ * The first file `wanted` takes behind `link`, relative to it, the links met
+ * there followed too; undefined where it is no link to a folder of `root`:
+ * no input lies outside, and a link to `/` leads to the whole disk.
+ */
+export async function firstBehind(
+  root: string,
+  link: string,
+  wanted: (rel: string) => boolean,
+): Promise<string | undefined> {
+  if (!(await lstat(link).catch(absent))?.isSymbolicLink()) return undefined
+  const top = realOf(root)
+  const seen = new Set<string>()
+  const dirs = [{ abs: link, rel: '' }]
+  // Awaited folder by folder: a big one must not hold the worker's heartbeat.
+  for (const { abs, rel } of dirs) {
+    const real = realOf(abs)
+    if (real === undefined || seen.has(real)) continue
+    if (real !== top && !real.startsWith(`${top}/`)) continue
+    seen.add(real)
+    const entries = await readdir(real, { withFileTypes: true }).catch(
+      // quiet: what this worker may not list, its command did not read
+      (err: NodeJS.ErrnoException) => (err.code === 'EACCES' ? undefined : absent(err)),
+    )
+    for (const e of entries ?? []) {
+      const at = rel === '' ? e.name : `${rel}/${e.name}`
+      const child = { abs: path.join(real, e.name), rel: at }
+      if (e.isDirectory()) {
+        if (!NOT_BEHIND.has(e.name)) dirs.push(child)
+      } else {
+        if (wanted(at)) return at
+        if (e.isSymbolicLink()) dirs.push(child)
+      }
+    }
+  }
+  return undefined
+}
+
 /** Whether declared outputs name `file` (workspace-relative), as `outputFiles` would find it. */
 export function names(
   project: string,

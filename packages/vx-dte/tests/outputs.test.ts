@@ -17,7 +17,7 @@ await mock.module('node:fs/promises', () => ({
     return realReaddir(dir, opts)
   },
 }))
-const { leftUnder, outputFiles, pruneDirs, removeLeft, trackedPastLinks } =
+const { firstBehind, leftUnder, outputFiles, pruneDirs, removeLeft, trackedPastLinks } =
   await import('../src/outputs.js')
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'vx-dte-outputs-'))
@@ -228,4 +228,25 @@ it('sends the last lines of a stopped task that fit, from a line’s start', () 
   // One chunk longer than all that fits.
   const [, tail] = lastOf([line(`${'x'.repeat(1_000)}\nend\n`)], 80)
   expect(tail).toEqual(line('end\n'))
+})
+
+it('finds a file behind a link through links, and lists nothing outside the workspace', async () => {
+  const ws = path.join(root, 'links')
+  await fs.mkdir(path.join(ws, 'shared/node_modules'), { recursive: true })
+  await fs.mkdir(path.join(ws, 'more'))
+  await fs.writeFile(path.join(ws, 'more/x.txt'), '')
+  await fs.writeFile(path.join(ws, 'shared/node_modules/y.txt'), '')
+  await fs.symlink('../more', path.join(ws, 'shared/m'))
+  await fs.symlink('../shared', path.join(ws, 'shared/loop'))
+  await fs.symlink('/', path.join(ws, 'shared/away'))
+  await fs.symlink('shared', path.join(ws, 'l'))
+  await fs.symlink(root, path.join(ws, 'out'))
+  const behind = (f: string) => firstBehind(ws, path.join(ws, f), (rel) => rel.endsWith('.txt'))
+  read.length = 0
+  expect([await behind('l'), await behind('out'), await behind('shared')]).toEqual([
+    'm/x.txt',
+    undefined,
+    undefined,
+  ])
+  expect(read.map((d) => path.relative(ws, d)).sort()).toEqual(['more', 'shared'])
 })
