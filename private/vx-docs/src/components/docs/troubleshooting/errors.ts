@@ -144,7 +144,7 @@ export const ERRORS: ErrorEntry[] = [
     prints: [
       'unknown flag',
       'see vx … --help',
-      'must be a',
+      'a positive integer, or a share of the cores',
       'no pipeline named',
       ': no such directory',
     ],

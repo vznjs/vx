@@ -160,6 +160,12 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
         }
         expect(refusal(rooted, undefined, {}, root)).toBeNull()
       }
+    // A folder a glob spells escaped.
+    expect(
+      refusal(
+        app({ build: task(['src/**'], ['**/*.map']), check: task(['\\[id\\]/.env.local'], []) }),
+      ),
+    ).toBeNull()
     // CONTROL: names that may be a folder no build has made yet, and one the
     // output spells as a folder.
     const gone = (name: string, out: string) =>

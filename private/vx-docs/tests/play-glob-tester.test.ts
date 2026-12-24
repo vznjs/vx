@@ -292,6 +292,13 @@ describe('outputs', () => {
     expect(resolveOutputs('@demo/web', ['dist/*', '!dist/assets/**'], all).saved).toEqual([
       'dist/index.html',
     ])
+    // A `**`, or an entry that names a path in the folder, chose what to save.
+    for (const beside of [
+      ['dist/index.html', 'dist/**/a*'],
+      ['dist/index.html', '**/assets'],
+      ['dist/*', 'dist/assets/*.css'],
+    ])
+      expect(resolveOutputs('@demo/web', beside, all).saved).toContain('dist/index.html')
     const v = render({ mode: 'outputs', project: '@demo/web', entries: ['dist/*'], written: all })
     expect(v.terminal).toContain('outputs dist/* reach the folder dist/assets, which a wildcard')
     expect(v.terminal).toContain('Write dist/**')

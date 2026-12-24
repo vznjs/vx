@@ -498,7 +498,7 @@ export interface OutputResult {
   failed: boolean
   missing: string[]
   /** A folder a wildcard takes only while empty, and the file in it. */
-  reached?: { folder: string; file: string }
+  reached?: { glob: string; folder: string; file: string }
 }
 
 /** What no output glob reaches (util/paths.ts, OUTPUT_NEVER, outputExcluded). */
@@ -556,16 +556,24 @@ export function resolveOutputs(
     ...positive.filter((p) => p.kind === 'missing' && !outputRequired(p.pattern)),
   ].map((p) => p.pattern)
   const failed = missing.length > 0 || patterns.some((p) => p.kind === 'refused')
-  // A wildcard saves a folder only while it is empty: with a file in it that no
-  // entry takes, a hit would lack that file, so vx saves nothing and says so.
+  // A wildcard with no `**` saves a folder only while it is empty: with a file in
+  // it that no entry takes, a hit would lack that file, so vx saves nothing and
+  // says so. Not where another entry names a path in that folder (reachedFolders).
+  const globs = valid.filter((e) => !e.startsWith('!')).map(normalizeGlob)
   let reached: OutputResult['reached']
-  for (const f of failed ? [] : onDisk) {
-    if (reached !== undefined || isOutput(f) || takenBack(f) || excluded(f)) continue
-    const folder = f
-      .split('/')
-      .map((_, i, all) => all.slice(0, i).join('/'))
-      .find((d) => d !== '' && isOutput(d))
-    if (folder !== undefined) reached = { folder, file: f }
+  for (const glob of failed ? [] : globs) {
+    if (literalPath(glob) !== null || glob.split('/').includes('**')) continue
+    const takes = compileGlob(glob)
+    const named = (d: string) =>
+      globs.some((g) => g !== glob && (headOf(g) === d || headOf(g).startsWith(`${d}/`)))
+    for (const file of onDisk) {
+      if (reached !== undefined || isOutput(file) || takenBack(file) || excluded(file)) continue
+      const folder = file
+        .split('/')
+        .map((_, at, all) => all.slice(0, at).join('/'))
+        .find((d) => d !== '' && takes(d) && !takenBack(d) && !named(d))
+      if (folder !== undefined) reached = { glob, folder, file }
+    }
   }
   const saved =
     failed || reached !== undefined ? [] : onDisk.filter((f) => isOutput(f) && !excluded(f))
@@ -581,13 +589,18 @@ function missingOutputsLine(task: string, missing: readonly string[]): string {
   )
 }
 
+/** A glob's path before its first wildcard segment, all of a literal. */
+function headOf(glob: string): string {
+  const segs = glob.split('/')
+  const wild = segs.findIndex((seg) => literalPath(seg) === null)
+  return segs.slice(0, wild === -1 ? undefined : wild).join('/')
+}
+
 /** What vx says of outputs a hit would restore short (orchestrator/miss-save.ts, reachedLine). */
 function reachedLine(
   task: string,
-  entries: readonly string[],
-  { folder, file }: { folder: string; file: string },
+  { glob, folder, file }: NonNullable<OutputResult['reached']>,
 ): string {
-  const glob = entries.find((e) => !e.startsWith('!') && outputMatcher([e])(folder)) ?? folder
   return (
     `[vx] ${task}: outputs ${glob} reach the folder ${folder}, which a wildcard saves only while ` +
     `empty, and ${file} is in it — the result stands, but is not saved: a hit would restore the ` +
@@ -782,7 +795,7 @@ function renderOutputs({ project, entries, written, still = false }: ViewState):
       ? `The task fails. ${r.missing.join(', ')} ${r.missing.length === 1 ? 'is a literal path' : 'are literal paths'}, so vx requires ${r.missing.length === 1 ? 'it' : 'them'}. Nothing is cached.`
       : 'The task fails: it wrote none of its outputs. Nothing is cached.'
   } else {
-    if (r.reached !== undefined) lines.push(warnLine(reachedLine(task, entries, r.reached)))
+    if (r.reached !== undefined) lines.push(warnLine(reachedLine(task, r.reached)))
     lines.push(
       `<span class="is-muted">└─</span> ${taskHtml(task)} <span class="is-muted">── success</span>`,
     )

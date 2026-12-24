@@ -160,6 +160,14 @@ describe('the error finder', () => {
     expect(found((t) => t.replaceAll('\n', ''))).toEqual(wanted)
   })
 
+  it('finds each card by its own sample', () => {
+    // `unknown project or task` is one message for two cards.
+    for (const e of ERRORS) expect(find(e.sees, CARDS)).toContain(e.code)
+    expect(find('tasks.build.cache must be a boolean, not "yes"', CARDS)).not.toContain(
+      'VX_E_USAGE',
+    )
+  })
+
   it('finds the card of a command line mistake', () => {
     const at = (text: string) => find(text, CARDS)
     const usage = [
