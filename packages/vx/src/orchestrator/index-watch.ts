@@ -134,7 +134,7 @@ export class IndexWatch {
       }
     }
     for (const [{ fd }, asked] of within) {
-      const recorded = await recordedByGit(root, asked, `/proc/${process.pid}/fd/${fd}`)
+      const recorded = await recordedByGit(root, asked, fd)
       for (const abs of asked) {
         const { ino, mtimeMs } = files.get(abs)!
         const is = recorded.get(abs)

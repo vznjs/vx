@@ -4436,7 +4436,8 @@ export interface Recorded {
 export async function recordedByGit(
   workspaceRoot: string,
   files: Iterable<string>,
-  index?: string,
+  /** An open one to ask in place of the repository's. */
+  index?: number,
 ): Promise<Map<string, Recorded>> {
   const held = new Map<string, Recorded>()
   for (const [dir, group] of byRepo(workspaceRoot, files)) {
@@ -4446,11 +4447,10 @@ export async function recordedByGit(
         cmd: gitOf(dir, group, 'ls-files', '-s', '-z', '--debug'),
         env: {
           ...listingEnv(dir, workspaceRoot),
-          ...(index === undefined ? {} : { GIT_INDEX_FILE: index }),
+          ...(index === undefined ? {} : { GIT_INDEX_FILE: '/proc/self/fd/3' }),
         },
         cwd: dir,
-        stdout: 'pipe',
-        stderr: 'ignore',
+        stdio: ['ignore', 'pipe', 'ignore', ...(index === undefined ? [] : [index])],
       })
       out = decodeGitZ(await new Response(proc.stdout).bytes()).text
       if ((await proc.exited) !== 0) continue
