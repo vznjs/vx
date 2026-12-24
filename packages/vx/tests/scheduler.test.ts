@@ -1748,6 +1748,33 @@ describe('runGraph — priorities override', () => {
     expect(started).toEqual(['p#c', 'p#a', 'p#b', 'p#d'])
   })
 
+  it('a group settles before scored tasks, whatever its own weight', async () => {
+    // `next` waits for `first` through the group `g`, which the plugin scored
+    // lowest, or not at all: `idle` went before it.
+    const group = { ...node('p#g', ['p#first']), config: { dependsOn: ['first'] } } as TaskNode
+    const m = new Map<string, TaskNode>(
+      [node('p#first'), group, node('p#next', ['p#g']), node('p#idle')].map((n) => [n.id, n]),
+    )
+    const weights: [string, number][] = [
+      ['p#first', 5],
+      ['p#next', 4],
+      ['p#idle', 1],
+    ]
+    for (const priorities of [new Map(weights), new Map([...weights, ['p#g', 0] as const])]) {
+      const started: string[] = []
+      await runGraph({
+        nodes: m,
+        concurrency: 1,
+        priorities,
+        execute: async (n) => {
+          if (n.config.exec !== undefined) started.push(n.id)
+          return success(n)
+        },
+      })
+      expect(started).toEqual(['p#first', 'p#next', 'p#idle'])
+    }
+  })
+
   it('the SMALLEST override still outranks the largest baseline', async () => {
     // Item 493. `mergePriorities` multiplies an override by 1<<20 before
     // adding the baseline as a tie-break, so a scored node sorts above
