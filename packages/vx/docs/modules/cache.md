@@ -268,7 +268,7 @@ export type Reached = Map<string, { readonly ctimeMs: number; readonly dev: numb
 
 // The links a link's target passes through, itself left out: a watch hears
 // one of them repointed.
-export function linkHops(link: string): Generator<{ at: string; target: string; st: Stats }>
+export function linkHops(link: string): Generator<{ at: string; target: string; st: Stats }, string>
 
 // Set as a run builds its graph: each project, and each task's projectDir
 // and deps, so `behindLink` knows a link's task and the projects its

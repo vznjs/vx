@@ -303,3 +303,21 @@ it('takes from the cache behind a formatter of generated files read through a li
   await dte('app#build')
   expect(await read('app/dist/at')).toBe(built)
 }, 60_000)
+
+it('builds and saves nothing of a task refused for a link into a project whose files are still to come', async () => {
+  await workspace({
+    '.gitignore': 'dist\ngen\n.vx/cache\n',
+    'lib/src/a': 'a',
+    'lib/vx.config.mjs': `export default { name: 'lib', tasks: { gen: ${task('mkdir -p gen && echo one > gen/v', CACHED.replace('dist', 'gen'))} } }`,
+    'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
+      'mkdir -p dist && cat ../lib/gen/v > dist/o',
+      `dependsOn: ['lib#gen'], ${CACHED.replace("'src/**'] }", "'lnk/**'], tasks: [] }")}`,
+    )} } }`,
+  })
+  await symlink('../lib/gen', path.join(root, 'app/lnk'))
+  await commit()
+  const refused = 'app#build reads app/lnk in inputs.files, a link into the project lib'
+  await expect(dte('app#build')).rejects.toThrow(refused)
+  await sh(['git', 'clean', '-fdXq', 'app', 'lib'])
+  await expect(dte('app#build')).rejects.toThrow(refused)
+}, 60_000)
