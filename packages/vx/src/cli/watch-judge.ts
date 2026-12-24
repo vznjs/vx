@@ -315,7 +315,7 @@ export class ChangeJudge {
   private readonly dirs = new Map<string, string>()
   /** Inputs seen in a state other than the judged one while the cycle ran, a command of it under way. */
   private readonly movedMidCycle = new Set<string>()
-  /** Those of them, no server's and no task's output, with when they were first in another state. */
+  /** Those of them, no task's output, with when they were first in another state. */
   private readonly tried = new Map<string, number>()
   /** For how many runs in a row each was (`tried`). */
   private triedRuns = new Map<string, number>()
@@ -459,12 +459,8 @@ export class ChangeJudge {
         settledState(abs) !== was
       ) {
         this.movedMidCycle.add(abs)
-        if (
-          !this.tried.has(abs) &&
-          !this.serverMayHaveWritten(abs) &&
-          this.ctx.declaredOutput?.(abs) !== true
-        )
-          this.tried.set(abs, t)
+        // Beside a server too: a file git does not track yet may be a person's new one.
+        if (!this.tried.has(abs) && this.ctx.declaredOutput?.(abs) !== true) this.tried.set(abs, t)
       }
       if (was !== undefined && was >= 0n) this.outputWritten(abs, was)
       return
