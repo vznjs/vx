@@ -1449,6 +1449,18 @@ macOS has no widened directory, and seatbelt's `file-read*` deny covers a
 link's own `readlink` (SRT re-allows metadata on directories only), so an
 ungranted link is refused and recorded there as any read is.
 
+`ignore` leaves out what was refused, and this was not: a build that
+ignored `settings.local.json` saved a developer's own address and the
+cache served it. A file read there, or one that was there written over,
+moved or removed (its birth time, below a folder of the first level),
+carries `through`, which no `ignore` silences. A folder opened stays
+ignorable (`find src` opens `.` and never lists it), and so does a file
+the task made (`*.bun-build`).
+
+A miss under a read pattern (`readGlobs`: `.env.local` for `.env*`) that
+the host shares is the task's own missing file, as one granted by name
+is, and a pattern's folder where nothing matches is shown empty.
+
 A `stat` there is not seen: the trace leaves the stat family out (above;
 the observer reports only one that fails),
 so a task can learn a sibling's size, times or presence unreported

@@ -2790,6 +2790,7 @@ export interface ResolvedSandboxConfig {
   pendingWrites?: readonly string[]
   writeGlobs?: readonly string[]
   globEntries?: readonly string[]
+  readGlobs?: readonly string[]
   readGlobHeads?: readonly string[]
   startsWithout?: readonly string[]
   linkedWrites?: readonly { readonly link: string; readonly target: string }[]
@@ -3727,6 +3728,7 @@ export interface SandboxViolation {
   opened?: 'read' | 'write'
   entry?: 'file' | 'dir' | 'missing'
   landed?: true
+  through?: true
   kept?: true
   ignorable?: readonly ('read' | 'write' | 'network' | 'systemInfo' | 'machLookup')[]
 }

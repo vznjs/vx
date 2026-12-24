@@ -2606,7 +2606,7 @@ export default defineProject({
 - `write: ['coverage/']` or `write: ['dist/**']`: a directory, made first
   when missing. `dist/.` names one too, as `dist/` does.
 - `write: ['dist/', 'dist/types/']`: the same as `dist/` alone, as is a file
-  granted in it. The task makes `dist/types` itself.
+  or a pattern (`dist/*`) granted in it. The task makes `dist/types` itself.
 - `write: ['coverage']` works as well when the task makes the directory
   itself (`mkdir coverage`).
 - `write: ['../../out/web']`: name the folder in the outputs too
@@ -2769,6 +2769,9 @@ list names)`, and the `fix:` line names `localhost:<port>`.
   by the operation the report names, with or without what it was on.
 - `ignore: { env: [] }` is refused: any other class name is.
 - An ignored touch is still refused; only the report leaves it out.
+- On Linux a file grant (`write: ['.cache']`) opens its folder. A file read
+  or changed there was not refused, so vx names it although it is ignored:
+  grant a folder instead, and the file is hidden.
 
 **Dependencies**
 

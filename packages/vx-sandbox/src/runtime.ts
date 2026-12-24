@@ -1475,7 +1475,11 @@ async function attemptDenials(
           [...prepared.writeBinds, ...held.dirs],
           [...scratch, ...held.globs],
           [...baselines.allowRead, ...bindableReads(args.config.allowRead)],
-          { entries: prepared.heldEntries, granted: args.config.allowWrite },
+          {
+            entries: prepared.heldEntries,
+            granted: args.config.allowWrite,
+            startedAt: prepared.startedAt,
+          },
           args.cwd,
           prepared.wrap.observed
             ? { missing: missingFolderWrites(trace), truncated: truncatedWrites(trace) }

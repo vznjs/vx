@@ -693,6 +693,9 @@ export async function parseStraceViolations(
   // a pending one's is: `cp a logs/new.log` under `logs/*.log` opens
   // without `O_CREAT` first (conformance sandbox/write-glob-grant-new-file-passes).
   const writeGlobs = writeGlobsOf(args.config.writeGlobs ?? [])
+  // A miss where a read glob reaches, too: `.env.local` under `.env*` on a
+  // machine without one, or `gen` listed for `gen/*.json` before it exists. A file the host has came later, or is a wall's.
+  const readGlobs = writeGlobsOf(args.config.readGlobs ?? [])
   const denyAnchors = baselines.denyRead.map((p) => toRealPath(absolutize(p)))
   const mounted = new Set([
     ...allowAbs,
@@ -894,6 +897,16 @@ export async function parseStraceViolations(
       (judgedDirs.some(([d]) => atOrUnder(path.dirname(abs), d)) || !lstatOrAbsent(abs))
     )
       continue
+    if (
+      errno === 'ENOENT' &&
+      writes !== true &&
+      (underGlob(abs, readGlobs) ||
+        (args.config.readGlobs ?? []).some((g) => holdsMatchUnder(abs, g)) ||
+        (args.config.readGlobHeads ?? []).some((h) => atOrUnder(h, abs))) &&
+      !lstatOrAbsent(abs) &&
+      !walls.some((w) => atOrUnder(abs, w))
+    )
+      continue
     const late = read === true && cameLater(abs)
     if (read === true && !late && !undeclared(abs)) continue
     // A hidden path answers ENOENT, as a missing one does: a probe
@@ -926,6 +939,8 @@ export async function parseStraceViolations(
             target: abs,
             path: abs,
             ignorable: ['read'],
+            // A folder opened may not have been listed (`find src` opens `.`).
+            ...(statOrAbsent(abs)?.isDirectory() === true ? {} : { through: true as const }),
           }
         : {
             line: `${syscall}(${said}) = -1 ${errno}  [${shown}]`,
@@ -1081,7 +1096,7 @@ function matchesIgnore(
       said.some((s) => pat === s || new Bun.Glob(pat).match(s)),
     )
   }
-  if (v.target === undefined) return false
+  if (v.target === undefined || v.through === true) return false
   const proxy = PROXY_DENY_RE.test(v.line)
   for (const which of v.ignorable) {
     const listed = ignore[which]
@@ -1721,6 +1736,8 @@ export function refusedWrites(
   widened?: {
     entries: ReadonlyMap<string, ReadonlySet<string>>
     granted: readonly string[]
+    /** When the command started: an older file was there. */
+    startedAt?: number
   },
   /** The task's cwd: bwrap makes it and the path to it, so a mkdir there is no write. */
   cwd?: string,
@@ -1796,6 +1813,10 @@ export function refusedWrites(
     }
     return false
   }
+  // Below a folder that was there no listing was taken: the file's own age tells.
+  const wasThere = (abs: string): boolean =>
+    [...(widened?.entries.values() ?? [])].some((entries) => entries.has(abs)) ||
+    (lstatOrAbsent(abs)?.birthtimeMs ?? Infinity) < (widened?.startedAt ?? 0)
   const seen = new Set<string>()
   const out: SandboxViolation[] = []
   // What the task left in the scratch, by path, in the order it wrote:
@@ -1986,6 +2007,9 @@ export function refusedWrites(
       path: abs,
       ignorable: ['write'],
       ...(bound && hid === undefined ? { landed: true as const } : {}),
+      ...(bound && hid === undefined && !TIMES.test(syscall) && wasThere(abs)
+        ? { through: true as const }
+        : {}),
       ...(walledOff ? { kept: true as const } : {}),
       ...viaLink,
       // A link's source is read, and named for a read while it is there
