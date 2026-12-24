@@ -3,7 +3,7 @@
 
 import { expect, it } from 'bun:test'
 import { existsSync } from 'node:fs'
-import { appendFile, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { CORE_BIN, DTE, LOCAL } from './local-e2e-fixture.js'
@@ -388,4 +388,28 @@ it('builds on a worker from committed outputs a person’s stash changed', async
   await stashed()
   await dte('app#build')
   expect(await pages()).toEqual(['x=x\n'])
+}, 60_000)
+
+// Sent as `dist/z`, the page took the link's place on the worker, and git's
+// ignored files were sent with it.
+it('gives a worker the pages behind an output link where they lie, and no ignored file', async () => {
+  await recorded()
+  await rename(path.join(root, 'lib/dist'), path.join(root, 'lib/build'))
+  await symlink('build', path.join(root, 'lib/dist'))
+  await writeFile(path.join(root, '.gitignore'), 'out\n.new\n.vx/cache\n*.log\n')
+  const config = path.join(root, 'app/vx.config.mjs')
+  await writeFile(
+    config,
+    (await readFile(config, 'utf8')).replace('../lib/dist/*', '../lib/build/*'),
+  )
+  await commit()
+  await writeFile(path.join(root, 'lib/src/z'), 'z\n')
+  await sh(['git', 'add', 'lib/src/z'])
+  await dte('app#build')
+  await stashed()
+  await writeFile(path.join(root, 'lib/dist/big.log'), 'big\n')
+  await writeFile(path.join(root, 'lib/src/x'), 'x2\n')
+  await dte('app#build')
+  expect((await sh(['ls', 'app/out'])).trim().split('\n')).toEqual(['x', 'y', 'z'])
+  expect(await read('app/out/x')).toBe('x2\n')
 }, 60_000)

@@ -57,6 +57,7 @@ import {
   lstatOrAbsent,
   normalizeGlob,
   outputExcluded,
+  realpathOf,
   relPosix,
   span,
   splitNegations,
@@ -433,7 +434,14 @@ export class OutputGuard {
       git !== undefined &&
       !additionsTaken(args)
     ) {
-      const here = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
+      // Through a committed link (`dist -> build`), each where it lies: git names it there.
+      const here = behindLinks(
+        args.run.workspaceRoot,
+        [...(await this.outputsNow()), ...(await this.wsOutputsNow())].filter(
+          (f) => laid?.(f) !== true,
+        ),
+      )
+      const ignored = ignoredBy(args.run.workspaceRoot, git.listedAtStart?.ignored ?? [])
       // Not where its own record is laid back to git's: that names none of them.
       const edited = (f: string): boolean =>
         git.stagedOids.has(f) &&
@@ -442,7 +450,7 @@ export class OutputGuard {
       if (here.some(edited))
         this.starting = new Map([
           ...here
-            .filter((f) => !git.stagedOids.has(f) && laid?.(f) !== true)
+            .filter((f) => !git.stagedOids.has(f) && !ignored(f))
             .map((f): [string, string] => [f, '']),
           ...(this.starting ?? []),
         ])
@@ -2495,4 +2503,42 @@ export function writtenUnderGrants(
     walk(abs)
   }
   return { files: [...found].sort(), more }
+}
+
+/** `files` where each lies under `root`; none that lies outside. */
+function behindLinks(root: string, files: readonly string[]): string[] {
+  const real = (p: string): string | undefined => {
+    try {
+      return realpathOf(p)
+    } catch {
+      // quiet: gone since the walk, it is no file to start from
+      return undefined
+    }
+  }
+  const dirs = new Map<string, string | undefined>()
+  const top = real(root)
+  const dirOf = (dir: string): string | undefined => {
+    const at = real(dir)
+    if (at === undefined || top === undefined) return undefined
+    const rel = path.relative(top, at)
+    return rel.startsWith('..') || path.isAbsolute(rel) ? undefined : path.join(root, rel)
+  }
+  return files.flatMap((f) => {
+    const dir = path.dirname(f)
+    if (!dirs.has(dir)) dirs.set(dir, dirOf(dir))
+    const at = dirs.get(dir)
+    return at === undefined ? [] : [path.join(at, path.basename(f))]
+  })
+}
+
+/** Whether git ignores a file, by the paths it listed as ignored (a folder with its `/`). */
+function ignoredBy(root: string, listed: readonly string[]): (abs: string) => boolean {
+  const paths = new Set(listed)
+  return (abs) => {
+    const rel = relPosix(root, abs)
+    if (paths.has(rel)) return true
+    for (let at = rel.indexOf('/'); at !== -1; at = rel.indexOf('/', at + 1))
+      if (paths.has(rel.slice(0, at + 1))) return true
+    return false
+  }
 }
