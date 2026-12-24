@@ -68,6 +68,5 @@ you will read it to understand cache invalidation history.
 The current version and the reasoning live in `CLAUDE.md` § Live
 invariants and `docs/caching.md`; the history is in git (the decision log
 was retired 2026-09-02). Current: `vx-cache-v58`, core `SCHEMA_VERSION`
-`v63` (bumped 2026-12-23: an entry not looked under since its save says so in
-its row; a `SCHEMA_VERSION` bump drops the whole index, so it is
+`v64` (bumped 2026-12-24: an index finds a task's own entries; a `SCHEMA_VERSION` bump drops the whole index, so it is
 taken only when a stored shape changes).

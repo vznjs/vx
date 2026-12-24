@@ -5570,7 +5570,7 @@ vx info
   [2mmemory          [0m  [39m13 GB usable — cgroup limit; the machine has 16 GB[0m
   [2mcache dir       [0m  [39m/work/demo/.vx/cache (440 KB, this workspace's run history)[0m
   [2mcache store     [0m  [39m~/.cache/vx/stores/97cf846b43fdfb12 (156 KB, shared by this workspace's checkouts)[0m
-  [2mcache versions  [0m  [39mkeys vx-cache-v58 · index schema v63[0m
+  [2mcache versions  [0m  [39mkeys vx-cache-v58 · index schema v64[0m
   [2mcache entries   [0m  [39m4 (1.9 KB)[0m
   [2mtask runs (24h) [0m  [39m58 (19 cache hits: 18 up-to-date, 1 restored)[0m
   [2mflaky tasks     [0m  [39m1 — @demo/web#test (5 of 13 runs failed on unchanged inputs)[0m

@@ -105,6 +105,46 @@ describe('a symlinked input keys what it points to', () => {
     TIMEOUT,
   )
 
+  it(
+    'a link to a folder a task before it makes, in a clean checkout',
+    async () => {
+      app = await addProject(root, 'a', {
+        config: `export default { tasks: {
+          gen: { exec: { command: 'mkdir -p ../../made && cp src/v ../../made/v' }, inputs: { files: ['src/**'] }, outputs: { files: [], workspaceFiles: ['made/**'] }, cache: true },
+          build: { exec: { command: 'cat lnk/v > out.txt' }, dependsOn: ['gen'], inputs: { files: ['lnk/**'], tasks: [] }, outputs: { files: ['out.txt'] }, cache: true } } }`,
+        files: { 'src/v': '1\n' },
+      })
+      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\nout.txt\nmade\n')
+      await symlink('../../made', path.join(app, 'lnk'))
+      commit('fixture')
+      for (const v of ['1\n', '2\n', '3\n']) {
+        await rm(path.join(root, 'made'), { recursive: true, force: true })
+        await writeFile(path.join(app, 'src', 'v'), v)
+        await build()
+        expect(await out()).toBe(v)
+      }
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'a link that loops fails no task, and the lock of an editor beside the inputs moves no key',
+    async () => {
+      await project(
+        'src/a.txt',
+        `inputs: { files: ['src/**/*.txt'] }, outputs: { files: ['out.txt'] }, cache: true,`,
+      )
+      await writeFile(path.join(app, 'src', 'a.txt'), 'V1\n')
+      await symlink('loop', path.join(app, 'src', 'loop'))
+      await symlink('a.txt/x', path.join(app, 'src', 'through'))
+      commit('fixture')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      await symlink('me@host.1', path.join(app, 'src', 'lock'))
+      expect(statusOf(await build()), said.join('')).toBe('cache-hit')
+    },
+    TIMEOUT,
+  )
+
   // 2026-10-28: a link BELOW a glob's fixed prefix was missed the same way.
   // `src/**/*.txt` over `src/v -> shared` and `**/*.txt` over `lib -> more`
   // matched the link's name against the pattern, which it does not match,

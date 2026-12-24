@@ -1,12 +1,12 @@
 {
   "tasks": {
     "test.bun.shard-1": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 1 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 1 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 1 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 1 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -59,12 +59,12 @@
       "cache": true
     },
     "test.bun.shard-2": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 2 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 2 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 2 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 2 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -117,12 +117,12 @@
       "cache": true
     },
     "test.bun.shard-3": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 3 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 3 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 3 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 3 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -175,12 +175,12 @@
       "cache": true
     },
     "test.bun.shard-4": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 4 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 4 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 4 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 4 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -233,12 +233,12 @@
       "cache": true
     },
     "test.bun.shard-5": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 5 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 5 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 5 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 5 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -291,12 +291,12 @@
       "cache": true
     },
     "test.bun.shard-6": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 6 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 6 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 6 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 6 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -349,12 +349,12 @@
       "cache": true
     },
     "test.bun.shard-7": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 7 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 7 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 7 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 7 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -407,12 +407,12 @@
       "cache": true
     },
     "test.bun.shard-8": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 8 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 8 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 8 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 8 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -465,12 +465,12 @@
       "cache": true
     },
     "test.bun.shard-9": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 9 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 9 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 9 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 9 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -523,12 +523,12 @@
       "cache": true
     },
     "test.bun.shard-10": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 10 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 10 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 10 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 10 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -581,12 +581,12 @@
       "cache": true
     },
     "test.bun.shard-11": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 11 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 11 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 11 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 11 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -639,12 +639,12 @@
       "cache": true
     },
     "test.bun.shard-12": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 12 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 12 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 12 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 12 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -697,12 +697,12 @@
       "cache": true
     },
     "test.bun.shard-13": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 13 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 13 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 13 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 13 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -755,12 +755,12 @@
       "cache": true
     },
     "test.bun.shard-14": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 14 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 14 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 14 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 14 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -813,12 +813,12 @@
       "cache": true
     },
     "test.bun.shard-15": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 15 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 15 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 15 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 15 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -871,12 +871,12 @@
       "cache": true
     },
     "test.bun.shard-16": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 16 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 16 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 16 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 16 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -929,12 +929,12 @@
       "cache": true
     },
     "test.bun.shard-17": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 17 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 17 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 17 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 17 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -987,12 +987,12 @@
       "cache": true
     },
     "test.bun.shard-18": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 18 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 18 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 18 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 18 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -1045,12 +1045,12 @@
       "cache": true
     },
     "test.bun.shard-19": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 19 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 19 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 19 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 19 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -1103,12 +1103,12 @@
       "cache": true
     },
     "test.bun.shard-20": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 20 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 20 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 20 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 20 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -1161,12 +1161,12 @@
       "cache": true
     },
     "test.bun.shard-21": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 21 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 21 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 21 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 21 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -1219,12 +1219,12 @@
       "cache": true
     },
     "test.bun.shard-22": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 22 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 22 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 22 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 22 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -1277,12 +1277,12 @@
       "cache": true
     },
     "test.bun.shard-23": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 23 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 23 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 23 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 23 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -1335,12 +1335,12 @@
       "cache": true
     },
     "test.bun.shard-24": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 24 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 24 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 24 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 24 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -1393,12 +1393,12 @@
       "cache": true
     },
     "test.bun.shard-25": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 25 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 25 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 25 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 25 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -1451,12 +1451,12 @@
       "cache": true
     },
     "test.bun.shard-26": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 26 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 26 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 26 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 26 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -1509,12 +1509,12 @@
       "cache": true
     },
     "test.bun.shard-27": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 27 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 27 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 27 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 27 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -1567,12 +1567,12 @@
       "cache": true
     },
     "test.bun.shard-28": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 28 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 28 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 28 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 28 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -1625,12 +1625,12 @@
       "cache": true
     },
     "test.bun.shard-29": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 29 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 29 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 29 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 29 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -1683,12 +1683,12 @@
       "cache": true
     },
     "test.bun.shard-30": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 30 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 30 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 30 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 30 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -1741,12 +1741,12 @@
       "cache": true
     },
     "test.bun.shard-31": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 31 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 31 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 31 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 31 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -1799,12 +1799,12 @@
       "cache": true
     },
     "test.bun.shard-32": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 32 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 32 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 32 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 32 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -1857,12 +1857,12 @@
       "cache": true
     },
     "test.bun.shard-33": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 33 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 33 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 33 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 33 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -1915,12 +1915,12 @@
       "cache": true
     },
     "test.bun.shard-34": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 34 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 34 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 34 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 34 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -1973,12 +1973,12 @@
       "cache": true
     },
     "test.bun.shard-35": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 35 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 35 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 35 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 35 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -2031,12 +2031,12 @@
       "cache": true
     },
     "test.bun.shard-36": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 36 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 36 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 36 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 36 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -2089,12 +2089,12 @@
       "cache": true
     },
     "test.bun.shard-37": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 37 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 37 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 37 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 37 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -2147,12 +2147,12 @@
       "cache": true
     },
     "test.bun.shard-38": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 38 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 38 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 38 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 38 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -2205,12 +2205,12 @@
       "cache": true
     },
     "test.bun.shard-39": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 39 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 39 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 39 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 39 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -2263,12 +2263,12 @@
       "cache": true
     },
     "test.bun.shard-40": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 40 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 40 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 40 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 40 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -2321,12 +2321,12 @@
       "cache": true
     },
     "test.bun.shard-41": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 41 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 41 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 41 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 41 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -2379,12 +2379,12 @@
       "cache": true
     },
     "test.bun.shard-42": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 42 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 42 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 42 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 42 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -2437,12 +2437,12 @@
       "cache": true
     },
     "test.bun.shard-43": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 43 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 43 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 43 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 43 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -2495,12 +2495,12 @@
       "cache": true
     },
     "test.bun.shard-44": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 44 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 44 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 44 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 44 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -2553,12 +2553,12 @@
       "cache": true
     },
     "test.bun.shard-45": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 45 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 45 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 45 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 45 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -2611,12 +2611,12 @@
       "cache": true
     },
     "test.bun.shard-46": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 46 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 46 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 46 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 46 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -2669,12 +2669,12 @@
       "cache": true
     },
     "test.bun.shard-47": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 47 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 47 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 47 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 47 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -2727,12 +2727,12 @@
       "cache": true
     },
     "test.bun.shard-48": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 48 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 48 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 48 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 48 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -2785,12 +2785,12 @@
       "cache": true
     },
     "test.bun.shard-49": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 49 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 49 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 49 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 49 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -2843,12 +2843,12 @@
       "cache": true
     },
     "test.bun.shard-50": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 50 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 50 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 50 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 50 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -2901,12 +2901,12 @@
       "cache": true
     },
     "test.bun.shard-51": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 51 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 51 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 51 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 51 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -2959,12 +2959,12 @@
       "cache": true
     },
     "test.bun.shard-52": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 52 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 52 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 52 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 52 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -3017,12 +3017,12 @@
       "cache": true
     },
     "test.bun.shard-53": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 53 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 53 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 53 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 53 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -3075,12 +3075,12 @@
       "cache": true
     },
     "test.bun.shard-54": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 54 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 54 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 54 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 54 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -3133,12 +3133,12 @@
       "cache": true
     },
     "test.bun.shard-55": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 55 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 55 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 55 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 55 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -3191,12 +3191,12 @@
       "cache": true
     },
     "test.bun.shard-56": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 56 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 56 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 56 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 56 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -3249,12 +3249,12 @@
       "cache": true
     },
     "test.bun.shard-57": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 57 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 57 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 57 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 57 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -3307,12 +3307,12 @@
       "cache": true
     },
     "test.bun.shard-58": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 58 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 58 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 58 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 58 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -3365,12 +3365,12 @@
       "cache": true
     },
     "test.bun.shard-59": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 59 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 59 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 59 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 59 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -3423,12 +3423,12 @@
       "cache": true
     },
     "test.bun.shard-60": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 60 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 60 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 60 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 60 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -3481,12 +3481,12 @@
       "cache": true
     },
     "test.bun.shard-61": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 61 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 61 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 61 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 61 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -3539,12 +3539,12 @@
       "cache": true
     },
     "test.bun.shard-62": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 62 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 62 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 62 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 62 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -3597,12 +3597,12 @@
       "cache": true
     },
     "test.bun.shard-63": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 63 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 63 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 63 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 63 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -3655,12 +3655,12 @@
       "cache": true
     },
     "test.bun.shard-64": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 64 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 64 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 64 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 64 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -3713,12 +3713,12 @@
       "cache": true
     },
     "test.bun.shard-65": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 65 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 65 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 65 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 65 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -3771,12 +3771,12 @@
       "cache": true
     },
     "test.bun.shard-66": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 66 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 66 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 66 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 66 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -3829,12 +3829,12 @@
       "cache": true
     },
     "test.bun.shard-67": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 67 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 67 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 67 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 67 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -3887,12 +3887,12 @@
       "cache": true
     },
     "test.bun.shard-68": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 68 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 68 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 68 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 68 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -3945,12 +3945,12 @@
       "cache": true
     },
     "test.bun.shard-69": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 69 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 69 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 69 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 69 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -4003,12 +4003,12 @@
       "cache": true
     },
     "test.bun.shard-70": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 70 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 70 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 70 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 70 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -4061,12 +4061,12 @@
       "cache": true
     },
     "test.bun.shard-71": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 71 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 71 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 71 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 71 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -4119,12 +4119,12 @@
       "cache": true
     },
     "test.bun.shard-72": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 72 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 72 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 72 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 72 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -4177,12 +4177,12 @@
       "cache": true
     },
     "test.bun.shard-73": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 73 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 73 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 73 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 73 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -4235,12 +4235,12 @@
       "cache": true
     },
     "test.bun.shard-74": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 74 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 74 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 74 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 74 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -4293,12 +4293,12 @@
       "cache": true
     },
     "test.bun.shard-75": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 75 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 75 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 75 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 75 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -4351,12 +4351,12 @@
       "cache": true
     },
     "test.bun.shard-76": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 76 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 76 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 76 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 76 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -4409,12 +4409,12 @@
       "cache": true
     },
     "test.bun.shard-77": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 77 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 77 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 77 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 77 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -4467,12 +4467,12 @@
       "cache": true
     },
     "test.bun.shard-78": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 78 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 78 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 78 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 78 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -4525,12 +4525,12 @@
       "cache": true
     },
     "test.bun.shard-79": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 79 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 79 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 79 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 79 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -4583,12 +4583,12 @@
       "cache": true
     },
     "test.bun.shard-80": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 80 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 80 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 80 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 80 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -4641,12 +4641,12 @@
       "cache": true
     },
     "test.bun.shard-81": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 81 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 81 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 81 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 81 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -4699,12 +4699,12 @@
       "cache": true
     },
     "test.bun.shard-82": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 82 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 82 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 82 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 82 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -4757,12 +4757,12 @@
       "cache": true
     },
     "test.bun.shard-83": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 83 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 83 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 83 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 83 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [
@@ -4815,12 +4815,708 @@
       "cache": true
     },
     "test.bun.shard-84": {
-      "description": "bun test --shape 24x4,24x2,36x1, shard 84 of 84 (dealt by scripts/test-shard.ts)",
+      "description": "bun test --shape 36x4,24x2,36x1, shard 84 of 96 (dealt by scripts/test-shard.ts)",
       "dependsOn": [
         "install"
       ],
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 84 84 --shape 24x4,24x2,36x1)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 84 96 --shape 36x4,24x2,36x1)",
+        "timeout": "3m",
+        "env": {
+          "passThrough": [
+            "VX_REQUIRE_SANDBOX",
+            "VX_REQUIRE_WATCH_EVENTS",
+            "VX_REQUIRE_NONROOT",
+            "VX_REQUIRE_CLANG"
+          ],
+          "define": {
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
+            "FORCE_COLOR": "0",
+            "VX_CACHE_DIR": ".vx/cache",
+            "CI": ""
+          }
+        },
+        "sandbox": {
+          "allow": {
+            "read": [
+              "**/*",
+              "../../README.md",
+              "../../skills/"
+            ],
+            "systemInfo": [
+              "vfs.disk-space"
+            ],
+            "machLookup": [
+              "com.apple.FSEvents"
+            ],
+            "unixSockets": true
+          }
+        }
+      },
+      "inputs": {
+        "files": [
+          "**/*",
+          "!dist/**",
+          "!**/*.bun-build",
+          "!**/.????????????????-????????.tmp/**"
+        ],
+        "workspaceFiles": [
+          "README.md",
+          "skills/**"
+        ]
+      },
+      "outputs": {
+        "files": []
+      },
+      "cache": true
+    },
+    "test.bun.shard-85": {
+      "description": "bun test --shape 36x4,24x2,36x1, shard 85 of 96 (dealt by scripts/test-shard.ts)",
+      "dependsOn": [
+        "install"
+      ],
+      "exec": {
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 85 96 --shape 36x4,24x2,36x1)",
+        "timeout": "3m",
+        "env": {
+          "passThrough": [
+            "VX_REQUIRE_SANDBOX",
+            "VX_REQUIRE_WATCH_EVENTS",
+            "VX_REQUIRE_NONROOT",
+            "VX_REQUIRE_CLANG"
+          ],
+          "define": {
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
+            "FORCE_COLOR": "0",
+            "VX_CACHE_DIR": ".vx/cache",
+            "CI": ""
+          }
+        },
+        "sandbox": {
+          "allow": {
+            "read": [
+              "**/*",
+              "../../README.md",
+              "../../skills/"
+            ],
+            "systemInfo": [
+              "vfs.disk-space"
+            ],
+            "machLookup": [
+              "com.apple.FSEvents"
+            ],
+            "unixSockets": true
+          }
+        }
+      },
+      "inputs": {
+        "files": [
+          "**/*",
+          "!dist/**",
+          "!**/*.bun-build",
+          "!**/.????????????????-????????.tmp/**"
+        ],
+        "workspaceFiles": [
+          "README.md",
+          "skills/**"
+        ]
+      },
+      "outputs": {
+        "files": []
+      },
+      "cache": true
+    },
+    "test.bun.shard-86": {
+      "description": "bun test --shape 36x4,24x2,36x1, shard 86 of 96 (dealt by scripts/test-shard.ts)",
+      "dependsOn": [
+        "install"
+      ],
+      "exec": {
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 86 96 --shape 36x4,24x2,36x1)",
+        "timeout": "3m",
+        "env": {
+          "passThrough": [
+            "VX_REQUIRE_SANDBOX",
+            "VX_REQUIRE_WATCH_EVENTS",
+            "VX_REQUIRE_NONROOT",
+            "VX_REQUIRE_CLANG"
+          ],
+          "define": {
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
+            "FORCE_COLOR": "0",
+            "VX_CACHE_DIR": ".vx/cache",
+            "CI": ""
+          }
+        },
+        "sandbox": {
+          "allow": {
+            "read": [
+              "**/*",
+              "../../README.md",
+              "../../skills/"
+            ],
+            "systemInfo": [
+              "vfs.disk-space"
+            ],
+            "machLookup": [
+              "com.apple.FSEvents"
+            ],
+            "unixSockets": true
+          }
+        }
+      },
+      "inputs": {
+        "files": [
+          "**/*",
+          "!dist/**",
+          "!**/*.bun-build",
+          "!**/.????????????????-????????.tmp/**"
+        ],
+        "workspaceFiles": [
+          "README.md",
+          "skills/**"
+        ]
+      },
+      "outputs": {
+        "files": []
+      },
+      "cache": true
+    },
+    "test.bun.shard-87": {
+      "description": "bun test --shape 36x4,24x2,36x1, shard 87 of 96 (dealt by scripts/test-shard.ts)",
+      "dependsOn": [
+        "install"
+      ],
+      "exec": {
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 87 96 --shape 36x4,24x2,36x1)",
+        "timeout": "3m",
+        "env": {
+          "passThrough": [
+            "VX_REQUIRE_SANDBOX",
+            "VX_REQUIRE_WATCH_EVENTS",
+            "VX_REQUIRE_NONROOT",
+            "VX_REQUIRE_CLANG"
+          ],
+          "define": {
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
+            "FORCE_COLOR": "0",
+            "VX_CACHE_DIR": ".vx/cache",
+            "CI": ""
+          }
+        },
+        "sandbox": {
+          "allow": {
+            "read": [
+              "**/*",
+              "../../README.md",
+              "../../skills/"
+            ],
+            "systemInfo": [
+              "vfs.disk-space"
+            ],
+            "machLookup": [
+              "com.apple.FSEvents"
+            ],
+            "unixSockets": true
+          }
+        }
+      },
+      "inputs": {
+        "files": [
+          "**/*",
+          "!dist/**",
+          "!**/*.bun-build",
+          "!**/.????????????????-????????.tmp/**"
+        ],
+        "workspaceFiles": [
+          "README.md",
+          "skills/**"
+        ]
+      },
+      "outputs": {
+        "files": []
+      },
+      "cache": true
+    },
+    "test.bun.shard-88": {
+      "description": "bun test --shape 36x4,24x2,36x1, shard 88 of 96 (dealt by scripts/test-shard.ts)",
+      "dependsOn": [
+        "install"
+      ],
+      "exec": {
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 88 96 --shape 36x4,24x2,36x1)",
+        "timeout": "3m",
+        "env": {
+          "passThrough": [
+            "VX_REQUIRE_SANDBOX",
+            "VX_REQUIRE_WATCH_EVENTS",
+            "VX_REQUIRE_NONROOT",
+            "VX_REQUIRE_CLANG"
+          ],
+          "define": {
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
+            "FORCE_COLOR": "0",
+            "VX_CACHE_DIR": ".vx/cache",
+            "CI": ""
+          }
+        },
+        "sandbox": {
+          "allow": {
+            "read": [
+              "**/*",
+              "../../README.md",
+              "../../skills/"
+            ],
+            "systemInfo": [
+              "vfs.disk-space"
+            ],
+            "machLookup": [
+              "com.apple.FSEvents"
+            ],
+            "unixSockets": true
+          }
+        }
+      },
+      "inputs": {
+        "files": [
+          "**/*",
+          "!dist/**",
+          "!**/*.bun-build",
+          "!**/.????????????????-????????.tmp/**"
+        ],
+        "workspaceFiles": [
+          "README.md",
+          "skills/**"
+        ]
+      },
+      "outputs": {
+        "files": []
+      },
+      "cache": true
+    },
+    "test.bun.shard-89": {
+      "description": "bun test --shape 36x4,24x2,36x1, shard 89 of 96 (dealt by scripts/test-shard.ts)",
+      "dependsOn": [
+        "install"
+      ],
+      "exec": {
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 89 96 --shape 36x4,24x2,36x1)",
+        "timeout": "3m",
+        "env": {
+          "passThrough": [
+            "VX_REQUIRE_SANDBOX",
+            "VX_REQUIRE_WATCH_EVENTS",
+            "VX_REQUIRE_NONROOT",
+            "VX_REQUIRE_CLANG"
+          ],
+          "define": {
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
+            "FORCE_COLOR": "0",
+            "VX_CACHE_DIR": ".vx/cache",
+            "CI": ""
+          }
+        },
+        "sandbox": {
+          "allow": {
+            "read": [
+              "**/*",
+              "../../README.md",
+              "../../skills/"
+            ],
+            "systemInfo": [
+              "vfs.disk-space"
+            ],
+            "machLookup": [
+              "com.apple.FSEvents"
+            ],
+            "unixSockets": true
+          }
+        }
+      },
+      "inputs": {
+        "files": [
+          "**/*",
+          "!dist/**",
+          "!**/*.bun-build",
+          "!**/.????????????????-????????.tmp/**"
+        ],
+        "workspaceFiles": [
+          "README.md",
+          "skills/**"
+        ]
+      },
+      "outputs": {
+        "files": []
+      },
+      "cache": true
+    },
+    "test.bun.shard-90": {
+      "description": "bun test --shape 36x4,24x2,36x1, shard 90 of 96 (dealt by scripts/test-shard.ts)",
+      "dependsOn": [
+        "install"
+      ],
+      "exec": {
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 90 96 --shape 36x4,24x2,36x1)",
+        "timeout": "3m",
+        "env": {
+          "passThrough": [
+            "VX_REQUIRE_SANDBOX",
+            "VX_REQUIRE_WATCH_EVENTS",
+            "VX_REQUIRE_NONROOT",
+            "VX_REQUIRE_CLANG"
+          ],
+          "define": {
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
+            "FORCE_COLOR": "0",
+            "VX_CACHE_DIR": ".vx/cache",
+            "CI": ""
+          }
+        },
+        "sandbox": {
+          "allow": {
+            "read": [
+              "**/*",
+              "../../README.md",
+              "../../skills/"
+            ],
+            "systemInfo": [
+              "vfs.disk-space"
+            ],
+            "machLookup": [
+              "com.apple.FSEvents"
+            ],
+            "unixSockets": true
+          }
+        }
+      },
+      "inputs": {
+        "files": [
+          "**/*",
+          "!dist/**",
+          "!**/*.bun-build",
+          "!**/.????????????????-????????.tmp/**"
+        ],
+        "workspaceFiles": [
+          "README.md",
+          "skills/**"
+        ]
+      },
+      "outputs": {
+        "files": []
+      },
+      "cache": true
+    },
+    "test.bun.shard-91": {
+      "description": "bun test --shape 36x4,24x2,36x1, shard 91 of 96 (dealt by scripts/test-shard.ts)",
+      "dependsOn": [
+        "install"
+      ],
+      "exec": {
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 91 96 --shape 36x4,24x2,36x1)",
+        "timeout": "3m",
+        "env": {
+          "passThrough": [
+            "VX_REQUIRE_SANDBOX",
+            "VX_REQUIRE_WATCH_EVENTS",
+            "VX_REQUIRE_NONROOT",
+            "VX_REQUIRE_CLANG"
+          ],
+          "define": {
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
+            "FORCE_COLOR": "0",
+            "VX_CACHE_DIR": ".vx/cache",
+            "CI": ""
+          }
+        },
+        "sandbox": {
+          "allow": {
+            "read": [
+              "**/*",
+              "../../README.md",
+              "../../skills/"
+            ],
+            "systemInfo": [
+              "vfs.disk-space"
+            ],
+            "machLookup": [
+              "com.apple.FSEvents"
+            ],
+            "unixSockets": true
+          }
+        }
+      },
+      "inputs": {
+        "files": [
+          "**/*",
+          "!dist/**",
+          "!**/*.bun-build",
+          "!**/.????????????????-????????.tmp/**"
+        ],
+        "workspaceFiles": [
+          "README.md",
+          "skills/**"
+        ]
+      },
+      "outputs": {
+        "files": []
+      },
+      "cache": true
+    },
+    "test.bun.shard-92": {
+      "description": "bun test --shape 36x4,24x2,36x1, shard 92 of 96 (dealt by scripts/test-shard.ts)",
+      "dependsOn": [
+        "install"
+      ],
+      "exec": {
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 92 96 --shape 36x4,24x2,36x1)",
+        "timeout": "3m",
+        "env": {
+          "passThrough": [
+            "VX_REQUIRE_SANDBOX",
+            "VX_REQUIRE_WATCH_EVENTS",
+            "VX_REQUIRE_NONROOT",
+            "VX_REQUIRE_CLANG"
+          ],
+          "define": {
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
+            "FORCE_COLOR": "0",
+            "VX_CACHE_DIR": ".vx/cache",
+            "CI": ""
+          }
+        },
+        "sandbox": {
+          "allow": {
+            "read": [
+              "**/*",
+              "../../README.md",
+              "../../skills/"
+            ],
+            "systemInfo": [
+              "vfs.disk-space"
+            ],
+            "machLookup": [
+              "com.apple.FSEvents"
+            ],
+            "unixSockets": true
+          }
+        }
+      },
+      "inputs": {
+        "files": [
+          "**/*",
+          "!dist/**",
+          "!**/*.bun-build",
+          "!**/.????????????????-????????.tmp/**"
+        ],
+        "workspaceFiles": [
+          "README.md",
+          "skills/**"
+        ]
+      },
+      "outputs": {
+        "files": []
+      },
+      "cache": true
+    },
+    "test.bun.shard-93": {
+      "description": "bun test --shape 36x4,24x2,36x1, shard 93 of 96 (dealt by scripts/test-shard.ts)",
+      "dependsOn": [
+        "install"
+      ],
+      "exec": {
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 93 96 --shape 36x4,24x2,36x1)",
+        "timeout": "3m",
+        "env": {
+          "passThrough": [
+            "VX_REQUIRE_SANDBOX",
+            "VX_REQUIRE_WATCH_EVENTS",
+            "VX_REQUIRE_NONROOT",
+            "VX_REQUIRE_CLANG"
+          ],
+          "define": {
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
+            "FORCE_COLOR": "0",
+            "VX_CACHE_DIR": ".vx/cache",
+            "CI": ""
+          }
+        },
+        "sandbox": {
+          "allow": {
+            "read": [
+              "**/*",
+              "../../README.md",
+              "../../skills/"
+            ],
+            "systemInfo": [
+              "vfs.disk-space"
+            ],
+            "machLookup": [
+              "com.apple.FSEvents"
+            ],
+            "unixSockets": true
+          }
+        }
+      },
+      "inputs": {
+        "files": [
+          "**/*",
+          "!dist/**",
+          "!**/*.bun-build",
+          "!**/.????????????????-????????.tmp/**"
+        ],
+        "workspaceFiles": [
+          "README.md",
+          "skills/**"
+        ]
+      },
+      "outputs": {
+        "files": []
+      },
+      "cache": true
+    },
+    "test.bun.shard-94": {
+      "description": "bun test --shape 36x4,24x2,36x1, shard 94 of 96 (dealt by scripts/test-shard.ts)",
+      "dependsOn": [
+        "install"
+      ],
+      "exec": {
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 94 96 --shape 36x4,24x2,36x1)",
+        "timeout": "3m",
+        "env": {
+          "passThrough": [
+            "VX_REQUIRE_SANDBOX",
+            "VX_REQUIRE_WATCH_EVENTS",
+            "VX_REQUIRE_NONROOT",
+            "VX_REQUIRE_CLANG"
+          ],
+          "define": {
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
+            "FORCE_COLOR": "0",
+            "VX_CACHE_DIR": ".vx/cache",
+            "CI": ""
+          }
+        },
+        "sandbox": {
+          "allow": {
+            "read": [
+              "**/*",
+              "../../README.md",
+              "../../skills/"
+            ],
+            "systemInfo": [
+              "vfs.disk-space"
+            ],
+            "machLookup": [
+              "com.apple.FSEvents"
+            ],
+            "unixSockets": true
+          }
+        }
+      },
+      "inputs": {
+        "files": [
+          "**/*",
+          "!dist/**",
+          "!**/*.bun-build",
+          "!**/.????????????????-????????.tmp/**"
+        ],
+        "workspaceFiles": [
+          "README.md",
+          "skills/**"
+        ]
+      },
+      "outputs": {
+        "files": []
+      },
+      "cache": true
+    },
+    "test.bun.shard-95": {
+      "description": "bun test --shape 36x4,24x2,36x1, shard 95 of 96 (dealt by scripts/test-shard.ts)",
+      "dependsOn": [
+        "install"
+      ],
+      "exec": {
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 95 96 --shape 36x4,24x2,36x1)",
+        "timeout": "3m",
+        "env": {
+          "passThrough": [
+            "VX_REQUIRE_SANDBOX",
+            "VX_REQUIRE_WATCH_EVENTS",
+            "VX_REQUIRE_NONROOT",
+            "VX_REQUIRE_CLANG"
+          ],
+          "define": {
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
+            "FORCE_COLOR": "0",
+            "VX_CACHE_DIR": ".vx/cache",
+            "CI": ""
+          }
+        },
+        "sandbox": {
+          "allow": {
+            "read": [
+              "**/*",
+              "../../README.md",
+              "../../skills/"
+            ],
+            "systemInfo": [
+              "vfs.disk-space"
+            ],
+            "machLookup": [
+              "com.apple.FSEvents"
+            ],
+            "unixSockets": true
+          }
+        }
+      },
+      "inputs": {
+        "files": [
+          "**/*",
+          "!dist/**",
+          "!**/*.bun-build",
+          "!**/.????????????????-????????.tmp/**"
+        ],
+        "workspaceFiles": [
+          "README.md",
+          "skills/**"
+        ]
+      },
+      "outputs": {
+        "files": []
+      },
+      "cache": true
+    },
+    "test.bun.shard-96": {
+      "description": "bun test --shape 36x4,24x2,36x1, shard 96 of 96 (dealt by scripts/test-shard.ts)",
+      "dependsOn": [
+        "install"
+      ],
+      "exec": {
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 96 96 --shape 36x4,24x2,36x1)",
         "timeout": "3m",
         "env": {
           "passThrough": [

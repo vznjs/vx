@@ -1,0 +1,437 @@
+// The second half of kept-committed-dist.test.ts, in a file of its own for its time:
+// steps in a row over one committed `dist`, tried again, failed or popped.
+import { lstatSync, readdirSync } from 'node:fs'
+import { mkdir, readFile, rm, unlink, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { expect, it } from 'bun:test'
+import { keptIsGits, ownStart } from '../src/orchestrator/committed-notes.js'
+import {
+  app,
+  dist,
+  holds,
+  removeEach,
+  root,
+  run,
+  setUp,
+  src,
+  task,
+  TIMEOUT,
+} from './helpers/kept-shared-dist.js'
+import { vx } from './helpers/vx.js'
+import { gitIn } from './helpers/workspace.js'
+
+removeEach()
+
+const text = (file: string, to: string) => writeFile(path.join(app, file), `${to}\n`)
+
+/** Three tools that fill one committed `dist` in turn, each with a record of its own there. */
+async function threeSteps(clean = ', clean: false'): Promise<void> {
+  const step = (name: string, after: string): string =>
+    `{ ${after} exec: { command: 'sh tool.sh ${name}', retries: 1 }, inputs: { files: ['${name}/**'] },
+         outputs: { files: ['dist/**']${clean} }, cache: true }`
+  await setUp(
+    `{ one: ${step('lib', '')}, two: ${step('css', "dependsOn: ['one'],")}, build: ${step('types', "dependsOn: ['two'],")} }`,
+  )
+  await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+  await writeFile(
+    path.join(app, 'tool.sh'),
+    `[ ! -e $1/TYPO ] || exit 1
+mkdir -p dist; r=dist/.rec-$1; touch $r
+for f in a b c; do
+  if [ ! -e $1/$f ]; then ! grep -q "^$f " $r || rm -f dist/$f.$1
+  elif ! grep -qxF "$f $(cat $1/$f)" $r; then cp $1/$f dist/$f.$1; fi
+done
+n=$(for f in a b c; do [ ! -e $1/$f ] || echo "$f $(cat $1/$f)"; done)
+[ "$n" = "$(cat $r)" ] || echo "$n" > $r
+[ ! -e once-$1 ] || { rm once-$1; exit 1; }
+`,
+  )
+  for (const dir of ['lib', 'css', 'types']) {
+    await mkdir(path.join(app, dir))
+    for (const f of ['a', 'b']) await text(`${dir}/${f}`, 'v1')
+  }
+  await run()
+  gitIn(root)('add', '-A')
+  gitIn(root)('commit', '-q', '-m', 'dist')
+}
+
+it(
+  'a page of a last step comes back to a committed dist with its source',
+  async () => {
+    await threeSteps('')
+    await run()
+    await rm(path.join(app, 'types/b'))
+    await run()
+    expect(dist()).not.toContain('b.types')
+    await text('types/b', 'v1')
+    await text('once-types', '')
+    await run()
+    expect(holds('b.types')).toBe('v1')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a build that fails after the shared committed dist was deleted lays no old page beside the new ones',
+  async () => {
+    await threeSteps()
+    await text('lib/a', 'v2')
+    await run()
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await text('types/a', 'v2')
+    await text('types/TYPO', '')
+    await run(1)
+    await rm(path.join(app, 'types/TYPO'))
+    for (let i = 0; i < 2; i++) {
+      await run()
+      expect(['a.lib', 'a.css', 'a.types', 'b.types'].map(holds)).toEqual(['v2', 'v1', 'v2', 'v1'])
+    }
+  },
+  TIMEOUT,
+)
+
+// Its pages lie in the committed `dist` as they should, and the first task's
+// entry holds them: with no file of its own, it was saved in no run.
+it(
+  'a task that finds its pages of a committed dist right is a hit from then on',
+  async () => {
+    const copy = (f: string) =>
+      `exec: { command: 'mkdir -p dist; cmp -s src/${f} dist/${f} || cp src/${f} dist/${f}; echo ran-${f}' }, cache: true, outputs: { files: ['dist/**'] }, inputs: { files: ['src/${f}'] }`
+    await setUp(`{ one: { ${copy('one')} }, build: { ${copy('two')}, dependsOn: ['one'] } }`)
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    await mkdir(path.join(app, 'dist'))
+    for (const f of ['one', 'two']) await writeFile(path.join(app, 'dist', f), 'v1\n')
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    expect(await run()).not.toContain('not saved')
+    expect(await run()).not.toContain('↑')
+    // CONTROL: the entry with no file of its own stands for no other build.
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await run()
+    expect([dist(), holds('two')]).toEqual([['one', 'two'], 'v1'])
+    await src('two', 'v2')
+    await run()
+    expect(holds('two')).toBe('v2')
+    await src('two', 'v1')
+    await run()
+    expect(holds('two')).toBe('v1')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a new page of a folder two kept tasks share stays for the build after that one too',
+  async () => {
+    const kept = (ext: string, more: string): string =>
+      task(ext, more).replaceAll('.rec-', 'dist/.rec-')
+    await setUp(`{
+      js: ${kept('js', "inputs: { files: ['lib/**'] },").replace('dist/.rec-js', 'dist/.rec-js lib')},
+      build: ${kept('d', "dependsOn: ['js'], inputs: { files: ['src/**'] },")},
+    }`)
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    await mkdir(path.join(app, 'lib'))
+    await writeFile(path.join(app, 'lib/a'), 'v1')
+    await run()
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    await writeFile(path.join(app, 'lib/b'), 'v1')
+    await run()
+    gitIn(root)('stash', '-q', '-u')
+    await run()
+    gitIn(root)('stash', 'pop', '-q')
+    await run()
+    await writeFile(path.join(app, 'lib/a'), 'v2')
+    await run()
+    expect([holds('a.js'), holds('b.js')]).toEqual(['v2', 'v1'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a first task that cleans the folder leaves the pages a popped record names',
+  async () => {
+    const plain = (name: string, more: string): string =>
+      `{ ${more} inputs: { files: ['${name}/**'] }, exec: { command: 'mkdir -p dist && cp ${name}/x dist/${name}' }, outputs: { files: ['dist/**'] }, cache: true }`
+    await setUp(`{
+      first: ${plain('lib', '')},
+      kept: ${task('d', "dependsOn: ['first'], inputs: { files: ['src/**'] },").replaceAll('.rec-d', 'dist/.rec-d')},
+      build: ${plain('end', "dependsOn: ['kept'],")},
+    }`)
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    for (const f of ['lib/x', 'end/x']) {
+      await mkdir(path.dirname(path.join(app, f)))
+      await writeFile(path.join(app, f), 'v1')
+    }
+    await run()
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    await src('three', 'v1')
+    await run()
+    gitIn(root)('stash', '-q', '-u')
+    await run()
+    gitIn(root)('stash', 'pop', '-q')
+    await writeFile(path.join(app, 'lib/x'), 'v2')
+    await run()
+    const all = ['.rec-d', 'end', 'lib', 'one.d', 'three.d', 'two.d']
+    expect(dist()).toEqual(all)
+    // Nor did the first one save them as its own, which its next clean takes.
+    expect((await vx(root, ['run', '--force', 'packages/app#build'])).code).toBe(0)
+    expect(dist()).toEqual(all)
+  },
+  TIMEOUT,
+)
+
+it(
+  'a source that went with the committed folder brings its page back',
+  async () => {
+    await setUp(
+      `{ build: ${task('js', "inputs: { files: ['src/**'] },").replaceAll('.rec-', 'dist/.rec-')} }`,
+    )
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    await run()
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    await unlink(path.join(app, 'src/two'))
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await run()
+    expect(dist()).toEqual(['.rec-js', 'one.js'])
+    await src('two', 'v1')
+    await run()
+    expect(dist()).toEqual(['.rec-js', 'one.js', 'two.js'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a task that lists a folder is saved where a build before it removed a page git has',
+  async () => {
+    await setUp(`{
+      gen: { exec: { command: 'cp src/* dist/; rm -f dist/old' }, inputs: { files: ['src/**'] },
+        outputs: { files: ['dist/**'], clean: false }, cache: true },
+      build: { dependsOn: ['gen'], exec: { command: 'mkdir -p gen; ls dist > gen/list' }, cache: true,
+        inputs: { files: [], workspaceFiles: ['packages/app/dist/**'], tasks: [] }, outputs: { files: ['gen/**'] } },
+    }`)
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\ngen\n')
+    await mkdir(path.join(app, 'dist'))
+    for (const f of ['one', 'two', 'old']) await writeFile(path.join(app, 'dist', f), 'v1\n')
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    const said = await run()
+    expect(said).toContain('it removed')
+    expect(said).not.toContain('changed after its key was taken')
+  },
+  TIMEOUT,
+)
+
+for (const clean of ['', ', clean: false'])
+  it(
+    `a new page of a second step tried again is in a committed dist that was deleted${clean}`,
+    async () => {
+      await threeSteps(clean)
+      await rm(path.join(app, 'dist'), { recursive: true })
+      await text('css/c', 'v1')
+      await text('once-css', '')
+      await run()
+      expect(dist().filter((f) => f.endsWith('.css'))).toEqual(['a.css', 'b.css', 'c.css'])
+    },
+    TIMEOUT,
+  )
+
+it(
+  'a page of a deleted source stays away where a step fails once the shared committed dist was deleted',
+  async () => {
+    await threeSteps('')
+    await rm(path.join(app, 'types/b'))
+    await run()
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await text('css/TYPO', '')
+    await run(1)
+    await rm(path.join(app, 'css/TYPO'))
+    await run()
+    expect(dist()).not.toContain('b.types')
+    expect(['a.lib', 'a.css', 'a.types'].map(holds)).toEqual(['v1', 'v1', 'v1'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a new page stays after two stashes when a page beside it goes',
+  async () => {
+    const kept = (ext: string, from: string, more = '', then = ''): string =>
+      `{ ${more} inputs: { files: ['${from}/**'] }, exec: { command: 'bun inc.mjs ${ext} dist/.rec-${ext} ${from}${then}' }, outputs: { files: ['dist/**'], clean: false }, cache: true }`
+    await setUp(`{
+      js: ${kept('js', 'lib')},
+      d: ${kept('d', 'src', "dependsOn: ['js'],")},
+      build: ${kept('e', 'end', "dependsOn: ['d'],", ' && for f in dist/*.d; do cat $f > t; cat t > $f; done; rm t && test ! -e stop')},
+    }`)
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    for (const f of ['lib/x', 'lib/y', 'end/x']) {
+      await mkdir(path.dirname(path.join(app, f)), { recursive: true })
+      await writeFile(path.join(app, f), 'v1')
+    }
+    await run()
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    await writeFile(path.join(app, 'lib/y'), 'v2')
+    await run()
+    gitIn(root)('stash', '-q')
+    await run()
+    gitIn(root)('stash', 'pop', '-q')
+    await src('three', 'v1')
+    await run()
+    gitIn(root)('stash', '-q', '-u')
+    gitIn(root)('stash', 'pop', '-q')
+    await unlink(path.join(app, 'src/two'))
+    await src('one', 'v2')
+    await run()
+    expect(dist()).toEqual([
+      '.rec-d',
+      '.rec-e',
+      '.rec-js',
+      'one.d',
+      'three.d',
+      'x.e',
+      'x.js',
+      'y.js',
+    ])
+    // Nor is a page the build had no need to write lost for one that fails.
+    await run()
+    await writeFile(path.join(app, 'stop'), '')
+    await run(1)
+    await unlink(path.join(app, 'stop'))
+    await run()
+    expect([holds('one.d'), holds('three.d')]).toEqual(['v2', 'v1'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page of a later task stays when the first task alone is restored',
+  async () => {
+    const over = 'for f in dist/*.js; do cp $f t && mv t $f; done'
+    await setUp(`{
+      js: ${task('js', "inputs: { files: ['lib/**'] },").replace('.rec-js ', 'dist/.rec-js lib ').replace(".rec-js'", "dist/.rec-js lib'").replace(", '.rec-js'", '')},
+      build: ${task('d', "dependsOn: ['js'], inputs: { files: ['src/**'] },").replace(".rec-d'", `dist/.rec-d && ${over}'`).replace(", '.rec-d'", '')},
+    }`)
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    await mkdir(path.join(app, 'lib'))
+    await writeFile(path.join(app, 'lib/x'), 'v1')
+    await run()
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    await src('three', 'v1')
+    await run()
+    const all = dist()
+    expect(all).toContain('three.d')
+    expect((await vx(root, ['run', 'packages/app#js'])).code).toBe(0)
+    expect(dist()).toEqual(all)
+    // Gone here, the record committed without it would never have it made again.
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'page')
+    await run()
+    expect(dist()).toEqual(all)
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page of a build thrown away between a stash and its pop is not laid again',
+  async () => {
+    const over = (page: string): string => `cat dist/${page} > t && cat t > dist/${page} && rm t`
+    const plain = (name: string, more: string, then: string): string =>
+      `{ ${more} inputs: { files: ['${name}/**'] }, exec: { command: 'mkdir -p dist && cp ${name}/x dist/${name}${then}' }, outputs: { files: ['dist/**'] }, cache: true }`
+    await setUp(`{
+      first: ${plain('lib', '', '')},
+      mid: ${plain('mid', "dependsOn: ['first'],", ` && ${over('lib')}`)},
+      build: { dependsOn: ['mid'], inputs: { files: ['src/**'] }, exec: { command: 'bun inc.mjs d dist/.rec-d && ${over('mid')}' }, outputs: { files: ['dist/**'], clean: false }, cache: true },
+    }`)
+    const git = gitIn(root)
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    for (const f of ['lib/x', 'mid/x']) {
+      await mkdir(path.dirname(path.join(app, f)))
+      await writeFile(path.join(app, f), 'v1')
+    }
+    await run()
+    git('add', '-A')
+    git('commit', '-q', '-m', 'dist')
+    await src('three', 'v1')
+    git('add', '-A')
+    git('commit', '-q', '-m', 'three')
+    await run()
+    await src('two', 'v2')
+    await run()
+    git('stash', '-q', '-u')
+    await run()
+    git('checkout', '-q', '.')
+    git('clean', '-fdq', 'packages')
+    git('stash', 'pop', '-q')
+    await run()
+    expect([holds('two.d'), holds('three.d')]).toEqual(['v2', 'v1'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a new page stays when dist left git and one of its steps is not cached',
+  async () => {
+    await threeSteps()
+    const config = path.join(app, 'vx.config.mjs')
+    let n = 0
+    const uncached = (await readFile(config, 'utf8')).replace(/cache: true/g, (c) =>
+      ++n === 2 ? 'cache: false' : c,
+    )
+    await writeFile(config, uncached)
+    await run()
+    gitIn(root)('rm', '-q', '-r', 'packages/app/dist')
+    gitIn(root)('commit', '-q', '-a', '-m', 'no dist')
+    await text('css/c', 'v1')
+    await run()
+    await text('lib/b', 'v2')
+    await run()
+    expect(['b.lib', 'c.css'].map(holds)).toEqual(['v2', 'v1'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a failed build whose command clears its committed folder costs no more builds once it is right',
+  async () => {
+    await setUp(`{ build: { exec: { command: 'rm -rf dist; if grep -q error src/one; then exit 1; fi; mkdir dist; cp src/* dist/; echo x >> ../../runs' },
+      inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true } }`)
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\nruns\n')
+    await run()
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    await run()
+    const runs = async () => (await readFile(path.join(root, 'runs'), 'utf8')).length / 2
+    for (const round of [1, 2, 3]) {
+      await src('one', 'error')
+      expect((await vx(root, ['run', 'build', '--all'])).code).not.toBe(0)
+      await src('one', `v${round + 1}`)
+      const before = await runs()
+      for (let i = 0; i < 3; i++) await run()
+      expect((await runs()) - before).toBe(1)
+    }
+  },
+  TIMEOUT,
+)
+
+it("the kept start of a file is no edit where it holds git's own bytes", async () => {
+  await setUp('{}')
+  const file = path.join(root, 'page')
+  const oid = (): string => gitIn(root)('hash-object', file).trim()
+  const memo = { hashFile: async (f: string) => gitIn(root)('hash-object', f).trim() }
+  // As git's listing leaves a file it wrote a moment ago: not named, not vouched for.
+  const git = { stagedOids: new Map(), cleanAtListing: () => undefined }
+  const args = { run: { workspaceRoot: root, cache: { memo }, gitFilesCache: git } }
+  await writeFile(file, 'page')
+  await ownStart(args as never, file, lstatSync(file), undefined, new Map())
+  const dir = path.join(root, '.vx/cache/committed')
+  const kept = path.join(
+    dir,
+    readdirSync(dir).find((f) => f.endsWith('.start'))!,
+  )
+  expect(await keptIsGits(args as never, file, oid())).toBe(true)
+  await writeFile(kept, 'typed')
+  expect(await keptIsGits(args as never, file, oid())).toBe(false)
+})

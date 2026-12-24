@@ -8,7 +8,7 @@
 // before the fix.
 
 import { existsSync, lstatSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
@@ -1632,6 +1632,21 @@ describe('movedInput — which files the re-check hashes again', () => {
       await movedInput([{ path: f, digest: 'd', since: ctime }], cache, ctime + 1),
     ).toBeUndefined()
     expect(calls).toEqual([f])
+  })
+
+  it('one in a folder moved here during the command is judged by its bytes where a rewrite is', async () => {
+    await mkdir(path.join(root, 'new'))
+    await writeFile(path.join(root, 'new/a'), 'x')
+    await Bun.sleep(20)
+    const from = Date.now()
+    await Bun.sleep(20)
+    await rename(path.join(root, 'new'), path.join(root, 'gen'))
+    const f = path.join(root, 'gen/a')
+    const fact = { path: f, digest: 'd', since: from }
+    const { cache } = counting('d')
+    expect(await movedInput([fact], cache, from)).toBe(f)
+    expect(await movedInput([fact], cache, from, () => true)).toBeUndefined()
+    expect(await movedInput([fact], counting('e').cache, from, () => true)).toBe(f)
   })
 
   it("one stamped in the command start's own tick is the upstream's only if the describe saw that ctime", async () => {

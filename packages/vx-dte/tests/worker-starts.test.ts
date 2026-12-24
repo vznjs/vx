@@ -2,6 +2,7 @@
 // it from, whatever a failed try, an earlier task or the last run left there.
 
 import { expect, it } from 'bun:test'
+import { existsSync } from 'node:fs'
 import { appendFile, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -287,4 +288,24 @@ it('lays a file where a task before it made a folder, on a worker that ran neith
   })
   await dte('app#read')
   expect(await read('app/out/o')).toBe('x\n')
+}, 60_000)
+
+it('keeps the page of a deleted source out of a committed output, on every run', async () => {
+  // A record of the pages: only one that it names is removed.
+  const tool =
+    'for f in $(cat out/.rec); do [ -e src/$f ] || rm -f out/$f; done; for f in $(ls src); do grep -qx $f out/.rec || cp src/$f out/$f; done; ls src > out/.rec'
+  await workspace({
+    'app/src/a': 'a\n',
+    'app/src/b': 'b\n',
+    'app/out/a': 'a\n',
+    'app/out/b': 'b\n',
+    'app/out/.rec': 'a\nb\n',
+    'app/vx.config.mjs': `export default { name: 'app', tasks: { docs: ${task(tool, "inputs: { files: ['src/**'] }, outputs: { files: ['out/**'], clean: false }, cache: true")} } }`,
+  })
+  await rm(path.join(root, 'app/src/a'))
+  for (let i = 0; i < 3; i++) {
+    await dte('app#docs')
+    expect(existsSync(path.join(root, 'app/out/a'))).toBe(false)
+    expect(await read('app/out/b')).toBe('b\n')
+  }
 }, 60_000)

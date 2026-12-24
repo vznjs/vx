@@ -155,6 +155,7 @@ export interface ArtifactTask {
   readonly others?: ReadonlySet<string>
   readonly foreign?: readonly string[] | undefined
   readonly keep?: boolean
+  readonly upstreamHolds?: ((abs: string) => boolean) | undefined
   readonly copy?: string
   readonly before?: () => Promise<void>
 }
@@ -277,6 +278,7 @@ export class Cache implements CacheLayer {
     workspaceRoot?: string
     inputComponents?: readonly TaskInputRow[]
     held?: boolean
+    writtenOver?: () => string | undefined
   }): Promise<void>
   get localWritesEnabled(): boolean
   packArtifactBytes(args: SaveArgs): Promise<Uint8Array>
@@ -400,6 +402,7 @@ export interface CacheLayer {
     inputComponents?: readonly TaskInputRow[]
     absent?: boolean
     held?: boolean
+    writtenOver?: () => string | undefined
   }): Promise<void>
   ingest(hash: string, body: Blob | Response, meta: IngestMeta): Promise<void>
   recordInputs?(hash: string, components: readonly TaskInputComponent[]): void
@@ -858,6 +861,7 @@ export interface ExecuteRequest {
   readonly cacheKey?: string
   readonly unsaved?: boolean
   readonly keepOutputs?: boolean
+  readonly upstreamHolds?: (abs: string) => boolean
   readonly rewrites?: 'mutable' | 'unchecked'
   readonly committedOutputs?: ReadonlyMap<string, string>
   readonly editedOutputs?: readonly string[]

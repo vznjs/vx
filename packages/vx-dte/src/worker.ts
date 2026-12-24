@@ -977,8 +977,10 @@ async function serve(
     // hit that did not fold the upstream's key.
     const found = await stamps(upstreams.map((f) => path.join(opts.root, f)))
     // A committed file under its outputs it deletes is gone here, not there:
-    // no restore removes one.
-    const mine = committed.map((f) => path.join(opts.root, f))
+    // no restore removes one. Nor one laid below for its start alone: the run lays it too.
+    const mine = [...new Set([...committed, ...Object.keys(m.committed ?? {})])].map((f) =>
+      path.join(opts.root, f),
+    )
     dropHeld([...cleared])
     for (const f of cleared) await removeLeft(path.join(opts.root, f), true)
     await pruneDirs(

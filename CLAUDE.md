@@ -147,12 +147,12 @@ packages import core only via `@vzn/vx` (`tests/package-boundaries.unsafe.test.t
   `thread-handoff` (org/handoff/<stream>.md on rotation), `docs-change`.
 - `bun test` alone cannot see a type error: it is transpile-only. Never
   pipe a check through `tail`/`grep` — it masks the exit.
-- The core suite runs as `SHARD_COUNT` (84, `vx.config.ts`) parallel
+- The core suite runs as `SHARD_COUNT` (96, `vx.config.ts`) parallel
   shard tasks, generated from one template; `scripts/test-shard.ts <i>
 <n>` deals the files by recorded weight (`tests/shard-weights.json`,
   refreshed with `--weigh <junit-dir>`), so the wall time is the
   average shard, not the alphabet's heaviest. The shards are unequal
-  (`SHARD_SHAPE`, 24 of 46 s, 24 of 23 s, 36 of 11 s): big ones first,
+  (`SHARD_SHAPE`, 36 of 54 s, 24 of 27 s, 36 of 13 s): big ones first,
   small ones fill a distributed run's end. Many processes is not
   only speed: `bun test` pins ~2 descriptors per imported module and
   macOS caps a process at 10 240, so the whole suite in one process
@@ -275,7 +275,7 @@ platform claim or a timed test, and add new lessons there.
 
 ## Live invariants (verify in source before quoting)
 
-- `CACHE_VERSION` `vx-cache-v58`, core `SCHEMA_VERSION` `v63`,
+- `CACHE_VERSION` `vx-cache-v58`, core `SCHEMA_VERSION` `v64`,
   `TELEMETRY_SCHEMA_VERSION` 5. Bump `CACHE_VERSION` when stored bytes are
   wrong under an unchanged key or the container changes; a key-derivation
   fix whose old key was already wrong is self-healing and does not bump.

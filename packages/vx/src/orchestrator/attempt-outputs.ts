@@ -6,7 +6,7 @@
 // the pass never wrote, if a literal path, fails it (`missingOutputs`).
 
 import path from 'node:path'
-import { copyFileSync, lstatSync, readdirSync, rmSync } from 'node:fs'
+import { copyFileSync, lstatSync, lutimesSync, readdirSync, rmSync, type Stats } from 'node:fs'
 import {
   changedUnder,
   cleanOutputPaths,
@@ -26,19 +26,22 @@ import {
   indexOids,
   writeIndexBlobs,
   broughtByGit,
+  ofACommit,
   liesAsRecorded,
   recordedByGit,
   stagedOnly,
   writtenByGit,
+  type GitFilesCache,
 } from '../cache/index.js'
 import {
   fileDigest,
+  fsClockNow,
   LINK_MODE,
   type OutputFileRow,
   timesMayMove,
   WORKSPACE_OUTPUT_PREFIX,
 } from '../memo/index.js'
-import { OutputsFailed, type TaskOutcome } from '../graph/index.js'
+import { OutputsFailed } from '../graph/index.js'
 import { warnOf } from '../report/index.js'
 import {
   firstThree,
@@ -73,6 +76,8 @@ import {
   dropRunning,
   noteLeftAlone,
   noteRemoved,
+  noteWiped,
+  removedLast,
   noteRunning,
   hasStart,
   type OwnStart,
@@ -84,14 +89,19 @@ import {
   gitLeftAlone,
   gitWroteAgain,
   keepOverwritten,
+  keptIsGits,
 } from './committed-notes.js'
 import type { ExecuteArgs } from './execute-task.js'
 import { FoundOutputs, renamed } from './found-outputs.js'
 import {
   entriesHold,
   heldAbove,
+  globsHold,
+  ranBefore,
+  wroteBefore,
   keptAbove,
   notUpstreams,
+  ranAbove,
   heldByAdders,
   notePreRun,
   ownLeftovers,
@@ -101,9 +111,27 @@ import {
   upstreamOwns,
   upstreamUnsure,
 } from './hit-restore.js'
-import { additionsTaken, lastEnded, leftHalfWay, tookFiles } from './kept-notes.js'
+import {
+  additionsTaken,
+  lastEnded,
+  lastOwnFiles,
+  lastGlobs,
+  leftHalfWay,
+  noteGlobs,
+  noteMixed,
+  noteOwnFiles,
+  tookFiles,
+} from './kept-notes.js'
+import { IndexWatch } from './index-watch.js'
 import { bracketLiteralHint } from './miss-save.js'
-import { heldBlobs, heldStat, wipedFolders } from './task-hash.js'
+import {
+  heldBlobs,
+  heldStat,
+  keepsFolder,
+  outputFolders,
+  pageStaysGone,
+  wipedFolders,
+} from './task-hash.js'
 import type { TaskPolicy } from './task-policy.js'
 
 /** The files a save stores as the task's own; absent fields mean all it declares. */
@@ -111,6 +139,31 @@ export interface OwnOutputs {
   ownOutputFiles?: string[]
   ownWsOutputFiles?: string[]
 }
+
+/** How long a save waits for the git command that is putting its outputs back. */
+const INDEX_WAIT_MS = 5_000
+/** An older lock is one a killed git left: no checkout goes on under it. */
+const INDEX_LOCK_LEFT_MS = 60_000
+
+function indexTaken(git: GitFilesCache | undefined): { at: number; until: number } | undefined {
+  const locked = git?.indexLocked()
+  return locked === undefined || Date.now() - locked.at > INDEX_LOCK_LEFT_MS ? undefined : locked
+}
+
+/** Whether a link or a file stands where `abs`, below `root`, has a folder; `seen`: each folder's answer. */
+function wayBlocked(root: string, abs: string, seen: Map<string, boolean>): boolean {
+  const dir = path.dirname(abs)
+  if (dir.length <= root.length) return false
+  let is = seen.get(dir)
+  if (is === undefined) {
+    is = lstatOrAbsent(dir)?.isDirectory() === false || wayBlocked(root, dir, seen)
+    seen.set(dir, is)
+  }
+  return is
+}
+
+/** By run: the tasks whose command went on from what lay there, git's versions not laid. */
+const leftAsIs = new WeakMap<object, Set<string>>()
 
 /** vx's own work on the outputs, around a command that exited `exitCode`. */
 export async function outputsStep<T>(
@@ -144,6 +197,12 @@ export class OutputGuard {
   private wsStampedBefore: ReadonlyMap<string, OutputStamp> | undefined
   /** A found file only an upstream with no entry may also own (`upstreamUnsure`). */
   private unsure: string | undefined
+  /** Committed files a task before this one laid, with no note, as the command found them. */
+  private readonly passedBy = new Map<string, string>()
+  /** Those of `passedBy` that held git's version: what the command started from. */
+  private readonly passedAsGits = new Set<string>()
+  /** Those with a note, of the task that laid them: its doubt stands. */
+  private readonly noted = new Set<string>()
   // The committed files under the outputs as the first attempt found them,
   // stamped only when a retry can follow.
   private committedBefore: ReadonlyMap<string, OutputStamp> | undefined
@@ -164,6 +223,8 @@ export class OutputGuard {
           git?: string | undefined
           /** The same as the command starts, where git wrote its index since the listing. */
           now?: string | undefined
+          /** What git held as the task before this one, whose result it holds, began: git may have moved since. */
+          base?: string | undefined
           born?: number
         }
       >
@@ -174,17 +235,24 @@ export class OutputGuard {
   private readonly stagedSince = new Map<string, string>()
   /** One git laid another version of while the command ran: what it read is unknown. */
   private moved: string | undefined
-  private looking: ReturnType<typeof setInterval> | undefined
-  /** Each time of git's index seen at rest, with the last look at it. */
-  private readonly looks: { at: number; index: number }[] = []
+  /** Ones git laid its own version of over a user's edit, while the command ran. */
+  private readonly thrownAway = new Set<string>()
+  /** Tells what git wrote from what the command did, while it runs. */
+  private index: IndexWatch | undefined
   /** A committed file changed after the key was taken and before the command. */
   private late: string | undefined
   /** The committed files `noteLeft` judged, as it found them; `bytes` where times move by themselves (`timesMayMove`). */
-  private judged: ReadonlyMap<string, { id: string; bytes?: string | undefined }> = new Map()
+  private judged: Map<string, { id: string; bytes?: string | undefined }> = new Map()
   /** What someone wrote here while the command ran elsewhere (`keptEdit`): theirs, never noted as the task's. */
   private readonly keptEdits = new Set<string>()
   /** The ones of `held` that were not there (`goneStarts`), and one this command then did not write. */
   private readonly gone = new Set<string>()
+  /** The ones that went with their whole folder or by this task's last pass, laid back as the command starts. */
+  private readonly putBack = new Set<string>()
+  /** The ones of them the last pass removed: keyed so, one more removal is saved. */
+  private readonly removedBefore = new Set<string>()
+  /** The ones of `moved` that are staged: the command may have done it. */
+  private staged: ReadonlySet<string> = new Set()
   private deleted: string | undefined
   /** Copies made before the first attempt, unsaid (`Note.unsure`). */
   private asked: Unsure[] = []
@@ -238,6 +306,21 @@ export class OutputGuard {
     // An additive one never cleans by glob (its upstream's files are there):
     // its retry removes what the failed attempt added, whatever the cache
     // policy, as an exclusive task's clean does.
+    // Laid again, a tool's record would name pages that are not there: ones git
+    // holds none of (an edit of theirs popped from a stash), or that stay gone.
+    // Not where a task before it took files away: what is there lacks pages too.
+    if (keepOutputs && attempt === 1 && held !== undefined && !additionsTaken(args))
+      if (
+        (await this.fromEdit(held)) ||
+        pageStaysGone({ node, ...args.run }, held, args.run.overlapping?.get(node.id) ?? [])
+      ) {
+        held = undefined
+        leftAsIs.set(args.run, (leftAsIs.get(args.run) ?? new Set()).add(node.id))
+      }
+    // Nor does one that adds to such a task's lay a page that task went on from.
+    const asIs = leftAsIs.get(args.run)
+    if (asIs !== undefined && node.addsToOutputsOf?.some((id) => asIs.has(id)) === true)
+      held = held && new Map([...held].filter(([abs]) => heldStat(abs) === undefined))
     const stamps = additive && (write || cleans)
     const clean =
       cleans &&
@@ -249,21 +332,31 @@ export class OutputGuard {
         // tells of the last build's, and it would write only what changed.
         (held?.size ?? 0) === 0 &&
         !leftHalfWay(args) &&
+        !this.fileGone() &&
         !(await this.halfGone()) &&
-        !(await this.unknownFound()) &&
+        ((await this.strayRecord(held)) || !(await this.unknownFound())) &&
         !(await this.cutShort(held))
       )
     this.committedKept = []
     this.starting = undefined
+    if (attempt === 1 && keepOutputs && this.wipedNow().any)
+      noteWiped(args.run.workspaceRoot, node.id, true)
     if (attempt > 1) this.putBackFound()
     // An additive task leaves what the tasks it adds to laid: their work.
-    const laid = additive ? upstreamLaid(args) : undefined
+    const laid = additive ? this.laidAbove() : undefined
     if (held !== undefined && laid !== undefined)
-      held = new Map([...held].filter(([f]) => !laid(f)))
+      // What is not there no task laid, whatever its globs say.
+      held = new Map([...held].filter(([f]) => !laid(f) || heldStat(f) === undefined))
+    const spared = cleans && !additionsTaken(args) ? await this.sparedPages(held) : undefined
+    // Nor does git's version go over one: this task's entry names each that git
+    // holds, whoever wrote it.
+    if (spared !== undefined && held !== undefined)
+      held = new Map([...held].filter(([f]) => !spared.named(f) || heldStat(f) === undefined))
     if (cleans && held !== undefined) {
       // The key folded what the command starts from (git's version, or an
       // edit of the user's), not the bytes an earlier build left: one that
       // reads or appends to them saves what a clean checkout builds.
+      if (!additive) this.clearWay(held)
       const saved = this.writeStarts(held, attempt)
       if (saved.size > 0) {
         this.late = [...saved][0]
@@ -305,21 +398,29 @@ export class OutputGuard {
       const watch = upstreamWrites(args, attempt, node.projectDir)
       const cleanedRels = await cleanOutputs({
         ...cleanArgs,
+        ...(spared === undefined
+          ? {}
+          : { committed: (f: string) => cleanArgs.committed(f) || spared.page(f) }),
         beforeRun: true,
         kept: this.committedKept,
         written: watch.written,
       })
+      if (spared !== undefined) {
+        this.committedKept = this.committedKept.filter(cleanArgs.committed)
+        for (const f of await this.outputsNow())
+          if (!cleanArgs.committed(f) && spared.page(f)) this.spared.set(f, heldStat(f)?.ctimeMs)
+      }
       endClean()
       watch.say()
       args.run.gitFilesCache?.markOutputsChanged(node.projectDir, cleanedRels)
-      if (cleanedRels.length > 0) tookFiles(args)
+      if (cleanedRels.length > 0 && spared === undefined) tookFiles(args)
       this.committedBefore = this.checkCommitted(
         node.projectDir,
         cleanedRels,
         cleanArgs.committed,
         this.committedBefore,
       )
-    } else if (keepOutputs && write && outputs.length > 0) {
+    } else if (keepOutputs && (write || cleans) && outputs.length > 0) {
       this.committedBefore = this.checkCommitted(
         node.projectDir,
         retryCanFollow
@@ -365,7 +466,7 @@ export class OutputGuard {
         wsCleanArgs.committed,
         this.wsCommittedBefore,
       )
-    } else if (keepOutputs && write && wsOutputs.length > 0) {
+    } else if (keepOutputs && (write || cleans) && wsOutputs.length > 0) {
       this.wsCommittedBefore = this.checkCommitted(
         args.run.workspaceRoot,
         retryCanFollow
@@ -382,6 +483,7 @@ export class OutputGuard {
       noteRunning(args.run.workspaceRoot, node.id, this.starts)
       this.watchIndex()
     }
+    if (attempt > 1) this.late = this.found.savedSince() ?? this.late
     // What a dependant adds here survives the clean: stamped once it is
     // done, a file this run then leaves as it was is told from one it wrote
     // (`upstreamUnsure`).
@@ -404,6 +506,33 @@ export class OutputGuard {
    * under is one the task does not write.
    */
   private async halfGone(): Promise<boolean> {
+    const { some, absent } = await this.globsNow()
+    if (some.length === 0 || absent.length === 0) return false
+    if (this.args.node.config.cache !== true) {
+      const last = lastGlobs(this.args)
+      return absent.some((g) => last.includes(String(g.ws) + g.glob))
+    }
+    const { cache } = this.args.run
+    const last = taskEntryHashes(cache, this.args.node.id)[0]
+    if (last === undefined) return true
+    const rows = cache.memo.loadOutputFilesBatch([last]).get(last) ?? []
+    return absent.some(({ glob, ws }) => {
+      const under = outputMatcher([glob])
+      return rows.some((r) => {
+        const root = r.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
+        const rel = root ? r.path.slice(WORKSPACE_OUTPUT_PREFIX.length) : r.path
+        // An empty folder is a row too, and no file: there, it is not gone.
+        const base = root ? this.args.run.workspaceRoot : this.args.node.projectDir
+        return root === ws && under(rel) && lstatOrAbsent(path.join(base, rel)) === undefined
+      })
+    })
+  }
+
+  /** Which globs of the outputs find a file now, and which none; neither of a single one. */
+  private async globsNow(): Promise<{
+    some: { glob: string; ws: boolean }[]
+    absent: { glob: string; ws: boolean }[]
+  }> {
     const { outputs, wsOutputs } = this.policy
     const sides = [
       { globs: outputs, ws: false },
@@ -413,51 +542,130 @@ export class OutputGuard {
       nots: globs.filter((g) => g.startsWith('!')),
       wanted: globs.filter((g) => !g.startsWith('!')),
     }))
-    if (sides[0]!.wanted.length + sides[1]!.wanted.length < 2) return false
     const absent: { glob: string; ws: boolean }[] = []
-    let some = false
+    const some: { glob: string; ws: boolean }[] = []
+    if (sides[0]!.wanted.length + sides[1]!.wanted.length < 2) return { some, absent }
     for (const { ws, nots, wanted } of sides)
       for (const glob of wanted) {
         const files = ws
           ? await resolveWorkspaceOutputs({ ...this.wsCleanArgs, outputs: [glob, ...nots] })
           : await resolveOutputs({ ...this.cleanArgs, outputs: [glob, ...nots] })
-        if (files.length > 0) some = true
-        else absent.push({ glob, ws })
+        const to = files.length > 0 ? some : absent
+        to.push({ glob, ws })
       }
-    if (!some || absent.length === 0) return false
-    const { cache } = this.args.run
-    const last = taskEntryHashes(cache, this.args.node.id)[0]
-    // An uncached task has none ever: nothing says it writes what is not there.
-    if (last === undefined) return this.args.node.config.cache === true
-    const rows = cache.memo.loadOutputFilesBatch([last]).get(last) ?? []
-    return absent.some(({ glob, ws }) => {
-      const under = outputMatcher([glob])
-      return rows.some((r) => {
-        const root = r.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
-        return root === ws && under(root ? r.path.slice(WORKSPACE_OUTPUT_PREFIX.length) : r.path)
-      })
-    })
+    return { some, absent }
+  }
+
+  /** The pages the clean left for a dependant (`sparedPages`), by change time. */
+  private readonly spared = new Map<string, number | undefined>()
+
+  private async fromEdit(held: ReadonlyMap<string, string>): Promise<boolean> {
+    const git = this.args.run.gitFilesCache
+    for (const [abs, id] of held) {
+      const oid = git?.stagedOids.get(abs)
+      if (oid !== undefined && oid !== id && !(await keptIsGits(this.args, abs, oid))) return true
+    }
+    return false
+  }
+
+  /**
+   * The pages a dependant that keeps its outputs made here, where its tool's
+   * record is one no clean takes (`strayRecord`): it names them still.
+   */
+  private async sparedPages(
+    held?: ReadonlyMap<string, string>,
+  ): Promise<{ page: (f: string) => boolean; named: (f: string) => boolean } | undefined> {
+    const { node, run } = this.args
+    const adders = (run.overlapping?.get(node.id) ?? []).filter(
+      (a) => a.config.outputs?.clean === false,
+    )
+    if (adders.length === 0) return undefined
+    if (!(held !== undefined && (await this.fromEdit(held))) && !(await this.strayRecord(held)))
+      return undefined
+    const own = entriesHold(this.args, node, false)
+    const theirs = adders.map((a) => entriesHold(this.args, a, false))
+    const named = (f: string): boolean => theirs.some((names) => names(f))
+    return { named, page: (f) => !own(f) && named(f) }
+  }
+
+  /**
+   * Whether a changed committed file lies there that no run is known to have
+   * left (popped from a stash): no clean takes it, and a tool's record would
+   * tell of files that went.
+   */
+  private async strayRecord(held?: ReadonlyMap<string, string>): Promise<boolean> {
+    const git = this.args.run.gitFilesCache
+    if (git === undefined || git.stagedOids.size === 0) return false
+    const stray = (f: string): boolean => git.stagedOids.has(f) && held?.has(f) !== true
+    return (await this.outputsNow()).some(stray) || (await this.wsOutputsNow()).some(stray)
   }
 
   /**
    * Whether a task others add to finds a file no entry of its own or of theirs
    * holds as it lies (a run of theirs that saved nothing left it): kept, its
    * save would take a dependant's file for its own. Its own last run, saved or
-   * not, ended before theirs.
+   * not, ended before theirs. An uncached dependant has no entry ever: what it
+   * alone made goes, and it makes it again after this one.
    */
   private async unknownFound(): Promise<boolean> {
-    if ((this.args.node.outputsAddedToBy?.length ?? 0) === 0) return false
-    if (this.args.node.config.cache !== true) return false
-    const theirs = heldByAdders(this.args)
-    if (theirs === undefined) return false
-    const own = entriesHold(this.args, this.args.node)
-    const endedMs = lastEnded(this.args)
+    const { args, cleanArgs, wsCleanArgs } = this
+    const { node, run } = args
+    if ((node.outputsAddedToBy?.length ?? 0) === 0 || node.config.cache !== true) return false
+    const adders = run.overlapping?.get(node.id) ?? []
+    if (adders.length === 0) return false
+    const all = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
+    this.foundAt = new Map(all.map((f) => [f, lstatOrAbsent(f)?.ctimeMs]))
+    const own = entriesHold(args, node)
+    const theirs = adders.filter((a) => a.config.cache === true).map((a) => entriesHold(args, a))
+    // A dependant's entry names this task's files too where it wrote them again:
+    // with none of its own left (evicted), nothing tells whose they are.
+    if (theirs.length > 0 && taskEntryHashes(run.cache, node.id).length === 0) return all.length > 0
+    const endedMs = lastEnded(args)
     const unknown = (committed: (f: string) => boolean) => (f: string) =>
-      !own(f) && !theirs(f) && !committed(f) && !((lstatOrAbsent(f)?.ctimeMs ?? 0) <= endedMs)
-    return (
-      (await this.outputsNow()).some(unknown(this.cleanArgs.committed)) ||
-      (await this.wsOutputsNow()).some(unknown(this.wsCleanArgs.committed))
+      !own(f) &&
+      !theirs.some((holds) => holds(f)) &&
+      !committed(f) &&
+      !((lstatOrAbsent(f)?.ctimeMs ?? 0) <= endedMs)
+    const files = (await this.outputsNow()).filter(unknown(cleanArgs.committed))
+    const wsFiles = (await this.wsOutputsNow()).filter(unknown(wsCleanArgs.committed))
+    if (files.length + wsFiles.length === 0) return false
+    // A cached one too: under `--no-cache` it ran and saved nothing.
+    const adds = adders.map((a) => globsHold(a.projectDir, run.workspaceRoot, a.config.outputs))
+    // Named by an entry, or left by a run that saved none (`--no-cache`).
+    const inEntry = entriesHold(args, node, false)
+    const left = lastOwnFiles(args)
+    const ours = (f: string): boolean => inEntry(f) || left?.has(f) === true
+    const rewritten = (f: string): boolean => adds.some((names) => names(f))
+    const added = (f: string): boolean => rewritten(f) && !ours(f)
+    // Nothing noted here yet: nothing tells whose the files are.
+    if (
+      endedMs === Number.NEGATIVE_INFINITY ||
+      (left === undefined && taskEntryHashes(run.cache, node.id).length === 0)
     )
+      return true
+    if (!files.every(rewritten) || !wsFiles.every(rewritten)) return true
+    // A dependant's page beside a record of its that this task's entry names too
+    // (both lay in git): gone alone, its tool takes the page for built.
+    const found = [...files, ...wsFiles]
+    if (found.some(added) && !found.every(added)) return true
+    const rels = files.filter(added).map((f) => relPosix(node.projectDir, f))
+    const wsRels = wsFiles.filter(added).map((f) => relPosix(run.workspaceRoot, f))
+    await cleanOutputPaths({
+      projectDir: node.projectDir,
+      rels,
+      outputs: this.policy.outputs,
+      committed: cleanArgs.committed,
+    })
+    await cleanOutputPaths({
+      projectDir: run.workspaceRoot,
+      rels: wsRels,
+      outputs: this.policy.wsOutputs,
+      committed: wsCleanArgs.committed,
+    })
+    run.gitFilesCache?.markOutputsChanged(node.projectDir, rels)
+    run.gitFilesCache?.markWorkspaceOutputsChanged(run.workspaceRoot, wsRels)
+    if (rels.length + wsRels.length > 0) tookFiles(args)
+    return false
   }
 
   /**
@@ -479,6 +687,30 @@ export class OutputGuard {
     })
   }
 
+  /** The outputs `unknownFound` met, by change time. */
+  private foundAt: ReadonlyMap<string, number | undefined> | undefined
+
+  /** After a keeper's command: the files that are its own, made under it or its own before. */
+  async noteOwn(): Promise<void> {
+    const { args, foundAt = new Map<string, number | undefined>() } = this
+    if (!this.policy.keepOutputs || args.node.config.cache !== true) return
+    const before = lastOwnFiles(args)
+    const inEntry = entriesHold(args, args.node, false)
+    let now: string[]
+    try {
+      now = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
+    } catch {
+      return // The save refuses such outputs in its own words; a failed run keeps its own exit.
+    }
+    noteOwnFiles(
+      args,
+      now.filter(
+        (f) =>
+          before?.has(f) === true || inEntry(f) || foundAt.get(f) !== lstatOrAbsent(f)?.ctimeMs,
+      ),
+    )
+  }
+
   private outputsNow(): Promise<string[]> | [] {
     return this.policy.outputs.length === 0 ? [] : resolveOutputs(this.cleanArgs)
   }
@@ -487,8 +719,47 @@ export class OutputGuard {
     return this.policy.wsOutputs.length === 0 ? [] : resolveWorkspaceOutputs(this.wsCleanArgs)
   }
 
+  /**
+   * Whether the folder misses a file the last entry holds, and no older entry
+   * alone lies there whole (a switch back restored that one): a tool that goes
+   * by its own record would not make the file again, and the save would lack it.
+   */
+  private fileGone(): boolean {
+    const { node, run } = this.args
+    const [last, ...older] = taskEntryHashes(run.cache, node.id)
+    if (last === undefined || !this.partGone(lastOwnFiles(this.args))) return false
+    const rowsOf = (hash: string): readonly OutputFileRow[] =>
+      run.cache.memo.loadOutputFilesBatch([hash]).get(hash) ?? []
+    const isWs = (r: OutputFileRow): boolean => r.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
+    const inWs = (r: OutputFileRow): string => r.path.slice(WORKSPACE_OUTPUT_PREFIX.length)
+    const there = rowsOf(last)
+      .filter(
+        (r) =>
+          lstatOrAbsent(
+            isWs(r) ? path.join(run.workspaceRoot, inWs(r)) : path.join(node.projectDir, r.path),
+          ) !== undefined,
+      )
+      .map((r) => r.path)
+    return !older.some((hash) => {
+      const rows = rowsOf(hash)
+      const paths = new Set(rows.map((r) => r.path))
+      return (
+        rows.length > 0 &&
+        there.every((p) => paths.has(p)) &&
+        run.cache.memo.isOutputsCurrent(
+          node.projectDir,
+          rows.filter((r) => !isWs(r)),
+        ) &&
+        run.cache.memo.isOutputsCurrent(
+          run.workspaceRoot,
+          rows.filter(isWs).map((r) => ({ ...r, path: inWs(r) })),
+        )
+      )
+    })
+  }
+
   /** `halfGone` of a task that adds to another's outputs: that one's restore took some of its files. */
-  private partGone(): boolean {
+  private partGone(left?: ReadonlySet<string>): boolean {
     const { node, run } = this.args
     const last = taskEntryHashes(run.cache, node.id)[0]
     if (last === undefined) return node.config.cache === true
@@ -497,8 +768,61 @@ export class OutputGuard {
       const at = r.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
         ? path.join(run.workspaceRoot, r.path.slice(WORKSPACE_OUTPUT_PREFIX.length))
         : path.join(node.projectDir, r.path)
-      return lstatOrAbsent(at) === undefined
+      // One the last run here took away itself, saving nothing, is not missing.
+      return lstatOrAbsent(at) === undefined && left?.has(at) !== false
     })
+  }
+
+  /**
+   * A file or a link the last build left where git holds a folder goes first:
+   * the clean before this command deletes it, and git's files need the folder.
+   */
+  private clearWay(held: ReadonlyMap<string, string>): void {
+    const { node, run } = this.args
+    const root = run.workspaceRoot
+    const seen = new Map<string, boolean>()
+    const inWay = new Set<string>()
+    for (const abs of held.keys()) {
+      if (!wayBlocked(root, abs, seen)) continue
+      let dir = path.dirname(abs)
+      while (wayBlocked(root, dir, seen)) dir = path.dirname(dir)
+      inWay.add(dir)
+    }
+    if (inWay.size === 0) return
+    const { outputs, wsOutputs } = this.policy
+    for (const [base, globs, committed] of [
+      [node.projectDir, outputs, this.cleanArgs.committed],
+      [root, wsOutputs, this.wsCleanArgs.committed],
+    ] as const) {
+      const { positive, negative } = splitNegations(globs)
+      if (positive.length === 0) continue
+      const mine = anyTaskGlob(asTrees(positive))
+      const not = anyTaskGlob(asTrees(negative))
+      for (const abs of inWay) {
+        const rel = relPosix(base, abs)
+        if (rel.startsWith('../') || !mine(rel) || not(rel) || committed(abs)) continue
+        rmSync(abs, { force: true })
+        run.gitFilesCache?.markWorkspaceOutputsChanged(root, [relPosix(root, abs)])
+      }
+    }
+  }
+
+  /** Which of its output folders were gone whole before any task ran, and whether another is there. */
+  private wipedNow(): { any: boolean; inWiped: (abs: string) => boolean; beside: boolean } {
+    const { node, run } = this.args
+    const { config, projectDir } = node
+    const root = run.workspaceRoot
+    const wiped =
+      run.gitFilesCache === undefined
+        ? []
+        : wipedFolders(run.gitFilesCache, config, projectDir, root)
+    const inWiped = (abs: string): boolean =>
+      wiped.some((dir) => abs === dir || abs.startsWith(dir + path.sep))
+    return {
+      any: wiped.length > 0,
+      inWiped,
+      beside: outputFolders(config, projectDir, root).some((at) => !inWiped(at)),
+    }
   }
 
   /** Each of `held` (absolute path → its key part) as its command starts from it. */
@@ -508,21 +832,38 @@ export class OutputGuard {
     // A page saved after the key was taken is the person's: the command starts
     // from it, and no entry may hold what comes of it. Asked right before each
     // write: git takes a while to give its versions.
-    const saved = new Set<string>()
+    // Through a link where git holds a folder, a write lands on what that names: a source.
+    const seen = new Map<string, boolean>()
+    const saved = new Set([...held.keys()].filter((abs) => wayBlocked(root, abs, seen)))
+    if (saved.size > 0) held = new Map([...held].filter(([abs]) => !saved.has(abs)))
     const mayWrite = (abs: string): boolean => {
-      if (attempt > 1 || !savedSince(root, abs)) return true
+      // Put back just now with its date (`putBackFound`): another one is of a save since.
+      const st = attempt > 1 ? heldStat(abs) : undefined
+      if (attempt > 1 ? st === undefined : !savedSince(root, abs)) return true
+      if (st !== undefined && st.mtimeMs === LAID_DATE_S * 1000) return false
       saved.add(abs)
       return false
     }
     if (attempt === 1) {
       this.asked = keepUnsure(run, held.keys())
       // Of a folder that is gone whole, an incremental tool leaves what is laid and up to date.
-      const wiped = wipedFolders(this.args.node.config, this.args.node.projectDir, root)
-      for (const abs of held.keys())
-        if (heldStat(abs) === undefined && !wiped.some((dir) => abs.startsWith(dir + path.sep)))
-          this.gone.add(abs)
+      const { id: taskId } = this.args.node
+      const { inWiped, beside } = this.wipedNow()
+      for (const [abs, oid] of held)
+        if (heldStat(abs) === undefined) {
+          const before = removedLast(root, taskId, abs)
+          if (before) this.removedBefore.add(abs)
+          const whole =
+            this.policy.keepOutputs || (inWiped(abs) ? beside || keepsFolder(abs, oid) : before)
+          ;(whole ? this.putBack : this.gone).add(abs)
+        }
     }
     const git = run.gitFilesCache
+    if (attempt > 1) {
+      const all = held
+      held = new Map([...all].filter(([abs]) => mayWrite(abs)))
+      if (held.size === 0) return saved
+    }
     const blobs = heldBlobs(git, held) ?? new Map<string, string>()
     for (const [abs, id] of held) {
       if (blobs.has(abs)) continue
@@ -560,11 +901,26 @@ export class OutputGuard {
           ),
         ]
     const now = unvouched(this.args, found)
+    const theirs = wroteBefore(this.args)
     for (const abs of found) {
       const st = heldStat(abs)
       if (st === undefined || !isFileOrLink(st)) continue
+      // Written while a task this one waits for ran that declares nothing: by it, and its
+      // key names that task, or by a person who saved meanwhile. The start is noted for both.
+      const generated = theirs(st) && noteAt(run.workspaceRoot, abs, st) === undefined
       // Laid by a task before this one: its start stays what that task's was.
-      if (laid?.(abs) === true && noteAt(run.workspaceRoot, abs, st) === undefined) continue
+      if (laid?.(abs) === true && noteAt(run.workspaceRoot, abs, st) === undefined) {
+        this.passedBy.set(abs, identityOf(st))
+        // Of the same bytes and a new date (`git stash pop`), its doubt is that task's still.
+        const oid = git.cleanAtListing(abs) ?? git.stagedOid(abs)
+        if (noteOfBytes(run.workspaceRoot, abs, oid) !== undefined)
+          this.noted.add(relPosix(run.workspaceRoot, abs))
+        if (oid !== undefined && (await run.cache.memo.hashFile(abs).catch(() => null)) === oid)
+          this.passedAsGits.add(abs)
+        continue
+      }
+      const theirNote = laid?.(abs) === true ? noteAt(run.workspaceRoot, abs, st) : undefined
+      if (theirNote !== undefined) this.noted.add(relPosix(run.workspaceRoot, abs))
       const keyed = laid?.(abs) === true ? undefined : held?.get(abs)
       // Laid just now, with its date: another one is of a save since, and the
       // command starts from that. Named by the key's start, the next run laid
@@ -576,7 +932,8 @@ export class OutputGuard {
       const back =
         keyed === undefined &&
         laid?.(abs) !== true &&
-        (st.ctimeMs >= run.runStartedAtMs || git.cleanAtListing(abs) === undefined) &&
+        (st.ctimeMs >= run.runStartedAtMs ||
+          (git.cleanAtListing(abs) ?? git.stagedOid(abs)) === undefined) &&
         noteAt(run.workspaceRoot, abs, st) === undefined
           ? noteOfBytes(
               run.workspaceRoot,
@@ -594,6 +951,7 @@ export class OutputGuard {
       // Saved after the key named git's version of it: no entry may hold it.
       if (
         own !== undefined &&
+        !generated &&
         held?.has(abs) !== true &&
         laid?.(abs) !== true &&
         git.cleanAtListing(abs) !== undefined &&
@@ -604,7 +962,9 @@ export class OutputGuard {
         at: identityOf(st),
         was: st,
         own,
-        git: git.stagedOid(abs) ?? git.cleanAtListing(abs),
+        // Restored by a hit since git last looked, it is in neither listing.
+        git: git.stagedOid(abs) ?? git.cleanAtListing(abs) ?? now.get(abs),
+        base: theirNote?.git,
         born: st.birthtimeMs,
       })
     }
@@ -636,11 +996,28 @@ export class OutputGuard {
    * left alone may be a user's save instead (`Note.unsure`).
    */
   async noteLeft(passed: boolean): Promise<void> {
-    this.lookAtIndex()
+    if (passed && this.policy.keepOutputs)
+      noteWiped(this.args.run.workspaceRoot, this.args.node.id, false)
+    if (passed && this.policy.keepOutputs && this.args.node.config.cache !== true) {
+      // One vx cannot list (an unreadable folder) is no fault of a command that passed.
+      const { some } = await this.globsNow().catch(() => ({ some: [] }))
+      if (some.length > 0)
+        noteGlobs(
+          this.args,
+          some.map((g) => String(g.ws) + g.glob),
+        )
+    }
+    if (!passed) this.unwatch()
     const { starts } = this
-    if (starts === undefined || starts.size === 0) return
+    if (starts === undefined || starts.size + this.passedBy.size === 0) return
     const root = this.args.run.workspaceRoot
     const before = leftAlone(root, this.args.node.id)
+    // A failed command that cleared its own folder: no person asked for a build from nothing.
+    if (!this.policy.keepOutputs && starts.size > 0) {
+      if (passed) noteWiped(root, this.args.node.id, false)
+      else if ([...starts.keys()].every((abs) => heldStat(abs) === undefined))
+        noteWiped(root, this.args.node.id, true)
+    }
     const left: string[] = []
     const removed: string[] = []
     const wrote: Parameters<typeof noteCommitted>[1][number][] = []
@@ -648,14 +1025,16 @@ export class OutputGuard {
     const judged = new Map<string, { id: string; bytes?: string | undefined }>()
     this.judged = judged
     const drifts = timesMayMove(root)
-    for (const [abs, { at, was, own, git }] of starts) {
+    for (const [abs, { at, was, own, git, now: asked, base }] of starts) {
       const st = heldStat(abs)
       if (st === undefined) {
-        removed.push(relPosix(root, abs))
+        const again = at !== undefined || removedLast(root, this.args.node.id, abs)
+        if (again) removed.push(relPosix(root, abs))
         continue
       }
-      judged.set(abs, { id: identityOf(st), ...(drifts ? { bytes: fileDigest(abs) } : {}) })
-      const seen = drifts ? {} : { seen: identityOf(st) }
+      const bytes = drifts ? { bytes: fileDigest(abs) } : {}
+      judged.set(abs, { id: identityOf(st), ...bytes })
+      let seen = drifts ? {} : { seen: identityOf(st) }
       // Put back before a retry, it is as the task found it.
       const back = [
         this.committedBefore,
@@ -678,8 +1057,18 @@ export class OutputGuard {
           this.args.run.gitFilesCache?.markWorkspaceOutputsChanged(root, [relPosix(root, abs)])
           continue
         }
+        let now = st
+        // Laid with an old date for the command alone. Left so, `make` or `tsc -b`
+        // takes it for older than what it built from other bytes. A failed one
+        // finds it old again.
+        if (passed && st.mtimeMs === LAID_DATE_S * 1000) {
+          this.dateNow(abs)
+          now = heldStat(abs)!
+          judged.set(abs, { id: identityOf(now), ...bytes })
+          if (!drifts) seen = { seen: identityOf(now) }
+        }
         // An entry's stamp says only that a run saved it, not whose it is.
-        if (own !== undefined && noteAt(root, abs, st) === undefined)
+        if (own !== undefined && noteAt(root, abs, now) === undefined)
           wrote.push({ abs, start: own, left: true, ...seen })
         // An edit put back after a retry: the task left the file alone.
       } else if (abs === this.edited || this.keptEdits.has(abs)) left.push(relPosix(root, abs))
@@ -687,25 +1076,76 @@ export class OutputGuard {
         wrote.push({
           abs,
           start: own,
+          // Unstaged while the command ran, git's index holds `HEAD`'s again.
+          git: own === undefined ? (base ?? asked ?? git) : undefined,
           ...seen,
           unsure: before === undefined ? 'new' : before.has(relPosix(root, abs)) || undefined,
         })
     }
+    // Theirs, or a user's save beside this command: one its last pass left alone.
+    for (const [abs, at] of this.passedBy) {
+      const st = heldStat(abs)
+      const rel = relPosix(root, abs)
+      if (st === undefined) {
+        // A page of this task's own that the one before it laid: its source went.
+        removed.push(rel)
+        continue
+      }
+      if (at === identityOf(st)) left.push(rel)
+      else if (before?.has(rel) === true || this.passedAsGits.has(abs))
+        wrote.push({
+          abs,
+          start: undefined,
+          ...(drifts ? {} : { seen: identityOf(st) }),
+          unsure: before === undefined ? 'new' : before.has(rel) || undefined,
+        })
+    }
     const moved = await this.movedUnder(wrote.filter((w) => w.left !== true).map((w) => w.abs))
     this.moved = [...moved][0]
+    // Git took it away with the commit that held it (a reset, a switch): what is left is no build.
+    if (this.moved === undefined && removed.length > 0 && this.headMoved())
+      this.moved = path.join(root, removed[0]!)
+    if (
+      this.policy.keepOutputs &&
+      this.args.run.gitFilesCache?.indexMoved() === true &&
+      (this.moved !== undefined || this.headMoved() || (await this.putBackByGit()) !== undefined)
+    )
+      noteMixed(this.args)
     noteCommitted(
       root,
       // With no note its bytes are the next command's start: no text goes.
-      wrote.map((w) => (moved.has(w.abs) ? { ...w, seen: '' } : w)),
+      wrote.map((w) => {
+        if (this.thrownAway.has(w.abs)) return { ...w, seen: '' }
+        if (!moved.has(w.abs)) return w
+        // One the last pass left alone may be a user's save.
+        if (!this.policy.keepOutputs || w.unsure === true) return { ...w, seen: '' }
+        // A keeper's tool trusts its own record: taken for an edit, it would stay.
+        keepOverwritten(root, w.abs)
+        return { ...w, start: undefined, moved: true }
+      }),
       this.args.run.gitFilesCache,
     )
     dropRunning(root, this.args.node.id, starts.keys())
     if (passed) {
-      noteLeftAlone(root, this.args.node.id, left, this.args.run.gitFilesCache)
-      noteRemoved(root, removed)
+      noteLeftAlone(root, this.args.node.id, left, this.args.run.gitFilesCache, this.noted)
+      noteRemoved(root, this.args.node.id, removed)
     }
     settleUnsure(this.args, this.asked, (k) => left.includes(relPosix(root, k.abs)))
     this.asked = []
+  }
+
+  /** Dates `abs` now, as a write of this task's. */
+  private dateNow(abs: string): void {
+    const { run, node } = this.args
+    const close = run.commandWindows?.open(node.id, node.projectDir, 'workspace')
+    try {
+      const now = fsClockNow(path.dirname(abs)) / 1000
+      lutimesSync(abs, now, now)
+    } catch {
+      // A tree vx cannot write: it keeps its date.
+    } finally {
+      close?.()
+    }
   }
 
   /**
@@ -717,7 +1157,6 @@ export class OutputGuard {
    * nothing says whether the pass wrote the file.
    */
   dropFound(elsewhere = false): void {
-    clearInterval(this.looking)
     const { run, node, log } = this.args
     const root = run.workspaceRoot
     const aside: string[] = []
@@ -777,13 +1216,15 @@ export class OutputGuard {
   /** Before a retry: each found file the failed attempt changed or removed, as it was. */
   private putBackFound(): void {
     // A task before this one laid it: nobody types there.
-    const laid = this.policy.additive ? upstreamLaid(this.args) : undefined
+    const laid = this.policy.additive ? this.laidAbove() : undefined
     const theirs = (abs: string): boolean =>
       laid?.(abs) !== true && (this.cleanArgs.committed(abs) || this.wsCleanArgs.committed(abs))
     const back = (
       m: ReadonlyMap<string, OutputStamp> | undefined,
     ): ReadonlyMap<string, OutputStamp> | undefined =>
-      m === undefined ? undefined : this.found.putBack(m, theirs)
+      m === undefined
+        ? undefined
+        : this.found.putBack(m, theirs, (f) => keepOverwritten(this.args.run.workspaceRoot, f))
     this.stampedBefore = back(this.stampedBefore)
     this.wsStampedBefore = back(this.wsStampedBefore)
     this.committedBefore = back(this.committedBefore)
@@ -801,12 +1242,23 @@ export class OutputGuard {
     const was = new Map<string, string>()
     for (const [abs, { git }] of this.starts) if (git !== undefined) was.set(abs, git)
     const now = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
-    return broughtByGit(
+    const alone = leftAlone(run.workspaceRoot, this.args.node.id)
+    const brought = broughtByGit(
       run.workspaceRoot,
       was,
       now.filter((abs) => !was.has(abs)),
-      () => this.headMoved(),
+      // A user's own commit too, of a page the command is known to leave alone.
+      (abs, oid) =>
+        this.headMoved() ||
+        (was.has(abs) &&
+          (oid === undefined || alone?.has(relPosix(run.workspaceRoot, abs)) === true)),
+      run.runStartedAtMs,
     )[0]
+    if (brought !== undefined) return brought
+    // A user's edit thrown away (`git checkout -- <file>`): the retry would lay it back.
+    const edited = [...this.starts].filter(([, s]) => s.own !== undefined).map(([abs]) => abs)
+    await this.movedUnder(edited)
+    return [...this.thrownAway][0]
   }
 
   /** Whether `HEAD` went to other files since the run began: a commit of what lies here is no such move. */
@@ -826,6 +1278,23 @@ export class OutputGuard {
       this.committedBefore,
       this.wsCommittedBefore,
     ].every((m) => this.found.moved(m).length === 0)
+  }
+
+  /**
+   * `upstreamLaid`, less a committed file this task made in an earlier run,
+   * where each task above that ran here found it and left it: their entries
+   * hold it too, as a clean leaves what git tracks.
+   */
+  private laidAbove(): ((abs: string) => boolean) | undefined {
+    const { args } = this
+    const laid = upstreamLaid(args)
+    if (laid === undefined) return undefined
+    const left = ranAbove(args).map((id) => leftAlone(args.run.workspaceRoot, id))
+    return (abs) => {
+      if (!laid(abs)) return false
+      const rel = relPosix(args.run.workspaceRoot, abs)
+      return left.length === 0 || !left.every((l) => l?.has(rel) === true)
+    }
   }
 
   /**
@@ -894,7 +1363,7 @@ export class OutputGuard {
       (held?.size ?? 0) === 0 &&
       !leftHalfWay(args) &&
       !additionsTaken(args) &&
-      !this.partGone() &&
+      !(node.config.cache === true ? this.partGone() : await this.halfGone()) &&
       !(await this.cutShort())
     )
       return
@@ -911,6 +1380,7 @@ export class OutputGuard {
       upstreams(f) && !(unsure?.(f) === true && mine(f)) && !(named(f) && above?.(f) === true)
     // Cleared in part, a tool's state file stays and tells of files that went.
     if (keepOutputs) {
+      if (await this.strayRecord(held)) return
       const found = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
       if (found.some((f) => unsure?.(f) === true && !mine(f))) return
     }
@@ -968,11 +1438,18 @@ export class OutputGuard {
       return this.unsaved(
         `${relPosix(this.args.run.workspaceRoot, this.edited)} was changed while an attempt that failed ran, and no later attempt wrote it: that change is kept`,
       )
-    if (this.moved !== undefined)
+    if (
+      this.moved !== undefined &&
+      // A command that itself stages bytes an old commit holds, as `commandAdds`.
+      !(
+        this.staged.has(this.moved) &&
+        gitWroteAgain(this.args.run.workspaceRoot, this.args.node.id, key)
+      )
+    )
       return this.unsaved(
         `git changed ${relPosix(this.args.run.workspaceRoot, this.moved)} while it ran (a pull, a checkout or a stash)`,
       )
-    const back = await this.putBackByGit()
+    const back = (await this.beingPutBack()) ?? (await this.putBackByGit())
     if (back === undefined && (this.starts?.size ?? 0) > 0)
       gitLeftAlone(this.args.run.workspaceRoot, this.args.node.id)
     if (back !== undefined && !this.commandAdds(back, key)) {
@@ -981,11 +1458,17 @@ export class OutputGuard {
         `git put ${relPosix(this.args.run.workspaceRoot, back)} back while it ran (a checkout, a stash or a reset)`,
       )
     }
-    const gone = this.committedKept.find((f) => lstatOrAbsent(f) === undefined)
-    if (gone !== undefined)
+    const gone = this.markWent()[0]
+    if (gone !== undefined) {
+      // There as the command ended, or git is laying files: not the command's
+      // doing (a clean in another terminal, a checkout that has yet to write it
+      // back), and what is built on it is not saved either.
+      if (this.judged.has(gone) || indexTaken(this.args.run.gitFilesCache) !== undefined)
+        this.edited = gone
       return this.unsaved(
         `it removed ${relPosix(this.args.run.workspaceRoot, gone)}, a committed file under its outputs, which no hit puts back`,
       )
+    }
     const mine: OwnOutputs = {}
     // One that keeps its folder finds what a dependant added there last time:
     // the dependant's, or a hit put it back after its source was gone.
@@ -998,6 +1481,13 @@ export class OutputGuard {
       const added = (f: string): boolean => theirs(f) && !ours(f)
       if (files.some(added)) mine.ownOutputFiles = files.filter((f) => !added(f))
       if (wsFiles.some(added)) mine.ownWsOutputFiles = wsFiles.filter((f) => !added(f))
+      return mine
+    }
+    // Nor is a page its clean spared for a dependant its own.
+    if (this.spared.size > 0) {
+      const spared = (f: string): boolean =>
+        this.spared.has(f) && this.spared.get(f) === heldStat(f)?.ctimeMs
+      mine.ownOutputFiles = (await this.outputsNow()).filter((f) => !spared(f))
       return mine
     }
     const left = this.leftByOwnEntries()
@@ -1032,6 +1522,60 @@ export class OutputGuard {
   }
 
   /**
+   * An uncached task saves nothing, but what is built on it is saved under
+   * its key: whether its committed outputs are its command's.
+   */
+  async outputsAreItsOwn(key: string): Promise<boolean> {
+    this.late ??= this.writtenOver()
+    const back = (await this.beingPutBack()) ?? (await this.putBackByGit())
+    const byGit = back !== undefined && !this.commandAdds(back, key)
+    if (byGit) this.edited = back
+    else if (back === undefined && (this.starts?.size ?? 0) > 0)
+      gitLeftAlone(this.args.run.workspaceRoot, this.args.node.id)
+    const file = this.edited ?? this.late ?? this.moved
+    if (file === undefined) return true
+    warnOf(this.args.log)(
+      `[vx] ${this.args.node.id}: ` +
+        relPosix(this.args.run.workspaceRoot, file) +
+        (byGit ? ' was put back by git' : ' was changed') +
+        ` while it ran — the result stands, but nothing built on it is saved`,
+    )
+    return false
+  }
+
+  /**
+   * A committed output that holds git's own bytes, written under the lock a
+   * git command still holds. A checkout writes all its files first and its
+   * index last, so until then nothing tells its file from one the command
+   * wrote alike: the index is waited for, and one that never comes
+   * (`git commit -a`, its editor open) leaves the file git's.
+   */
+  private async beingPutBack(): Promise<string | undefined> {
+    const { gitFilesCache: git, cache } = this.args.run
+    if (this.starts === undefined || this.starts.size === 0) return undefined
+    const locked = indexTaken(git)
+    if (locked === undefined) return undefined
+    let back: string | undefined
+    for (const [abs, { at, git: held, now }] of this.starts) {
+      const st = heldStat(abs)
+      // The kernel's clock ticks up to 10 ms behind.
+      if (st === undefined || identityOf(st) === at || st.ctimeMs < locked.at - 10) continue
+      if (st.ctimeMs > locked.until) continue
+      const is = await cache.memo.hashFile(abs).catch(() => undefined)
+      if (is === undefined || (is !== held && is !== now)) continue
+      back = abs
+      break
+    }
+    if (back === undefined) return undefined
+    const until = Date.now() + INDEX_WAIT_MS
+    while (git!.indexLocked()?.at === locked.at) {
+      if (Date.now() > until) return back
+      await Bun.sleep(20)
+    }
+    return undefined
+  }
+
+  /**
    * A committed output git wrote over the command's (`git checkout dist` in
    * another terminal): git's version is not what these sources make. Git
    * writes a new file, so one the command wrote in place is not git's.
@@ -1040,13 +1584,20 @@ export class OutputGuard {
     const { run } = this.args
     if (this.starts === undefined || run.gitFilesCache?.indexMoved() !== true) return undefined
     const asked = new Map<string, readonly string[] | undefined>()
+    const made = new Map<string, Stats>()
     for (const [abs, { at, git, now, born }] of this.starts) {
       const was = [git, now].filter((oid) => oid !== undefined)
       if (was.length === 0) continue
       const st = heldStat(abs)
-      if (st === undefined || identityOf(st) === at || this.writtenSinceGit(st)) continue
+      if (st === undefined || identityOf(st) === at) continue
       // Zero where the disk keeps no such time.
-      if (st.birthtimeMs === 0 || st.birthtimeMs !== born) asked.set(abs, was)
+      if (st.birthtimeMs !== 0 && st.birthtimeMs === born) continue
+      asked.set(abs, was)
+      made.set(abs, st)
+    }
+    if (made.size > 0 && this.index !== undefined) {
+      const may = await this.index.mayHaveMade(run.workspaceRoot, made)
+      for (const abs of made.keys()) if (!may.has(abs)) asked.delete(abs)
     }
     // Neither there nor in the index as the command started: a branch brought it.
     const git = run.gitFilesCache
@@ -1061,7 +1612,13 @@ export class OutputGuard {
     const brought =
       since.length === 0
         ? []
-        : broughtByGit(run.workspaceRoot, new Map(), since, () => this.headMoved())
+        : broughtByGit(
+            run.workspaceRoot,
+            new Map(),
+            since,
+            () => this.headMoved(),
+            run.runStartedAtMs,
+          )
     for (const abs of brought) asked.set(abs, undefined)
     return asked.size === 0 ? undefined : writtenByGit(run.workspaceRoot, asked)
   }
@@ -1076,45 +1633,61 @@ export class OutputGuard {
     const out = new Set<string>()
     const { run } = this.args
     if (wrote.length === 0 || run.gitFilesCache?.indexMoved() !== true) return out
-    const added: string[] = []
-    for (const [abs, is] of await recordedByGit(run.workspaceRoot, wrote)) {
-      const { was, own, git, now } = this.starts!.get(abs)!
+    const added = new Map<string, string>()
+    const recorded = await recordedByGit(run.workspaceRoot, wrote)
+    // Held as the command began and no longer: a merge stopped at a conflict in
+    // the file, whose marks the command read, or git took it out.
+    for (const abs of wrote) {
+      const start = this.starts!.get(abs)
+      if (start?.was !== undefined && (start.now ?? start.git) !== undefined && !recorded.has(abs))
+        out.add(abs)
+    }
+    for (const [abs, is] of recorded) {
+      const start = this.starts!.get(abs)
+      if (start === undefined) continue
+      const { was, own, git, now, born } = start
       const had = now ?? git
       const from = own?.id ?? had
-      if (was === undefined || from === undefined || is.oid === from) continue
-      if (is.ctimeMs <= was.ctimeMs || liesAsRecorded(abs, is.written)) continue
+      if (was === undefined || from === undefined) continue
+      // The version it started from, laid once more: git writes a new file.
+      const birth = heldStat(abs)?.birthtimeMs ?? 0
+      if (is.oid === from && (birth === 0 || birth === born)) continue
+      if (is.ctimeMs <= was.ctimeMs) continue
+      if (liesAsRecorded(abs, is.written)) {
+        // Git's own version again, over the edit the command started from: a
+        // note naming that edit would bring back what the user threw away.
+        if (own !== undefined && is.oid === had) this.thrownAway.add(abs)
+        continue
+      }
       out.add(abs)
-      if (is.oid !== had) added.push(abs)
+      if (is.oid !== had) added.set(abs, is.oid)
     }
-    // Staged by the command, which wrote on after it.
-    if (added.length > 0) for (const abs of stagedOnly(run.workspaceRoot, added)) out.delete(abs)
+    // Staged by the command, which wrote on after it, not taken from another
+    // branch (`git checkout branch -- file`) nor merged by a pull.
+    if (added.size > 0) {
+      const staged = stagedOnly(run.workspaceRoot, added.keys())
+      const theirs = ofACommit(
+        run.workspaceRoot,
+        new Map([...staged].map((abs) => [abs, added.get(abs)!])),
+        run.runStartedAtMs,
+      )
+      for (const abs of staged) if (!theirs.has(abs)) out.delete(abs)
+    }
+    if (out.size > 0) this.staged = stagedOnly(run.workspaceRoot, out)
     return out
   }
 
-  /**
-   * Looks at git's index while the command runs. `git status`, `git diff` and
-   * a commit record a file the command wrote with git's own bytes as a checkout
-   * does; a look between the two says that git had not written since the file.
-   */
   private watchIndex(): void {
-    clearInterval(this.looking)
-    if ((this.starts?.size ?? 0) === 0) return
-    this.looking = setInterval(() => this.lookAtIndex(), 250)
-    this.looking.unref()
+    this.unwatch()
+    const git = this.args.run.gitFilesCache
+    if (git === undefined || (this.starts?.size ?? 0) === 0) return
+    this.index = new IndexWatch(git)
+    this.index.start()
   }
 
-  private lookAtIndex(): void {
-    const at = Date.now()
-    const index = this.args.run.gitFilesCache?.indexAtRest()
-    if (index === undefined) return
-    const last = this.looks.at(-1)
-    if (last?.index === index) last.at = at
-    else this.looks.push({ at, index })
-  }
-
-  private writtenSinceGit(st: { ctimeMs: number }): boolean {
-    // The kernel's clock ticks up to 10 ms behind.
-    return this.looks.some(({ at, index }) => index < st.ctimeMs && st.ctimeMs < at - 10)
+  /** Whether its outputs are its own is judged: git's index is watched no longer. */
+  unwatch(): void {
+    this.index?.stop()
   }
 
   /** Whether the command itself runs `git add`: git came after the file, the second time in a row for one key. */
@@ -1137,6 +1710,34 @@ export class OutputGuard {
       if (bytes === undefined || fileDigest(abs) !== bytes) return abs
     }
     return undefined
+  }
+
+  /**
+   * The committed files the command removed, marked changed: with
+   * `clean: false` no clear before it did, and a reader keyed next took git's.
+   */
+  markWent(): string[] {
+    // A task that keeps its outputs whole has no such list, only what it found.
+    const found = [...(this.starts ?? [])].filter(([, { at }]) => at !== undefined).map(([f]) => f)
+    const went = [...this.committedKept, ...found].filter(
+      (f) => lstatOrAbsent(f) === undefined && !this.removedBefore.has(f),
+    )
+    const { gitFilesCache, workspaceRoot } = this.args.run
+    gitFilesCache?.markWorkspaceOutputsChanged(
+      workspaceRoot,
+      went.map((f) => relPosix(workspaceRoot, f)),
+    )
+    return went
+  }
+
+  /** `redate` dates the outputs for vx (`backdateUnsaved`): no one wrote over them by it. */
+  async whileDating(redate: () => Promise<void>): Promise<void> {
+    this.late ??= this.writtenOver()
+    await redate()
+    for (const [abs, is] of this.judged) {
+      const st = heldStat(abs)
+      if (st !== undefined) this.judged.set(abs, { ...is, id: identityOf(st) })
+    }
   }
 
   /** `file` is what someone wrote here while the command ran elsewhere, not what it made. */
@@ -1229,29 +1830,38 @@ export class OutputGuard {
       if (upstream.unsure?.(abs) === true) this.unsure ??= abs
       return upstream.has !== undefined && !upstream.has(abs)
     }
-    // One a dependant wrote again is still this task's (`own`).
+    // One a dependant wrote again is still this task's (`own`), and so is one
+    // laid back in a folder that was gone, which the command had no need to write.
+    // Nor had it where git's version was not laid (`leftAsIs`).
+    const asIs = leftAsIs.get(args.run)?.has(node.id) === true
     const rewritten = (abs: string): boolean =>
-      this.policy.keepOutputs && rowsAt(abs).length > 0 && notUpstreams(args)?.(abs) === true
+      rowsAt(abs).length > 0 &&
+      (this.putBack.has(abs) ||
+        (this.policy.keepOutputs && notUpstreams(args, asIs)?.(abs) === true))
     return {
       left: (abs) =>
         rowsAt(abs).some(([root, row]) => args.run.cache.memo.isOutputsCurrent(root, [row])) ||
         rewritten(abs) ||
         noUpstreams(abs),
       wasLeft: (abs, was) =>
-        sweptAway(args, abs) ||
-        rewritten(abs) ||
-        rowsAt(abs).some(([, row]) => {
-          // `isOutputsCurrent`'s proof, on the stamp: a link's row holds no mtime.
-          const stamped = (row as OutputFileRow & { stampMtimeMs?: number }).stampMtimeMs
-          return (
-            row.mode !== LINK_MODE &&
-            !row.path.endsWith('/') &&
-            was.size === row.size &&
-            Math.abs(was.mtimeMs - (stamped ?? row.mtimeMs)) < 1 &&
-            was.ino === row.ino &&
-            Math.floor(was.ctimeMs) === row.ctimeMs
-          )
-        }),
+        // A hit takes no committed file away, whoever wrote it. Run on another
+        // machine, the task has no `starts` to say so.
+        (this.removedBefore.has(abs) ||
+          !(this.cleanArgs.committed(abs) || this.wsCleanArgs.committed(abs))) &&
+        (sweptAway(args, abs) ||
+          rewritten(abs) ||
+          rowsAt(abs).some(([, row]) => {
+            // `isOutputsCurrent`'s proof, on the stamp: a link's row holds no mtime.
+            const stamped = (row as OutputFileRow & { stampMtimeMs?: number }).stampMtimeMs
+            return (
+              row.mode !== LINK_MODE &&
+              !row.path.endsWith('/') &&
+              was.size === row.size &&
+              Math.abs(was.mtimeMs - (stamped ?? row.mtimeMs)) < 1 &&
+              was.ino === row.ino &&
+              Math.floor(was.ctimeMs) === row.ctimeMs
+            )
+          })),
     }
   }
 
@@ -1273,6 +1883,9 @@ export class OutputGuard {
     const rels = added.map((f) => relPosix(root, f))
     if (rels.length > 0)
       await cleanOutputPaths({ projectDir: root, rels, outputs: outs, committed })
+    // A page git holds that was gone (`rm -rf dist`) and the failed attempt made:
+    // left there, a tool's record names pages the clean above took.
+    this.checkCommitted(root, rels, committed, before)
     return rels
   }
 }
@@ -1318,34 +1931,6 @@ function upstreamWrites(
       }
     },
   }
-}
-
-/**
- * The same-project dependencies that ran a command earlier in this run, with
- * their wall-clock windows (ms): a file the clean deletes stamped inside one
- * is that task's write, which the clean is about to take (ngrx: an
- * ng-packagr step with no outputs, then `build` over the same `dist/`).
- */
-function ranBefore(args: ExecuteArgs): { id: string; window: readonly [number, number] }[] {
-  const out: { id: string; window: readonly [number, number] }[] = []
-  const toWall = (ns: bigint): number => args.run.runStartedAtMs + Number(ns) / 1e6
-  const seen = new Set<string>()
-  const visit = (outcomes: readonly TaskOutcome[]): void => {
-    for (const o of outcomes) {
-      if (seen.has(o.node.id)) continue
-      seen.add(o.node.id)
-      if (o.groupUpstream !== undefined) visit(o.groupUpstream)
-      const t = o.timing
-      if (o.status !== 'success' || o.node.projectDir !== args.node.projectDir) continue
-      if (t?.startNs === undefined || t.endNs === undefined || t.endNs <= t.startNs) continue
-      out.push({
-        id: o.node.id,
-        window: [toWall(t.startNs), toWall(t.endNs)],
-      })
-    }
-  }
-  visit(args.upstream)
-  return out
 }
 
 // A literal output is required, a wildcard is optional, and a task that

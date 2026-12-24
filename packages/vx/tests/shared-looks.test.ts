@@ -156,3 +156,68 @@ it("a file written outside its package is in no entry it saved, though another's
     '1 cache hit (1 local) · 1 would run',
   )
 })
+
+it('a file `git stash` takes away again is in no entry, though vx looked before git was done', async () => {
+  const read = 'mkdir -p dist && cat ../*/*.conf > dist/x'
+  const task = (deps: string[], command: string, more: string): string =>
+    `export default { tasks: { t: { dependsOn: ${JSON.stringify(deps)}, exec: { command: ${JSON.stringify(command)} }, ${more} } } }`
+  const cached = `cache: true, inputs: { files: ['src/**'], workspaceFiles: ['packages/*/*.conf'], tasks: [] }, outputs: { files: ['dist/**'] }`
+  await addProject(root, 'a', {
+    config: task([], read, cached),
+    files: { 'src/s': 'a', 'a.conf': 'a' },
+  })
+  await addProject(root, 'b', {
+    config: task(['a#t'], `echo new > ../c/c.conf && ${read}`, cached),
+    files: { 'src/s': 'b' },
+  })
+  await addProject(root, 'c', { files: { 'src/s': 'c' } })
+  // As `git stash -u`: the new file goes first, `HEAD`'s log is written last.
+  // vx looks at what is saved a second after the save, here between the two.
+  await addProject(root, 'd', {
+    config: task(
+      ['a#t', 'b#t'],
+      'rm ../c/c.conf && sleep 2 && echo x >> src/s && git stash -q',
+      '',
+    ),
+    files: { 'src/s': 'd' },
+  })
+  await writeFile(path.join(root, '.gitignore'), 'dist\n.vx/cache\n')
+  gitInitCommit(root)
+  expect(vxSync(root, ['lock']).code).toBe(0)
+  expect(vxSync(root, ['run', 't', '--all']).code).toBe(0)
+  expect(vxSync(root, ['run', 't', '--all', '--dry']).text).toContain(
+    '1 cache hit (1 local) · 1 would run · 1 no-cache',
+  )
+}, 30_000)
+
+it('names the folder of a file that went before git was asked of it, where asked to', async () => {
+  for (const p of ['a', 'c']) await addProject(root, p, { files: { 'conf.json': p, 'src/s': p } })
+  gitInitCommit(root)
+  const gitFilesCache = new GitFilesCache()
+  await Bun.sleep(50)
+  const listedAt = Date.now()
+  const { files, listings } = await resolveInputs({
+    projectDir: at('a'),
+    workspaceRoot: root,
+    envSource: {},
+    inputs: { files: ['src/**'], workspaceFiles: ['packages/*/*.json'] },
+    ownOutputs: [],
+    nestedProjectDirs: [],
+    gitFilesCache,
+    workspaceFilesCache: new Map(),
+  })
+  const look = async (anyMove: boolean): Promise<string | undefined> => {
+    const file = at('c/new.json')
+    await writeFile(file, 'x')
+    // It goes between vx's look at the folder and git's.
+    const known = spyOn(gitFilesCache, 'knownNew').mockImplementation(() => {
+      fs.rmSync(file, { force: true })
+      return undefined
+    })
+    const found = addedInput(listings, new Set(files), listedAt, false, undefined, anyMove)
+    expect(known).toHaveBeenCalled()
+    return found
+  }
+  expect(await look(false)).toBeUndefined()
+  expect(await look(true)).toBe(at('c'))
+})

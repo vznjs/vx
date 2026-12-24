@@ -39,6 +39,7 @@ import {
 } from '../cache/index.js'
 import {
   FILE_HASH_RACY_MS,
+  folderMovedMs,
   bothClocksNow,
   FS_CLOCK_TICK_MS,
   LINK_MODE,
@@ -69,20 +70,26 @@ import {
   keySnapshotOf,
   movedInput,
 } from './task-hash.js'
+import { namesThroughLinks } from './stable-keys.js'
 import { inputStabilityOf } from './task-policy.js'
 
 /** A dependency's input files listed again (`ownInputs`), less its own outputs. */
 interface OwnInputs {
   files: readonly string[]
   /** `quick`: only the listed folders that moved (cache.md's `addedInput`). */
-  added: (quick?: boolean, skip?: (abs: string) => boolean) => string | undefined
+  added: (quick?: boolean, skip?: (abs: string) => boolean, anyMove?: boolean) => string | undefined
   listings: readonly InputListing[]
   /** Whether a path is one of its own outputs, which its restore or clean writes. */
   output?: (abs: string) => boolean
 }
 
 /** A task's look for an input its key did not fold; `skip` names what counts as none (`addedInput`). */
-export type LookForAdded = (quick?: boolean, skip?: (abs: string) => boolean) => string | undefined
+export type LookForAdded = (
+  quick?: boolean,
+  skip?: (abs: string) => boolean,
+  /** Name a folder that moved, though nothing in it is new. */
+  anyMove?: boolean,
+) => string | undefined
 
 /** An input of `task` written since its key was taken. */
 export interface MovedInput {
@@ -140,7 +147,7 @@ interface Keyed {
  */
 type CtimeOf = (file: string) => number | undefined
 
-const ctimeNow: CtimeOf = (file) => {
+const ctimeNow = (file: string): number | undefined => {
   let st
   try {
     st = lstatSync(file)
@@ -155,13 +162,15 @@ const ctimeNow: CtimeOf = (file) => {
   }
 }
 
-/** `ctimeNow`, each file asked once. */
-function ctimesOnce(): CtimeOf {
+/** `ctimeNow`, or when a folder above, below `root`, was renamed if that is later; each asked once. */
+function ctimesOnce(root: string | undefined): CtimeOf {
   const ctimes = new Map<string, number | undefined>()
+  const folders = root === undefined ? new Map<string, number>() : new Map([[root, 0]])
   return (file) => {
     const had = ctimes.get(file)
     if (had !== undefined || ctimes.has(file)) return had
-    const c = ctimeNow(file)
+    const own = ctimeNow(file)
+    const c = own && Math.max(own, folderMovedMs(path.dirname(file), folders))
     ctimes.set(file, c)
     return c
   }
@@ -227,6 +236,8 @@ export class KeyedTasks {
   private walks = 0
   /** The entries this run saved here, for the end sweep (`sweep`). */
   private savedHere: Saved[] = []
+  /** Each task whose save found one of its outputs changed, with that file: no row names its files. */
+  private readonly lostOutputs = new Map<string, string>()
   /** Whether any task keys on `inputs.workspaceFiles`. */
   private readonly readsWorkspace: boolean
   /** Windows opened so far: a `reachedSince` answer stands until another opens. */
@@ -241,6 +252,8 @@ export class KeyedTasks {
   private readonly ranHere: TaskNode[] = []
   /** What each task changed on the machine that ran it, workspace-relative (`changedElsewhere`). */
   private readonly elsewhere = new Map<string, ReadonlySet<string>>()
+  /** The links `elsewhere` holds names through (`readerLinks`). */
+  private links: ReadonlyMap<string, string> | undefined
   /** The tasks `keyedElsewhere` said yes of. */
   private readonly misnamed = new Set<string>()
 
@@ -322,7 +335,12 @@ export class KeyedTasks {
    * The input of `saved` that a writer out of contract added to a folder
    * `addedTo` left, before it was saved: a later one is in no bytes it kept.
    */
-  private addedLate(saved: Saved, looks: SharedLooks, reads: DirReads): string | undefined {
+  private addedLate(
+    saved: Saved,
+    looks: SharedLooks,
+    reads: DirReads,
+    anyMove = false,
+  ): string | undefined {
     const added = this.leftToEnd.get(saved.args.node.id)
     if (added === undefined) return undefined
     const { projectDir } = saved.args.node
@@ -331,7 +349,7 @@ export class KeyedTasks {
     try {
       return withDirReads(
         reads,
-        () => throughLooks(looks, projectDir, () => added(false, later)).found,
+        () => throughLooks(looks, projectDir, () => added(false, later, anyMove)).found,
       )
     } catch {
       return projectDir
@@ -541,6 +559,11 @@ export class KeyedTasks {
     setImmediate(() => ahead.forEach(listAhead))
   }
 
+  /** An output of task `id` changed before its save had it: the end sweep drops what was built on it. */
+  lost(id: string, file: string): void {
+    this.lostOutputs.set(id, file)
+  }
+
   /** An entry saved here under `hash`: the end sweep may take it back. */
   saved(args: ExecuteArgs, hash: string): void {
     if (args.executor.capabilities?.remote !== true)
@@ -561,7 +584,7 @@ export class KeyedTasks {
     // read now stands for the whole sweep, so a task is dropped only when
     // nothing that may write its project opened since the sweep began.
     const from = Date.now()
-    let ctimeOf = ctimesOnce()
+    let ctimeOf = ctimesOnce(this.root())
     // Its folders likewise: every task of a one-project chain lists the same
     // `src/`. Both are read afresh once a window opens: its command may add
     // a file the next task's look must see.
@@ -594,7 +617,7 @@ export class KeyedTasks {
         if (asked.has(id) || !this.isDirty(id)) continue
         asked.add(id)
         if (readsAt !== this.opens) {
-          ctimeOf = ctimesOnce()
+          ctimeOf = ctimesOnce(this.root())
           reads = dirReads()
           readsAt = this.opens
         }
@@ -629,11 +652,17 @@ export class KeyedTasks {
     return undefined
   }
 
+  /** The workspace, as the run of any keyed task names it. */
+  private root(): string | undefined {
+    for (const k of this.keyed.values()) return k.args.run.workspaceRoot
+    return undefined
+  }
+
   /** Task `id`'s input written since its key was taken, whoever wrote it. */
   async movedFor(id: string, args: ExecuteArgs): Promise<MovedInput | undefined> {
     const k = this.keyed.get(id)
     if (k === undefined || k.args.node.config.exec?.persistent !== undefined) return undefined
-    return movedInputOf(k, args, ctimeNow)
+    return movedInputOf(k, args, ctimesOnce(args.run.workspaceRoot))
   }
 
   /**
@@ -679,8 +708,13 @@ export class KeyedTasks {
    * Task `node`, run on another machine, changed `files` there. They are no
    * outputs of it, so they did not come back: this disk holds the old ones.
    */
-  changedElsewhere(node: TaskNode, files: readonly string[]): void {
-    this.elsewhere.set(node.id, new Set(files))
+  changedElsewhere(
+    node: TaskNode,
+    files: readonly string[],
+    links?: ReadonlyMap<string, string>,
+  ): void {
+    this.elsewhere.set(node.id, new Set(namesThroughLinks(files, links)))
+    this.links = links
   }
 
   /**
@@ -744,7 +778,9 @@ export class KeyedTasks {
       const changers = [...this.allUnder(id)].flatMap((d) => this.elsewhere.get(d) ?? [])
       for (const f of its) if (changers.some((c) => c.has(f))) laid.add(f)
     }
-    return files.filter((f) => !laid.has(f))
+    // Its outputs name the file where it lies; `files` also as links name it.
+    const names = new Set(namesThroughLinks([...laid], this.links))
+    return files.filter((f) => !names.has(f))
   }
 
   /** Every task `id` waits for, directly or not. */
@@ -790,7 +826,7 @@ export class KeyedTasks {
       const k = this.keyed.get(id)
       if (k === undefined || config.inputs === undefined || config.exec?.persistent !== undefined)
         continue
-      const sweep = movedSince(k, k.args, ctimeNow)
+      const sweep = movedSince(k, k.args, ctimesOnce(k.args.run.workspaceRoot))
       if ((typeof sweep === 'object' ? await sweep : sweep) !== undefined) moved.add(i)
     }
     if (moved.size === 0) return []
@@ -910,7 +946,7 @@ export class KeyedTasks {
     }
     // Each file once, on this thread: the thread pool took as long for three
     // times the CPU (32,000 files: 39 ms here, 45 there).
-    const ctimeOf = ctimesOnce()
+    const ctimeOf = ctimesOnce(this.root())
     const reads = dirReads()
     const moved = new Map<string, { file: string; sinceMs: number }>()
     for (const k of swept) {
@@ -981,7 +1017,12 @@ export class KeyedTasks {
     for (const { id, file, at } of moved) {
       const writers = (
         run.commandWindows?.writersDuring(file, at, at + FS_CLOCK_TICK_MS) ?? []
-      ).filter((w) => this.nodes.get(w)?.config.exec?.persistent === undefined)
+      ).filter(
+        (w) =>
+          this.nodes.get(w)?.config.exec?.persistent === undefined &&
+          // Its own save found the change: not its command's, however close behind it.
+          !(w === id && this.lostOutputs.has(id)),
+      )
       const above = this.above(id)
       const spared = new Set(writers.flatMap((w) => [...this.above(w)]))
       for (const { args, hash, at: savedAt } of this.savedHere) {
@@ -1040,6 +1081,11 @@ export class KeyedTasks {
       // On this thread: nothing else runs now, and the thread pool took as
       // long for twice the CPU (3,600 files: 9 ms).
       for (const { id, hash, projectDir } of batch) {
+        const lost = this.lostOutputs.get(id)
+        if (lost !== undefined) {
+          moved.push({ id, file: lost, at: lstatNow(lost)?.ctimeMs ?? goneAt(lost) })
+          continue
+        }
         const known = stamped.get(hash) ?? read.get(hash)
         if (known === undefined && this.nodes.get(id)?.config.cache === true) unread?.(id)
         const rows = known ?? []
@@ -1088,9 +1134,16 @@ export class KeyedTasks {
     probesMoved?: ProbesMoved,
   ): Promise<string[]> {
     const saves = this.savedHere.filter((s) => isIn(s.hash))
-    if (saves.length === 0 || (await run.fingerprintWatch?.holds()) === false) return []
+    if (saves.length === 0) return []
+    const watch = run.fingerprintWatch
+    // Another branch's install, put back by now, is no proof either.
+    if (watch !== undefined)
+      watch.switched =
+        run.gitFilesCache?.switchedSince(run.runStartedAtMs, run.workspaceRoot) === true
+    if ((await watch?.holds()) === false) return []
     const under = this.closureOf(saves, (node) => this.folded(node))
-    const left = new Set<string>()
+    // A dependency folder a task built meanwhile, under a key that took its old files.
+    const left = new Set(await run.fingerprintWatch?.movedBuilt(saves.map((s) => s.args.node)))
     const askers = new Set<string>()
     for (const id of [...under, ...saves.map((s) => s.args.node.id)]) {
       const inputs = this.nodes.get(id)?.config.inputs
@@ -1099,7 +1152,7 @@ export class KeyedTasks {
     }
     if (askers.size > 0)
       for (const id of (await probesMoved?.(askers))?.keys() ?? askers) left.add(id)
-    const ctimeOf = ctimesOnce()
+    const ctimeOf = ctimesOnce(this.root())
     const reads = dirReads()
     let from = performance.now()
     for (const id of under) {
@@ -1114,8 +1167,10 @@ export class KeyedTasks {
       }
     }
     const looks = new SharedLooks(() => false)
+    // A file may have come and gone, and git, which took it, says so only once
+    // it is done: the end look asks then.
     for (const saved of saves)
-      if (this.addedLate(saved, looks, reads) !== undefined) left.add(saved.args.node.id)
+      if (this.addedLate(saved, looks, reads, true) !== undefined) left.add(saved.args.node.id)
     const over = left.size === 0 ? undefined : this.builtOver(left)
     const above = new Set<string>()
     const unread = (id: string): void => this.above(id).forEach((up) => above.add(up))
@@ -1324,6 +1379,7 @@ function movedSince(
           ctimeMs <= at ||
           (k.unchecked === true && bytesJudge(k) && ownRewrite(k, dependant, file, ctimeMs)),
         (file, ctimeMs) => ownRewrite(k, dependant, file, ctimeMs),
+        dependant.run.workspaceRoot,
       )
       return moved instanceof Promise
         ? moved.then((f) => f ?? addedOf(k, k.added, reads))

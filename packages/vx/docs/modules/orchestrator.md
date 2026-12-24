@@ -100,6 +100,7 @@ export interface TaskArtifacts {
   shareAs?(key: string, as: string): Promise<boolean>
   // Names the copy of `key` held here: two builds of one key differ, and a
   // restore given `ArtifactTask.copy` lays that one or none.
+  // One given `ArtifactTask.upstreamHolds` leaves the files a dependency holds.
   copyOf?(key: string): Promise<string | undefined>
   // This machine's entry sent over the remotes' copy another machine found corrupt.
   resend(key: string): Promise<boolean>
@@ -1265,6 +1266,7 @@ export interface SaveMissArgs {
   measure?: boolean | undefined // a telemetry sink listens: time the save, stat its artifact
   outputsMissing?: (() => boolean) | undefined // the attempt's outputs check asked again: only empty folders it refuses save nothing
   writtenOver?: (() => string | undefined) | undefined // a committed output written over since the save was decided: said, nothing saved
+  onLost?: ((file: string) => void) | undefined // the save found an output changed: what is built on it is not saved either
 }
 export interface SaveFacts {
   saveMs?: number // the save's own time (pack, write, index)
@@ -1867,6 +1869,7 @@ export async function movedInput(
   commandFrom?: number, // the command's start on the file system's clock (`fsClockNow`), just after the describe
   byBytes?: (file: string, ctimeMs: number) => boolean, // `'mutable'`: true judges that write by bytes
   alone?: (file: string, ctimeMs: number) => boolean, // no other command may have written it: a time an SMB share moved is judged by bytes
+  root?: string, // the workspace: no folder from it up is asked whether it moved
 ): Promise<string | undefined>
 // command-windows.ts: when each command of the run ran, and each restore or deferred fetch, and where it may write.
 export interface CommandWindows {
@@ -4427,8 +4430,10 @@ check-ignore` over their directories (`util/git-ignored.ts`) that
   answers its probes for it alone. With `early`, a writer that is cached and
   folded (`graph/folds.ts`' `foldedDeps`, transitively) counts for none.
   Memoised per graph; a graph with no probe walks nothing.
-- `lateAbove(nodes, late, missed): ReadonlySet<string>` — `late` with the missed
-  tasks and all above them, which no store holds either: not asked early.
+- `lateAbove(nodes, late, missed, asked?)` — `above`, the missed tasks and all
+  above them, which no store holds either, and `late` with those of them that
+  hold a command `asked` lacks: asked early, it would be asked twice. The
+  remote prefetch asks for the rest at once and never calls one held.
 - `earlyKeysLate(nodes, workspaceRoot): ReadonlySet<string> | undefined` — those
   that wait even for an early key; the others' every writer is cached and
   folded. Their keys are derived up front too (`late`), over `earlyHashCache` (a copy of the run's answers, so none is
@@ -4646,6 +4651,8 @@ export class FingerprintWatch {
   )
   wrote(): void
   moved(): readonly string[] | undefined
+  holds(): Promise<boolean> // asked beside the run before a save is settled; a move is left to the end look
+  asOf(at: number): FingerprintWatch // the same files since a killed run's start (`settleUnswept`)
   say(log: Logger): void
 }
 ```
@@ -5076,6 +5083,8 @@ export interface PrefetchArgs {
   ended?: Promise<void> | undefined // the graph is done: a run that writes no remote starts no more pulls
   held?: (ids: readonly string[], missed: readonly string[]) => void // once: the tasks a store holds, and those none does
   earlyHeld?: (hits: readonly StableKey[]) => void // the tasks below whose probes wait, held under the key asked before their writers ran
+  over?: (ids: readonly string[]) => Promise<void> // settles once each of them is over: the keys that read what they wrote are taken then
+  isOver?: (id: string) => boolean
   spans?: Record<string, unknown>[] // --profile: the keys' derivation and the batch probe
 }
 
@@ -5125,6 +5134,9 @@ export function getContext(node: TaskNode, command: string): CacheGetContext
 5. `concurrency` pumps drain the list through the layer's `prefetch`
    (the hash, the task id and its command); a rejected fetch is
    swallowed.
+6. Keys that read what another task writes are taken once those writers
+   are over (`over`), at most four times a run, and fetched at once: a
+   chain of builds behind generators came down one after another.
 
 ### Invariants
 

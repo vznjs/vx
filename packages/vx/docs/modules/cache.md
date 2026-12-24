@@ -187,6 +187,10 @@ export type SaveArgs = {
   inputComponents?: readonly TaskInputRow[] // entry_inputs rows, written in the save's transaction
 }
 
+export class OutputMovedError extends Error {
+  readonly file: string // absolute: it changed before its save had it, so nothing built on it is saved either
+}
+
 // `restoreOutputs` found no artifact where the probe found one, or a
 // corrupt one (A-52): a MISS (execute-task.ts runs the task).
 export class ArtifactVanishedError extends Error {
@@ -872,7 +876,7 @@ Outputs` additionally refuses when the archive cannot produce an output
 ### `CACHE_VERSION` / `SCHEMA_VERSION`
 
 `CACHE_VERSION` is currently `'vx-cache-v58'`; `SCHEMA_VERSION` is
-`'v63'`. Bump `CACHE_VERSION` when:
+`'v64'`. Bump `CACHE_VERSION` when:
 
 - A new field is added to the cache KEY derivation (folded inside
   `key()`).
@@ -1372,6 +1376,11 @@ export function declaresInput(
   projectDir?: string, // the task's project, workspace-relative: its outputs.files a workspaceFiles glob reaches
 ): boolean
 
+/** The changed paths (workspace-relative) `declaresInput` can take through
+ *  these root-anchored globs: those at, under or above their fixed starts.
+ *  `--affected` asks each list of these alone. */
+export function underRootGlobs(rels: readonly string[], globs: readonly string[]): readonly string[]
+
 /** May `inputs.workspaceFiles` name a file under `dir` (workspace-relative)?
  *  By the positive entries' static prefixes. A changed nested repository is
  *  one path for all its files; `--affected` asks this of it. */
@@ -1477,6 +1486,7 @@ export function addedInput(
   listedAt: number, // ms epoch the listings are as old as
   quick?: boolean, // read only the listed directories that moved: no walk of unlisted ones
   skip?: (abs: string) => boolean, // a file that counts as no input
+  anyMove?: boolean, // name a folder that moved, though nothing in it is new
 ): string | undefined
 
 // One sweep's folder reads, shared by every addedInput call inside `fn`: each folder stat'd and listed once.
@@ -2176,7 +2186,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     snapshot: readonly string[],
     key: string,
     takes: (rel: string) => boolean,
-    heads?: readonly string[], // its entries' fixed heads: only paths at, under or above one are asked, found in a sorted copy when git listed untracked paths last
+    scan?: readonly string[] | null, // where its entries start: only paths that begin so, or above one, are asked, found in a sorted copy when git listed untracked paths last; null for anywhere
   ): string | undefined // filesDigest of the workspace paths a workspaceFiles declaration may take in
   statOf(abs: string): Stats | undefined // a path's lstat, once until a partition moves
   identityOf(abs: string): string | undefined // a file's key identity (`hashFile`'s answer), once until the run marks a write to it
@@ -2250,7 +2260,8 @@ export function broughtByGit(
   workspaceRoot: string,
   was: ReadonlyMap<string, string>,
   found: readonly string[],
-  moved: () => boolean, // whether HEAD went to other files (`switchedSince`): a commit of what lies there brings none
+  moved: (abs: string, oid: string | undefined) => boolean, // whether the commit brought the file, which git now holds as `oid`: one of what the command wrote there did not
+  sinceMs: number, // when the run began: a merge that stopped since brought what is staged
 ): string[] // the ones a commit that came in (a pull) changed, added or removed since `was` (path to index OID), or left in conflict
 export function indexOids(workspaceRoot: string, files: readonly string[]): Map<string, string> // what the index holds now for each absolute path, as stagedOid
 export function storedOids(files: readonly string[]): Map<string, string> // the blob OID `git add` would give each absolute path, through its filters
@@ -2258,9 +2269,15 @@ export function writeBlobsTo(files: ReadonlyMap<string, string>, to: (abs: strin
 export function recordedByGit(
   workspaceRoot: string,
   files: Iterable<string>,
+  index?: number,
 ): Promise<Map<string, { oid: string; written: string; ctimeMs: number }>> // the version the index holds of each, with the ctime and inode of the file as git last wrote it or found it to hold that version
 export function liesAsRecorded(abs: string, written: string): boolean // whether the file on disk is still the one `recordedByGit` names
 export function stagedOnly(workspaceRoot: string, files: Iterable<string>): Set<string> // the ones whose staged version is in no commit checked out: a `git add` put it there
+export function ofACommit(
+  workspaceRoot: string,
+  staged: ReadonlyMap<string, string>,
+  sinceMs: number,
+): Set<string> // the ones of `staged` (absolute path to the version staged) some commit holds, or a merge stopped since `sinceMs` brought, not a `git add`
 export function writtenByGit(
   workspaceRoot: string,
   files: ReadonlyMap<string, readonly string[] | undefined>,

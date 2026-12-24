@@ -30,11 +30,15 @@ export function freshEach(): void {
 }
 
 /** `out/list` holds `base` and is committed; `build` adds `src/a.txt` to it, whatever `more` says. */
-export async function adder(more = '', command = 'cat src/a.txt >> out/list'): Promise<void> {
+export async function adder(
+  more = '',
+  command = 'cat src/a.txt >> out/list',
+  clean = '',
+): Promise<void> {
   await Bun.write(
     at('vx.config.mjs'),
     `export default { tasks: { build: { exec: { command: '${command}' ${more} },
-       inputs: { files: ['src/**'] }, outputs: { files: ['out/**'] }, cache: true } } }`,
+       inputs: { files: ['src/**'] }, outputs: { files: ['out/**']${clean} }, cache: true } } }`,
   )
   await Bun.write(at('src/a.txt'), 'a\n')
   await Bun.write(at('out/list'), 'base\n')

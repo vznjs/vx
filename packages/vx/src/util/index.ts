@@ -88,6 +88,7 @@ export {
   splitNegations,
   mayWriteIn,
   staticPrefix,
+  fixedStart,
   stripTrailingSlash,
   anyTaskGlob,
   isInstalledPath,

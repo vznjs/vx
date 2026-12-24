@@ -59,9 +59,21 @@ export function leftHalfWay(args: ExecuteArgs): boolean {
 /** The exit codes of a command that was told to stop: `timeout`'s, SIGINT and SIGTERM. */
 const STOPPED = new Set([124, 130, 143])
 
+/** The tasks whose files git changed beside their command. */
+const mixed = new WeakSet<ExecuteArgs>()
+
+/** Git changed files a keeper's command was working on: its tool's record tells of files that went, so the next one starts clean. */
+export function noteMixed(args: ExecuteArgs): void {
+  mixed.add(args)
+}
+
 /** A keeper's command ended: one that did not end by itself leaves its note to the next run. */
 export function keepNote(args: ExecuteArgs, hash: string, out: TaskOutcome): void {
   if (ended.has(args)) noteEnded(args)
+  if (mixed.has(args)) {
+    const kept = args.run.keyedTasks && notesOf.get(args.run.keyedTasks)
+    if (kept?.written.delete(fileOf(args)) === true) return
+  }
   const stopped =
     out.status === 'aborted' || out.timedOut === true || STOPPED.has(out.exitCode ?? 0)
   if (!stopped && (out.exitCode ?? 0) <= 128) return
@@ -98,6 +110,39 @@ export function noteEnded(args: ExecuteArgs): void {
   writeNote(endOf(args), [
     fsClockNow(args.run.cacheDir ?? path.join(args.run.workspaceRoot, '.vx')),
   ])
+}
+
+const ownOf = (args: ExecuteArgs): string => `${fileOf(args)}.own`
+
+/** The files a keeper's last command here left as its own; undefined where none was noted. */
+export function lastOwnFiles(args: ExecuteArgs): ReadonlySet<string> | undefined {
+  try {
+    const rels = JSON.parse(readFileSync(ownOf(args), 'utf8')) as string[]
+    return new Set(rels.map((r) => path.join(args.run.workspaceRoot, r)))
+  } catch {
+    return undefined
+  }
+}
+
+export function noteOwnFiles(args: ExecuteArgs, files: readonly string[]): void {
+  writeNote(ownOf(args), [
+    JSON.stringify(files.map((f) => path.relative(args.run.workspaceRoot, f))),
+  ])
+}
+
+const globsOf = (args: ExecuteArgs): string => `${fileOf(args)}.globs`
+
+/** The output globs the last pass here of an uncached keeper left files under: no entry of it says so. */
+export function lastGlobs(args: ExecuteArgs): readonly string[] {
+  try {
+    return JSON.parse(readFileSync(globsOf(args), 'utf8')) as string[]
+  } catch {
+    return []
+  }
+}
+
+export function noteGlobs(args: ExecuteArgs, globs: readonly string[]): void {
+  writeNote(globsOf(args), [JSON.stringify(globs)])
 }
 
 function readNote(
