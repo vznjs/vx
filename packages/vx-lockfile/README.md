@@ -434,6 +434,8 @@ The edges are read from the same memo as the digests. There are these kinds:
 
   The root importer is the exception: it is a project only by its own vx config.
 
+  Under `pnpm()`, an importer `pnpm-workspace.yaml` no longer names is no project, though a frozen install keeps its entry. One that a project still links stays.
+
   An importer with no manifest, and an edge to one, is skipped, unless core already has a project there (a sparse checkout left it out).
 
   Then the edge stands, so a run of a dependant is refused for it rather than run or hit without it.
@@ -451,6 +453,8 @@ The edges are read from the same memo as the digests. There are these kinds:
   A `link:` to a workspace's directory is a link whatever name it is under.
 
   A root `resolutions` entry that names the package everywhere (`ms`, `**/ms`) replaces the range first, as Yarn 1 does.
+
+- With no lockfile of its own and exactly one of another manager, `vx lock` refuses and names that manager's plugin. With none at all it warns.
 
 - A lockfile older than the manifests **refuses `vx lock`**, naming the install that refreshes it. It is older when the file lacks:
   - an importer for a workspace the globs name, such as a renamed folder;
