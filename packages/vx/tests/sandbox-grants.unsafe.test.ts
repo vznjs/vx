@@ -3435,3 +3435,51 @@ describe('sandbox probe', () => {
     TIMEOUT,
   )
 })
+
+// `packages/*/gen/**` was told to grant `packages/`, which the next run
+// refused, and then that no write grant reaches another project.
+describe.skipIf(!available || process.platform !== 'linux')(
+  "a root task that writes in each package's folder",
+  () => {
+    it(
+      'is advised to name the folders, and passes with them',
+      async () => {
+        const root = realpathSync(await makeWorkspaceRoot({ prefix: 'vx-root-gen-' }))
+        try {
+          await addProject(root, 'a', { config: 'export default { tasks: {} }\n' })
+          const gen = async (outputs: string, write: string) => {
+            await writeFile(
+              path.join(root, 'vx.config.mjs'),
+              `export default { tasks: { gen: {
+                exec: {
+                  command: 'mkdir -p packages/a/gen && echo x > packages/a/gen/o',
+                  sandbox: { allow: { write: [${write}] } },
+                },
+                inputs: { files: [] },
+                outputs: { files: [], workspaceFiles: [${outputs}] },
+              } } }\n`,
+            )
+            const log = { status() {}, taskStdout() {}, taskStderr() {}, taskComplete() {} }
+            const o = (await run({ cwd: root, tasks: ['gen'], log })).outcomes[0]!
+            return [o.status, o.sandbox?.fix, (o.sandbox?.lines ?? []).join('\n')] as const
+          }
+          const [refused, fix, said] = await gen(`'packages/*/gen/**'`, '')
+          expect([refused, fix], said).toEqual(['failed', undefined])
+          expect(said).toContain('No one grant covers packages/*/gen/**, as other projects lie')
+          expect(said).not.toContain(`['packages/']`)
+          const some = await gen(`'packages/{a,b}/gen*/**', 'out/**'`, '')
+          expect(some[1], some[2]).toEqual({ write: ['out/'] })
+          expect(some[2]).toContain('No one grant covers packages/{a,b}/gen*/**')
+          const pattern = await gen(`'packages/*/gen/**'`, `'packages/*/gen/**'`)
+          expect(pattern[0]).toBe('failed')
+          expect(pattern[2]).toContain("`allow: { write: ['packages/a/gen/'] }`")
+          const named = await gen(`'packages/a/gen/**'`, `'packages/a/gen/'`)
+          expect(named[0], named[2]).toBe('success')
+        } finally {
+          await rm(root, { recursive: true, force: true })
+        }
+      },
+      TIMEOUT,
+    )
+  },
+)

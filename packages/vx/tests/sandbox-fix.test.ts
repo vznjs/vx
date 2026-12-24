@@ -380,9 +380,22 @@ describe('sandboxFix', () => {
     expect(fix).toEqual({ write: ['cache/'] })
     expect(nestedWritesHint(denials, dir, dir, nested)?.line).toBe(
       'vx: the task wrote in projects nested in this one (test/fixtures/a/, test/fixtures/b/), ' +
-        'which no write grant reaches: a task of that project writes there, or have the command ' +
-        'write in this project or under $TMPDIR.',
+        'which no pattern and no folder above it grants: name the folder, e.g. ' +
+        "`allow: { write: ['test/fixtures/a/dist/'] }`, let a task of that project write there, " +
+        'or have the command write in this project or under $TMPDIR.',
     )
+    // CONTROL: a file right in the project binds the project, so none is named.
+    expect(nestedWritesHint(denials.slice(1), dir, dir, nested)?.line).not.toContain('allow:')
+    // Nor a folder with a project below it or another task's outputs, or a pattern's.
+    const deeper = [...nested, at('test/fixtures/a/dist/x')]
+    expect(nestedWritesHint(denials.slice(0, 1), dir, dir, deeper)?.line).not.toContain('allow:')
+    const js: OutputOwner = { id: 'a#js', files: ['test/fixtures/a/dist/js/**'] }
+    expect(nestedWritesHint(denials.slice(0, 1), dir, dir, nested, [], [js])?.line).not.toContain(
+      'allow:',
+    )
+    const slug = 'test/fixtures/a/[slug]'
+    const route = [v(`mkdir(${slug}) = -1 EROFS`, ['write'], at(slug))]
+    expect(nestedWritesHint(route, dir, dir, nested)?.line).not.toContain('allow:')
     // CONTROL: no write there, no note.
     expect(nestedWritesHint(denials.slice(2), dir, dir, nested)).toBeUndefined()
     // The deepest project is named; another task's output has its own note.
