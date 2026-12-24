@@ -220,4 +220,17 @@ it('names the folder of a file that went before git was asked of it, where asked
   }
   expect(await look(false)).toBeUndefined()
   expect(await look(true)).toBe(at('c'))
+  const named = (): string | undefined =>
+    addedInput(listings, new Set(files), listedAt, false, undefined, true)
+  // Moved long since, it is git's to tell.
+  const now = spyOn(Date, 'now').mockReturnValue(Date.now() + 11_000)
+  try {
+    expect(named()).toBeUndefined()
+  } finally {
+    now.mockRestore()
+  }
+  expect(named()).toBe(at('c'))
+  // A first build makes a `dist` in every folder: nothing went there last.
+  fs.mkdirSync(at('c/dist'))
+  expect(named()).toBeUndefined()
 })
