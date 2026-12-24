@@ -5,7 +5,7 @@
 // refused, every key is known before anything runs. Proven overlaps only, as
 // for outputs.
 
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'bun:test'
@@ -120,8 +120,10 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
       check: task(['tsconfig.json'], []),
     })
     expect(refusal(graph, undefined, { app: dir })).toBeNull()
-    // CONTROL: with no such file the literal may be a folder holding a dist.
-    expect(refusal(graph)).toMatch(/^app#check reads "tsconfig\.json"/)
+    // CONTROL: a folder of that name may hold a dist.
+    await mkdir(path.join(dir, 'made/tsconfig.json'), { recursive: true })
+    const made = { app: path.join(dir, 'made') }
+    expect(refusal(graph, undefined, made)).toMatch(/^app#check reads "tsconfig\.json"/)
     // A brace of such files is each file alone.
     await writeFile(path.join(dir, 'package.json'), '{}')
     const braced = app({
@@ -129,8 +131,35 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
       check: task(['{tsconfig.json,./package.json}'], []),
     })
     expect(refusal(braced, undefined, { app: dir })).toBeNull()
-    expect(refusal(braced)).toMatch(/^app#check reads "\{tsconfig\.json,\.\/package\.json\}"/)
+    expect(refusal(braced, undefined, made)).toMatch(
+      /^app#check reads "\{tsconfig\.json,\.\/package\.json\}"/,
+    )
     await rm(dir, { recursive: true })
+  })
+
+  // A file git ignores is on the laptop and not on CI: `vx lock --check`
+  // took the missing name for a folder and refused there alone.
+  it('judges a missing file as it does one that is there', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'vx-missing-file-'))
+    await Bun.write(path.join(root, 'here/.env.local'), '')
+    const outputs = ['**/*.tsbuildinfo', '**/dist/**', '**/dist', '*/out', '**/*.map']
+    for (const out of outputs)
+      for (const at of ['here', 'gone']) {
+        const own = app({ build: task(['src/**'], [out]), check: task(['.env.local'], []) })
+        expect(refusal(own, undefined, { app: path.join(root, at) }, root)).toBeNull()
+        const rooted = {
+          g: { gen: wsTask([], [`${at}/${out}`]) },
+          r: { check: wsTask([`${at}/.env.local`], []) },
+        }
+        expect(refusal(rooted, undefined, {}, root)).toBeNull()
+      }
+    // CONTROL: a name with no dot, and one the output spells as a folder.
+    const gone = (name: string, out: string) =>
+      refusal(app({ build: task(['src/**'], [out]), check: task([name], []) }))
+    expect(gone('gen', '**/*.js')).toMatch(/^app#check reads "gen"/)
+    for (const out of ['.next/**', '.next/a.js', '**/.next/**', '.ne*/**', '.next', '**/.next/x/*'])
+      expect(gone('.next', out)).toMatch(/^app#check reads "\.next"/)
+    await rm(root, { recursive: true })
   })
 
   // Only `inputs.files` names were looked for on disk.
@@ -151,9 +180,8 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
       [task([], ['src/**/*.gen.ts']), 'c'],
     ] as const) {
       expect(read('c/src/index.ts', gen, of)).toBeNull()
-      // CONTROL: `c/src` is a folder, and `c/src/none.ts` no file.
+      // CONTROL: `c/src` is a folder.
       expect(read('c/src', gen, of)).toMatch(/^r#check reads /)
-      expect(read('c/src/none.ts', gen, of)).toMatch(/^r#check reads /)
     }
     expect(read('c/src/index.ts', wsTask([], ['c/src/**']), 'g')).toMatch(/^r#check reads /)
     // A folder a glob spells escaped: its file is the one the output writes.
