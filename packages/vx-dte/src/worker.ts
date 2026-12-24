@@ -716,7 +716,21 @@ async function serve(
           found.add(`${head}/${f}`)
     }
     const reads = names(m.project, m.named)
-    const out = [...found].filter((f) => reads(f) && !git.has(f) && !held.some((of) => of(f)))
+    // Named through a linked folder, an upstream's output is told by where it lies.
+    const dirs = new Map<string, string>()
+    const lies = (f: string): string => {
+      const dir = path.dirname(f)
+      let at = dirs.get(dir)
+      if (at === undefined) {
+        const real = realOf(path.join(opts.root, dir))
+        dirs.set(dir, (at = real === undefined ? dir : path.relative(realOf(opts.root)!, real)))
+      }
+      return path.join(at, path.basename(f))
+    }
+    const heldHere = (f: string): boolean => held.some((of) => of(f))
+    const out = [...found].filter(
+      (f) => reads(f) && !git.has(f) && !heldHere(f) && !heldHere(lies(f)),
+    )
     // Through a committed link git lists the link alone: what lies behind it is told by the link's name.
     for (const link of await (linked ??= committedLinks(opts.root)))
       for (const h of heads) {
