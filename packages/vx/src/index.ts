@@ -28,6 +28,7 @@ export {
   isLiteralPattern,
   normalizeGlob,
   outputDirPrefixes,
+  projectFoldersOf,
   restorableOutput,
 } from './util/index.js'
 

@@ -649,6 +649,8 @@ export function print(stream: StreamName, ...blocks: Block[]): void
 export function printable(s: string): string
 == function procfsIsOwn (src/util/procfs.ts)
 export function procfsIsOwn(): boolean
+== function projectFoldersOf (src/util/paths.ts)
+export function projectFoldersOf(globs: readonly string[]): string[]
 == function pruneOrphanPersistentNotes (src/workspace/migration.ts)
 export function pruneOrphanPersistentNotes(
   projects: readonly {
@@ -797,6 +799,14 @@ export function withForwardArgs(command: string, args: readonly string[] | undef
 export function workerRuntime(opts: {
   readonly root: string
   readonly onServer?: (taskId: string, pid: number | undefined) => void
+  readonly tasks?: () => Iterable<{
+    readonly task: string
+    readonly project: string
+    readonly outputs: {
+      readonly files: readonly string[]
+      readonly workspaceFiles: readonly string[]
+    }
+  }>
 }): WorkerRuntime
 == function writeIndexBlobs (src/cache/git-inputs.ts)
 export function writeIndexBlobs(
@@ -3462,6 +3472,7 @@ export interface WorkerRuntime {
     readonly nested: readonly string[]
     readonly sandbox?: SandboxConfig | undefined
   }): WriteReach
+  projects(folders: readonly string[]): void
   stop(taskId: string): Promise<void>
   close(): Promise<void>
 }

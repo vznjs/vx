@@ -78,6 +78,7 @@ export {
   outputExcluded,
   restorableOutput,
   restorableOutputDir,
+  projectFoldersOf,
   setProjectRels,
   treeRoot,
   firstThree,

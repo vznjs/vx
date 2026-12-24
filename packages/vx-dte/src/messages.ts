@@ -97,6 +97,8 @@ export interface RunOrder {
   committed?: Record<string, string>
   /** Workspace-relative projects inside `project`, whose files are not its outputs. */
   nested: string[]
+  /** The folders under its and `deps`' `workspaceFiles` that hold a project, whose `node_modules` is no output. */
+  projects?: string[]
   command: string
   /** Workspace-relative, as `project` is. */
   cwd: string

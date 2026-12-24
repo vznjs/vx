@@ -929,7 +929,9 @@ When `priorities` is passed, `mergePriorities` scales those weights
 (by 2^20, the lowest of them, 0 at most, mapped to one step) to sort
 above the baseline for every covered node, a weight of 0 or below
 included, with the
-baseline as the tie-break inside the override set. Nothing in core
+baseline as the tie-break inside the override set. A group then ranks
+above every task: it runs nothing, and what waits for it goes by its
+own weight. Nothing in core
 computes one; it is the seam a scheduling-policy plugin
 (`@vzn/vx-history`) feeds.
 

@@ -11,7 +11,11 @@ import { closeSync, constants, fstatSync, openSync, statSync, writeSync } from '
 type Stream = NodeJS.WriteStream & { fd?: number }
 type AnyWrite = (chunk: string | Uint8Array, ...rest: unknown[]) => boolean
 
-/** How often a refused write is tried again. */
+/**
+ * How soon a refused write is tried again: a reader empties a terminal within
+ * a millisecond, so waits begin short, and double up to `RETRY_MS`.
+ */
+const FIRST_RETRY_MS = 1
 const RETRY_MS = 50
 /** A terminal that took nothing this long has no reader. */
 const STALL_MS = 5_000
@@ -81,6 +85,7 @@ class Queue {
   /** When the terminal first refused what heads the queue. */
   private since = 0
   private unread = false
+  private retryMs = FIRST_RETRY_MS
   private dropped = false
   private readonly idle: (() => void)[] = []
 
@@ -149,6 +154,7 @@ class Queue {
       this.bytes -= n
       this.since = 0
       this.unread = false
+      this.retryMs = FIRST_RETRY_MS
       if (n === head.length) this.waiting.shift()
       else this.waiting[0] = head.subarray(n)
     }
@@ -163,7 +169,8 @@ class Queue {
       this.released()
     }
     // Holds the process open at its end, so the rest of the log reaches a reader that comes back.
-    this.timer = setTimeout(() => this.pump(), RETRY_MS)
+    this.timer = setTimeout(() => this.pump(), this.retryMs)
+    this.retryMs = Math.min(this.retryMs * 2, RETRY_MS)
   }
 
   private released(): void {
