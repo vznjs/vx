@@ -851,6 +851,17 @@ export function gatedOutputs(
       out.set(rooted, { projectDir: n.projectDir, glob: o })
     }
   }
+  // An uncached command drops its project's listing. A folder it made that git
+  // was never asked about had git list each package again in a fresh clone.
+  for (const n of nodes.values()) {
+    if (n.config.cache === true || !outputsOf.has(n.projectName)) continue
+    const rel = relPosix(workspaceRoot, n.projectDir)
+    for (const glob of (n.config.outputs?.files ?? []).flatMap(outputAlternatives)) {
+      const rooted = rel === '' ? glob : `${rel}/${glob}`
+      if (!glob.startsWith('!') && !out.has(rooted))
+        out.set(rooted, { projectDir: n.projectDir, glob })
+    }
+  }
   // A `workspaceFiles` reader reaches other projects' outputs as well, and
   // is keyed late over them unless git ignores them whole too.
   let rootedOutputs: ProjectOutputs | undefined
