@@ -575,6 +575,34 @@ it(
   TIMEOUT,
 )
 
+it.each([1, 2])(
+  'a line typed in a committed page the task goes on from stays once %d commits are undone',
+  async (undone) => {
+    await setUp(
+      `{ build: { exec: { command: 'mkdir -p dist; touch dist/page; grep -v ^made dist/page > t; echo made $(cat src/one) >> t; cat t > dist/page; rm t' },
+         inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true } }`,
+    )
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    await run()
+    commit('dist')
+    await run()
+    await text('dist/page', 'typed\nmade v1')
+    await run()
+    commit('1')
+    await src('one', 'v2')
+    await run()
+    commit('2')
+    await run()
+    G('reset', '-q', `HEAD~${undone}`)
+    for (const v of ['v2', 'v3']) {
+      await src('one', v)
+      await run()
+      expect(holds('page')).toBe(`typed\nmade ${v}`)
+    }
+  },
+  TIMEOUT,
+)
+
 it(
   'the page of a new source stays beside one whose deletion is not committed',
   async () => {

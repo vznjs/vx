@@ -67,12 +67,24 @@ interface Note {
   readonly unsure?: true | 'new'
   /** No command was seen to write it here: this task leaves it alone, or a hit laid it. */
   readonly left?: true
+  /** `bytes` as git names them: one of a commit is told from a user's by it. */
+  readonly blob?: string
+  readonly made?: Made
+}
+
+/**
+ * Bytes a task made here before: git holding them since (staged, committed)
+ * makes them no user's edit once that is undone. Only of a task whose outputs
+ * are cleared: a tool that keeps them finds all as they are.
+ */
+interface Made {
+  readonly bytes: string
   /**
-   * Bytes this task made here before: git holding them since (staged,
-   * committed) makes them no user's edit once that is undone. Only of a task
-   * whose outputs are cleared: a tool that keeps them finds all as they are.
+   * The versions of git's it was made over, by this task alone: each start was
+   * what it had made before. A line of a user's in one of them is in all after
+   * it, so a version older than that is no start for the next command.
    */
-  readonly made?: string
+  readonly over: readonly string[]
 }
 
 /** What a command found of a committed output, noted before it starts. */
@@ -296,7 +308,7 @@ export function noteCommitted(
     /** Git laid another version of it while the command ran, which wrote on: that version is its start. */
     moved?: boolean
     /** `Note.made`, where its note is gone. */
-    made?: string | undefined
+    made?: Made | undefined
   }[],
   git: GitFilesCache | undefined,
   /** The task's outputs are cleared before it runs, and it alone writes them (`Note.made`). */
@@ -322,7 +334,7 @@ export function noteCommitted(
       const before = clears ? (f.made ?? madeBefore(was, at)) : undefined
       const start =
         // Staged as this task made it: git's version, and no edit of a user's.
-        from === undefined || (before !== undefined && before === kept && from.id === at)
+        from === undefined || (before !== undefined && before.bytes === kept && from.id === at)
           ? undefined
           : { id: from.id, ...(at ? { git: at } : {}), ...(kept ? { kept } : {}) }
       const st = lstatOrAbsent(abs)
@@ -335,10 +347,17 @@ export function noteCommitted(
       // Changed twice in a row, it may be saves still: one more pass tells.
       const doubt = unwritten ? unsure : was.unsure === true ? 'new' : undefined
       const bytes = bytesOf(abs)
-      const made = !clears || start !== undefined ? undefined : left === 'laid' ? bytes : before
+      const made =
+        !clears || start !== undefined
+          ? undefined
+          : left === 'laid'
+            ? { bytes, over: [...(before?.over ?? []), ...(at === undefined ? [] : [at])] }
+            : before
+      const blob = clears && start === undefined && at !== undefined ? blobOf(abs, at) : undefined
       const note: Note = {
         at: identityOf(st),
         bytes,
+        ...(blob === undefined ? {} : { blob }),
         ...(made === undefined ? {} : { made }),
         ...(start !== undefined ? { start } : at ? { git: at } : {}),
         ...(left !== undefined && unwritten
@@ -355,12 +374,34 @@ export function noteCommitted(
   }
 }
 
-/** The `made` of a note after `was`, whose command started from git's `at`. */
-function madeBefore(was: Note | undefined, at: string | undefined): string | undefined {
-  if (was === undefined) return undefined
-  // The version git holds since is maybe the one `was` tells of.
-  const wrote = was.start === undefined && was.unsure !== true && was.left !== true
-  return wrote && was.git !== at ? was.bytes : was.made
+/** The `made` of a note after `was`, whose command started from git's `at`; `same`: which holds what `was` tells of. */
+function madeBefore(was: Note | undefined, at: string | undefined, same = false): Made | undefined {
+  if (was === undefined || was.git === at) return was?.made
+  // An edit of a user's went into it, or git's version is of a user's commit.
+  if (was.start !== undefined || was.unsure === true || at === undefined) return undefined
+  if (was.left === true) return was.made?.bytes === was.bytes ? was.made : undefined
+  if (!same && was.blob !== oidOf(at)) return undefined
+  return {
+    bytes: was.bytes,
+    over: [...(was.made?.over ?? []), ...(was.git === undefined ? [] : [was.git])].slice(
+      -MOST_OVER,
+    ),
+  }
+}
+
+/** How many of git's versions a note names: a commit after each build adds one. */
+const MOST_OVER = 50
+
+const oidOf = (held: string): string => held.slice(held.indexOf(':') + 1)
+
+/** What git calls the bytes `abs` holds, where no filter changes them; as long as `like`. */
+function blobOf(abs: string, like: string): string {
+  const link = lstatSync(abs).isSymbolicLink()
+  const bytes = link ? Buffer.from(readlinkSync(abs)) : readFileSync(abs)
+  return new Bun.CryptoHasher(oidOf(like).length === 64 ? 'sha256' : 'sha1')
+    .update(`blob ${bytes.byteLength}\0`)
+    .update(bytes)
+    .digest('hex')
 }
 
 /**
@@ -453,7 +494,7 @@ export function notedCommitted(
       }
       if (note.start === undefined) {
         const { left, made, bytes } = note as Partial<Note>
-        if (left === true && made !== undefined && made === bytes)
+        if (left === true && made?.bytes === bytes && made!.over.includes(f.oid))
           startFromGit(root, f, note as Note, out)
         else if (bytes !== undefined && left !== true)
           old.set(path.join(root, f.rel), { f, note: note as Note })
@@ -474,7 +515,7 @@ export function notedCommitted(
       copyOf(root, old.get(abs)!.f.rel),
     )
     for (const { f, note } of old.values()) {
-      if (note.made !== undefined && note.made === keptBytes(root, f.rel)) {
+      if (note.made?.over.includes(f.oid) === true && note.made.bytes === keptBytes(root, f.rel)) {
         rmSync(copyOf(root, f.rel), { force: true })
         startFromGit(root, f, note, out)
         continue
@@ -498,9 +539,15 @@ function startFromGit(
   note: Note,
   out: Map<string, string | undefined>,
 ): void {
-  const { left: _, ...rest } = note
+  const { left: _, made, ...rest } = note
+  const over = made!.over.slice(0, made!.over.indexOf(f.oid))
   // `unsure`: a copy is kept of what git's version goes over.
-  const now: Note = { ...rest, git: f.oid, unsure: note.unsure ?? 'new' }
+  const now: Note = {
+    ...rest,
+    git: f.oid,
+    unsure: note.unsure ?? 'new',
+    made: { bytes: '', over },
+  }
   try {
     writeFileSync(noteOf(root, f.rel), JSON.stringify(now))
   } catch {
@@ -513,17 +560,10 @@ function startFromGit(
 function heldByGit(files: ReadonlyMap<string, string>): ReadonlySet<string> {
   const out = new Set<string>()
   const filtered: string[] = []
-  const oidOf = (held: string): string => held.slice(held.indexOf(':') + 1)
   for (const [abs, held] of files) {
     try {
       const link = lstatSync(abs).isSymbolicLink()
-      const bytes = link ? Buffer.from(readlinkSync(abs)) : readFileSync(abs)
-      const oid = oidOf(held)
-      const raw = new Bun.CryptoHasher(oid.length === 64 ? 'sha256' : 'sha1')
-        .update(`blob ${bytes.byteLength}\0`)
-        .update(bytes)
-        .digest('hex')
-      if (raw === oid) out.add(abs)
+      if (blobOf(abs, held) === oidOf(held)) out.add(abs)
       else if (!link) filtered.push(abs)
     } catch {
       // Not there, or unreadable: no version of git's.
@@ -925,7 +965,7 @@ export function noteLeftAlone(
 ): void {
   // It started from git's version and was left so: that save was a user's.
   // Nor does a note on other bytes say more; one on these is a task's before it.
-  const users: { abs: string; start?: OwnStart; left: true; made?: string | undefined }[] = []
+  const users: { abs: string; start?: OwnStart; left: true; made?: Made | undefined }[] = []
   for (const rel of rels) {
     const note = read(root, rel)
     if (note === undefined || note.left === true) continue
@@ -941,14 +981,14 @@ export function noteLeftAlone(
     rmSync(noteOf(root, rel), { force: true })
     // Committed since: with no note, the entry of the run it was saved in
     // calls it the task's once that commit is undone.
-    if (same && committed) users.push({ abs, left: true, made: madeBefore(note, clean) })
+    if (same && committed) users.push({ abs, left: true, made: madeBefore(note, clean, true) })
     // Saved while a command ran that then failed, say: the user's text is what
     // the next one starts from. Noted with git's version, that was laid over it.
     else if (same && clean === undefined) {
       const id = storedOids([abs]).get(abs)
       if (id === undefined) continue
       const oid = git?.stagedOid(abs)
-      const made = clears && oid === id ? madeBefore(note, oid) : undefined
+      const made = clears && oid === id ? madeBefore(note, oid, true) : undefined
       if (made !== undefined) {
         users.push({ abs, left: true, made })
         continue
