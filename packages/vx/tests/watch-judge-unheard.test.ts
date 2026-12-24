@@ -283,3 +283,48 @@ it('inputs a run rewrites a cycle apart end the chain together', async () => {
   // The chain has ended: a run that moves one again starts another.
   expect(cycle([a])).toBe('a.txt')
 })
+
+// A person tries a line and undoes it while a build runs, then once more in the
+// next: taken for the task's own rewrite, the output of the second try stood.
+// One heard half-written, a server's file and a task's output still come to
+// rest after the second run, a tool that takes its time after the fourth.
+it.each([
+  ['a person', false, false, 250, 4],
+  ['a tool', false, false, 0, 2],
+  ['a server', true, false, 250, 2],
+  ['a generator', false, true, 250, 2],
+])(
+  'an input %s moves and puts back in every run ends the chain',
+  async (_, held, output, stands, runs) => {
+    const a = path.join(root, 'a.txt')
+    await writeFile(a, 'two')
+    const judge = new ChangeJudge({
+      workspaceRoot: root,
+      armedAt: fsClockNow(root),
+      held: () => held,
+      uncached: () => new Set(),
+      existedAtArm: new Set([a]),
+      trackedAtArm: new Set(),
+      input: () => true,
+      declaredOutput: () => output,
+    })
+    judge.seed(a)
+    let ran = 0
+    do {
+      ran++
+      const windows = commandWindows()
+      judge.cycle = { from: fsClockNow(root), to: Infinity, windows }
+      await Bun.sleep(20)
+      const close = windows.open('build', root, 'project')
+      for (const text of ['try', 'two']) {
+        await writeFile(a, text)
+        judge.pending.set(a, 'a.txt')
+        judge.sawEvent(a)
+        if (text === 'try') await Bun.sleep(stands)
+      }
+      close()
+      judge.drifted([])
+    } while (judge.judge() !== undefined && ran < 9)
+    expect(ran).toBe(runs)
+  },
+)
