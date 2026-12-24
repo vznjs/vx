@@ -622,6 +622,7 @@ async function changedPaths(
   )
   const { dirLinks, behind, links } = await unseenChanges(
     args,
+    base,
     changed,
     diffed.links,
     untracked,
@@ -720,6 +721,7 @@ async function submodulesWhere(
  */
 async function unseenChanges(
   args: AffectedArgs,
+  base: string,
   changed: string[],
   diffedLinks: readonly string[],
   untracked: readonly string[],
@@ -742,10 +744,11 @@ async function unseenChanges(
   ])
   const links = ignored.length === 0 ? tracked : [...new Set([...tracked, ...ignored])]
   const dirLinkSet = new Set<string>()
+  const led = new Set<string>()
   // A link only its target moved: git's bytes for it did not change.
   const listed = new Set(changed)
   const behind = (
-    await linkedChanges(args.workspaceRoot, links, changed, dirLinkSet, await caseArgs)
+    await linkedChanges(args.workspaceRoot, links, changed, dirLinkSet, led, await caseArgs)
   ).filter((l) => !listed.has(l))
   changed.push(...behind)
   // A path git was told not to look at (`--assume-unchanged`,
@@ -770,6 +773,15 @@ async function unseenChanges(
     dirLinkSet,
     new Set([...diffedLinks, ...untracked]),
   )
+  // Now a file, or a folder of its own: what was behind it is no input any more.
+  const asked = [...diffedLinks.filter((l) => changed.includes(l)), ...led]
+  for (const l of await ledToFolder(
+    args.workspaceRoot,
+    base,
+    asked.filter((l) => !dirLinks.has(l)),
+    led,
+  ))
+    dirLinks.add(l)
   return { dirLinks, behind, links }
 }
 
@@ -1703,6 +1715,8 @@ async function linkedChanges(
   changed: readonly string[],
   /** Given each link to a directory. */
   dirs: Set<string>,
+  /** Given each link to a file whose way there moved: it may have led to a folder. */
+  led: Set<string>,
   /** `gitCaseArgs`, for the ignored listing. */
   caseArgs: readonly string[],
 ): Promise<string[]> {
@@ -1743,6 +1757,7 @@ async function linkedChanges(
     // A link on the way there moved: the same path is another file now.
     if ((await linksOnTheWay(realRoot, link, targets)).links.some((l) => moved.has(l))) {
       out.push(link)
+      if (!dir) led.add(link)
       continue
     }
     const rel = path.relative(realRoot, real)
@@ -1784,6 +1799,8 @@ async function linkedChanges(
     before = left.length
     left = left.filter((l) => {
       if (!hit(l)) return true
+      // A file where a folder was: the diff names what the folder held.
+      if (changedIn.has(l.target)) dirs.add(l.link)
       out.push(l.link)
       mark(l.link)
       return false
@@ -1816,6 +1833,38 @@ async function changedDirLinks(
     }),
   )
   return out
+}
+
+/**
+ * Those of `links` that led to a folder at `base`, as its tree says. One it
+ * can't follow (out of the repository, an ignored target) counts; so does one of
+ * `led` it does not hold, a link git ignores.
+ */
+async function ledToFolder(
+  workspaceRoot: string,
+  base: string,
+  links: readonly string[],
+  led: ReadonlySet<string>,
+): Promise<readonly string[]> {
+  // The names go in a line each.
+  const asked = links.filter((l) => !l.includes('\n'))
+  if (asked.length === 0) return links
+  const proc = spawnGit(
+    ['cat-file', '--batch-check=%(objecttype)', '--follow-symlinks'],
+    workspaceRoot,
+    Buffer.from(asked.map((l) => `${base}:./${l}\n`).join('')),
+  )
+  const [text, exit] = await Promise.all([new Response(proc.stdout).text(), proc.exited])
+  // `symlink 6` and the like: where the link led is on a line of its own.
+  const said = text
+    .replace(/^((?:symlink|dangling|loop|notdir) \d+)\n.*$/gm, '$1')
+    .split('\n')
+    .slice(0, -1)
+  if (exit !== 0 || said.length !== asked.length) return links
+  const no = new Set(
+    asked.filter((l, i) => said[i] === 'blob' || (said[i]!.endsWith(' missing') && !led.has(l))),
+  )
+  return links.filter((l) => !no.has(l))
 }
 
 /** A link now to anything but a file, or a path that is gone (a deleted link). */

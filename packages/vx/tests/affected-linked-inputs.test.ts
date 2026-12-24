@@ -133,6 +133,68 @@ describe('--affected and a symlinked input', () => {
     expect([...(moved.dirLinksIn?.get('b') ?? [])]).toEqual(['src/d'])
   })
 
+  // `src/d/**` read files there before, and a config's globs match below no
+  // plain file or folder.
+  describe('a link to a folder that leads to one no more is a folder to a glob', () => {
+    const at = (p: string) => path.join(root, p)
+    const linkNow = async (to: string, p: string) => {
+      await rm(at(p))
+      await symlink(to, at(p))
+    }
+    it.each<[string, string[], () => Promise<unknown>]>([
+      [
+        'replaced by a file',
+        ['src/d'],
+        async () => {
+          await rm(at('packages/a/src/d'))
+          await writeFile(at('packages/a/src/d'), 'f')
+        },
+      ],
+      [
+        'replaced by a folder',
+        ['src/d'],
+        async () => {
+          await rm(at('packages/a/src/d'))
+          await mkdir(at('packages/a/src/d'))
+          await writeFile(at('packages/a/src/d/z.txt'), 'z')
+        },
+      ],
+      ['pointed at a file', ['src/d'], () => linkNow('../../../shared/x.txt', 'packages/a/src/d')],
+      ['pointed at a file on the way', ['src/way'], () => linkNow('x.txt', 'shared/cur')],
+      [
+        'its folder replaced by a file',
+        ['src/d', 'src/way'],
+        async () => {
+          await rm(at('shared/d'), { recursive: true })
+          await writeFile(at('shared/d'), 'f')
+        },
+      ],
+      // CONTROL: a link to a file never held anything.
+      ['a file link moved', [], () => linkNow('../../../shared/d/y.txt', 'packages/a/src/x.txt')],
+      ['a file link moved on the way', [], () => linkNow('d/y.txt', 'shared/file')],
+    ])('%s', async (_, want, change) => {
+      await symlink('d', at('shared/cur'))
+      await symlink('x.txt', at('shared/file'))
+      await symlink('../../../shared/d', at('packages/a/src/d'))
+      await symlink('../../../shared/cur', at('packages/a/src/way'))
+      await symlink('../../../shared/x.txt', at('packages/a/src/x.txt'))
+      await symlink('../../../shared/file', at('packages/a/src/file'))
+      commit()
+      await change()
+      gitIn(root)('add', '-A')
+      const c = await changes()
+      expect([...c.projects]).toEqual(['a'])
+      expect([...(c.dirLinksIn?.get('a') ?? [])].sort()).toEqual(want)
+    })
+
+    it('out of the repository, where its base says nothing', async () => {
+      await symlink(outside, at('packages/a/src/d'))
+      commit()
+      await linkNow('../../../shared/x.txt', 'packages/a/src/d')
+      expect([...((await changes()).dirLinksIn?.get('a') ?? [])]).toEqual(['src/d'])
+    })
+  })
+
   it('a link the disk refuses to follow counts as changed', async () => {
     // Any error but "leads nowhere": a name too long is one no user or disk changes.
     await symlink('n'.repeat(300), path.join(root, 'packages/a/src/y.txt'))
