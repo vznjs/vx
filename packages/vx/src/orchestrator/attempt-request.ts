@@ -240,9 +240,14 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
     local && !policy.cacheable && node.config.inputs !== undefined
       ? async () => (await describeTaskInputs(hashArgsOf(args))).inputs.files.map((f) => f.path)
       : undefined
+  const committedOutputs = local && policy.sandboxed ? m.guard.committedOutputs : undefined
   return {
     ...base,
-    sandbox: inputFiles === undefined ? sandbox : { ...sandbox, inputFiles },
+    sandbox: {
+      ...sandbox,
+      ...(inputFiles === undefined ? {} : { inputFiles }),
+      ...(committedOutputs === undefined ? {} : { committedOutputs }),
+    },
     signal: m.signal.request(local),
   }
 }
@@ -382,15 +387,23 @@ function grantedElsewhere(
   const root = toRealPath(workspaceRoot)
   const home = toRealPath(reader.projectDir)
   const keyed = claimsOf(reader.config.inputs, reader.projectDir, workspaceRoot)
-  const out = new Map<string, { tasks: string[]; claimed: Claim[] }>()
+  const covered = (at: string, near: readonly Claim[]): boolean =>
+    near.some(
+      (c) =>
+        whole(c) &&
+        atOrUnder(at, c.head) &&
+        !c.except.some((e) => atOrUnder(at, e.head) || atOrUnder(e.head, at)),
+    )
+  const claimsOfTask = (d: Writer): Claim[] => [
+    ...claimsOf(d.config.outputs, d.projectDir, workspaceRoot),
+    ...claimsOf(d.config.inputs, d.projectDir, workspaceRoot),
+  ]
+  // What a task's own globs hold, nearly every grant, is asked no further.
+  const open = new Map<string, Set<string>>()
   for (const d of readable) {
     const writes = d.config.exec?.sandbox?.allow?.write ?? []
     if (writes.length === 0) continue
-    const claims = [
-      ...keyed,
-      ...claimsOf(d.config.outputs, d.projectDir, workspaceRoot),
-      ...claimsOf(d.config.inputs, d.projectDir, workspaceRoot),
-    ]
+    const own = [...keyed, ...claimsOfTask(d)]
     for (const w of writes) {
       const head = grantPrefix(w)
       const at = toRealPath(
@@ -400,21 +413,44 @@ function grantedElsewhere(
       )
       if (at === root || !atOrUnder(at, root) || atOrUnder(home, at)) continue
       if (atOrUnder(toRealPath(d.projectDir), at)) continue
-      const reaches = (c: Pattern) => atOrUnder(at, c.head) || atOrUnder(c.head, at)
-      const near = claims.filter(reaches)
-      if (near.some((c) => whole(c) && atOrUnder(at, c.head) && !c.except.some(reaches))) continue
-      const was = out.get(at)
-      const claimed = new Map((was?.claimed ?? []).map((c) => [JSON.stringify(c), c]))
-      for (const c of near) claimed.set(JSON.stringify(c), c)
-      out.set(at, {
-        tasks: [...new Set([...(was?.tasks ?? []), d.id])],
-        claimed: [...claimed.values()],
-      })
+      if (covered(at, own)) continue
+      const tasks = open.get(at)
+      if (tasks === undefined) open.set(at, new Set([d.id]))
+      else tasks.add(d.id)
     }
   }
-  const all = [...out]
-  return {
-    reads: all.map(([p, { tasks }]) => ({ path: p, tasks })),
-    claims: all.flatMap(([p, { claimed }]) => claimed.map((c) => ({ ...c, path: p }))),
+  if (open.size === 0) return { reads: [], claims: [] }
+  // Every folded task's globs hold files too: `js`, granted `dist/*.js`,
+  // reaches the `dist/types` that `types` declares. Looked up by folder, as
+  // each grant asked of each claim is the square of the graph.
+  const claims = new Map(
+    [...keyed, ...readable.flatMap(claimsOfTask)].map((c) => [JSON.stringify(c), c]),
+  )
+  const from = new Map<string, Claim[]>()
+  const below = new Map([...open.keys()].map((at): [string, Claim[]] => [at, []]))
+  for (const c of claims.values()) {
+    const same = from.get(c.head)
+    if (same === undefined) from.set(c.head, [c])
+    else same.push(c)
+    for (const dir of foldersAbove(c.head)) below.get(dir)?.push(c)
   }
+  const reads: Array<{ path: string; tasks: string[] }> = []
+  const noted: UnkeyedClaim[] = []
+  for (const [at, tasks] of open) {
+    const near = [
+      ...[at, ...foldersAbove(at)].flatMap((dir) => from.get(dir) ?? []),
+      ...below.get(at)!,
+    ]
+    if (covered(at, near)) continue
+    reads.push({ path: at, tasks: [...tasks] })
+    for (const c of near) noted.push({ ...c, path: at })
+  }
+  return { reads, claims: noted }
+}
+
+/** The folders above `p`, nearest first. */
+function foldersAbove(p: string): string[] {
+  const out: string[] = []
+  for (let d = p, up = path.dirname(d); up !== d; d = up, up = path.dirname(d)) out.push(up)
+  return out
 }

@@ -212,6 +212,15 @@ describe.skipIf(!available || process.platform !== 'linux')('many granted files'
     }
   }, 30_000)
 
+  // More than bwrap takes one by one, and more than vx copies otherwise: the
+  // task never started.
+  it('run where they are thousands of large ones', async () => {
+    const b = await box({ ...many('img', 5500, 'png'), 'img/notes.md': '' })
+    for (let i = 0; i < 5500; i++) truncateSync(path.join(b.dir, `img/m${i}.png`), 40_000)
+    const r = await b.task('ls img | wc -l', { read: ['img/**/*.png'] })
+    expect([r.status, r.out]).toEqual(['success', '5500\n'])
+  }, 60_000)
+
   // Beside the stores: `/tmp` may run no program, and nothing ever removed
   // what a killed run left there.
   it('are copied beside the stores, where a killed run’s are removed later', async () => {

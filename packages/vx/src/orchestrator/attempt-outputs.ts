@@ -741,6 +741,25 @@ export class OutputGuard {
     this.found.drop()
   }
 
+  /** The committed outputs the command starts from (`ExecuteSandbox.committedOutputs`), where there are any. */
+  get committedOutputs(): ReadonlySet<string> | undefined {
+    return this.starts === undefined || this.starts.size === 0
+      ? undefined
+      : new Set(this.starts.keys())
+  }
+
+  /**
+   * `foreign` (`ExecuteResult.foreignOutputs`) without the committed outputs the
+   * command started from: git or a user wrote those over while a sandbox held
+   * the command's own. The task did write them, and no entry may hold them.
+   */
+  notOvertaken(foreign: readonly string[]): readonly string[] {
+    const over = foreign.filter((f) => this.starts?.has(f) === true)
+    if (over.length === 0) return foreign
+    this.late ??= over[0]
+    return foreign.filter((f) => !over.includes(f))
+  }
+
   /** Whether the pass is not what its key names, or the files on disk make: an edit was made or put back beside it. */
   get editedMeanwhile(): boolean {
     return (
@@ -1636,7 +1655,7 @@ export function writtenUnderGrants(
   }
   for (const g of grants) {
     if (g === '' || path.isAbsolute(g) || g.startsWith('~')) continue
-    const abs = path.resolve(projectDir, grantPrefix(g))
+    const abs = path.resolve(projectDir, literalPath(g) ?? grantPrefix(g))
     if (abs === projectDir || !abs.startsWith(`${projectDir}${path.sep}`)) continue
     if (abs.split(path.sep).includes('node_modules')) continue
     walk(abs)

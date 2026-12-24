@@ -399,3 +399,28 @@ describe.skipIf(!linux || !(await sandboxAvailable('ignored route folder')))(
     })
   },
 )
+
+// The folder was there, made for the grant: the copy landed in `gen/pub`.
+it.skipIf(!linux || !(await sandboxAvailable('output in a route folder')))(
+  'a command starts without its output folder in app/[id]/ too',
+  async () => {
+    const b = await makeBox({ 'pub/a.png': 'a', 'app/[id]/page.tsx': '' })
+    try {
+      const allow = { read: ['./'], write: ['app/\\[id\\]/gen/'] }
+      const task = {
+        inputs: { files: ['pub/**'] },
+        outputs: { files: ['app/\\[id\\]/gen'] },
+        cache: true,
+      }
+      const r = await b.task("cp -r pub 'app/[id]/gen'", allow, { task })
+      expect([r.status, r.lines, b.read('app/[id]/gen/a.png')]).toEqual(['success', [], 'a'])
+      // The sources beside it, just checked out, are not its writes.
+      const none = await b.task(': wrote nothing', allow, { task })
+      expect(none.status).toBe('failed')
+      expect(none.said).toContain('outputs matched no files')
+      expect(none.said).not.toContain('it wrote app/')
+    } finally {
+      await rm(b.root, { recursive: true, force: true })
+    }
+  },
+)

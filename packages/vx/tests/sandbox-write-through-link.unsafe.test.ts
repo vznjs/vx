@@ -5,10 +5,11 @@
 // target, "Read-only file system". No violation, no fix, and a warning
 // telling the user to move the write grant (`real`) out of `.`. A link a
 // read grant's punch meets is laid as a link now (`punchedLinks`).
-import { realpathSync, symlinkSync } from 'node:fs'
+import { mkdirSync, realpathSync, symlinkSync } from 'node:fs'
 import { mkdir, readdir, readFile, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
+import { makeBox } from './helpers/box.js'
 import { run } from './helpers/orchestrator.js'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
@@ -257,6 +258,68 @@ describe.skipIf(!available || process.platform !== 'linux')(
     it('writes through it', async () => {
       expect(await outcome('echo w > ../../sh/w', { write: ['../../sh/'] }), said).toBe('success')
       expect(await readFile(path.join(root, 'sh-real', 'w'), 'utf8')).toBe('w\n')
+    })
+  },
+)
+
+// The records were judged once the command had ended, by the link that then
+// lay where a file had been: a right build was told to grant its sources.
+describe.skipIf(process.platform !== 'linux' || !(await sandboxAvailable('file then link')))(
+  'a link the task puts where it wrote a file',
+  () => {
+    const run = async (command: string, write: string[], more: object = {}) => {
+      const b = await makeBox({ 'src/a.txt': 'a\n' })
+      try {
+        mkdirSync(path.join(b.dir, 'dist'))
+        symlinkSync('../src/a.txt', path.join(b.dir, 'dist/old'))
+        const allow = { read: ['src/', ...write], write }
+        const r = await b.task(command, allow, { task: { inputs: { files: [] }, ...more } })
+        return [r.status, r.lines.filter((l) => l.includes('no grant covers')).length]
+      } finally {
+        await rm(b.root, { recursive: true, force: true })
+      }
+    }
+    it.each([
+      ['a file', 'echo one > dist/x; ln -sf ../src/a.txt dist/x'],
+      ['a folder', 'mkdir dist/s; cp src/a.txt dist/s/; rm -r dist/s; ln -s ../src dist/s'],
+      ['a moved folder', 'mkdir dist/s; echo > dist/s/n; mv dist/s dist/t; ln -s ../src dist/s'],
+    ])('is no write to its sources: %s', async (_, command) => {
+      expect(await run(command, ['dist/'])).toEqual(['success', 0])
+    })
+    it('CONTROL: a write through the link is refused', async () => {
+      const command = 'ln -s ../src/a.txt dist/x; echo two 2>/dev/null > dist/x; true'
+      expect(await run(command, ['dist/'])).toEqual(['failed', 1])
+    })
+    // `*.txt` in the task's folder has it bound whole: the write lands.
+    it('CONTROL: so is one that landed through a link of an earlier run', async () => {
+      const command = 'echo two > dist/old; ln -sf ../src/a.txt dist/old'
+      const kept = { outputs: { files: ['dist/**'], clean: false } }
+      expect(await run(command, ['dist/', 'n.txt'], kept)).toEqual(['failed', 1])
+    })
+    // Neither the link there now nor its target's date says what it was then.
+    it.each([
+      [
+        'with the target dated back',
+        'echo two > dist/old; touch -d @0 dist/old; ln -sf ../src/a.txt dist/old',
+      ],
+      [
+        'through a folder moved in',
+        'mkdir dist/t; ln -s ../../src dist/t/d; mv dist/t dist/u; mv dist/e dist/u/d/a.txt; rm dist/u/d; ln -s ../../src dist/u/d',
+      ],
+    ])('CONTROL: so is one the task hides %s', async (_, command) => {
+      const kept = { outputs: { files: ['dist/**'], clean: false } }
+      const [status] = await run(`echo evil > dist/e; ${command}`, ['dist/', 'n.txt'], kept)
+      expect(status).toBe('failed')
+    })
+    it('CONTROL: so is one refused through such a link, which the task then makes anew', async () => {
+      const kept = { outputs: { files: ['dist/**'], clean: false } }
+      const link = 'ln -sf ../src/a.txt dist/old'
+      expect(await run(`echo two 2>/dev/null > dist/old; ${link}`, ['dist/'], kept)).toEqual([
+        'failed',
+        1,
+      ])
+      const own = `rm dist/old; echo two > dist/old; ${link}`
+      expect(await run(own, ['dist/'], kept)).toEqual(['success', 0])
     })
   },
 )

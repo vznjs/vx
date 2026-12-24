@@ -142,6 +142,8 @@ export interface SandboxedRunArgs {
   readonly ownedOutputs?: readonly string[]
   /** `ExecuteRequest.outputs.shared`: what is staged must leave the files' change times alone. */
   readonly sharedOutputs?: true
+  /** `ExecuteSandbox.committedOutputs`. */
+  readonly committedOutputs?: ReadonlySet<string>
   /** `ExecuteSandbox.outputOwners`. */
   readonly outputOwners?: ExecuteSandbox['outputOwners']
   /** A cached task's keyed files (`TaskInputs.files`, workspace-relative), for the note on a hollow pass. */
