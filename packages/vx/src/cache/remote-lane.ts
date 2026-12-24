@@ -285,7 +285,10 @@ export class RemoteLane {
     if (remote.hasMany === undefined) return null
     let found: unknown
     try {
-      found = await this.asked('hasMany', () => remote.hasMany!(hashes))
+      found = await this.bounded(
+        'hasMany',
+        this.asked('hasMany', () => remote.hasMany!(hashes)),
+      )
     } catch (err) {
       this.report('probe', batchOf(hashes), err)
       return null
