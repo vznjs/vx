@@ -231,7 +231,8 @@ async function classify(args: ShortCircuitArgs): Promise<ShortCircuit> {
       }
       if (at !== undefined) {
         writeRunKeys(args, at, { stableKeys, uncachedKeys })
-        writeRunDelta(args, at, derivation)
+        // A task no token names is derived again next run whatever it says here.
+        if (delta?.edited !== false) writeRunDelta(args, at, derivation)
       }
     }
   } catch {

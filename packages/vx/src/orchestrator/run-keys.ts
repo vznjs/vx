@@ -4,9 +4,10 @@
 // the per-task walk itself, not the files.
 //
 // The token is everything `deriveStableKeys` reads (`RUN_PARTS`,
-// `NODE_PARTS`, each node's files token, the declared env values). A run
-// the token cannot vouch for (a keyless or runtime-probed task, a
-// declaration no files token covers) derives as before.
+// `NODE_PARTS`, each node's files token, the declared env values). A task
+// the token cannot vouch for (a keyless or runtime-probed one, a declaration no
+// files token covers) is derived every run with what folds it, and no other: one
+// `runtime` probe had every key of the run derived again.
 
 import { readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
@@ -113,7 +114,10 @@ export interface RunKeys {
 /** Where a run's keys are remembered: the selection's row, under its token. */
 export interface RunKeysAt {
   id: string
-  token: string
+  /** Undefined where a task is `unvouched`. */
+  token: string | undefined
+  /** The tasks no token names: their keys are derived every run. */
+  unvouched: readonly string[]
   /**
    * The token less each node's files, and each node's files token, when a
    * remembered graph fixes every edge and config (`graph`): an edit then
@@ -125,7 +129,8 @@ export interface RunKeysAt {
 
 /**
  * The memo row's name (the selection) and the token its keys stand for, or
- * undefined when a node's key reads something the token cannot name.
+ * undefined when a node's key reads something the token cannot name and no
+ * remembered graph lets the rest stand without it.
  */
 export function runKeysToken(args: RunKeysArgs): RunKeysAt | undefined {
   if (args.hashCache.folds === undefined) return undefined
@@ -159,13 +164,14 @@ export function runKeysToken(args: RunKeysArgs): RunKeysAt | undefined {
     return text
   }
   const filesAt: number[] = []
+  const unvouched: string[] = []
   for (const node of args.nodes.values()) {
     const cfg = node.config
-    if (isKeyless(cfg)) return undefined
     const inputs = cfg.inputs
-    if ((inputs?.runtime?.length ?? 0) > 0 || (inputs?.workspaceRuntime?.length ?? 0) > 0) {
-      return undefined
-    }
+    let vouched =
+      !isKeyless(cfg) &&
+      (inputs?.runtime?.length ?? 0) === 0 &&
+      (inputs?.workspaceRuntime?.length ?? 0) === 0
     // A files token in full is a root, a declaration and a digest, ~200
     // characters per node, joined and hashed again: 2 MB of token at 8,002
     // tasks. Each distinct one is hashed once instead, and the node names that
@@ -176,11 +182,12 @@ export function runKeysToken(args: RunKeysArgs): RunKeysAt | undefined {
       // does: a committed file under it is keyed. The files token carries
       // the workspace files a declaration lists as well.
       if (
-        inputs.files === undefined ||
-        inputs.files.some((e) => !e.startsWith('!')) ||
-        (cfg.outputs?.files?.some((e) => !e.startsWith('!')) ?? false) ||
-        (cfg.outputs?.workspaceFiles?.some((e) => !e.startsWith('!')) ?? false) ||
-        (inputs.workspaceFiles?.some((e) => !e.startsWith('!')) ?? false)
+        vouched &&
+        (inputs.files === undefined ||
+          inputs.files.some((e) => !e.startsWith('!')) ||
+          (cfg.outputs?.files?.some((e) => !e.startsWith('!')) ?? false) ||
+          (cfg.outputs?.workspaceFiles?.some((e) => !e.startsWith('!')) ?? false) ||
+          (inputs.workspaceFiles?.some((e) => !e.startsWith('!')) ?? false))
       ) {
         const declared = declarationOf(cfg)
         let byDeclared = tokens.get(node.projectName)
@@ -193,13 +200,17 @@ export function runKeysToken(args: RunKeysArgs): RunKeysAt | undefined {
             nestedProjectDirs: args.nestedDirsByProject.get(node.projectName) ?? [],
             gitFilesCache: args.gitFilesCache,
           })
-          if (full === undefined) return undefined
-          token = xxh3hex(full)
+          token = full === undefined ? '' : xxh3hex(full)
           byDeclared.set(declared, token)
         }
         files = token
+        vouched = token !== ''
       }
       for (const name of expandEnvNames(inputs.env ?? [])) envNames.add(name)
+    }
+    if (!vouched) {
+      if (graph === undefined) return undefined
+      unvouched.push(node.id)
     }
     ids.push(node.id)
     if (!nodeParts.push(node, args.hashCache, parts)) return undefined
@@ -211,7 +222,11 @@ export function runKeysToken(args: RunKeysArgs): RunKeysAt | undefined {
     parts.push(value === undefined ? name : `${name}=${value}`)
   }
   const selection = xxh3hex(ids.join('\0'))
-  const at: RunKeysAt = { id: `\0run\0${selection}`, token: xxh3hex(parts.join('\0')) }
+  const at: RunKeysAt = {
+    id: `\0run\0${selection}`,
+    token: unvouched.length > 0 ? undefined : xxh3hex(parts.join('\0')),
+    unvouched,
+  }
   if (graph !== undefined) {
     let delta: { global: string; files: Map<string, string> } | undefined
     at.delta = () => {
@@ -246,8 +261,9 @@ interface KeysRow {
 /** The keys remembered under `token`, mapped back onto this run's nodes. */
 export function readRunKeys(
   args: RunKeysArgs,
-  at: { id: string; token: string },
+  at: Pick<RunKeysAt, 'id' | 'token'>,
 ): RunKeys | undefined {
+  if (at.token === undefined) return undefined
   const row = args.hashCache.folds?.get(at.id, at.token)
   if (row === undefined) return undefined
   let parsed: KeysRow
@@ -298,13 +314,14 @@ const deltaId = (at: RunKeysAt): string => `\0rund\0${at.id.slice('\0run\0'.leng
 
 /**
  * The last derivation under this run's global token, and the tasks whose
- * keys may have moved since: each one whose files token did, and every task
- * folding one of theirs. Undefined when no such derivation is remembered.
+ * keys may have moved since: each one whose files token did or that no token
+ * names, and every task folding one of theirs. `edited`: whether a files token
+ * moved. Undefined when no such derivation is remembered.
  */
 export function readRunDelta(
   args: RunKeysArgs,
   at: RunKeysAt,
-): { derivation: RunDerivation; dirty: Set<string> } | undefined {
+): { derivation: RunDerivation; dirty: Set<string>; edited: boolean } | undefined {
   if (at.delta === undefined) return undefined
   const { global, files } = at.delta()
   const row = args.hashCache.folds?.get(deltaId(at), global)
@@ -318,6 +335,8 @@ export function readRunDelta(
   const was = new Map(parsed.f)
   const dirty = new Set<string>()
   for (const [id, token] of files) if (was.get(id) !== token) dirty.add(id)
+  const edited = dirty.size > 0
+  for (const id of at.unvouched) dirty.add(id)
   const dependants = new Map<string, string[]>()
   for (const node of args.nodes.values()) {
     for (const dep of node.deps) {
@@ -337,6 +356,7 @@ export function readRunDelta(
   return {
     derivation: { keys: new Map(parsed.k), stable: parsed.s, uncached: parsed.u },
     dirty,
+    edited,
   }
 }
 
@@ -354,10 +374,10 @@ export function writeRunDelta(args: RunKeysArgs, at: RunKeysAt, derivation: RunD
 
 export function writeRunKeys(
   args: RunKeysArgs,
-  at: { id: string; token: string },
+  at: Pick<RunKeysAt, 'id' | 'token'>,
   keys: RunKeys,
 ): void {
-  if (args.hashCache.folds === undefined) return
+  if (args.hashCache.folds === undefined || at.token === undefined) return
   const place = new Map<string, number>()
   for (const id of args.nodes.keys()) place.set(id, place.size)
   const row: KeysRow = { s: [], h: [], u: [], k: [] }

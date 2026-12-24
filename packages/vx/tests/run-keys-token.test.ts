@@ -109,7 +109,7 @@ it('moves the token for each ingredient of a files token', () => {
   ): { token: string; files: string; global: string } => {
     const got = runKeysToken(args(nodesOf(config), opts))!
     const delta = got.delta!()
-    return { token: got.token, files: delta.files.get('a#t0')!, global: delta.global }
+    return { token: got.token!, files: delta.files.get('a#t0')!, global: delta.global }
   }
   const base = at()
   // CONTROL: the same facts, the same token.

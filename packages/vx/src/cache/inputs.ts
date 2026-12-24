@@ -237,12 +237,13 @@ export function filesToken(
     cache.snapshotFor(args.projectDir, plan.positiveGlobs, plan.isExcluded) ??
     projectListing(args.projectDir, args.workspaceRoot, cache).files
   const digest = cache.filesDigest(args.projectDir, snapshot)
-  if (
-    digest === undefined ||
-    ignoredReach(plan, snapshot, { dir: args.projectDir, cache }).length > 0
-  )
-    return undefined
-  return `${args.workspaceRoot}\0${filesMemoKey(args.projectDir, plan, args.ownOutputs, args.ownWorkspaceOutputs ?? [], args.nestedProjectDirs)}\0${digest}${ws}`
+  if (digest === undefined) return undefined
+  // An optional file or folder the project lacks: named by its own state, as
+  // `workspaceFilesToken` does.
+  const unlisted = ignoredReach(plan, snapshot, { dir: args.projectDir, cache })
+  const beside = unlisted.length === 0 ? '' : cache.unlistedRecords(args.projectDir, unlisted)
+  if (beside === undefined) return undefined
+  return `${args.workspaceRoot}\0${filesMemoKey(args.projectDir, plan, args.ownOutputs, args.ownWorkspaceOutputs ?? [], args.nestedProjectDirs)}\0${digest}${beside === '' ? '' : `\0beside${beside}`}${ws}`
 }
 
 /**

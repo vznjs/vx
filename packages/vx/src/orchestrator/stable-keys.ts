@@ -745,6 +745,12 @@ export async function rederiveKeys(
   keys: Map<string, string>,
   dirty: ReadonlySet<string>,
 ): Promise<void> {
+  // Side by side, as the whole walk asks them; one that waits for its writers is not.
+  if (args.probesAfterWrites === undefined)
+    askProbes(
+      [...keys.keys()].flatMap((id) => (dirty.has(id) ? [args.nodes.get(id)!] : [])),
+      (n) => hashInputs(args, n, []),
+    )
   for (const [id] of keys) {
     if (!dirty.has(id)) continue
     const node = args.nodes.get(id)!
