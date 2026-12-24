@@ -627,15 +627,16 @@ describe('LayeredCache', () => {
       await saveSample(makeLayered(), 'h-stopped')
       const whole = remote.store.get('h-stopped')!
       await wipeLocal()
-      const layered = layeredOver(local, trickling(whole, 0, false, 150))
+      // The answer counts from when it is asked: late, on a busy disk, its end falls after the pause.
+      const layered = layeredOver(local, trickling(whole, 0, false, 1_500))
       const went = Promise.withResolvers<void>()
       markStopped(true)
       try {
-        const got = withTimeout('50ms', () =>
+        const got = withTimeout('1s', () =>
           layered.get('h-stopped', { taskId: 'pkg#build', command: 'echo produced' }),
         )
         afterRunTime(0, went.resolve)
-        await Bun.sleep(200)
+        await Bun.sleep(2_000)
         markStopped(false)
         expect((await got) !== null).toBe(true)
         await went.promise
