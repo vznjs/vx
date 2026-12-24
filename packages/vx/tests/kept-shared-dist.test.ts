@@ -524,3 +524,46 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a build that fails after its committed dist was deleted leaves no page out of the next',
+  async () => {
+    await setUp(
+      `{ build: ${task('js', "inputs: { files: ['src/**'] },").replaceAll('.rec-js', 'dist/.rec').replace("'bun", "'mkdir -p dist; [ -e dist/.rec ] || echo {} > dist/.rec; bun")} }`,
+    )
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\ndie\n')
+    await run()
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    await src('one', 'v2')
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await writeFile(path.join(app, 'die'), 'exit')
+    await run(1)
+    await run()
+    expect(dist()).toEqual(['.rec', 'one.js', 'two.js'])
+    expect(holds('one.js')).toBe('v2')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page of a deleted source stays away once the committed dist tasks share is deleted',
+  async () => {
+    const cleared = (ext: string, more: string): string =>
+      task(ext, more).replaceAll('.rec-', 'dist/.rec-').replace(', clean: false', '')
+    await setUp(`{
+      js: ${cleared('js', "inputs: { files: ['src/**'] },")},
+      build: ${cleared('d', "dependsOn: ['js'], inputs: { files: ['src/**', 'types/**'] },")},
+    }`)
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    await run()
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    await unlink(path.join(app, 'src/two'))
+    await run()
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await run()
+    expect(dist()).toEqual(['.rec-d', '.rec-js', 'one.d', 'one.js'])
+  },
+  TIMEOUT,
+)

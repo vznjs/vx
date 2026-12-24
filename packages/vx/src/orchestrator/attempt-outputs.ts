@@ -293,6 +293,7 @@ export class OutputGuard {
       // The key folded what the command starts from (git's version, or an
       // edit of the user's), not the bytes an earlier build left: one that
       // reads or appends to them saves what a clean checkout builds.
+      if (!additive && !this.policy.keepOutputs) this.clearWay(held)
       const saved = this.writeStarts(held, attempt)
       if (saved.size > 0) {
         this.late = [...saved][0]
@@ -530,6 +531,40 @@ export class OutputGuard {
     })
   }
 
+  /**
+   * A file or a link the last build left where git holds a folder goes first:
+   * the clean before this command deletes it, and git's files need the folder.
+   */
+  private clearWay(held: ReadonlyMap<string, string>): void {
+    const { node, run } = this.args
+    const root = run.workspaceRoot
+    const seen = new Map<string, boolean>()
+    const inWay = new Set<string>()
+    for (const abs of held.keys()) {
+      if (!wayBlocked(root, abs, seen)) continue
+      let dir = path.dirname(abs)
+      while (wayBlocked(root, dir, seen)) dir = path.dirname(dir)
+      inWay.add(dir)
+    }
+    if (inWay.size === 0) return
+    const { outputs, wsOutputs } = this.policy
+    for (const [base, globs, committed] of [
+      [node.projectDir, outputs, this.cleanArgs.committed],
+      [root, wsOutputs, this.wsCleanArgs.committed],
+    ] as const) {
+      const { positive, negative } = splitNegations(globs)
+      if (positive.length === 0) continue
+      const mine = anyTaskGlob(asTrees(positive))
+      const not = anyTaskGlob(asTrees(negative))
+      for (const abs of inWay) {
+        const rel = relPosix(base, abs)
+        if (rel.startsWith('../') || !mine(rel) || not(rel) || committed(abs)) continue
+        rmSync(abs, { force: true })
+        run.gitFilesCache?.markWorkspaceOutputsChanged(root, [relPosix(root, abs)])
+      }
+    }
+  }
+
   /** Each of `held` (absolute path → its key part) as its command starts from it. */
   private writeStarts(held: ReadonlyMap<string, string>, attempt: number): ReadonlySet<string> {
     const { run } = this.args
@@ -561,7 +596,8 @@ export class OutputGuard {
         if (heldStat(abs) === undefined) {
           const before = removedLast(root, taskId, abs)
           if (before) this.removedBefore.add(abs)
-          const whole = before || wiped.some((dir) => abs.startsWith(dir + path.sep))
+          const whole =
+            this.policy.keepOutputs || before || wiped.some((dir) => abs.startsWith(dir + path.sep))
           ;(whole ? this.putBack : this.gone).add(abs)
         }
     }

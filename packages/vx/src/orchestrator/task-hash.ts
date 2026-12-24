@@ -1248,17 +1248,25 @@ function goneStarts(args: ComputeHashArgs): ReadonlyMap<string, string> | undefi
   const beside = outputFolders(config, projectDir, root).some((at) => !under(at))
   // In a folder tasks share, nothing tells whose a missing file is, but for one
   // this task's own pass removed.
-  const shared =
-    (args.node.addsToOutputsOf?.length ?? 0) + (args.node.outputsAddedToBy?.length ?? 0) > 0
+  const others = [...(args.node.addsToOutputsOf ?? []), ...(args.node.outputsAddedToBy ?? [])]
+  const shared = others.length > 0
+  const keeps = config.outputs.clean === false
   const held = new Map<string, string>()
   for (const [abs, oid] of mine ?? []) {
     if (heldStat(abs) !== undefined) continue
     const back =
-      removedLast(root, id, abs) || (beside && under(abs)) || (!shared && wroteLast(root, id, abs))
+      // Not where the shared folder went with it: the tool's record stays gone, and
+      // the tool never removes a page it does not know.
+      (removedLast(root, id, abs) && !(shared && !beside && under(abs))) ||
+      (beside && under(abs)) ||
+      (!shared && (wroteLast(root, id, abs) || (under(abs) && !keeps)))
     // Gone with its whole folder and not all this task's to lay: a tool's own
     // record there would name files that are not. It starts from nothing.
-    if (!back && config.outputs.clean === false && !beside && under(abs)) return undefined
-    if (back && !run.isFiltered(abs)) held.set(abs, oid)
+    if (!back && keeps && !beside && under(abs)) return undefined
+    // Any other: the record laid with it names each page git holds. Not one a
+    // task it shares the folder with removed: its source is gone.
+    const all = keeps && !others.some((o) => removedLast(root, o, abs))
+    if ((back || all) && !run.isFiltered(abs)) held.set(abs, oid)
   }
   return held.size > 0 ? held : undefined
 }

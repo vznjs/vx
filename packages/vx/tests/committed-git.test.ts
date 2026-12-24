@@ -1093,3 +1093,33 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a committed output folder deleted in a fresh clone is built once',
+  async () => {
+    await adder('', 'mkdir -p out; cp src/a.txt out/page; cp src/a.txt out/list')
+    await Bun.write(at('src/a.txt'), 'b\n')
+    await rm(at('out'), { recursive: true })
+    build()
+    expect(build()).toMatch(HIT)
+  },
+  TIMEOUT,
+)
+
+it(
+  'a build that turns a committed folder into a file is cached',
+  async () => {
+    await adder('', 'rm -rf out; mkdir out; cp src/a.txt out/pages')
+    await rm(at('out/page'))
+    await Bun.write(at('out/pages/old'), 'old\n')
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'a folder')
+    build()
+    await Bun.write(at('src/a.txt'), 'b\n')
+    build()
+    build()
+    expect(build()).toMatch(HIT)
+    expect(await readFile(at('out/pages'), 'utf8')).toBe('b\n')
+  },
+  TIMEOUT,
+)
