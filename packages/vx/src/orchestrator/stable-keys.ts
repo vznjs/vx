@@ -918,18 +918,27 @@ export function earlyKeysLate(
  * `late` with the `missed` tasks and all above them: built on one that no store
  * holds, a task is held by none either, and asking its commands early only
  * asks them twice (a first build asked each `npm --version` again).
+ * `asked`, the workspace commands this run has answers of, cost nothing more:
+ * a task with no other command is not late, only in `above`.
  */
 export function lateAbove(
   nodes: ReadonlyMap<string, TaskNode>,
   late: ReadonlySet<string>,
   missed: Iterable<string>,
-): ReadonlySet<string> {
+  asked: ReadonlySet<string> = new Set(),
+): { late: ReadonlySet<string>; above: ReadonlySet<string> } {
   const above = new Set(missed)
-  if (above.size === 0) return late
-  for (const id of topoOrder(nodes))
-    if (nodes.get(id)!.deps.some((d) => above.has(d))) above.add(id)
-  for (const id of late) above.add(id)
-  return above
+  if (above.size === 0) return { late, above }
+  const all = new Set(late)
+  for (const id of topoOrder(nodes)) {
+    const node = nodes.get(id)!
+    if (!node.deps.some((d) => above.has(d))) continue
+    above.add(id)
+    const { runtime, workspaceRuntime } = node.config.inputs ?? {}
+    if ((runtime?.length ?? 0) > 0 || workspaceRuntime?.some((c) => !asked.has(c)) === true)
+      all.add(id)
+  }
+  return { late: all, above }
 }
 
 /**

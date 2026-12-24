@@ -158,13 +158,14 @@ async function addEarlyHits(args: ShortCircuitArgs, found: ShortCircuit): Promis
   if (late === undefined) return
   const missed = [...found.remoteAsk.keys()]
   for (const [id, { hit }] of found.preProbed) if (hit === null) missed.push(id)
+  const kept = lateAbove(args.nodes, late, missed)
   const keys = new Map<string, string>()
   const stable = (
     await deriveStableKeys({
       ...args,
       hashCache: earlyHashCache(args.hashCache),
       keys,
-      late: lateAbove(args.nodes, late, missed),
+      late: new Set([...kept.late, ...kept.above]),
     })
   ).filter(
     ({ node }) =>

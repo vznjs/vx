@@ -148,17 +148,23 @@ async function runPrefetch(args: PrefetchArgs): Promise<void> {
   // Keys whose probes are asked again once their writers ran: fetched ahead,
   // told as missed only above a miss.
   let early: StableKey[] = []
+  let above: ReadonlySet<string> = new Set()
   if (late !== undefined && !ended) {
     const known = new Set(sure.map((k) => k.node.id))
+    // Above a miss too, where that asks no command again: a remote says once for
+    // all that it has none of them, not to each layer as its turn comes.
+    const kept = lateAbove(
+      args.nodes,
+      late,
+      missed.map((k) => k.node.id),
+      new Set(sure.flatMap((k) => k.node.config.inputs?.workspaceRuntime ?? [])),
+    )
+    above = kept.above
     early = await deriveStableKeys({
       ...args,
       fetchOnly: true,
       hashCache: earlyHashCache(args.hashCache),
-      late: lateAbove(
-        args.nodes,
-        late,
-        missed.map((k) => k.node.id),
-      ),
+      late: kept.late,
     }).then(
       (keys) => keys.filter((k) => !known.has(k.node.id)),
       () => [],
@@ -167,7 +173,7 @@ async function runPrefetch(args: PrefetchArgs): Promise<void> {
   const second = fetchKeys(args, early)
   void bounded(second.answer)
   const there = (await second.answer).held
-  const earlyHits = early.filter((k) => there.has(k.hash))
+  const earlyHits = early.filter((k) => there.has(k.hash) && !above.has(k.node.id))
   args.earlyHeld?.(earlyHits)
   args.held?.(
     [...sure.filter((k) => answer.held.has(k.hash)), ...earlyHits].map((k) => k.node.id),
