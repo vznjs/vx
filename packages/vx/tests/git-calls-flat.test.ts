@@ -84,6 +84,27 @@ it.each([
   TIMEOUT,
 )
 
+it.each([
+  ['gen/**', 'src/**'],
+  ['src/gen.ts', 'src/a.txt'],
+])(
+  'an uncached step that makes the ignored %s lists no package again',
+  async (out, input) => {
+    const make = out === 'gen/**' ? 'mkdir gen && cp src/a.txt gen/' : `cp src/a.txt ${out}`
+    await packages(
+      () => `gen: { exec: { command: '${make}' }, cache: false,
+        inputs: { files: ['src/a.txt'] }, outputs: { files: ['${out}'] } },
+        build: { ${COPY('dist')}, cache: true, dependsOn: ['gen'],
+        inputs: { files: ['${input}'] }, outputs: { files: ['dist/**'] } }`,
+    )
+    await put('.gitignore', '.vx/cache\ndist\ngen\ngen.ts\n')
+    gitInitCommit(root)
+    // Nothing made yet, as in each CI job.
+    expect(relists((await run('ls-files', 'build')).calls)).toEqual([])
+  },
+  TIMEOUT,
+)
+
 it(
   'a package used from its source, with an ignored folder written beside it, is not listed per dependant',
   async () => {

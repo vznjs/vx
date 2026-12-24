@@ -80,6 +80,21 @@ it.skipIf(process.platform === 'win32')(
   TIMEOUT,
 )
 
+it(
+  'a link both kinds of outputs name comes back once',
+  async () => {
+    const { root, dir } = await workspace(
+      'rm -rf dist && mkdir dist && echo a > dist/a.js && ln -s a.js dist/latest.js',
+      "{ files: ['dist/**'], workspaceFiles: ['packages/app/dist/**'] }",
+    )
+    expect(await ok(root)).toContain('local 1↑')
+    rmSync(path.join(dir, 'dist'), { recursive: true })
+    expect(await ok(root)).toContain('1↓')
+    expect(readlinkSync(path.join(dir, 'dist/latest.js'))).toBe('a.js')
+  },
+  TIMEOUT,
+)
+
 // Turbo #6838 (a link target past tar's 100-byte linkname) and #7628 (a
 // directory past ustar's path fields).
 it.skipIf(process.platform === 'win32')(

@@ -1748,6 +1748,37 @@ describe('runGraph — priorities override', () => {
     expect(started).toEqual(['p#c', 'p#a', 'p#b', 'p#d'])
   })
 
+  it('a task behind a group starts as one without it, under every rule', async () => {
+    const group = { ...node('p#g', ['p#first']), config: { dependsOn: ['first'] } } as TaskNode
+    const tasks = (via: string): Map<string, TaskNode> => {
+      const nodes = [node('p#first')]
+      for (const x of ['a', 'b', 'c'])
+        nodes.push(node(`p#long-${x}`, ['p#first']), node(`p#end-${x}`, [`p#long-${x}`]))
+      nodes.push(node('p#lib', [via]))
+      for (const x of ['a', 'b', 'c', 'd']) nodes.push(node(`p#app-${x}`, ['p#lib']))
+      nodes.push(group)
+      return new Map(nodes.map((n) => [n.id, n]))
+    }
+    const order = async (
+      nodes: Map<string, TaskNode>,
+      strategy: 'most-work' | 'ready-order' | 'direct-dependents',
+    ) => {
+      const started: string[] = []
+      await runGraph({
+        nodes,
+        concurrency: 1,
+        strategy,
+        execute: async (n) => {
+          if (n.config.exec !== undefined) started.push(n.id)
+          return success(n)
+        },
+      })
+      return started
+    }
+    for (const strategy of ['ready-order', 'direct-dependents', 'most-work'] as const)
+      expect(await order(tasks('p#g'), strategy)).toEqual(await order(tasks('p#first'), strategy))
+  })
+
   it('a group settles before scored tasks, whatever its own weight', async () => {
     // `next` waits for `first` through the group `g`, which the plugin scored
     // lowest, or not at all: `idle` went before it.

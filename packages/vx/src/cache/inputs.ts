@@ -4119,6 +4119,31 @@ function listedDirs(of: readonly string[]): Set<string> {
   return dirs
 }
 
+/** What each directory of a listing held of it: its files and folders, once per listing. */
+const listedNamesMemo = new WeakMap<readonly string[], Map<string, Set<string>>>()
+function listedNames(of: readonly string[], dir: string): ReadonlySet<string> {
+  const listed = sameNames(of)
+  let names = listedNamesMemo.get(listed)
+  if (names === undefined) {
+    names = new Map()
+    for (const rel of listed) {
+      let end = rel.length
+      while (end > 0) {
+        const slash = rel.lastIndexOf('/', end - 1)
+        const at = slash < 0 ? '' : rel.slice(0, slash)
+        let held = names.get(at)
+        if (held === undefined) names.set(at, (held = new Set()))
+        const name = rel.slice(slash + 1, end)
+        if (held.has(name)) break
+        held.add(name)
+        end = slash
+      }
+    }
+    listedNamesMemo.set(listed, names)
+  }
+  return names.get(dir) ?? new Set()
+}
+
 /** `InputListing.below` for `positive`, one memo for every task declaring the same entries. */
 function belowOf(positive: readonly string[]): (rel: string) => boolean {
   const key = JSON.stringify(positive)
@@ -4210,7 +4235,7 @@ export function addedInput(
   quick = false,
   /** A file that counts as no input. */
   skip: (abs: string) => boolean = () => false,
-  /** A folder that moved is named, though nothing in it is new. */
+  /** A folder that moved just now is named, though nothing in it is new. */
   anyMove = false,
 ): string | undefined {
   for (const l of listings) {
@@ -4262,6 +4287,8 @@ function addedTo(
   }
   const known = listedDirs(l.listed)
   let movedDir: string | undefined
+  /** With `anyMove`: a folder a file may just have gone from. */
+  let goneFrom: string | undefined
   // Git is no command: once it switched, no earlier look answers for another task.
   const looks =
     (l.missing?.length ?? 0) === 0 && l.git?.switchedSince(listedAt, l.workspaceRoot) !== true
@@ -4284,6 +4311,8 @@ function addedTo(
       if (quick && !moved) continue
       // Unmoved, only its folders are asked: the same ones while its ctime holds.
       entries = moved ? dirEntries(abs) : subdirsOf(abs, st.ctimeMs)
+      if (anyMove && moved && reached && Date.now() - st.ctimeMs < GIT_DONE_MS)
+        if (!madeLast(l, dir, abs, st, entries)) goneFrom ??= abs
     } catch {
       // Unreadable here: git answers for the whole directory instead.
       candidates.push(dir)
@@ -4326,15 +4355,21 @@ function addedTo(
     }
     if (!moved && !walked && clearable) asked.clear = entries
     // `quick` passed over the folders in an unmoved one.
-    if (shared && (moved || !quick) && candidates.length === candidatesBefore)
+    if (
+      shared &&
+      (moved || !quick) &&
+      goneFrom === undefined &&
+      candidates.length === candidatesBefore
+    )
       looks!.saw(folders, asked, lookedAt)
   }
   // A name that came and went: a tool's own temp file as a rule, but a file
   // of the other branch when git switched there and back.
   const cameAndWent = (): string | undefined =>
-    movedDir !== undefined && (anyMove || l.git?.switchedSince(listedAt, movedDir) === true)
+    goneFrom ??
+    (movedDir !== undefined && l.git?.switchedSince(listedAt, movedDir) === true
       ? movedDir
-      : undefined
+      : undefined)
   if (!candidates.some((c) => mayHoldNew(l, c, keyFiles, skip))) return cameAndWent()
   const added = (rel: string): string | undefined => {
     if (isInstalledPath(rel) || l.nested(rel)) return undefined
@@ -4376,6 +4411,30 @@ function addedTo(
   )
   // Or gone before git looked.
   return cameAndWent()
+}
+
+/** What a git command that took a file away needs at most to say so in its index. */
+const GIT_DONE_MS = 10_000
+
+/**
+ * Whether the last change of the folder `st` was a name that is no input made
+ * in it, with all the listing held still there: a first build makes a `dist` in every package, and
+ * no save over a list of them all was settled before the last of them.
+ */
+function madeLast(
+  l: InputListing,
+  dir: string,
+  abs: string,
+  st: { mtimeMs: number; ctimeMs: number },
+  entries: readonly Dirent[],
+): boolean {
+  const there = new Set(entries.map((e) => e.name))
+  for (const name of listedNames(l.listed, dir)) if (!there.has(name)) return false
+  return entries.some((e) => {
+    if (l.isInput(dir === '' ? e.name : `${dir}/${e.name}`)) return false
+    const made = lstatOrAbsent(path.join(abs, e.name))?.birthtimeMs ?? 0
+    return Math.abs(made - st.mtimeMs) < 1 && Math.abs(made - st.ctimeMs) < 1
+  })
 }
 
 /** Paths one `git ls-files` is asked for by name; past it, the whole folder is listed. */
