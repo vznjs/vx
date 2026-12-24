@@ -51,6 +51,41 @@ export function npmVarsNamed(command: string): string[] {
   ].map((m) => (m[1] ?? m[2])!)
 }
 
+/** Every task gets these, or the shell keeps them itself; the manager's own have their TODO. */
+const NOT_FROM_OUTSIDE =
+  /^(?:npm_\w+|INIT_CWD|PROJECT_CWD|PATH|HOME|SHELL|USER|LOGNAME|TMPDIR|TEMP|TMP|LANG|LC_ALL|LC_CTYPE|TERM|COLORTERM|FORCE_COLOR|NO_COLOR|CI|NODE_OPTIONS|PWD|OLDPWD|IFS|PPID|RANDOM|LINENO|SECONDS|OPTARG|OPTIND)$/
+
+/**
+ * The variables a command reads from the shell that starts it (`$BUMP`,
+ * `${API_URL:-x}`): a task sees only what it lists, so `${BUMP:-patch}` took
+ * its default under a green run. None in single quotes or behind a `\`, nor
+ * one the command sets itself (`X=1; …$X`, `for t in …`, `read t`).
+ */
+export function shellVarsNamed(command: string): string[] {
+  let text = ''
+  let double = false
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i]!
+    if (c === '\\') i++
+    else if (c === "'" && !double) {
+      const end = command.indexOf("'", i + 1)
+      if (end === -1) break
+      i = end
+    } else {
+      if (c === '"') double = !double
+      text += c
+    }
+  }
+  const own = new Set(
+    [
+      ...text.matchAll(/(?:^|[\s;&|(){])(?:export\s+)?([A-Za-z_]\w*)\+?=/g),
+      ...text.matchAll(/\b(?:for|read(?:\s+-\w+)*)\s+([A-Za-z_]\w*)/g),
+    ].map((m) => m[1]!),
+  )
+  const named = [...text.matchAll(/\$(?:\{#?)?([A-Za-z_]\w*)/g)].map((m) => m[1]!)
+  return [...new Set(named)].filter((v) => !own.has(v) && !NOT_FROM_OUTSIDE.test(v))
+}
+
 const YARN_RUN_BUILTIN = /(^|&&|\|\||;|\(|\|)\s*run\s/
 
 function usable(value: unknown): value is string {

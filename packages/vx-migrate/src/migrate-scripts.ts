@@ -43,6 +43,7 @@ import {
   ownerOf,
   readsLifecycleEvent,
   runsHook,
+  shellVarsNamed,
   npmConfigVars,
   npmVarsNamed,
   npmVarsReadIn,
@@ -1286,7 +1287,23 @@ export function migrateScripts(
         filesRead(meta.dir),
         berry,
       )
-      if (Object.keys(npm.define).length > 0) exec['env'] = { define: npm.define }
+      // The scripts' own text: a folded command holds vx's variables too.
+      const outside = [
+        ...new Set(
+          [
+            hook(`pre${name}`) && scripts[`pre${name}`],
+            own,
+            hook(`post${name}`) && scripts[`post${name}`],
+          ]
+            .filter((c) => typeof c === 'string')
+            .flatMap(shellVarsNamed),
+        ),
+      ]
+      if (Object.keys(npm.define).length > 0 || outside.length > 0)
+        exec['env'] = {
+          ...(outside.length > 0 ? { passThrough: outside } : {}),
+          ...(Object.keys(npm.define).length > 0 ? { define: npm.define } : {}),
+        }
       if (npm.readsManifest) readsManifest = true
       for (const v of npm.unset) {
         todos.push(
@@ -1349,6 +1366,7 @@ export function migrateScripts(
       // whose only script is `codegen` read "`build` carries a TODO" over "0
       // TODOs" (the first-five-minutes walk).
       'each script became a task with its command verbatim; caching needs declared inputs and outputs, so no task got `cache: true`',
+      'a task gets only the environment variables it lists: `exec.env.passThrough` has the ones a script names, so add the ones its files read, and move one that changes the output to `inputs.env`',
     ],
     projects,
     extraFiles: [],

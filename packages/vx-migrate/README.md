@@ -1555,6 +1555,12 @@ import type { ProjectConfig } from '@vzn/vx/config'
 - A script that runs `wireit` gets `$npm_lifecycle_event` too: wireit reads the script's name from it (react-router's `"build": "wireit"`).
 - That holds in Turbo repos too.
 
+**Variables from the shell.** A task gets only the environment variables it lists. One a script names (`$BUMP`, `${API_URL:-x}`) is written under `exec.env.passThrough`.
+
+- One the script sets itself (`for t in …`, `X=1; …`) is not.
+- One only a file reads (`process.env.API_URL`) is yours to add. The report says so.
+- One that changes the output belongs in `inputs.env` when you cache the task.
+
 **Root scripts.** Among several packages, a workspace root script that runs the members is not mapped.
 
 - Examples: `pnpm -r build`, `--filter`, `-C` (pnpm's `pn` alias included), Yarn's `--cwd` and `yarn workspace <name>`, npm's `--prefix`.
