@@ -901,7 +901,7 @@ async function copyTree(
         [...replaced].map(([rel, temp]) =>
           (dated.savedOver?.(placeOf(rel)) === true
             ? rm(temp, { force: true })
-            : renameOver(temp, placeOf(rel))
+            : renameOver(temp, placeOf(rel)).then(() => dated.laid?.(placeOf(rel)))
           ).catch(renamedIn(temp, rel)),
         ),
       )
@@ -1170,7 +1170,7 @@ async function restoreOutputsOnce(
   // at ingest, so a missing declared size is allowed; the ceiling applies to
   // both.
   const tree = treeIno === undefined ? undefined : treePathOf(ix, hash)
-  const written = new Dated(outputs?.datedAt, outputs?.savedOver)
+  const written = new Dated(outputs?.datedAt, outputs?.savedOver, outputs?.laid)
   const aside = new Map<string, string>()
   let restored = false
   const endExtract = span('restore: extract')

@@ -59,7 +59,7 @@ import {
   cleanStill,
   dropRunning,
   noteAt,
-  noteOfBytes,
+  noteOfOthers,
   noteCommitted,
   type OwnStart,
   ownStart,
@@ -560,6 +560,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         ...(absent !== undefined ? { absent } : {}),
         ...dated,
         savedOver,
+        laid: (abs) => seen.has(abs) && seen.set(abs, idOf(abs)),
       })
       noteCommitted(
         args.run.workspaceRoot,
@@ -568,9 +569,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
           if (st === undefined || kept.has(abs)) return []
           if (identityOf(st) !== at) return [{ abs, start, left: 'laid' as const }]
           // Left as it lay: a note of other bytes, from another branch, says nothing of it.
-          const { workspaceRoot: root, gitFilesCache: git } = args.run
-          const oid = start?.git ?? git?.stagedOids.get(abs) ?? git?.cleanAtListing(abs)
-          return noteAt(root, abs, st) === undefined && noteOfBytes(root, abs, oid) === undefined
+          return noteOfOthers(args.run.workspaceRoot, abs)
             ? [{ abs, start, left: 'laid' as const, seen: '' }]
             : []
         }),

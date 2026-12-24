@@ -674,4 +674,29 @@ describe('a file the walk found absent', () => {
     expect(await readdir(path.join(into, 'dist'))).toEqual(['out.txt'])
     cache.close()
   })
+  it('stays so when the archive is unpacked, and each file replaced is told', async () => {
+    const cache = new Cache(cacheDir, undefined, undefined, undefined, undefined, undefined, {
+      embeddings: 32 * 1024,
+      decompress: false,
+    })
+    await save(cache, 'k-tar', 'cached')
+    const into = await mkdtemp(path.join(root, 'r-'))
+    await mkdir(path.join(into, 'dist'))
+    const out = path.join(into, 'dist', 'out.txt')
+    await writeFile(out, 'mine')
+    const laid: string[] = []
+    const restore = (saved: boolean) =>
+      cache.restoreOutputs('k-tar', into, undefined, {
+        files: ['dist/**'],
+        workspaceFiles: [],
+        savedOver: () => saved,
+        laid: (abs) => laid.push(abs),
+      })
+    await restore(true)
+    expect([await readFile(out, 'utf8'), laid]).toEqual(['mine', []])
+    expect(await readdir(path.join(into, 'dist'))).toEqual(['out.txt'])
+    await restore(false)
+    expect([await readFile(out, 'utf8'), laid]).toEqual(['cached', [out]])
+    cache.close()
+  })
 })

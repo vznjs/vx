@@ -1353,6 +1353,7 @@ export class Dated extends Map<string, number> {
   constructor(
     readonly at: number | undefined,
     readonly savedOver?: (abs: string) => boolean,
+    readonly laid?: (abs: string) => void,
   ) {
     super()
   }
@@ -2037,7 +2038,7 @@ class Extractor {
         if (now !== undefined && s.link === undefined) dated!.set(s.name, now)
         if (s.link !== undefined) {
           if (s.tree !== undefined) continue
-          renames.push(handled(this.place(s, mode, undefined)))
+          renames.push(handled(this.place(s, mode, undefined, dated)))
           if (++n % RENAME_BATCH === 0) {
             await settle(renames)
             renames = []
@@ -2047,7 +2048,7 @@ class Extractor {
         if (s.beside === true) {
           chmodSync(s.tmp, restoredMode(mode))
           if (mtimeMs !== undefined) utimesSync(s.tmp, new Date(mtimeMs), new Date(mtimeMs))
-          renames.push(handled(this.place(s, mode, undefined)))
+          renames.push(handled(this.place(s, mode, undefined, dated)))
           if (++n % RENAME_BATCH === 0) {
             await settle(renames)
             renames = []
@@ -2075,7 +2076,7 @@ class Extractor {
           }
           if (gid !== null && gid !== made.gid) chownSync(s.tmp, made.uid, gid)
         }
-        renames.push(handled(this.place(s, mode, t)))
+        renames.push(handled(this.place(s, mode, t, dated)))
         if (++n % RENAME_BATCH === 0) {
           await settle(renames)
           renames = []
@@ -2212,7 +2213,16 @@ class Extractor {
    * Rename `s` over its target, through a temp beside it when on another
    * filesystem (EXDEV): the final rename stays atomic.
    */
-  private async place(s: Staged, mode: number, t: Date | undefined): Promise<void> {
+  private async place(
+    s: Staged,
+    mode: number,
+    t: Date | undefined,
+    dated: Dated | undefined,
+  ): Promise<void> {
+    if (dated?.savedOver?.(s.target) === true) {
+      await unlink(s.tmp).catch(() => undefined)
+      return
+    }
     try {
       await this.renameInto(s.tmp, s.target)
     } catch (err) {
@@ -2233,6 +2243,7 @@ class Extractor {
       }
       await unlink(s.tmp).catch(() => undefined)
     }
+    dated?.laid?.(s.target)
   }
 
   /**

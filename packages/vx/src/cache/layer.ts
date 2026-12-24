@@ -221,6 +221,8 @@ export interface DeclaredOutputs {
    * saved it since the caller looked, and it stays as it is.
    */
   savedOver?: (abs: string) => boolean
+  /** Told of each file as it is replaced: a restore tried again finds it so. */
+  laid?: (abs: string) => void
 }
 
 /** Metadata supplied at ingest time — values the artifact does not carry. */

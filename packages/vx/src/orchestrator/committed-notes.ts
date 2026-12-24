@@ -263,6 +263,12 @@ export function noteOfBytes(root: string, abs: string, oid: string | undefined):
   }
 }
 
+/** Whether the note on `abs` is of other bytes than it holds: a version of another branch, say. */
+export function noteOfOthers(root: string, abs: string): boolean {
+  const note = read(root, relPosix(root, abs))
+  return note !== undefined && note.bytes !== bytesOf(abs)
+}
+
 /** Notes that `files` (absolute), as they are now, were left by a task that started from `start` (absent: git's). */
 export function noteCommitted(
   root: string,
