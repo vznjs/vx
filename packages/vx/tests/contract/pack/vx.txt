@@ -307,6 +307,7 @@ src/workspace/index.ts
 src/workspace/json-data.ts
 src/workspace/load-reads.ts
 src/workspace/lockfile.ts
+src/workspace/members.ts
 src/workspace/migration.ts
 src/workspace/module-state.ts
 src/workspace/nested-dirs.ts
@@ -511,6 +512,7 @@ types/workspace/fingerprint.d.ts
 types/workspace/index.d.ts
 types/workspace/load-reads.d.ts
 types/workspace/lockfile.d.ts
+types/workspace/members.d.ts
 types/workspace/migration.d.ts
 types/workspace/nested-dirs.d.ts
 types/workspace/package-graph.d.ts

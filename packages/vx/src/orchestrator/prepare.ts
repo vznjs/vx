@@ -51,6 +51,7 @@ import { clockDir, measureFsClockLag } from '../memo/index.js'
 import {
   buildPackageGraph,
   computeNestedProjectDirs,
+  workspaceMembers,
   findWorkspaceRoot,
   configuredBaseBranch,
   DEPENDENCIES_LOCK_NAME,
@@ -389,6 +390,7 @@ export async function prepareRunLocked(
       [...nodes.values()].map((n) => n.config),
       workspaceRoot,
       git.gitFilesCache,
+      workspaceMembers,
     )
     if (kept.length > 0) setProjectRels(workspaceRoot, [...projectRels, ...kept])
     const { keyOnly, excluded } = await applyKeyStages(
