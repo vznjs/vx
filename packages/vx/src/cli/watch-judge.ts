@@ -7,7 +7,7 @@ import path from 'node:path'
 import { FILE_HASH_RACY_MS, clockOffset, onClockNow, racyWindowMs } from '../memo/index.js'
 import { filesBehind } from '../cache/index.js'
 import { commandWindows, type CommandWindows } from '../orchestrator/index.js'
-import { printable, xxh3 } from '../util/index.js'
+import { printable, trackedSync, xxh3 } from '../util/index.js'
 import * as ui from '../ui/index.js'
 import { gitIgnored, gitSpeller, gitTracks, indexLocked, indexStamp } from './watch-filter.js'
 import { WATCH_PROBE, modifiedBefore } from './watch-fs.js'
@@ -658,9 +658,33 @@ export class ChangeJudge {
     if (atArm === undefined) return false
     const spelled = gitSpeller(this.ctx.workspaceRoot)(abs)
     if (atArm.has(spelled) || this.trackedSince.has(spelled)) return true
-    if (!gitTracks(this.ctx.workspaceRoot, spelled)) return false
+    if (!this.trackedNow(spelled)) return false
     this.trackedSince.add(spelled)
     return true
+  }
+
+  /** The files git tracks and the folders that hold one, by the index as `stamp` names it. */
+  private listed: { stamp: string; paths: ReadonlySet<string> } | undefined
+
+  /** `gitTracks` from one listing an index: a deleted tree started a git for each path in it. */
+  private trackedNow(spelled: string): boolean {
+    const root = this.ctx.workspaceRoot
+    const stamp = indexStamp(root)
+    if (stamp !== '' && this.listed?.stamp !== stamp) {
+      this.listed = undefined
+      const files = trackedSync(root)
+      if (files !== null) {
+        const paths = new Set<string>()
+        for (const f of files)
+          if (f !== '')
+            for (let p = path.join(root, f); p !== root && !paths.has(p); p = path.dirname(p))
+              paths.add(p)
+        this.listed = { stamp, paths }
+      }
+    }
+    return stamp === '' || this.listed === undefined
+      ? gitTracks(root, spelled)
+      : this.listed.paths.has(spelled)
   }
 
   /**

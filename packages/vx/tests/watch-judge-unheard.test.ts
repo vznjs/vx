@@ -7,7 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { gitFiles } from '../src/cli/watch-filter.js'
 import { gitIn } from './helpers/workspace.js'
-import { afterEach, beforeEach, expect, it } from 'bun:test'
+import { afterEach, beforeEach, expect, it, spyOn } from 'bun:test'
 import { ChangeJudge } from '../src/cli/watch-judge.js'
 import { fsClockNow } from '../src/memo/index.js'
 import { commandWindows } from '../src/orchestrator/index.js'
@@ -356,3 +356,42 @@ it.each([
     expect(ran).toBe(runs)
   },
 )
+
+// A folder of generated files deleted in each of 200 packages: 210 calls of git, no save heard meanwhile.
+it('asks git once an index what it tracks, not once a deleted output', async () => {
+  const git = gitIn(root)
+  git('config', 'user.email', 'a@b.c')
+  git('config', 'user.name', 'a')
+  await mkdir(path.join(root, 'dist'))
+  await writeFile(path.join(root, 'dist/page'), '1')
+  const judge = new ChangeJudge({
+    workspaceRoot: root,
+    armedAt: fsClockNow(root),
+    held: () => false,
+    uncached: () => new Set(),
+    existedAtArm: new Set(),
+    trackedAtArm: new Set(),
+    declaredOutput: () => true,
+  })
+  const waits = (rel: string): boolean => {
+    judge.pending.clear()
+    judge.pending.set(path.join(root, rel), rel)
+    return judge.committedOutputWaits()
+  }
+  git('add', 'dist')
+  git('commit', '-qm', 'page')
+  expect(waits('gen/0')).toBe(false)
+  const spawned = spyOn(Bun, 'spawnSync')
+  try {
+    for (let i = 1; i < 20; i++) expect(waits(`gen/${i}`)).toBe(false)
+    // A folder that holds a tracked file too.
+    expect([waits('dist/page'), waits('dist')]).toEqual([true, true])
+    expect(spawned).toHaveBeenCalledTimes(0)
+  } finally {
+    spawned.mockRestore()
+  }
+  await mkdir(path.join(root, 'gen'))
+  await writeFile(path.join(root, 'gen/1'), '1')
+  git('add', 'gen')
+  expect(waits('gen/1')).toBe(true)
+})
