@@ -134,6 +134,7 @@ import {
   outputFolders,
   pageStaysGone,
   goneSources,
+  inputGone,
   wipedFolders,
 } from './task-hash.js'
 import type { TaskPolicy } from './task-policy.js'
@@ -334,7 +335,7 @@ export class OutputGuard {
         (await this.fromEdit(held)) ||
         // Of a record popped from a stash too: it names no page its tool removed.
         // With no source gone, a page missing beside it is one to build again.
-        (goneSources({ node, ...args.run }).length > 0 &&
+        (inputGone({ node, ...args.run }) &&
           [...held.keys()].every((abs) => heldStat(abs) === undefined) &&
           (await this.strayRecord(held))) ||
         pageStaysGone({ node, ...args.run }, held, args.run.overlapping?.get(node.id) ?? [])
@@ -860,8 +861,11 @@ export class OutputGuard {
    * tool's record, which so names none of them.
    */
   private goneFromGit(): boolean {
-    const staged = this.args.run.gitFilesCache?.stagedOids
-    return staged !== undefined && this.missing().every((abs) => staged.has(abs))
+    const { node, run } = this.args
+    const staged = run.gitFilesCache?.stagedOids
+    // With no source gone, a page missing is one to build again.
+    if (staged === undefined || !inputGone({ node, ...run })) return false
+    return this.missing().every((abs) => staged.has(abs))
   }
 
   /** `halfGone` of a task that adds to another's outputs: that one's restore took some of its files. */

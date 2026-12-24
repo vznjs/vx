@@ -919,3 +919,73 @@ it(
   },
   TIMEOUT,
 )
+
+it.each([
+  ['', false],
+  [', and a file no input names', true],
+] as const)(
+  'a page deleted by hand beside one typed in is built again, the record not in git%s',
+  async (_, readme) => {
+    await setUp(`{ build: ${task('js', "inputs: { files: ['src/**'] },")} }`)
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n.rec-*\n')
+    await writeFile(path.join(app, 'README.md'), 'app\n')
+    await run()
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    await src('two', 'v2')
+    await run()
+    await writeFile(path.join(app, 'dist/one.js'), 'v1\nby hand\n')
+    await unlink(path.join(app, 'dist/two.js'))
+    if (readme) await unlink(path.join(app, 'README.md'))
+    else await src('one', 'v3')
+    await run()
+    expect(dist()).toEqual(['one.js', 'two.js'])
+    expect(holds('two.js')).toBe('v2')
+  },
+  TIMEOUT,
+)
+
+it(
+  "a page a checkout put back stays deleted with its source, whatever the undone build's note says",
+  async () => {
+    await setUp(`{ build: { exec: { command: 'mkdir -p dist; cp src/* dist/' }, inputs: { files: ['src/**'] },
+      outputs: { files: ['dist/**'], clean: false }, cache: true } }`)
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    await run()
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    await run()
+    await src('two', 'v2')
+    await run()
+    gitIn(root)('checkout', '-q', '.')
+    await run()
+    await unlink(path.join(app, 'src/two'))
+    await unlink(path.join(app, 'dist/two'))
+    await run()
+    expect(dist()).toEqual(['one'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a deleted page a hit laid again is no edit of a user',
+  async () => {
+    await setUp(`{ build: { exec: { command: 'mkdir -p dist; cat src/two >> dist/two' }, inputs: { files: ['src/**'] },
+      outputs: { files: ['dist/**'] }, cache: true } }`)
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    await run()
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    for (const v of ['v2\n', 'v3\n']) {
+      await src('two', v)
+      await run()
+    }
+    await unlink(path.join(app, 'dist/two'))
+    for (const v of ['v2\n', 'v4\n']) {
+      await src('two', v)
+      await run()
+    }
+    expect(holds('two').split(/\n+/)).toEqual(['v1', 'v4'])
+  },
+  TIMEOUT,
+)

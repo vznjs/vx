@@ -1247,7 +1247,7 @@ async function heldOutputs(
       ) {
         // A page is gone and its source is not: git's version of it goes back, with
         // the record that is of it.
-        if (goneStarts(args) !== undefined && goneSources(args).length === 0) break
+        if (goneStarts(args) !== undefined && !inputGone(args)) break
         return undefined
       }
   // A person deleted a source and its page, and the source is back: git's version
@@ -1396,6 +1396,20 @@ export function goneSources({
   if (gone.length === 0) return gone
   const mine = committedOutputOids(config, projectDir, workspaceRoot, gone, run.stagedOids, true)
   return gone.filter((f) => mine?.has(f) !== true && heldStat(f) === undefined)
+}
+
+/** Whether one of `goneSources` is a file the task's inputs name: a page's source. */
+export function inputGone(args: Parameters<typeof goneSources>[0]): boolean {
+  const { config, projectDir } = args.node
+  const files = config.inputs?.files ?? []
+  const wsFiles = config.inputs?.workspaceFiles ?? []
+  const gone = goneSources(args)
+  if (gone.length === 0) return false
+  const inProject = outputMatcher(files)
+  const inRoot = outputMatcher(wsFiles)
+  return gone.some(
+    (abs) => inProject(relPosix(projectDir, abs)) || inRoot(relPosix(args.workspaceRoot, abs)),
+  )
 }
 
 /** Whether a committed output of the task's is gone that `held` doesn't lay back. */

@@ -59,6 +59,7 @@ import {
   cleanStill,
   dropRunning,
   noteAt,
+  noteUndone,
   noteCommitted,
   type OwnStart,
   ownStart,
@@ -587,9 +588,12 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         args.run.workspaceRoot,
         committedAt.flatMap(({ abs, at, start }) => {
           const st = lstatOrAbsent(abs)
-          // One of the entry's bytes is not written: saved since, it is asked of here alone.
-          if (st === undefined || kept.has(abs) || savedOver(abs)) return []
+          if (st === undefined || kept.has(abs)) return []
+          // One of the entry's bytes is not written: saved since, it is asked of here
+          // alone. One that was not there the restore laid.
+          if (seen.get(abs) !== undefined && savedOver(abs)) return []
           if (identityOf(st) !== at) return [{ abs, start, left: 'laid' as const }]
+          noteUndone(args.run.workspaceRoot, abs)
           return []
         }),
         args.run.gitFilesCache,

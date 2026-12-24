@@ -70,6 +70,8 @@ interface Note {
   /** `bytes` as git names them: one of a commit is told from a user's by it. */
   readonly blob?: string
   readonly made?: Made
+  /** A hit left other bytes lie here since (git put the file back): the task's last pass wrote none of this. */
+  readonly undone?: true
 }
 
 /**
@@ -281,6 +283,19 @@ function redate(root: string, rel: string, note: Note): void {
   try {
     if (note.bytes !== bytesOf(abs)) return
     writeFileSync(noteOf(root, rel), JSON.stringify({ ...note, at: identityOf(st) }))
+  } catch {
+    // A tree vx cannot write.
+  }
+}
+
+/** A hit left `abs` as it lay: a note of other bytes than those is of a build git undid. */
+export function noteUndone(root: string, abs: string): void {
+  const rel = relPosix(root, abs)
+  const note = read(root, rel)
+  if (note === undefined || note.undone === true) return
+  try {
+    if (note.bytes === bytesOf(abs)) return
+    writeFileSync(noteOf(root, rel), JSON.stringify({ ...note, undone: true }))
   } catch {
     // A tree vx cannot write.
   }
@@ -866,7 +881,7 @@ export function leftAlone(root: string, taskId: string): ReadonlySet<string> | u
 export function wroteLast(root: string, taskId: string, abs: string): boolean {
   const rel = relPosix(root, abs)
   const note = read(root, rel)
-  if (note === undefined || note.left === true) return false
+  if (note === undefined || note.left === true || note.undone === true) return false
   // Built from an edit of theirs: that one is gone with the file.
   if (note.start !== undefined) return false
   return leftAlone(root, taskId)?.has(rel) === false
