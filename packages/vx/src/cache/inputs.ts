@@ -1569,6 +1569,19 @@ export async function resolveOutputs(args: {
   return (await scanOutputs(args)).files
 }
 
+/** The files, and into `emptyDirs` the empty folders (absolute), when it is given. */
+async function filesAnd(
+  root: string,
+  emptyDirs: Set<string> | undefined,
+  walk: (emptyDirs?: Set<string>) => Promise<string[]>,
+): Promise<string[]> {
+  if (emptyDirs === undefined) return walk()
+  const found = new Set<string>()
+  const files = await walk(found)
+  for (const d of containedIn(root, [...found])) emptyDirs.add(d)
+  return files
+}
+
 /** Whether `resolveOutputs` takes `rel`, decided without the walk. */
 export function outputWalkTakes(
   projectDir: string,
@@ -2335,24 +2348,35 @@ export interface OutputStamp {
 
 /**
  * The stamps of every file the outputs select, taken BEFORE an additive task
- * runs, so its additions and changes can be told from what it found.
+ * runs, so its additions and changes can be told from what it found. The empty
+ * folders go into `emptyDirs`.
  */
-export async function stampOutputs(args: {
-  projectDir: string
-  outputs: readonly string[]
-  nestedProjectDirs: string[]
-  inputs?: OwnInputs | undefined
-}): Promise<Map<string, OutputStamp>> {
-  return stampFiles(await resolveOutputs(args))
+export async function stampOutputs(
+  args: {
+    projectDir: string
+    outputs: readonly string[]
+    nestedProjectDirs: string[]
+    inputs?: OwnInputs | undefined
+  },
+  emptyDirs?: Set<string>,
+): Promise<Map<string, OutputStamp>> {
+  return stampFiles(
+    await filesAnd(
+      args.projectDir,
+      emptyDirs,
+      async (dirs) => (await scanOutputs(args, dirs)).files,
+    ),
+  )
 }
 
 /** `stampOutputs` for root-anchored `outputs.workspaceFiles`. */
-export async function stampWorkspaceOutputs(args: {
-  workspaceRoot: string
-  outputs: readonly string[]
-  inputs?: OwnInputs | undefined
-}): Promise<Map<string, OutputStamp>> {
-  return stampFiles(await resolveWorkspaceOutputs(args))
+export async function stampWorkspaceOutputs(
+  args: { workspaceRoot: string; outputs: readonly string[]; inputs?: OwnInputs | undefined },
+  emptyDirs?: Set<string>,
+): Promise<Map<string, OutputStamp>> {
+  return stampFiles(
+    await filesAnd(args.workspaceRoot, emptyDirs, (dirs) => resolveWorkspaceOutputs(args, dirs)),
+  )
 }
 
 /**
@@ -2408,8 +2432,14 @@ export async function ownOutputsSince(
   before: ReadonlyMap<string, OutputStamp>,
   mine?: (abs: string) => boolean,
   wasMine?: (abs: string, was: OutputStamp) => boolean,
+  emptyDirs?: Set<string>,
 ): Promise<string[] | undefined> {
-  return changedSince(await resolveOutputs(args), before, mine, wasMine)
+  const files = await filesAnd(
+    args.projectDir,
+    emptyDirs,
+    async (dirs) => (await scanOutputs(args, dirs)).files,
+  )
+  return changedSince(files, before, mine, wasMine)
 }
 
 /** `ownOutputsSince` for root-anchored `outputs.workspaceFiles`. */
@@ -2418,8 +2448,12 @@ export async function ownWorkspaceOutputsSince(
   before: ReadonlyMap<string, OutputStamp>,
   mine?: (abs: string) => boolean,
   wasMine?: (abs: string, was: OutputStamp) => boolean,
+  emptyDirs?: Set<string>,
 ): Promise<string[] | undefined> {
-  return changedSince(await resolveWorkspaceOutputs(args), before, mine, wasMine)
+  const files = await filesAnd(args.workspaceRoot, emptyDirs, (dirs) =>
+    resolveWorkspaceOutputs(args, dirs),
+  )
+  return changedSince(files, before, mine, wasMine)
 }
 
 function changedSince(

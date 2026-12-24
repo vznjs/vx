@@ -238,8 +238,11 @@ export interface SaveMissArgs {
    * would also take the upstream's files the task adds beside.
    */
   ownOutputFiles?: string[] | undefined
+  /** The empty folders an additive task made. */
+  ownOutputDirs?: string[] | undefined
   /** `ownOutputFiles` for `outputs.workspaceFiles` (A-43). */
   ownWsOutputFiles?: string[] | undefined
+  ownWsOutputDirs?: string[] | undefined
   /** `ExecuteResult.foreignOutputs`: not the task's, so not its entry's. */
   foreignOutputs?: readonly string[] | undefined
   /** The Tier-3 input fingerprint rows captured by the pre-exec describe. */
@@ -359,13 +362,13 @@ export async function saveMiss(
 ): Promise<{ landed: Promise<SaveFacts>; gone?: true }> {
   const { node, cache, log } = a
   const endResolve = span('miss: resolve outputs')
-  // An additive task owns only the files it wrote (item 588), no directory.
+  // An additive task owns only the files it wrote (item 588) and the empty folders it made.
   const own = laidOnly(a)
   const tree = own.project(
     without(
       a.foreignOutputs,
       a.ownOutputFiles !== undefined
-        ? { files: a.ownOutputFiles, emptyDirs: [], special: [] }
+        ? { files: a.ownOutputFiles, emptyDirs: a.ownOutputDirs ?? [], special: [] }
         : await resolveOutputTree({
             projectDir: node.projectDir,
             outputs: a.outputs,
@@ -385,7 +388,7 @@ export async function saveMiss(
     without(
       a.foreignOutputs,
       a.ownWsOutputFiles !== undefined
-        ? { files: a.ownWsOutputFiles, emptyDirs: [], special: [] }
+        ? { files: a.ownWsOutputFiles, emptyDirs: a.ownWsOutputDirs ?? [], special: [] }
         : await resolveWorkspaceOutputTree({
             workspaceRoot: a.workspaceRoot,
             outputs: a.wsOutputs,

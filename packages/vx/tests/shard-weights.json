@@ -5,6 +5,7 @@
   "added-input-known-folder.test.ts": 2159,
   "added-input-own-outputs.test.ts": 4214,
   "added-input-subdirs.test.ts": 5708,
+  "additive-folders.test.ts": 3100,
   "admit-warning-prefix.test.ts": 3,
   "affected-base-notes.test.ts": 19693,
   "affected-by-inputs.test.ts": 79,

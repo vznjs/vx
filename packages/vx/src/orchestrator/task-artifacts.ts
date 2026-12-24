@@ -262,17 +262,28 @@ export function taskArtifacts(cache: CacheLayer, workspaceRoot: string): TaskArt
         task.upstreamHolds?.(path.join(root, rel)) !== true
       const rels = left.rels.filter(own(task.projectDir))
       const wsRels = left.wsRels.filter(own(workspaceRoot))
+      const keep = new Set(
+        entry.outputFiles
+          .filter((p) => p.endsWith('/'))
+          .map((p) =>
+            p.startsWith(prefix)
+              ? path.join(workspaceRoot, p.slice(prefix.length, -1))
+              : path.join(task.projectDir, p.slice(0, -1)),
+          ),
+      )
       if (rels.length > 0)
         await cleanOutputPaths({
           projectDir: task.projectDir,
           rels,
           outputs: task.outputs.files,
+          keep,
         })
       if (wsRels.length > 0)
         await cleanOutputPaths({
           projectDir: workspaceRoot,
           rels: wsRels,
           outputs: task.outputs.workspaceFiles,
+          keep,
         })
       return decodeOutputLog(entry.stdout)
     },

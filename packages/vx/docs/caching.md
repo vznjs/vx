@@ -1604,7 +1604,8 @@ With the rule off, an edge fixes the order, and the dependant is
 - its **own output set** is what its run added or changed under its
   declared outputs — the outputs are stamped (size, mtime, inode, ctime) before the
   run and diffed after, the same proof a hit's "already current" check
-  trusts — and only that set is saved; `outputs.workspaceFiles` are
+  trusts — and only that set is saved, with the empty folders its run
+  made; `outputs.workspaceFiles` are
   stamped the same way (earlier, its miss cleaned them by glob, deleting
   a same-tree upstream's root-anchored files before it read them);
 - a file it **found and left alone** is its own too when a save or
@@ -1634,11 +1635,12 @@ With the rule off, an edge fixes the order, and the dependant is
   task that removes a committed file under its outputs saves nothing
   the same way (Strict output ownership). Each says so in a `[vx]`
   warning, and `vx why` repeats it;
-- before a **retry**, what the failed attempt added is removed and what
+- before a **retry**, what the failed attempt added is removed (an empty
+  folder too, or `cp -r src dist/pub` lands one folder deeper) and what
   it changed or removed is put back, so each attempt starts from the same
   files and a pass is saved;
 - before a **run**, what earlier runs left under its outputs is removed,
-  and what the tasks before it hold stays (`outputs.clean: false` keeps
+  empty folders too, and what the tasks before it hold stays (`outputs.clean: false` keeps
   both, except its own rows when its upstream's clean or restore took files
   away, or its tool's record would name files that are gone). With
   `--exclude-dependencies` vx does not know what a skipped dependency
