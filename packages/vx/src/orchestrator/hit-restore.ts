@@ -405,6 +405,8 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
       ...heldRels.map((r) => path.join(node.projectDir, r)).filter(cleanArgs.committed),
       ...heldWsRels.map((r) => path.join(args.run.workspaceRoot, r)).filter(wsCleanArgs.committed),
     ]
+    // First: it dates a killed run's files back, which would read as a save below.
+    await noteKept(args, hash)
     const idOf = (abs: string): string | undefined => {
       const st = lstatOrAbsent(abs)
       return st === undefined ? undefined : identityOf(st)
@@ -456,7 +458,6 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         wsOutputs.length > 0 ? 'workspace' : 'project',
       ) ?? (() => {})
     try {
-      await noteKept(args, hash)
       if (!additive) {
         // A file of a dependant that is not in this run stays: nothing here lays
         // it again, and a committed record that names it stays too.

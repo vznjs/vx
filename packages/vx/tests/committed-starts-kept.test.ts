@@ -467,3 +467,30 @@ for (const keep of ['', ', clean: false'])
     },
     TIMEOUT,
   )
+
+it(
+  'a hit after a killed build that kept its outputs lays them',
+  async () => {
+    await adder(
+      '',
+      'cat src/a.txt > out/list; if [ -f .tkill ]; then rm .tkill; exec sleep 30; fi',
+      ', clean: false',
+    )
+    build()
+    await Bun.write(at('src/a.txt'), 'b\n')
+    await Bun.write(at('.tkill'), '')
+    const vx = Bun.spawn([process.execPath, BIN, 'run', 'build'], {
+      cwd: root,
+      env: { ...process.env, HOME: at('.thome') },
+      stdio: ['ignore', 'ignore', 'ignore'],
+    })
+    while (existsSync(at('.tkill'))) await Bun.sleep(10)
+    vx.kill('SIGKILL')
+    await vx.exited
+    expect(await list()).toBe('b')
+    await Bun.write(at('src/a.txt'), 'a\n')
+    expect(build()).toMatch(HIT)
+    expect(await list()).toBe('a')
+  },
+  TIMEOUT,
+)
