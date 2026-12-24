@@ -392,7 +392,16 @@ export class ChangeJudge {
    */
   unseen(moved: readonly (string | null)[]): void {
     for (const abs of moved)
-      for (const p of abs === null ? [...this.pending.keys()] : [abs]) this.lastState.set(p, UNSEEN)
+      for (const p of abs === null ? [...this.pending.keys()] : [abs]) {
+        this.lastState.set(p, UNSEEN)
+        // macOS names only the folder that was put in place of another.
+        if (this.pending.has(p)) continue
+        for (const [dir, label] of this.pending)
+          if (p.startsWith(dir + path.sep)) {
+            this.pending.set(p, label)
+            break
+          }
+      }
   }
 
   /**
