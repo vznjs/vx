@@ -4,7 +4,7 @@
 // task's owner can act on — inside the project, minus the loopback denial
 // no grant can avoid, minus what the task chose to ignore.
 
-import { existsSync, lstatSync, readlinkSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, readlinkSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { bindableReads, bindableWrites, cutLinks, globDir, ignoresPath } from './binds.js'
 import { keptByName } from './deny-scan.js'
@@ -104,6 +104,9 @@ const READLINK_RE = new RegExp(
   `^(\\d+)\\s+(readlinkat|readlink)\\((?:${DIRFD})?${QUOTED}, .*\\)\\s*=\\s*\\d+$`,
 )
 const READLINK_UNFINISHED_RE = /^\d+\s+readlink(?:at)?\(.*<unfinished/
+/** A program that started: the kernel read it, with no open of its own. */
+const EXEC_RE = new RegExp(`^(\\d+)\\s+execve\\(${QUOTED}, .*\\)\\s*=\\s*0$`)
+const EXEC_UNFINISHED_RE = /^\d+\s+execve\(.*<unfinished/
 /** A resumed call that SUCCEEDED — clears the pending entry, emits nothing. */
 const STRACE_RESUMED_OK_RE = new RegExp(`^(\\d+)\\s+<\\.\\.\\. (${SYSCALLS}) resumed>`)
 /**
@@ -285,6 +288,14 @@ export function deniedCalls(text: string, cwd?: string, reads = false): DeniedCa
     list.push({ opened: dirfd, path: rawPath, fd })
   }
   for (const line of text.split('\n')) {
+    // First: an argument may hold `= -1` or `<unfinished`.
+    if (reads && line.includes(' execve(')) {
+      const m = EXEC_RE.exec(line)
+      if (m !== null) {
+        denied(m[1]!, { syscall: 'openat', rawPath: cStringPath(m[2]!), errno: '', read: true })
+        continue
+      }
+    }
     // Most lines are opens that succeeded: two substring tests skip them.
     const opener =
       line.includes('= -1') || line.includes('<unfinished') || line.includes('resumed>')
@@ -349,7 +360,10 @@ export function deniedCalls(text: string, cwd?: string, reads = false): DeniedCa
         rawPath,
         ...within(unfinished[4], rawPath),
         ...writeFlags(line),
-        ...(reads && (OPEN_READ_UNFINISHED_RE.test(line) || READLINK_UNFINISHED_RE.test(line))
+        ...(reads &&
+        (OPEN_READ_UNFINISHED_RE.test(line) ||
+          READLINK_UNFINISHED_RE.test(line) ||
+          EXEC_UNFINISHED_RE.test(line))
           ? { read: true as const }
           : {}),
         ...(unfinished[3] !== undefined ? { dirfd: unfinished[3] } : {}),
@@ -385,7 +399,10 @@ export function deniedCalls(text: string, cwd?: string, reads = false): DeniedCa
       if (numbered && (held?.syscall === 'openat' || held?.syscall === 'open') && fd !== null) {
         opened(resumedOk[1], held.dirfd ?? 'AT_FDCWD', held.rawPath, fd[1]!)
       }
-      if (held?.read === true && fd !== null && READLINKS.has(held.syscall)) {
+      if (held?.read === true && fd !== null && held.syscall === 'execve') {
+        const { rawPath } = held
+        denied(resumedOk[1], { syscall: 'openat', rawPath, errno: '', read: true })
+      } else if (held?.read === true && fd !== null && READLINKS.has(held.syscall)) {
         const { syscall, rawPath, dir, dirfd } = held
         denied(
           resumedOk[1],
@@ -537,6 +554,11 @@ function whereItLed(): (p: string, raw: string) => string {
   }
 }
 
+/** When a path was made; undefined where it is gone or its filesystem keeps none. */
+function bornAt(abs: string): number | undefined {
+  return lstatOrAbsent(abs)?.birthtimeMs || undefined
+}
+
 /** Distinct calls `parseStraceViolations` judges between yields to the event loop. */
 const JUDGED_PER_TURN = 500
 
@@ -643,6 +665,8 @@ export async function parseStraceViolations(
   widened: ReadonlyMap<string, ReadonlySet<string>> = new Map(),
   /** The folders a read pattern had bound whole (`ReadViews.live`): what no grant names there came later. */
   live: readonly string[] = [],
+  /** When the command started. */
+  startedAt = Infinity,
 ): Promise<SandboxViolation[]> {
   const text = typeof log === 'string' ? await Bun.file(log).text() : log.text
   if (text.length === 0) return []
@@ -676,6 +700,9 @@ export async function parseStraceViolations(
   // a pending one's is: `cp a logs/new.log` under `logs/*.log` opens
   // without `O_CREAT` first (conformance sandbox/write-glob-grant-new-file-passes).
   const writeGlobs = writeGlobsOf(args.config.writeGlobs ?? [])
+  // A miss where a read glob reaches, too: `.env.local` under `.env*` on a
+  // machine without one, or `gen` listed for `gen/*.json` before it exists. A file the host has came later, or is a wall's.
+  const readGlobs = writeGlobsOf(args.config.readGlobs ?? [])
   const denyAnchors = baselines.denyRead.map((p) => toRealPath(absolutize(p)))
   const mounted = new Set([
     ...allowAbs,
@@ -698,6 +725,29 @@ export async function parseStraceViolations(
   // The deepest directory first: `dist` held for `dist/*.js` inside the
   // project held for `*.js` judges what is under `dist`.
   const judgedDirs = [...widened].sort(([a], [b]) => b.length - a.length)
+  // Listed to expand `src/*.md` under `read: ['src/*']`: where each name in it
+  // is granted, holds a grant or is one the pattern shows, none is new.
+  let named: Set<string> | undefined
+  const namesOf = (): Set<string> => {
+    if (named !== undefined) return named
+    named = new Set(args.config.globEntries)
+    for (const g of [...allowAbs, ...written, ...named])
+      for (let at = path.dirname(g); !named.has(at); at = path.dirname(at)) named.add(at)
+    return named
+  }
+  const listsGranted = (abs: string): boolean => {
+    if (!namesOf().has(abs) || statOrAbsent(abs)?.isDirectory() !== true) return false
+    try {
+      return readdirSync(abs).every((name) => {
+        const at = path.join(abs, name)
+        return (
+          made.has(at) || namesOf().has(at) || isUnderAny(at, allowAbs) || isUnderAny(at, written)
+        )
+      })
+    } catch {
+      return false
+    }
+  }
   const undeclared = (abs: string): boolean => {
     if (ownOutput(abs)) return false
     for (const [dir, entries] of judgedDirs) {
@@ -707,7 +757,7 @@ export async function parseStraceViolations(
         )
       if (!atOrUnder(abs, dir)) continue
       const top = path.join(dir, path.relative(dir, abs).split(path.sep)[0]!)
-      return entries.has(top) && !isUnderAny(abs, written)
+      return entries.has(top) && !isUnderAny(abs, written) && !listsGranted(abs)
     }
     return false
   }
@@ -719,6 +769,7 @@ export async function parseStraceViolations(
     !made.has(abs) &&
     lstatOrAbsent(abs)?.isFile() === true
 
+  const madeSince = (abs: string): boolean => (bornAt(abs) ?? 0) >= startedAt
   const walledReads = (args.config.walled?.reads ?? []).map((p) => toRealPath(absolutize(p)))
   const walls = args.config.walled?.walls ?? []
   const walledIn = (abs: string): boolean =>
@@ -877,6 +928,15 @@ export async function parseStraceViolations(
       (judgedDirs.some(([d]) => atOrUnder(path.dirname(abs), d)) || !lstatOrAbsent(abs))
     )
       continue
+    if (
+      errno === 'ENOENT' &&
+      writes !== true &&
+      (underGlob(abs, readGlobs) ||
+        (args.config.readGlobHeads ?? []).some((h) => atOrUnder(h, abs))) &&
+      !lstatOrAbsent(abs) &&
+      !walls.some((w) => atOrUnder(abs, w))
+    )
+      continue
     const late = read === true && cameLater(abs)
     if (read === true && !late && !undeclared(abs)) continue
     // A hidden path answers ENOENT, as a missing one does: a probe
@@ -909,6 +969,14 @@ export async function parseStraceViolations(
             target: abs,
             path: abs,
             ignorable: ['read'],
+            // Not a file the task made, nor a folder, which it may never have
+            // listed (`find src` opens `.`). Its age tells only where no
+            // write was seen: what another made meanwhile is no younger.
+            ...(made.has(abs) ||
+            (made.size === 0 && !late && madeSince(abs)) ||
+            statOrAbsent(abs)?.isDirectory() === true
+              ? {}
+              : { through: true as const }),
           }
         : {
             line: `${syscall}(${said}) = -1 ${errno}  [${shown}]`,
@@ -1064,7 +1132,7 @@ function matchesIgnore(
       said.some((s) => pat === s || new Bun.Glob(pat).match(s)),
     )
   }
-  if (v.target === undefined) return false
+  if (v.target === undefined || v.through === true) return false
   const proxy = PROXY_DENY_RE.test(v.line)
   for (const which of v.ignorable) {
     const listed = ignore[which]
@@ -1704,6 +1772,8 @@ export function refusedWrites(
   widened?: {
     entries: ReadonlyMap<string, ReadonlySet<string>>
     granted: readonly string[]
+    /** When the command started: an older file was there. */
+    startedAt?: number
   },
   /** The task's cwd: bwrap makes it and the path to it, so a mkdir there is no write. */
   cwd?: string,
@@ -1779,6 +1849,10 @@ export function refusedWrites(
     }
     return false
   }
+  // Below a folder that was there no listing was taken: the file's own age tells.
+  const wasThere = (abs: string): boolean =>
+    [...(widened?.entries.values() ?? [])].some((entries) => entries.has(abs)) ||
+    (bornAt(abs) ?? Infinity) < (widened?.startedAt ?? 0)
   const seen = new Set<string>()
   const out: SandboxViolation[] = []
   // What the task left in the scratch, by path, in the order it wrote:
@@ -1969,6 +2043,9 @@ export function refusedWrites(
       path: abs,
       ignorable: ['write'],
       ...(bound && hid === undefined ? { landed: true as const } : {}),
+      ...(bound && hid === undefined && !TIMES.test(syscall) && wasThere(abs)
+        ? { through: true as const }
+        : {}),
       ...(walledOff ? { kept: true as const } : {}),
       ...viaLink,
       // A link's source is read, and named for a read while it is there

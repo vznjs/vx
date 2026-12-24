@@ -37,6 +37,8 @@ export interface ResolvedSandboxConfig {
    * entry, never the contents, as seatbelt's exact match gives.
    */
   globEntries?: readonly string[]
+  /** Linux: every read pattern, matched or not: a miss under one is the task's own missing file. */
+  readGlobs?: readonly string[]
   /** Linux: the folder of each read pattern, also of one that matched nothing yet (`readsOthersOutputs`). */
   readGlobHeads?: readonly string[]
   /**
@@ -148,6 +150,12 @@ export interface SandboxViolation {
    * it is, never at the wall.
    */
   landed?: true
+  /**
+   * Linux: a read of a file, or a write over one that was there, that went
+   * through under such a widened folder: no key holds it, so `ignore`, which
+   * leaves out what was refused, does not silence it.
+   */
+  through?: true
   /** What the sandbox keeps read-only inside a write grant (`.git/hooks`, a wall of `writeRoot`): no grant opens it. */
   kept?: true
   ignorable?: readonly ('read' | 'write' | 'network' | 'systemInfo' | 'machLookup')[]
@@ -279,6 +287,8 @@ export interface OutputOwnerOf {
    * `upstream`, one a task between leaves out.
    */
   readonly unkeyed?: 'here' | 'upstream'
+  /** It runs after the task and adds to its declared outputs. */
+  readonly adds?: true
   /** For `here`, the direct dependency to count when it is not this one (a group between). */
   readonly via?: string
 }

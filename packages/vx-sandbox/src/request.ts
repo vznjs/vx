@@ -41,6 +41,7 @@ const {
   nameDir,
   grantPrefix,
   lstatOrAbsent,
+  statOrAbsent,
   madeFolders,
   relPosix,
   restorableOutput,
@@ -260,6 +261,8 @@ export async function sandboxRequestFor(
   nestedOf: (projectDir: string) => readonly string[] = () => [],
   /** The paths git ignores in a keyed one that no task names (keyed-projects.ts `unkeyedIgnoredOf`). */
   ignoredOf?: (projectDir: string) => Promise<readonly string[]>,
+  /** The folders outside the project its outputs name whole (`namedOutputFolders`), absolute. */
+  outputFolders: readonly string[] = [],
 ): Promise<SandboxRequest> {
   // The runtime reads a path holding a bracket as a pattern: on Linux it
   // mounted no such write path (B-60); seatbelt's rules compile it as a
@@ -273,7 +276,10 @@ export async function sandboxRequestFor(
       // Each folder above it too: `../../shared` in `[client]/shop` is a name under `[client]`.
       for (let at = d; at !== path.dirname(at); at = path.dirname(at)) nameDir(at)
   }
-  const sandbox = withProjectWrites(written, node.projectDir)
+  const sandbox = withProjectWrites(written, node.projectDir, [
+    ...(node.outputs ?? []),
+    ...outputFolders,
+  ])
   const bad = unmountable(home)
   if (bad !== null) throw new UserError(`exec.sandbox: ${home} ${bad.why}${bad.rest}`)
   const devTmp = tmpUnderDev()
@@ -383,7 +389,17 @@ export async function sandboxRequestFor(
       `exec.sandbox.allow.writeRoot: only a task of the workspace root's own project may ` +
         `write there; ${node.projectDir} is another project, whose writes stay in its folder`,
     )
-  const writes = (sandbox.allow?.write ?? []).flatMap(grantAlternatives)
+  // Taken for a file, `../../out/web` had the whole `out` bound, and each of
+  // 600 builds read what the others wrote there.
+  const folders = new Set<string>()
+  const writes = (sandbox.allow?.write ?? []).flatMap(grantAlternatives).map((g) => {
+    const named = namedPath(g)
+    if (named === undefined || namesDirectory(g)) return g
+    const at = path.resolve(node.projectDir, named)
+    if (!outputFolders.includes(at) || atOrUnder(at, node.projectDir)) return g
+    folders.add(at)
+    return `${g}/`
+  })
   let declared = resolveSandboxConfig(sandbox, node.projectDir, walls, workspaceRoot)
   // Made, a link's target resolves as the folder it is, no longer as a file.
   if (await makeLinkTargets(node.projectDir, writes, walls))
@@ -403,7 +419,7 @@ export async function sandboxRequestFor(
   )
   const startsWithout = made
     .map((m) => m.path)
-    .filter((d) => granted.has(d) && named.includes(d))
+    .filter((d) => granted.has(d) && (named.includes(d) || folders.has(d)))
     .map(toRealPath)
   if (startsWithout.length > 0) config = { ...config, startsWithout }
   const depLinks = [...dependencyReadLinks(depBinds, workspaceRoot), ...depFolderLinks].filter(
@@ -950,6 +966,67 @@ export function reachedWithheld(
 }
 
 /**
+ * The write grants less each path or pattern inside a folder named too
+ * (`dist/`, `dist/types/`, `dist/*`): it grants nothing more, and the folder
+ * made or bound for it kept `dist` there, so `cp -r public dist` landed in
+ * `dist/public` and `rm -rf dist` failed. One a link leads elsewhere stays,
+ * and so does one in a folder neither in the project nor an output of the
+ * task: `/tmp` holds the project of a checkout there, walled off.
+ */
+function withoutNested(
+  grants: readonly string[],
+  projectDir: string,
+  outputs: readonly string[],
+): readonly string[] {
+  if (grants.length < 2) return grants
+  const at = grants.map((grant) => {
+    const named = grant.replace(/\/\*\*$/, '/')
+    if (/[{}!\\]/.test(named)) return undefined
+    const wild = named.search(/[*?[]/)
+    const head = wild === -1 ? named : named.slice(0, named.lastIndexOf('/', wild) + 1)
+    if (head === '') return undefined
+    const dir = path.resolve(projectDir, expandHome(head))
+    // Taken for a file while it is missing, `dist` makes no folder, and a
+    // pattern in it does: `echo > dist/x` counts on that.
+    const folder = namesDirectory(named) || statOrAbsent(dir)?.isDirectory() === true
+    return { dir, rest: named.slice(head.length), folder }
+  })
+  const outer = at.flatMap((o) =>
+    o !== undefined &&
+    o.rest === '' &&
+    o.dir !== projectDir &&
+    (atOrUnder(o.dir, projectDir) || outputs.some((d) => atOrUnder(o.dir, d)))
+      ? [o]
+      : [],
+  )
+  const kept = grants.filter((_, i) => {
+    const inner = at[i]
+    if (inner === undefined) return true
+    const { dir, rest } = inner
+    return !outer.some(
+      (o) =>
+        (rest === '' ? o.dir !== dir : o.folder) &&
+        atOrUnder(dir, o.dir) &&
+        atOrUnder(toRealPath(dir), toRealPath(o.dir)) &&
+        (rest === '' || !matchesLink(rest, dir)),
+    )
+  })
+  return kept.length === grants.length ? grants : kept
+}
+
+/** Whether a pattern matches a link under `dir`, or goes through one, which may lead elsewhere. */
+function matchesLink(pattern: string, dir: string): boolean {
+  if (lstatOrAbsent(dir)?.isDirectory() !== true) return false
+  const parts = pattern.split('/').filter((p) => p !== '')
+  return parts.some((_, i) => {
+    const glob = new Bun.Glob(parts.slice(0, i + 1).join('/'))
+    return [...glob.scanSync({ cwd: dir, onlyFiles: false, dot: true })].some(
+      (hit) => lstatOrAbsent(path.join(dir, hit))?.isSymbolicLink() === true,
+    )
+  })
+}
+
+/**
  * The write grants with a place in the project named by its whole path, or
  * under `~`, spelled from the project: what vx makes, takes back and lays as
  * a link for `dist/` it does for `<project>/dist/`.
@@ -957,9 +1034,14 @@ export function reachedWithheld(
 function withProjectWrites<S extends NonNullable<ExecConfig['sandbox']>>(
   sandbox: S,
   projectDir: string,
+  /** The folders its outputs name, absolute. */
+  outputs: readonly string[] = [],
 ): S {
-  const write = sandbox.allow?.write
-  if (write?.some((g) => path.isAbsolute(g) || g.startsWith('~')) !== true) return sandbox
+  const all = sandbox.allow?.write
+  if (all === undefined) return sandbox
+  const write = withoutNested(all, projectDir, outputs)
+  if (!write.some((g) => path.isAbsolute(g) || g.startsWith('~')))
+    return write === all ? sandbox : { ...sandbox, allow: { ...sandbox.allow, write } }
   const real = toRealPath(projectDir)
   const spelled = write.map((grant) => {
     if (!path.isAbsolute(grant) && !grant.startsWith('~')) return grant

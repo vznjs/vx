@@ -568,6 +568,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'sandbox-host-helpers.unsafe',
     'sandbox-host-ports',
     'sandbox-host-services.unsafe',
+    'sandbox-ignore-and-patterns.unsafe',
     'sandbox-lifecycle.unsafe',
     'sandbox-link-out-of-project.unsafe',
     'sandbox-listed-in-cwd.unsafe',

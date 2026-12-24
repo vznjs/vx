@@ -142,10 +142,12 @@ The full story, step by step: [Sandboxing](../).
 A config is TypeScript: build the block once and reuse it.
 
 ```ts
-const box = (write: string[]) => ({ allow: { read: ['.'], write } })
+const box = (...write: string[]) => ({
+  allow: { read: ['.'], write: ['node_modules/.vite/', 'node_modules/.vite-temp/', ...write] },
+})
 
-build: { exec: { command: 'vite build', sandbox: box(['dist/', 'node_modules/.vite/', 'node_modules/.vite-temp/']) } },
-test: { exec: { command: 'vitest run', sandbox: box([]) } },
+build: { exec: { command: 'vite build', sandbox: box('dist/') } },
+test: { exec: { command: 'vitest run', sandbox: box() } },
 ```
 
 <Takeaway>tighten grants file by file, and share one block across tasks.</Takeaway>
