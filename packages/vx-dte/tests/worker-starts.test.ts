@@ -99,6 +99,20 @@ for (const cache of ['', ', cache: true'])
     }
   }, 60_000)
 
+it('builds a committed output whose folder was deleted here before the run', async () => {
+  await workspace({
+    'app/src/a': 'a\n',
+    'app/out/a': 'a\n',
+    'app/vx.config.mjs': `export default { name: 'app', tasks: { docs: ${task('mkdir -p out && cat src/a > out/a && ls out > out/list', "inputs: { files: ['src/**'] }, outputs: { files: ['out/**'] }, cache: true")} } }`,
+  })
+  for (const text of ['a\n', 'b\n']) {
+    await writeFile(path.join(root, 'app/src/a'), text)
+    await rm(path.join(root, 'app/out'), { recursive: true })
+    await dte('app#docs')
+    expect(await read('app/out/a')).toBe(text)
+  }
+}, 60_000)
+
 it('refuses an uncached task whose inputs hold a file git does not track', async () => {
   await workspace({
     'app/src/a': 'a',

@@ -903,6 +903,8 @@ async function serve(
         // No worker reads it either: the task fails, naming it. Taken as a
         // fault, each worker it reached was dropped and the run waited on a
         // worker that never came.
+        // The others laid first: the run may send one of these tasks here next.
+        await Promise.allSettled(all.values())
         if (!isUserError(err)) throw err
         ui.print('err', ui.status('error', m.task, err.message))
         const res = { exitCode: 1, durationMs: 0, violations: [], unread: [d.key] }

@@ -5968,6 +5968,103 @@ it('a worker asks for its dependencies’ entries at once and lays them in order
   }
 })
 
+it('a worker lays the other dependencies before it says one is in no cache', async () => {
+  const root = await tmp()
+  await mkdir(path.join(root, 'p/dist'), { recursive: true })
+  await mkdir(path.join(root, 'p/n/dist'), { recursive: true })
+  await mkdir(path.join(root, 'p/dist/types'), { recursive: true })
+  await writeFile(path.join(root, 'p/dist/stale.txt'), 'old')
+  await writeFile(path.join(root, 'p/dist/types/stale.d.ts'), 'old')
+  await writeFile(path.join(root, 'p/n/dist/kept.txt'), 'nested')
+  const seen: string[] = []
+  const served = servedRelay()
+  try {
+    const o = sealOrchestrator(
+      await join(served.url, R, 'orchestrator', null, undefined),
+      R,
+      secretProof('s'),
+    )
+    const code = runWorker({
+      relay: served.url,
+      run: R,
+      root,
+      token: async () => undefined,
+      proof: secretProof('s'),
+      artifacts: () => ({
+        async save() {},
+        async output() {
+          return null
+        },
+        async share() {
+          return false
+        },
+        async resend() {
+          return false
+        },
+        async restore(key, task) {
+          if (key === 'k-d') return null
+          await Bun.sleep(300)
+          await task.before?.()
+          seen.push(`lay ${key}`)
+          await mkdir(path.join(root, 'p/dist/types'), { recursive: true })
+          await writeFile(
+            path.join(root, key === 'k-d' ? 'p/dist/a.txt' : 'p/dist/types/t.d.ts'),
+            'd',
+          )
+          return []
+        },
+      }),
+    })
+    const order = {
+      task: 't',
+      runKey: runKey(R, 't'),
+      deps: [
+        {
+          task: 'd',
+          key: 'k-d',
+          project: 'p',
+          outputs: { files: ['**/dist/**'], workspaceFiles: [] },
+          nested: ['p/n'],
+        },
+        // Over the first's outputs, as an additive task's are.
+        {
+          task: 'd2',
+          key: 'k-d2',
+          project: 'p',
+          outputs: { files: ['dist/types/**'], workspaceFiles: [] },
+          nested: [],
+        },
+      ],
+      nested: [],
+      command: 'find p/dist -type f | sort > seen.txt && test -f p/n/dist/kept.txt',
+      cwd: '',
+      project: '',
+      env: {},
+      outputs: { files: [], workspaceFiles: [] },
+      cores: 1,
+      memory: 0,
+    } as unknown as RunOrder
+    let end: number | undefined
+    for (let i = 0; i < 100 && end === undefined; i++) {
+      for (const { from, body } of flat(await o.poll())) {
+        const m = body as { type: string; id?: string; result?: { exitCode: number } }
+        if (from === 'relay' && m.type === 'joined') {
+          await o.send(m.id!, { type: 'welcome', name: 'a', cache: { refs: [], lent: {} } })
+          await o.send(m.id!, { type: 'batch', n: 1, root, realRoot: root, tasks: [order] })
+        } else if (m.type === 'end') {
+          end = m.result!.exitCode
+          seen.push('end')
+          await o.send(from, { type: 'exit' })
+        }
+      }
+    }
+    expect(await code).toBe(0)
+    expect([end, seen]).toEqual([1, ['lay k-d2', 'end']])
+  } finally {
+    await served.stop()
+  }
+})
+
 // Given to the run alone, a worker's upload limit refused what the run
 // allowed, and its tasks got the default grace.
 it('a worker takes the settings the run’s environment names, no other variable', async () => {

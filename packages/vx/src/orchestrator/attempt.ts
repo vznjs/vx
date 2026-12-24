@@ -410,17 +410,22 @@ async function runAttempt(
   await outputsStep('clean', m.attempt > 1 ? prior!.exitCode : 1, spentMs, async () => {
     if (described === undefined && m.attempt === 1)
       m.heldUnkeyed = await heldOutputsUnkeyed(hashArgsOf(args))
-    // It lays git's versions before the command's own window opens: `vx watch`
-    // took them for a person's save, and built again for ever.
-    const close = args.run.commandWindows?.open(
-      node.id,
-      node.projectDir,
-      policy.wsOutputs.length > 0 ? 'workspace' : 'project',
-    )
+    // It clears the outputs and lays git's versions, as a command would write
+    // them: with no window of its own, `vx watch` took a committed output gone
+    // while the sandbox started for the user's deletion, and ran for ever.
+    const writes = policy.outputs.length > 0 || policy.wsOutputs.length > 0
+    const closeWindow = writes
+      ? args.run.commandWindows?.open(
+          node.id,
+          node.projectDir,
+          policy.outputs.length > 0 ? 'project' : 'none',
+          rootOutputDirs(args.run.workspaceRoot, cfg.outputs?.workspaceFiles),
+        )
+      : undefined
     try {
       await m.guard.prepare(m.attempt, described?.held ?? m.heldUnkeyed)
     } finally {
-      close?.()
+      closeWindow?.()
     }
   })
   // What the attempt before this one left, put back if this one is
