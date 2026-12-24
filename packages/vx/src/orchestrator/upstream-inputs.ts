@@ -1624,6 +1624,16 @@ async function movedFile(
     if (wrote === undefined || wrote <= indexedAtMs || wrote > k.atMs) return at
     return Math.min(k.at, Math.max(at, k.at - (k.atMs - wrote) + FS_CLOCK_TICK_MS))
   }
+  // A real path as the run spells it, where the workspace is itself behind a link.
+  let realRoot: string | undefined
+  const asRun = (real: string): string => {
+    const { workspaceRoot } = dependant.run
+    realRoot ??= toRealPath(workspaceRoot)
+    return realRoot === workspaceRoot
+      ? real
+      : path.join(workspaceRoot, path.relative(realRoot, real))
+  }
+  const readBehind = (real: string): number => readFrom(asRun(real))
   // Once a task that declares no outputs ran in the project, its files were
   // listed anew and read by content: judged since then. Not a root file, whose
   // listing may have stayed.
@@ -1639,7 +1649,7 @@ async function movedFile(
     const ctimeMs = ctimeOf(f)
     // Read through a link to its folder, the run marked it under its own name.
     if (ctimeMs !== undefined && ctimeMs > from && !listed(f))
-      from = Math.max(from, readFrom(toRealPath(f)))
+      from = Math.max(from, readBehind(toRealPath(f)))
     if (ctimeMs === undefined) {
       // Gone: since `from` only if its directory changed since.
       if (changedAfter(path.dirname(f), from)) return f
@@ -1657,17 +1667,15 @@ async function movedFile(
     // Git's list says what is a link: only a file it has no id for is asked.
     if (oidOf(f)?.startsWith('120000:') ?? isLink(f)) {
       const { id } = k.args.node
-      const { workspaceRoot } = k.args.run
       const laid = (dir: string, ms: number): boolean =>
         k.args.run.commandWindows?.writerDuring(
           id,
-          // As the run spells it, where the workspace is itself behind a link.
-          path.join(workspaceRoot, path.relative(toRealPath(workspaceRoot), dir), '_'),
+          path.join(asRun(dir), '_'),
           // vx dates the outputs once the command is over; a coarse clock lags its start.
           ms - 1000,
           ms + FS_CLOCK_TICK_MS,
         ) !== undefined
-      if (await behindSince(f, id, from, reads, readFrom, laid)) return f
+      if (await behindSince(f, id, from, reads, readBehind, laid)) return f
       askOids()
     }
     if (ctimeMs < from - stampGrainMs(ctimeMs)) continue
