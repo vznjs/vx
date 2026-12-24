@@ -31,7 +31,14 @@ export function folderMovedMs(dir: string, seen: Map<string, number>): number {
   const above = path.dirname(dir)
   at = above === dir ? 0 : folderMovedMs(above, seen)
   const st = lstatOrAbsent(dir)
-  if (st !== undefined && st.ctimeMs > st.mtimeMs) at = Math.max(at, st.ctimeMs)
+  // A rename writes the folder it happens in too: a chmod, `cp -a x/. .` or an
+  // unpacked archive's date moves the ctime alone.
+  if (
+    st !== undefined &&
+    st.ctimeMs > st.mtimeMs &&
+    (lstatOrAbsent(above)?.mtimeMs ?? 0) + FS_CLOCK_TICK_MS >= st.ctimeMs
+  )
+    at = Math.max(at, st.ctimeMs)
   seen.set(dir, at)
   return at
 }

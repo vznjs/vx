@@ -162,10 +162,10 @@ const ctimeNow = (file: string): number | undefined => {
   }
 }
 
-/** `ctimeNow`, or when a folder above was renamed if that is later; each asked once. */
-function ctimesOnce(): CtimeOf {
+/** `ctimeNow`, or when a folder above, below `root`, was renamed if that is later; each asked once. */
+function ctimesOnce(root: string | undefined): CtimeOf {
   const ctimes = new Map<string, number | undefined>()
-  const folders = new Map<string, number>()
+  const folders = root === undefined ? new Map<string, number>() : new Map([[root, 0]])
   return (file) => {
     const had = ctimes.get(file)
     if (had !== undefined || ctimes.has(file)) return had
@@ -584,7 +584,7 @@ export class KeyedTasks {
     // read now stands for the whole sweep, so a task is dropped only when
     // nothing that may write its project opened since the sweep began.
     const from = Date.now()
-    let ctimeOf = ctimesOnce()
+    let ctimeOf = ctimesOnce(this.root())
     // Its folders likewise: every task of a one-project chain lists the same
     // `src/`. Both are read afresh once a window opens: its command may add
     // a file the next task's look must see.
@@ -617,7 +617,7 @@ export class KeyedTasks {
         if (asked.has(id) || !this.isDirty(id)) continue
         asked.add(id)
         if (readsAt !== this.opens) {
-          ctimeOf = ctimesOnce()
+          ctimeOf = ctimesOnce(this.root())
           reads = dirReads()
           readsAt = this.opens
         }
@@ -652,11 +652,17 @@ export class KeyedTasks {
     return undefined
   }
 
+  /** The workspace, as the run of any keyed task names it. */
+  private root(): string | undefined {
+    for (const k of this.keyed.values()) return k.args.run.workspaceRoot
+    return undefined
+  }
+
   /** Task `id`'s input written since its key was taken, whoever wrote it. */
   async movedFor(id: string, args: ExecuteArgs): Promise<MovedInput | undefined> {
     const k = this.keyed.get(id)
     if (k === undefined || k.args.node.config.exec?.persistent !== undefined) return undefined
-    return movedInputOf(k, args, ctimesOnce())
+    return movedInputOf(k, args, ctimesOnce(args.run.workspaceRoot))
   }
 
   /**
@@ -820,7 +826,7 @@ export class KeyedTasks {
       const k = this.keyed.get(id)
       if (k === undefined || config.inputs === undefined || config.exec?.persistent !== undefined)
         continue
-      const sweep = movedSince(k, k.args, ctimesOnce())
+      const sweep = movedSince(k, k.args, ctimesOnce(k.args.run.workspaceRoot))
       if ((typeof sweep === 'object' ? await sweep : sweep) !== undefined) moved.add(i)
     }
     if (moved.size === 0) return []
@@ -940,7 +946,7 @@ export class KeyedTasks {
     }
     // Each file once, on this thread: the thread pool took as long for three
     // times the CPU (32,000 files: 39 ms here, 45 there).
-    const ctimeOf = ctimesOnce()
+    const ctimeOf = ctimesOnce(this.root())
     const reads = dirReads()
     const moved = new Map<string, { file: string; sinceMs: number }>()
     for (const k of swept) {
@@ -1146,7 +1152,7 @@ export class KeyedTasks {
     }
     if (askers.size > 0)
       for (const id of (await probesMoved?.(askers))?.keys() ?? askers) left.add(id)
-    const ctimeOf = ctimesOnce()
+    const ctimeOf = ctimesOnce(this.root())
     const reads = dirReads()
     let from = performance.now()
     for (const id of under) {
@@ -1373,6 +1379,7 @@ function movedSince(
           ctimeMs <= at ||
           (k.unchecked === true && bytesJudge(k) && ownRewrite(k, dependant, file, ctimeMs)),
         (file, ctimeMs) => ownRewrite(k, dependant, file, ctimeMs),
+        dependant.run.workspaceRoot,
       )
       return moved instanceof Promise
         ? moved.then((f) => f ?? addedOf(k, k.added, reads))

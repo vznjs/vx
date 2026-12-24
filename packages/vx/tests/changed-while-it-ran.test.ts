@@ -34,6 +34,28 @@ describe('a file under a task moved while it ran', () => {
     await rm(root, { recursive: true, force: true })
   })
 
+  // Each leaves a folder's change time later than its date, as a rename does, and moves no file.
+  for (const [what, command] of [
+    ['chmods its folder', 'chmod 700 .'],
+    ['chmods the workspace', 'chmod 700 "$(git rev-parse --show-toplevel)"'],
+    ['copies a dated folder onto its own', 'cp -a ../dated/. .'],
+  ] as const)
+    it(`a task that ${what} is saved`, async () => {
+      await project(
+        `build: { exec: { command: 'mkdir -p dist; cat src/a > dist/o; ${command}' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true }`,
+      )
+      await mkdir(path.join(dir, 'src'), { recursive: true })
+      await writeFile(path.join(dir, 'src', 'a'), 'a')
+      const dated = path.join(dir, '../dated')
+      await mkdir(dated, { recursive: true })
+      await utimes(dated, 1.7e9, 1.7e9)
+      commit()
+      const r = await vx(root, ['run', 'build', '--all'])
+      expect(r.code).toBe(0)
+      expect(r.text).not.toContain('changed after its key was taken')
+      expect(r.text).toMatch(/local 1↑/)
+    }, 30_000)
+
   // A rename moves no time of the files inside: the entry held the other folder's build.
   for (const put of ['left', 'put back'] as const)
     it(`a source folder moved while the task runs, and ${put}: nothing is saved`, async () => {

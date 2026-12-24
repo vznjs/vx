@@ -746,10 +746,12 @@ export async function movedInput(
   commandFrom?: number,
   byBytes?: (file: string, ctimeMs: number) => boolean,
   alone?: (file: string, ctimeMs: number) => boolean,
+  root?: string,
 ): Promise<string | undefined> {
   noticeClockStep()
   const suspects: InputFact[] = []
-  const folders = new Map<string, number>()
+  // The workspace itself is not looked at: a chmod above it is no move of a file in it.
+  const folders = root === undefined ? new Map<string, number>() : new Map([[root, 0]])
   for (const f of facts) {
     let ctimeMs: number
     let movedMs: number
