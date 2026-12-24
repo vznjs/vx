@@ -3610,7 +3610,8 @@ interface CacheSettings {
 - A take-back that would remove the whole input entry (`dist/**` read, `dist/**` written) is not named: only the `inputs.tasks` way out is.
 - With `{src,lib}/**` read and `lib/**` written, the way out named is to drop `lib` from the braces.
 - A name that is a file on disk (`src/index.ts`) clashes only with an output that can write that file, not with a `src/**/*.gen.ts` beside it.
-- A missing name with an extension (`.env.local`, ignored by git and absent on CI) counts as a file too, unless the output names it as a folder. Any other missing name (`gen`, `.next`, `.env`) may be a folder.
+- A missing name with an extension (`.env.local`, absent on CI) counts as a file too, unless the output names it as a folder.
+- Any other missing name (`gen`, `.next`, `.env`) may be a folder.
 - Why: such a key reads what the producer writes this run, so vx cannot know it before the producer ran.
 - So it is not probed, prefetched or restored ahead of the schedule (`caching.md` § Local restore tier).
 - The upstream's key already reaches the reader through `dependsOn`.

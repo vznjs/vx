@@ -1,4 +1,4 @@
-// The run-timeline simulator: one cold `vx run build test lint` over the
+// The run-timeline simulator: one cold `vx run build test lint --all` over the
 // story workspace, scheduled the way vx's scheduler does it. No DOM here.
 //
 // Rules modelled, each from the source:
@@ -196,7 +196,7 @@ export function summaryParts(run: Run): Array<{ text: string; tone: Status | 'to
 
 /** The command line the controls stand for. */
 export function commandLine(opts: Options): string {
-  return `vx run build test lint --concurrency ${opts.concurrency}${opts.failFast ? ' --fail-fast' : ''}`
+  return `vx run build test lint --all --concurrency ${opts.concurrency}${opts.failFast ? ' --fail-fast' : ''}`
 }
 
 /** The command line as HTML, each word unbreakable so a narrow screen wraps between flags. */

@@ -113,7 +113,7 @@ A query that fails is said even when the run has already ended. One with no answ
 
 The run sends the timings of the tasks it ran while it goes, each task once (the server counts every report).
 
-A persistent task sends none: its time is to ready, and local history keeps no row of it either.
+A persistent task sends none: its time is to ready. Local history keeps it.
 
 A task the run passed arguments to (`vx run test -- one.test.ts`) sends its outcome and no timing: it took a part of the task's time.
 

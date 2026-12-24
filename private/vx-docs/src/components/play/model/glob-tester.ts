@@ -497,6 +497,8 @@ export interface OutputResult {
   saved: string[]
   failed: boolean
   missing: string[]
+  /** A folder a wildcard takes only while empty, and the file in it. */
+  reached?: { folder: string; file: string }
 }
 
 /** What no output glob reaches (util/paths.ts, OUTPUT_NEVER, outputExcluded). */
@@ -515,7 +517,12 @@ export function resolveOutputs(
   written: ReadonlySet<string>,
 ): OutputResult {
   const built = new Set(buildWrites(project))
-  const onDisk = projectFiles(project).filter((f) => !built.has(f) || written.has(f))
+  // vx clears the outputs first: of a file the build did not write, git lays back only what it holds.
+  const outs = outputMatcher(entries)
+  const dir = PROJECTS[project]!
+  const onDisk = projectFiles(project).filter(
+    (f) => written.has(f) || (!built.has(f) && !(outs(f) && isIgnored(`${dir}/${f}`))),
+  )
   const exists = (p: string) => onDisk.some((f) => f === p || f.startsWith(`${p}/`))
   const whys = refusals(entries, 'outputs')
   const valid = entries.filter((_, i) => whys[i] === undefined)
@@ -549,8 +556,20 @@ export function resolveOutputs(
     ...positive.filter((p) => p.kind === 'missing' && !outputRequired(p.pattern)),
   ].map((p) => p.pattern)
   const failed = missing.length > 0 || patterns.some((p) => p.kind === 'refused')
-  const saved = failed ? [] : onDisk.filter((f) => isOutput(f) && !excluded(f))
-  return { patterns, saved, failed, missing }
+  // A wildcard saves a folder only while it is empty: with a file in it that no
+  // entry takes, a hit would lack that file, so vx saves nothing and says so.
+  let reached: OutputResult['reached']
+  for (const f of failed ? [] : onDisk) {
+    if (reached !== undefined || isOutput(f) || takenBack(f) || excluded(f)) continue
+    const folder = f
+      .split('/')
+      .map((_, i, all) => all.slice(0, i).join('/'))
+      .find((d) => d !== '' && isOutput(d))
+    if (folder !== undefined) reached = { folder, file: f }
+  }
+  const saved =
+    failed || reached !== undefined ? [] : onDisk.filter((f) => isOutput(f) && !excluded(f))
+  return { patterns, saved, failed, missing, ...(reached === undefined ? {} : { reached }) }
 }
 
 /** The warning vx prints when outputs are missing (orchestrator/attempt.ts). */
@@ -559,6 +578,20 @@ function missingOutputsLine(task: string, missing: readonly string[]): string {
   return (
     `[vx] ${task}: outputs matched no files (${missing.join(', ')}) — the command exited 0 ` +
     `but never wrote ${it}, so the task fails and nothing is cached: write ${it}, or fix the pattern`
+  )
+}
+
+/** What vx says of outputs a hit would restore short (orchestrator/miss-save.ts, reachedLine). */
+function reachedLine(
+  task: string,
+  entries: readonly string[],
+  { folder, file }: { folder: string; file: string },
+): string {
+  const glob = entries.find((e) => !e.startsWith('!') && outputMatcher([e])(folder)) ?? folder
+  return (
+    `[vx] ${task}: outputs ${glob} reach the folder ${folder}, which a wildcard saves only while ` +
+    `empty, and ${file} is in it — the result stands, but is not saved: a hit would restore the ` +
+    `outputs without it. Write ${folder.split('/')[0]}/**`
   )
 }
 
@@ -749,13 +782,16 @@ function renderOutputs({ project, entries, written, still = false }: ViewState):
       ? `The task fails. ${r.missing.join(', ')} ${r.missing.length === 1 ? 'is a literal path' : 'are literal paths'}, so vx requires ${r.missing.length === 1 ? 'it' : 'them'}. Nothing is cached.`
       : 'The task fails: it wrote none of its outputs. Nothing is cached.'
   } else {
+    if (r.reached !== undefined) lines.push(warnLine(reachedLine(task, entries, r.reached)))
     lines.push(
       `<span class="is-muted">└─</span> ${taskHtml(task)} <span class="is-muted">── success</span>`,
     )
     say =
-      r.saved.length === 0
-        ? 'The task passes and saves nothing. A wildcard may match nothing.'
-        : `The task passes. vx saves ${plural(r.saved.length, 'file')}; a cache hit puts them back.`
+      r.reached !== undefined
+        ? `The task passes and vx saves nothing: ${r.reached.file} would be missing after a cache hit.`
+        : r.saved.length === 0
+          ? 'The task passes and saves nothing. A wildcard may match nothing.'
+          : `The task passes. vx saves ${plural(r.saved.length, 'file')}; a cache hit puts them back.`
   }
   return { patterns: rows.join(''), tree, terminal: lines.join('\n'), say }
 }

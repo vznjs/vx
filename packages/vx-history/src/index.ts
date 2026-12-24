@@ -666,7 +666,7 @@ export function vxHistory(options: VxHistoryOptions = {}): VxPlugin {
       // goes, so the server knows a long run's tasks before it ends.
       const sent = (reported = new Live(remote, ctx.warn))
       ctx.on('onTaskComplete', (node, outcome) => {
-        // A persistent task's time is to ready, which local history keeps no row of.
+        // A persistent task's time is to ready: kept in local history, never sent.
         if (node.config.exec?.command === undefined || node.config.exec.persistent !== undefined)
           return
         const def = taskDefinitions([node]).get(node.id)
