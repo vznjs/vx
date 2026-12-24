@@ -360,12 +360,14 @@ describe('startRemotePrefetch', () => {
         calls: [[['p0#build', ...above], []]],
         early: above,
       })
-      // Nothing above a miss is held: its commands are asked once, as it runs.
-      expect(await prefetch(() => new Set())).toEqual({
-        asked: [1],
-        calls: [[[], ['p0#build', ...above]]],
-        early: [],
-      })
+      // Above a miss they are asked for at once too, not one by one as each
+      // runs, and one held under the early answer waits for its own key.
+      for (const holds of [() => new Set<string>(), (h: readonly string[]) => new Set(h.slice(1))])
+        expect(await prefetch(holds)).toEqual({
+          asked: [1, 2],
+          calls: [[[], ['p0#build', ...above]]],
+          early: [],
+        })
     },
     TIMEOUT,
   )

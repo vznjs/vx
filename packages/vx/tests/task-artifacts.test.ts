@@ -737,6 +737,38 @@ it('a restore takes away a file another entry of the task left that this one doe
   expect(await readFile(path.join(app, 'dist', 'post', 'z'), 'utf8')).toBe('not an entry file')
 })
 
+it('a restore leaves a file another entry of the task held where a dependency holds it too', async () => {
+  const remote = memoryRemote()
+  const agent = await machine('agent', remote.layer)
+  const task = (root: string) => ({
+    id: 'app#post',
+    projectDir: path.join(root, 'app'),
+    command: 'post',
+    outputs: { files: ['dist/post/**'], workspaceFiles: [] },
+  })
+  const out = path.join(agent.root, 'app', 'dist', 'post')
+  await mkdir(out, { recursive: true })
+  await writeFile(path.join(out, 'x'), 'x')
+  await writeFile(path.join(out, 'y'), 'y1')
+  await agent.artifacts.save(KEY, task(agent.root), { output: [], durationMs: 1 })
+  await rm(path.join(out, 'x'))
+  await writeFile(path.join(out, 'y'), 'y2')
+  const K2 = 'fedcba9876543210'
+  await agent.artifacts.save(K2, task(agent.root), { output: [], durationMs: 1 })
+
+  const here = await machine('here', remote.layer)
+  const app = path.join(here.root, 'app')
+  await here.artifacts.restore(KEY, task(here.root))
+  // As the run's save of the task here stamps it.
+  void here.local.memo.recordOutputStamps(KEY, app, here.root)
+  await here.artifacts.restore(K2, {
+    ...task(here.root),
+    upstreamHolds: (abs) => abs === path.join(app, 'dist', 'post', 'x'),
+  })
+  expect(await readFile(path.join(app, 'dist', 'post', 'y'), 'utf8')).toBe('y2')
+  expect(await readFile(path.join(app, 'dist', 'post', 'x'), 'utf8')).toBe('x')
+})
+
 // A landing left a file it found current as it lay, and only the stamp says
 // whose it is: unstamped, the run's save of an additive task here kept only
 // what the landing changed, over the worker's whole entry (2026-12-03).

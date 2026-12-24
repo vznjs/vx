@@ -385,8 +385,11 @@ async function runMiss(
   // only for one that may save. Each start looks at every task under it that
   // no save found unmoved, so a run that saves nothing was tasks².
   const writes = args.run.cachePolicy ?? FULL_CACHE_POLICY
+  // One over a task whose key names other bytes saves nothing, nor does any
+  // task above it: after an edit of a shared file every start looked.
   const seen =
     keyedTasks !== undefined &&
+    policy.unkeyedUpstream === undefined &&
     (policy.save ||
       (wantsFacts && (writes.localWrite || writes.remoteWrite) && keyedTasks.isUnderSave(node.id)))
       ? await keyedTasks.starting(args)
@@ -409,7 +412,10 @@ async function runMiss(
     ran = await runAttempts(m, wallclockStartNs, back?.soFar)
   } catch (err) {
     // The try here after a failed one far away starts from the same copies.
-    if (!(err instanceof GivenBack && (err.soFar?.attempt ?? 0) > 0)) m.guard.dropFound()
+    if (!(err instanceof GivenBack && (err.soFar?.attempt ?? 0) > 0)) {
+      m.guard.unwatch()
+      m.guard.dropFound()
+    }
     throw err
   }
   m.guard.dropFound(!isLocalExecutor(args.executor))
@@ -426,6 +432,7 @@ async function runMiss(
   if (landed === undefined) await m.guard.noteLeft(passed)
   // A throw before anything waits for it is said by its waiter, not by the process.
   landed?.catch(() => {})
+  if (landed === undefined) await m.guard.noteOwn()
   noteEnded(args)
   if ('outcome' in ran) return ran.outcome
   // A failure saves no entry: its key's rows are kept as an uncached task's,
@@ -456,7 +463,7 @@ async function runMiss(
     )
   }
   if (ran.exitCode === 0 && (ran.result.changed?.length ?? 0) > 0)
-    keyedTasks?.changedElsewhere(node, ran.result.changed!)
+    keyedTasks?.changedElsewhere(node, ran.result.changed!, args.run.gitFilesCache?.readerLinks)
   // Run on another machine, its entry laid here (now, or `landed`): what
   // that machine's tree never held goes before the save reads this disk.
   const sweeps =

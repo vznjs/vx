@@ -1497,10 +1497,10 @@ Skipped when:
 
 A committed output the task rewrites starts from what git holds, as on a
 clean checkout: a command that appends to it (`cat x >> out/log`) writes the
-same file every run, cached, uncached or under `--no-cache`. A whole folder of
-them that is gone (`rm -rf dist`) comes back first, as an incremental tool's
-committed state file calls it built. An edit of your
-own is never written over: the next runs start from it too. Two saves land
+same file every run, cached, uncached or under `--no-cache`. After you delete
+all of them (`rm -rf dist`) the command starts from nothing; with `clean: false`
+they come back first where a state file left beside them calls them built. An
+edit of your own is never written over: the next runs start from it too. Two saves land
 where vx cannot tell yours from the command's, and what vx writes over is
 then kept under `.vx/cache/committed/replaced/`, and a line names it once a
 run shows that the command leaves the file alone:
@@ -1529,9 +1529,10 @@ that vx wrote over of each such file are kept under
 When git puts a committed output back while its command runs
 (`git checkout dist`, a stash or a reset in another terminal), the result is
 not saved: git's version is not what these sources make. Git's index tells
-which files git wrote; `git status` beside a build is told apart by when the
-index changed. A command that runs `git add` itself looks much the
-same: it is told by git coming after the file, twice in a row for one key.
+which files git wrote. A `git status` or `git add`, by the command or beside
+it, is told apart by when git held its index's lock. Where the system does not
+tell vx each change of the index (macOS), a command that stages its own output
+is saved once git came after the file twice in a row for one key.
 
 Git may also bring another version while the command runs (a branch switch, a
 pull) and the command writes on top of it. That result is not saved, and the
@@ -1643,6 +1644,11 @@ With the rule off, an edge fixes the order, and the dependant is
   takes that file away), and ignores everything else under the glob;
 - it is **never restore-tier**: it restores or runs after its upstream,
   by the edge.
+
+An upstream with `outputs.clean: false` keeps its own files and a cached
+dependant's. What only an uncached dependant's globs name goes before the
+upstream runs, so its entry never holds that task's files. A file it cannot
+place starts it clean.
 
 The upstream keeps strict ownership of its glob — a miss or a restore
 wipes the whole tree, the dependant's additions included, and the
@@ -2544,7 +2550,7 @@ keep). The artifacts stay: each is indexed again from its own bytes
 when its task next asks for its key (below).
 
 ```sql
--- src/index-db/schema.ts (SCHEMA_VERSION = 'v63')
+-- src/index-db/schema.ts (SCHEMA_VERSION = 'v64')
 -- With a shared store, entries, entry_stdout, output_files, entry_inputs,
 -- store_meta, task_durations, task_outcomes, blob_sizes, plugin_blobs and remote_hits live in its store.db, attached as `store`; the rest is
 -- the workspace's cache.db. A named cache dir holds all of them.
@@ -2569,6 +2575,7 @@ CREATE TABLE entries (
   run_id       TEXT,              -- v54: the run that wrote it, so `vx last --log` shows a run's own output
   unswept      TEXT                -- v63: its run's root and start, until the run looked at what lies under it again
 );
+CREATE INDEX entries_task ON entries(project, task, created_at); -- v64: a task's own entries
 CREATE INDEX entries_unswept ON entries(hash) WHERE unswept IS NOT NULL;
 
 -- v29: stdout apart from its entry. An UPDATE rewrites a whole record, so
@@ -3220,6 +3227,9 @@ breaking footer).
   A task run on a pool saw only its direct dependencies' outputs and none of
   the sources its key folds, and some of its entries were built over an edit
   no key named. A v56 entry may be any of these.
+- **`SCHEMA_VERSION` v63 → v64** (2026-12-24), `CACHE_VERSION` unmoved:
+  an index finds a task's own entries. Builds that keep their outputs and
+  restores into a shared folder read every row before. The index resets once.
 - **`SCHEMA_VERSION` v62 → v63** (2026-12-23), `CACHE_VERSION` unmoved:
   `entries` gained `unswept`: each entry its run has not looked under since
   the save says so, not the run for all it saved, so a kill leaves only the

@@ -28,6 +28,7 @@ import {
   OUTPUT_DIRS_OVER_CAP,
   type OutputFileRow,
   WORKSPACE_OUTPUT_PREFIX,
+  FS_CLOCK_TICK_MS,
 } from '../memo/index.js'
 import {
   isCacheHit,
@@ -52,20 +53,23 @@ import {
 import type { ExecuteArgs } from './execute-task.js'
 import {
   identityOf,
+  savedSince,
   isFileOrLink,
   keepUnsure,
   cleanStill,
   dropRunning,
   noteAt,
+  noteOfOthers,
   noteCommitted,
   type OwnStart,
   ownStart,
   unvouched,
   settleUnsure,
+  noteWiped,
 } from './committed-notes.js'
 import { noteKept, tookFiles } from './kept-notes.js'
 import { laidRows } from './laid-rows.js'
-import { entryHolds } from './miss-save.js'
+import { entryHolds, isAddersMark, markAdders } from './miss-save.js'
 import { decodeOutputLog } from './output-log.js'
 import { heldStarts, heldStat } from './task-hash.js'
 import { taskPolicy } from './task-policy.js'
@@ -127,7 +131,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
   // recorded directory, and the walk that follows applies the `!`. Asked only
   // of a task that declares outputs: most hits declare none, and a warm run of
   // 1,000 such hits paid this set-up for each.
-  const dirPrefixes = anyOutputs ? dirPrefixesOf(outputs, wsOutputs) : null
+  const dirPrefixes = anyOutputs ? markAdders(node, dirPrefixesOf(outputs, wsOutputs)) : null
   // The two sides of an overlapping pair. An ADDITIVE task owns only its
   // recorded rows: its glob also selects the upstream's files it adds beside,
   // so "no strays" is not a claim it can make, and its clean takes the rows,
@@ -397,10 +401,25 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
     const heldWsRels = hit.outputFiles
       .filter((p) => p.startsWith(WORKSPACE_OUTPUT_PREFIX))
       .map((p) => p.slice(WORKSPACE_OUTPUT_PREFIX.length))
-    const changed = changedSince(args, [
+    const mayHold = [
       ...heldRels.map((r) => path.join(node.projectDir, r)).filter(cleanArgs.committed),
       ...heldWsRels.map((r) => path.join(args.run.workspaceRoot, r)).filter(wsCleanArgs.committed),
-    ])
+    ]
+    // First: it dates a killed run's files back, which would read as a save below.
+    await noteKept(args, hash)
+    const idOf = (abs: string): string | undefined => {
+      const st = lstatOrAbsent(abs)
+      return st === undefined ? undefined : identityOf(st)
+    }
+    const seen = new Map(mayHold.map((abs) => [abs, idOf(abs)]))
+    // Saved while the restore ran, which takes a second over 4,000 files: the user's, as one saved right after it.
+    const kept = new Set<string>()
+    const savedOver = (abs: string): boolean => {
+      if (!seen.has(abs) || idOf(abs) === seen.get(abs)) return false
+      kept.add(abs)
+      return true
+    }
+    const changed = changedSince(args, mayHold)
     if (changed !== undefined)
       throw new ArtifactVanishedError(
         hash,
@@ -439,8 +458,13 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         wsOutputs.length > 0 ? 'workspace' : 'project',
       ) ?? (() => {})
     try {
-      await noteKept(args, hash)
       if (!additive) {
+        // A file of a dependant that is not in this run stays: nothing here lays
+        // it again, and a committed record that names it stays too.
+        const outside = (node.outsideAdders ?? [])
+          .filter((a) => a.config.cache === true)
+          .map((a) => entriesHold(args, a))
+        const theirs = (abs: string): boolean => outside.some((holds) => holds(abs))
         sweepRestoreTemps(node.projectDir, outputs, cleanArgs.committed)
         sweepRestoreTemps(args.run.workspaceRoot, wsOutputs, wsCleanArgs.committed)
         if (outputs.length > 0) {
@@ -453,7 +477,9 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
           )
           respell(node.projectDir, foundRels, heldRels)
           const blocking = inTheWay(foundRels, heldRels)
-          staleRels = notHeld(foundRels, heldRels).filter((f) => !blocking.has(f))
+          staleRels = notHeld(foundRels, heldRels).filter(
+            (f) => !blocking.has(f) && !theirs(path.join(node.projectDir, f)),
+          )
           const dirs = splitDirs(node.projectDir, tree.emptyDirs, heldRels)
           staleDirs = dirs.stale
           if (blocking.size > 0 || dirs.blocking.length > 0) {
@@ -474,7 +500,9 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
           )
           respell(args.run.workspaceRoot, foundWsRels, heldWsRels)
           const blocking = inTheWay(foundWsRels, heldWsRels)
-          staleWsRels = notHeld(foundWsRels, heldWsRels).filter((f) => !blocking.has(f))
+          staleWsRels = notHeld(foundWsRels, heldWsRels).filter(
+            (f) => !blocking.has(f) && !theirs(path.join(args.run.workspaceRoot, f)),
+          )
           const dirs = splitDirs(args.run.workspaceRoot, tree.emptyDirs, heldWsRels)
           staleWsDirs = dirs.stale
           if (blocking.size > 0 || dirs.blocking.length > 0) {
@@ -489,6 +517,12 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         }
       } else {
         leftovers = found ?? ownLeftovers(placeOf(args), hash, heldRels, heldWsRels)
+        const inRows = upstreamRows(args)
+        if (inRows !== undefined)
+          leftovers = {
+            rels: leftovers.rels.filter((r) => !inRows(path.join(node.projectDir, r))),
+            wsRels: leftovers.wsRels.filter((r) => !inRows(path.join(args.run.workspaceRoot, r))),
+          }
         if (found === undefined && upstreamHeld(args) !== undefined) {
           const proj =
             walked?.proj ??
@@ -536,13 +570,18 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         workspaceFiles: wsOutputs,
         ...(absent !== undefined ? { absent } : {}),
         ...dated,
+        savedOver,
+        laid: (abs) => seen.has(abs) && seen.set(abs, idOf(abs)),
       })
       noteCommitted(
         args.run.workspaceRoot,
         committedAt.flatMap(({ abs, at, start }) => {
           const st = lstatOrAbsent(abs)
-          return st !== undefined && identityOf(st) !== at
-            ? [{ abs, start, left: 'laid' as const }]
+          if (st === undefined || kept.has(abs)) return []
+          if (identityOf(st) !== at) return [{ abs, start, left: 'laid' as const }]
+          // Left as it lay: a note of other bytes, from another branch, says nothing of it.
+          return noteOfOthers(args.run.workspaceRoot, abs)
+            ? [{ abs, start, left: 'laid' as const, seen: '' }]
             : []
         }),
         args.run.gitFilesCache,
@@ -703,9 +742,25 @@ export function upstreamOwns(args: ExecuteArgs): ((abs: string) => boolean) | un
   return heldFor(args)?.upstreams
 }
 
-/** Whether no task this one adds to made the file; undefined where it adds to none. */
-export function notUpstreams(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
-  return heldFor(args)?.notUpstreams
+/**
+ * Whether no task this one adds to made the file; undefined where it adds to none.
+ * One that git holds is never said to be free of them, but `gits`.
+ */
+export function notUpstreams(
+  args: ExecuteArgs,
+  gits = false,
+): ((abs: string) => boolean) | undefined {
+  const held = heldFor(args)
+  return gits ? held?.noneAbove : held?.notUpstreams
+}
+
+/** The tasks this one adds to that ran here this run; none where one of them was a hit. */
+export function ranAbove(args: ExecuteArgs): string[] {
+  const seen = seenOf.get(args.run)
+  const above = (args.node.addsToOutputsOf ?? []).map((id) => seen?.get(id))
+  return above.every((o) => o !== undefined && !isCacheHit(o.status))
+    ? above.map((o) => o!.node.id)
+    : []
 }
 
 /** Whether a task this one adds to laid the file; undefined where it adds to none. */
@@ -713,7 +768,14 @@ export function upstreamLaid(args: ExecuteArgs): ((abs: string) => boolean) | un
   return heldFor(args)?.laid
 }
 
+/** Whether the entry an upstream's outcome this run stands on holds the file; undefined where none is asked. */
+export function upstreamRows(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
+  return heldFor(args)?.rows
+}
+
 interface Held {
+  /** In a row of an upstream's entry of this run. */
+  readonly rows: (abs: string) => boolean
   /** Laid by an upstream this one adds to, by its rows or, with none, its globs. */
   readonly laid: (abs: string) => boolean
   /** Held by an upstream, or committed. */
@@ -722,6 +784,8 @@ interface Held {
   readonly unsure: (abs: string) => boolean
   /** No upstream's: none holds it, and each that ran here found it and left it. */
   readonly notUpstreams: (abs: string) => boolean
+  /** As `notUpstreams`, for a file git holds too. */
+  readonly noneAbove: (abs: string) => boolean
   /** Held by an upstream, or by an entry of a dependant that adds to this task: never a stray. */
   readonly kept: (abs: string) => boolean
 }
@@ -733,6 +797,57 @@ function heldFor(args: ExecuteArgs): Held | undefined {
   return held
 }
 
+interface RanBefore {
+  readonly id: string
+  readonly window: readonly [number, number]
+  readonly undeclared: boolean
+}
+
+/**
+ * The same-project dependencies that ran a command earlier in this run, with
+ * their wall-clock windows (ms): a file the clean deletes stamped inside one
+ * is that task's write, which the clean is about to take (ngrx: an
+ * ng-packagr step with no outputs, then `build` over the same `dist/`).
+ */
+export function ranBefore(args: ExecuteArgs): RanBefore[] {
+  const out: RanBefore[] = []
+  const toWall = (ns: bigint): number => args.run.runStartedAtMs + Number(ns) / 1e6
+  const seen = new Set<string>()
+  const visit = (outcomes: readonly TaskOutcome[]): void => {
+    for (const o of outcomes) {
+      if (seen.has(o.node.id)) continue
+      seen.add(o.node.id)
+      if (o.groupUpstream !== undefined) visit(o.groupUpstream)
+      const t = o.timing
+      if (o.status !== 'success' || o.node.projectDir !== args.node.projectDir) continue
+      if (t?.startNs === undefined || t.endNs === undefined || t.endNs <= t.startNs) continue
+      out.push({
+        id: o.node.id,
+        window: [toWall(t.startNs), toWall(t.endNs)],
+        undeclared: o.node.config.outputs === undefined,
+      })
+    }
+  }
+  // A hit laid before its dependencies are over has gaps here.
+  visit(args.upstream.filter((o) => (o as TaskOutcome | undefined) !== undefined))
+  return out
+}
+
+/**
+ * Whether a file with these times was last written while such a task ran that
+ * declares no outputs: a generator's work. One that declares them, or none
+ * (`files: []`), did not write it, so a person did.
+ */
+export function wroteBefore(args: ExecuteArgs): (st: { ctimeMs: number }) => boolean {
+  let windows: readonly (readonly [number, number])[] | undefined
+  return ({ ctimeMs }) => {
+    windows ??= ranBefore(args)
+      .filter((w) => w.undeclared)
+      .map((w) => w.window)
+    return windows.some(([from, to]) => ctimeMs >= from - FS_CLOCK_TICK_MS && ctimeMs <= to)
+  }
+}
+
 /**
  * The first of `files`, committed outputs a hit would lay, that no longer
  * holds the committed bytes the key names: a user's save, or a `git pull`,
@@ -742,10 +857,23 @@ function heldFor(args: ExecuteArgs): Held | undefined {
 function changedSince(args: ExecuteArgs, files: readonly string[]): string | undefined {
   const { gitFilesCache: git, workspaceRoot } = args.run
   if (git === undefined) return undefined
+  const theirs = wroteBefore(args)
+  // Edited before the run and saved once more since: the key names the first edit.
+  const again = files.find((abs) => {
+    if (git.cleanAtListing(abs) !== undefined) return false
+    const st = heldStat(abs)
+    return (
+      st !== undefined &&
+      st.ctimeMs >= args.run.runStartedAtMs &&
+      !theirs(st) &&
+      savedSince(workspaceRoot, abs)
+    )
+  })
+  if (again !== undefined) return again
   const touched = files.filter((abs) => {
     if (git.cleanAtListing(abs) === undefined) return false
     const st = heldStat(abs)
-    if (st === undefined || !st.isFile() || cleanStill(git, abs, st)) return false
+    if (st === undefined || !st.isFile() || cleanStill(git, abs, st) || theirs(st)) return false
     return noteAt(workspaceRoot, abs, st) === undefined
   })
   if (touched.length === 0) return undefined
@@ -1044,12 +1172,16 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
     if (f === undefined) left.set(d.node.id, (f = leftAloneBy(args, d)))
     return f
   }
+  const noneNames = (abs: string): boolean => named.every((n) => !n.holds(abs) || leftBy(n.d)(abs))
+  const rows = (abs: string): boolean => held.has(abs) || dirs.some((d) => abs.startsWith(d))
   return {
+    rows,
     laid: (abs) => held.has(abs) || dirs.some((d) => abs.startsWith(d)) || byGlobs(abs),
     upstreams: (abs) => sure(abs) || byGlobs(abs),
     held: (abs) => sure(abs) || isAddition(abs) || byGlobs(abs),
     kept: (abs) => sure(abs) || byGlobs(abs) || (isAddition(abs) && addersHold(abs)),
-    notUpstreams: (abs) => !sure(abs) && named.every((n) => !n.holds(abs) || leftBy(n.d)(abs)),
+    notUpstreams: (abs) => !sure(abs) && noneNames(abs),
+    noneAbove: (abs) => !rows(abs) && noneNames(abs),
     unsure: (abs) => {
       if (sure(abs)) return false
       const naming = named.filter((n) => n.holds(abs))
@@ -1143,10 +1275,16 @@ function addedByEntries(
   return (abs) => holds.some((h) => h(abs))
 }
 
-/** Whether an entry of a task adding to this one's outputs holds a file as it is; undefined where one has none. */
+/**
+ * Whether an entry of a task adding to this one's outputs holds a file as it
+ * is; undefined where none has entries. An uncached one's went before the run
+ * (`unknownFound`).
+ */
 export function heldByAdders(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
-  const adders = args.run.overlapping?.get(args.node.id) ?? []
-  if (adders.length === 0 || adders.some((a) => a.config.cache !== true)) return undefined
+  const adders = (args.run.overlapping?.get(args.node.id) ?? []).filter(
+    (a) => a.config.cache === true,
+  )
+  if (adders.length === 0) return undefined
   const holds = adders.map((a) => entriesHold(args, a))
   return (abs) => holds.some((h) => h(abs))
 }
@@ -1166,7 +1304,7 @@ export function notePreRun(args: ExecuteArgs, stamps: ReadonlyMap<string, Output
 }
 
 /** Whether `outputs`, a task's in `projectDir`, name a file (absolute). */
-function globsHold(
+export function globsHold(
   projectDir: string,
   workspaceRoot: string,
   outputs:
@@ -1313,7 +1451,7 @@ export function currentHit(restore: RestoreHitArgs): (() => TaskOutcome) | undef
   const wsOutputs = node.config.outputs?.workspaceFiles ?? []
   if (outputs.length + wsOutputs.length > 0) {
     const { workspaceRoot } = args.run
-    const dirPrefixes = dirPrefixesOf(outputs, wsOutputs)
+    const dirPrefixes = markAdders(node, dirPrefixesOf(outputs, wsOutputs))
     if (dirPrefixes === null || args.run.cache.memo.outputDirsCurrent === undefined)
       return undefined
     const expected =
@@ -1326,6 +1464,8 @@ export function currentHit(restore: RestoreHitArgs): (() => TaskOutcome) | undef
     // that shrank would otherwise vouch for a tree it never saw, and the
     // failure it would let through is a skipped restore.
     if (!dirPrefixes.every((pre) => dirRows.some((r) => r.path === pre))) return undefined
+    // Taken while another set of tasks added to this tree: a file it excused may be a stray now.
+    if (dirRows.some((r) => isAddersMark(r.path) && !dirPrefixes.includes(r.path))) return undefined
     // Asked back to back: the second reads the directories' modes the first
     // lstat'ed (`OutputIndex.dirModes`).
     if (!args.run.cache.memo.outputDirsCurrent(node.projectDir, dirRows, workspaceRoot))
@@ -1340,6 +1480,9 @@ export function currentHit(restore: RestoreHitArgs): (() => TaskOutcome) | undef
 function hitOutcome(restore: RestoreHitArgs, restored: boolean): TaskOutcome {
   const { args, hash, hit, cacheOpStart, taskStartNs } = restore
   const { node, log } = args
+  // Its outputs are whole again: a page a person deletes later stays away.
+  if (node.config.outputs?.clean === false && hit.exitCode === 0)
+    noteWiped(args.run.workspaceRoot, node.id, false)
   // Read here, once: a local entry reads its log from the index on access.
   const stored =
     hit.exitCode === 0 && args.run.replayHeard?.(node) === false ? undefined : hit.stdout

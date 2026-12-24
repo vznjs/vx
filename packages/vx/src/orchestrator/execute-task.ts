@@ -423,6 +423,8 @@ export function settleProbedHit(args: ExecuteArgs): (() => TaskOutcome) | undefi
   }
   const now = currentHit(restore)
   if (now === undefined) args.run.staleTrees?.set(args.node.id, probed.hash)
+  // A task further down that adds to this one's outputs asks what it held.
+  if (now !== undefined && args.run.overlapping !== undefined) return () => noteEnded(args, now())
   return now
 }
 /**

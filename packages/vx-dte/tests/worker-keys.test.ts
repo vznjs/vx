@@ -231,3 +231,49 @@ it('saves no result that read ignored files through a link, which an uncached ta
   await dte('app#build')
   expect(await read('app/dist/o')).toBe('two\n')
 }, 60_000)
+
+it('builds again behind a generator that rewrote a committed file read through a link', async () => {
+  await workspace({
+    'lib/schema': 'one\n',
+    'lib/types/t': 'one\n',
+    'lib/vx.config.mjs': `export default { name: 'lib', tasks: { gen: ${task('cat schema > types/t')} } }`,
+    'app/src/a': 'a',
+    'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
+      'mkdir -p dist && cat ../types/t > dist/o',
+      `dependsOn: ['lib#gen'], ${CACHED.replace("'src/**'] }", "'src/**'], workspaceFiles: ['types/**'], tasks: [] }")}`,
+    )} } }`,
+  })
+  await symlink('lib/types', path.join(root, 'types'))
+  await commit()
+  await dte('app#build')
+  expect(await read('app/dist/o')).toBe('one\n')
+  await writeFile(path.join(root, 'lib/schema'), 'two\n')
+  await commit()
+  await dte('app#build')
+  expect(await read('app/dist/o')).toBe('two\n')
+}, 60_000)
+
+it('takes from the cache behind a formatter of generated files read through a link', async () => {
+  await workspace({
+    'lib/schema': 'one\n',
+    'lib/types/t': 'fmt one\n',
+    'lib/rules': 'r',
+    'lib/vx.config.mjs': `export default { name: 'lib', tasks: {
+      gen: ${task('cat schema > types/t')},
+      fmt: ${task('sed -i "s/^/fmt /" types/t', "dependsOn: ['gen'], inputs: { files: ['rules'] }, outputs: { files: ['types/t'] }, cache: true")},
+    } }`,
+    'app/src/a': 'a',
+    'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
+      'mkdir -p dist && cat ../types/t > dist/o && date +%s%N > dist/at',
+      `dependsOn: ['lib#fmt'], ${CACHED.replace("'src/**'] }", "'src/**'], workspaceFiles: ['types/**'], tasks: [] }")}`,
+    )} } }`,
+  })
+  await symlink('lib/types', path.join(root, 'types'))
+  await commit()
+  await dte('app#build')
+  expect(await read('app/dist/o')).toBe('fmt one\n')
+  const built = await read('app/dist/at')
+  await sh(['git', 'checkout', '-q', '.'])
+  await dte('app#build')
+  expect(await read('app/dist/at')).toBe(built)
+}, 60_000)

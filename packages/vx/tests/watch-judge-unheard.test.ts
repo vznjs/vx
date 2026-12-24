@@ -2,7 +2,7 @@
 // interval after it, and macOS reports a folder moved in whole as one event on
 // the folder, none on its files.
 
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { gitFiles } from '../src/cli/watch-filter.js'
@@ -107,6 +107,36 @@ it('a file deleted from a folder that came in whole is a change; a write probe i
   expect(judge.judge()).toBe('src/moved/x.txt')
   // CONTROL: vim's, in a folder there from the start.
   judge.pending.set(path.join(src, '4913'), 'src/4913')
+  expect(judge.judge()).toBeUndefined()
+})
+
+it('a folder put in place of another during the run, heard as the folder alone, runs again once the run names a file in it', async () => {
+  const [edit, dir, next] = ['src.txt', 'lib', 'next'].map((n) => path.join(root, n)) as [
+    string,
+    string,
+    string,
+  ]
+  const file = path.join(dir, 'a.txt')
+  await writeFile(edit, '1')
+  await mkdir(dir)
+  await writeFile(file, 'old')
+  await mkdir(next)
+  await writeFile(path.join(next, 'a.txt'), 'new')
+  const judge = judgeOf([edit, file])
+  for (const p of [edit, dir, file]) judge.seed(p)
+  await writeFile(edit, '2')
+  judge.pending.set(edit, 'src.txt')
+  expect(judge.judge()).toBe('src.txt')
+  const windows = commandWindows()
+  judge.cycle = { from: fsClockNow(root), to: Infinity, windows }
+  const built = windows.open('build', root, 'project')
+  await rename(dir, path.join(root, 'old'))
+  await rename(next, dir)
+  judge.pending.set(dir, 'lib')
+  judge.sawEvent(dir)
+  built()
+  judge.drifted([file])
+  expect(judge.judge()).toBe('lib')
   expect(judge.judge()).toBeUndefined()
 })
 
@@ -233,4 +263,23 @@ it('two outputs taken back in turns start one more cycle, not a loop', async () 
     found.push(judge.judge())
   }
   expect(found).toEqual(['a.html', undefined])
+})
+
+// A generator an uncached build reads from empties its folder every run. Two
+// pages saved a cycle apart took turns: each was forgotten as the other ran.
+it('inputs a run rewrites a cycle apart end the chain together', async () => {
+  const [a, b] = [path.join(root, 'a.txt'), path.join(root, 'b.txt')]
+  await writeFile(a, 'a')
+  await writeFile(b, 'b')
+  const judge = judgeOf([a, b])
+  judge.seed(a)
+  judge.seed(b)
+  const cycle = (moved: string[]): string | undefined => {
+    judge.drifted(moved)
+    for (const p of moved) judge.pending.set(p, path.basename(p))
+    return judge.judge()
+  }
+  expect([cycle([a]), cycle([a, b]), cycle([a, b])]).toEqual(['a.txt', 'b.txt', undefined])
+  // The chain has ended: a run that moves one again starts another.
+  expect(cycle([a])).toBe('a.txt')
 })

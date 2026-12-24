@@ -27,7 +27,12 @@ import {
 import type { ProjectConfig, TaskConfig } from '../config.js'
 import type { ProjectEntry } from '../workspace/index.js'
 import { isDefaultBuild, parseDependencySpec } from '../graph/index.js'
-import { declaresInput, lazyGitEnumeration, workspaceFilesReachInto } from '../cache/index.js'
+import {
+  declaresInput,
+  lazyGitEnumeration,
+  underRootGlobs,
+  workspaceFilesReachInto,
+} from '../cache/index.js'
 import {
   isUserError,
   listed,
@@ -135,7 +140,7 @@ export async function workspaceGlobOwners(
       inputs: { files: [], workspaceFiles: ws },
       outputs: { files: [], workspaceFiles: outs },
     } as unknown as TaskConfig
-    for (const rel of changed) {
+    for (const rel of underRootGlobs(changed, [...ws, ...outs])) {
       const loose = untracked.has(rel)
       if (!declaresInput(probe, null, rel, dirLinks.has(rel))) continue
       if (!loose) {

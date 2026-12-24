@@ -84,6 +84,8 @@ export function createTables(db: Database, store: 'main' | 'store' = 'main'): vo
       -- (cache/unswept.ts): the run's root and start.
       unswept        TEXT
     );
+    -- A task's own entries (taskEntryHashes), of a store's tens of thousands.
+    CREATE INDEX IF NOT EXISTS ${store}.entries_task ON entries(project, task, created_at);
     CREATE INDEX IF NOT EXISTS ${store}.entries_unswept ON entries(hash) WHERE unswept IS NOT NULL;
     -- An entry's stdout, which the <hash>.tar.zst artifact also
     -- carries so it survives a remote round trip; a local hit replays it
@@ -597,7 +599,7 @@ export function pruneHistoryRows(db: Database, cutoff: number): number {
 
 // The index's schema. A mismatch drops and recreates the index: no
 // migrations, so any change to what it stores bumps this.
-export const SCHEMA_VERSION = 'v63'
+export const SCHEMA_VERSION = 'v64'
 
 /**
  * SQL predicate selecting `runs` rows that record an EXECUTION.

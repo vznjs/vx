@@ -590,6 +590,48 @@ export function underHeads(
   snapshot: readonly string[],
   heads: readonly string[],
 ): readonly string[] {
+  const list = sortedOnce(snapshot)
+  const at = new Set<number>()
+  for (const head of heads) {
+    addAbove(list, head, at)
+    addExact(list, head, at)
+    // `/` sorts after `-` and `.`: `dir-x` lies between `dir` and `dir/a`.
+    const end = lowerBoundOf(list, `${head}0`)
+    for (let i = lowerBoundOf(list, `${head}/`); i < end; i++) at.add(i)
+  }
+  return picksOf(list, at)
+}
+
+/** The same for `starts` of any length (`scanPrefixes`): the paths that begin with one, and those above it. */
+export function startingWith(
+  snapshot: readonly string[],
+  starts: readonly string[],
+): readonly string[] {
+  const list = sortedOnce(snapshot)
+  const at = new Set<number>()
+  for (const start of starts) {
+    addAbove(list, start, at)
+    for (let i = lowerBoundOf(list, start); list[i]?.startsWith(start) === true; i++) at.add(i)
+  }
+  return picksOf(list, at)
+}
+
+function picksOf(list: readonly string[], at: ReadonlySet<number>): readonly string[] {
+  return [...at].sort((x, y) => x - y).map((i) => list[i]!)
+}
+
+function addExact(list: readonly string[], rel: string, at: Set<number>): void {
+  // A path listed twice (tracked and untracked spellings) is taken once each.
+  for (let i = lowerBoundOf(list, rel); list[i] === rel; i++) at.add(i)
+}
+
+/** The folders above `rel`: git lists a linked one as a path. */
+function addAbove(list: readonly string[], rel: string, at: Set<number>): void {
+  for (let i = rel.lastIndexOf('/'); i > 0; i = rel.lastIndexOf('/', i - 1))
+    addExact(list, rel.slice(0, i), at)
+}
+
+function sortedOnce(snapshot: readonly string[]): readonly string[] {
   let ordered = sortedMemo.get(snapshot)
   if (ordered === undefined) {
     let sorted = true
@@ -602,23 +644,7 @@ export function underHeads(
     ordered = sorted ? snapshot : [...snapshot].sort()
     sortedMemo.set(snapshot, ordered)
   }
-  const list = ordered
-  const lowerBound = (key: string): number => lowerBoundOf(list, key)
-  const at = new Set<number>()
-  const exact = (rel: string): void => {
-    let i = lowerBound(rel)
-    // A path listed twice (tracked and untracked spellings) is taken once each.
-    for (; list[i] === rel; i++) at.add(i)
-  }
-  for (const head of heads) {
-    for (let i = head.lastIndexOf('/'); i > 0; i = head.lastIndexOf('/', i - 1))
-      exact(head.slice(0, i))
-    exact(head)
-    // `/` sorts after `-` and `.`: `dir-x` lies between `dir` and `dir/a`.
-    const end = lowerBound(`${head}0`)
-    for (let i = lowerBound(`${head}/`); i < end; i++) at.add(i)
-  }
-  return [...at].sort((x, y) => x - y).map((i) => list[i]!)
+  return ordered
 }
 
 const sortedMemo = new WeakMap<readonly string[], readonly string[]>()
@@ -654,6 +680,13 @@ function ancestorDirs(
     }
   }
   return [...dirs]
+}
+
+const namesOf = new WeakMap<readonly string[], readonly string[]>()
+
+/** The first listing of the same names: what follows from names alone is remembered by it. */
+export function sameNames(listed: readonly string[]): readonly string[] {
+  return namesOf.get(listed) ?? listed
 }
 
 /** The first index of sorted `paths` not below `key`. */
@@ -1423,8 +1456,11 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     const written = [...this.rootWritten, rel]
     this.delete(root)
     // A list of its own: what is remembered by the old one names old bytes.
-    const names = [...listed]
-    if (sortedMemo.get(listed) === listed) sortedMemo.set(names, names)
+    // In order where that is known: an untracked file comes last in git's.
+    const ordered = sortedMemo.get(listed)
+    const names = [...(ordered ?? listed)]
+    if (ordered !== undefined) sortedMemo.set(names, names)
+    namesOf.set(names, sameNames(ordered ?? listed))
     this.set(root, names)
     if (pending !== undefined) this.changed.set(root, pending)
     this.rootListedAtMs = atMs
@@ -1594,7 +1630,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     snapshot: readonly string[],
     key: string,
     takes: (rel: string) => boolean,
-    heads?: readonly string[],
+    /** `WsPlan.scan`. */
+    scan: readonly string[] | null = null,
   ): string | undefined {
     if (this.get(root) !== snapshot) return
     // A marked path the declaration takes moved it, and its task lists the
@@ -1620,7 +1657,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     const now = Date.now()
     let joined = ''
     let refused = false
-    for (const rel of heads === undefined ? snapshot : underHeads(snapshot, heads)) {
+    for (const rel of scan === null ? snapshot : startingWith(snapshot, scan)) {
       if (!takes(rel)) continue
       let record = records.get(rel)
       if (record === undefined) {
@@ -1812,16 +1849,35 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   }
 
   /**
-   * The index's own time (ms) while no git command holds its lock, else
-   * undefined. A checkout writes its files under that lock and dates the index
-   * after them: a file written after this time and before the look is not git's.
+   * When the git command that holds the index's lock now took it (ms), or
+   * undefined. `until`: it has written its index there, so no file after that
+   * is its own (`git commit -a` holds the lock while its editor is open).
    */
-  indexAtRest(): number | undefined {
+  indexLocked(): { at: number; until: number } | undefined {
     if (this.listedIndex === undefined) return undefined
-    const { file } = this.listedIndex
-    // The lock first: a checkout that ends between the two looks shows its new time.
-    if (lstatOrAbsent(`${file}.lock`) !== undefined) return undefined
-    return lstatOrAbsent(file)?.mtimeMs
+    const lock = lstatOrAbsent(`${this.listedIndex.file}.lock`)
+    if (lock === undefined) return undefined
+    return {
+      // Zero where the disk keeps no such time.
+      at: lock.birthtimeMs || lock.mtimeMs,
+      until: lock.size === 0 ? Number.POSITIVE_INFINITY : lock.mtimeMs,
+    }
+  }
+
+  /** Where git keeps the index this run was listed from. */
+  indexFile(): string | undefined {
+    return this.listedIndex?.file
+  }
+
+  /**
+   * The index as it lies: which one it is, and when (ms) git began it (0
+   * where the disk keeps no such time) and put it there.
+   */
+  indexNow(): { id: string; from: number; to: number } | undefined {
+    const st = this.listedIndex === undefined ? undefined : lstatOrAbsent(this.listedIndex.file)
+    if (st === undefined) return undefined
+    const { ino, birthtimeMs: from, ctimeMs: to } = st
+    return { id: `${ino}:${from}:${to}`, from, to }
   }
 
   /**
@@ -1972,6 +2028,11 @@ export class GitFilesCache extends Map<string, readonly string[]> {
 
   /** What `dir` held when it was last listed, and when: names a write may have moved since. */
   lastListed(dir: string): { files: readonly string[]; atMs: number } | undefined {
+    // One that stands but was marked: a build that writes files git holds had
+    // git asked once per package on every fresh clone.
+    const files = this.get(dir)
+    const atMs = this.listedAt.get(dir) ?? this.enumeratedAtMs
+    if (files !== undefined && atMs !== undefined) return { files, atMs }
     return this.dropped.get(dir)
   }
 
@@ -4336,7 +4397,9 @@ function eachBlob(
     const facts = repoFacts(dir)
     if (facts === null) throw new Error(`git could not give ${abs} as committed: no repository`)
     let repo = repos.get(facts.gitDir)
-    if (repo === undefined) repos.set(facts.gitDir, (repo = { dir, blobs: [] }))
+    // Asked from the top: an output folder may go meanwhile (`rm -rf dist`).
+    const top = facts.prefix === '' ? dir : path.resolve(dir, facts.prefix.replace(/[^/]+/g, '..'))
+    if (repo === undefined) repos.set(facts.gitDir, (repo = { dir: top, blobs: [] }))
     // `--path` is the top's, whatever the cwd: an attribute file below it
     // names the filters.
     repo.blobs.push({ abs, held, oid, at: `${facts.prefix}${path.basename(abs)}` })
@@ -4356,25 +4419,38 @@ function eachBlob(
   }
 }
 
+export interface Recorded {
+  oid: string
+  written: string
+  ctimeMs: number
+  mtimeMs: number
+  /** Its low 32 bits. */
+  ino: number
+}
+
 /**
  * What git's index says of `files` (absolute): the version, and the ctime and
  * inode of the file on disk as git last wrote it, or found it to hold that
- * version (`git status`, `git add`).
+ * version (`git status`, `git add`). `index`: another index file than git's own.
  */
 export async function recordedByGit(
   workspaceRoot: string,
   files: Iterable<string>,
-): Promise<Map<string, { oid: string; written: string; ctimeMs: number }>> {
-  const held = new Map<string, { oid: string; written: string; ctimeMs: number }>()
+  /** An open one to ask in place of the repository's. */
+  index?: number,
+): Promise<Map<string, Recorded>> {
+  const held = new Map<string, Recorded>()
   for (const [dir, group] of byRepo(workspaceRoot, files)) {
     let out: string
     try {
       const proc = Bun.spawn({
         cmd: gitOf(dir, group, 'ls-files', '-s', '-z', '--debug'),
-        env: listingEnv(dir, workspaceRoot),
+        env: {
+          ...listingEnv(dir, workspaceRoot),
+          ...(index === undefined ? {} : { GIT_INDEX_FILE: '/proc/self/fd/3' }),
+        },
         cwd: dir,
-        stdout: 'pipe',
-        stderr: 'ignore',
+        stdio: ['ignore', 'pipe', 'ignore', ...(index === undefined ? [] : [index])],
       })
       out = decodeGitZ(await new Response(proc.stdout).bytes()).text
       if ((await proc.exited) !== 0) continue
@@ -4385,14 +4461,16 @@ export async function recordedByGit(
     const asked = new Map(group.map((f) => [relPosix(dir, f), f]))
     // `<mode> <oid> 0\t<path>\0  ctime: <s>:<ns>\n  mtime: …\n  dev: <n>\tino: <n>\n …`
     const entry =
-      /(\d{6}) ([0-9a-f]+) 0\t([^\0]+)\0 +ctime: (\d+):(\d+)\n[^\n]*\n +dev: \d+\tino: (\d+)\n/g
-    for (const [, mode, oid, rel, s, ns, ino] of out.matchAll(entry)) {
+      /(\d{6}) ([0-9a-f]+) 0\t([^\0]+)\0 +ctime: (\d+):(\d+)\n +mtime: (\d+):(\d+)\n +dev: \d+\tino: (\d+)\n/g
+    for (const [, mode, oid, rel, s, ns, ms, mns, ino] of out.matchAll(entry)) {
       const abs = asked.get(rel!)
       if (abs === undefined) continue
       held.set(abs, {
         oid: fileIdentity(mode!, oid!),
         written: `${s}:${ns}:${ino}`,
         ctimeMs: Number(s) * 1000 + Number(ns) / 1e6,
+        mtimeMs: Number(ms) * 1000 + Number(mns) / 1e6,
+        ino: Number(ino),
       })
     }
   }
@@ -4439,14 +4517,15 @@ export async function writtenByGit(
  * branch) changed, added or removed since the listing, or left in conflict.
  * `was`: absolute path → the OID it had; `found`: the ones on disk now. What
  * is staged and in no commit is an `add`, maybe the command's own. A file of
- * a submodule is not judged. `moved`: whether `HEAD` went to other files: a
- * commit of what lies there brings none.
+ * a submodule is not judged. `moved`: whether the commit brought the file,
+ * which git now holds as `oid`: one of what the command wrote there did not.
  */
 export function broughtByGit(
   workspaceRoot: string,
   was: ReadonlyMap<string, string>,
   found: readonly string[],
-  moved: () => boolean,
+  moved: (abs: string, oid: string | undefined) => boolean,
+  sinceMs: number,
 ): string[] {
   const ask = (...args: string[]): string | undefined => {
     const proc = Bun.spawnSync({
@@ -4466,12 +4545,89 @@ export function broughtByGit(
   const staged = new Map<string, string>()
   const fields = changes.split('\0')
   for (let i = 0; i + 1 < fields.length; i += 2) staged.set(fields[i + 1]!, fields[i]!)
-  return [...was.keys(), ...found].filter((abs) => {
+  const files = [...was.keys(), ...found]
+  const anew = new Map<string, string>()
+  for (const abs of files) {
     const rel = relPosix(workspaceRoot, abs)
-    if (staged.has(rel)) return staged.get(rel) === 'U'
-    if (oids.get(rel) === was.get(abs) || !moved()) return false
+    const oid = oids.get(rel)
+    if (staged.has(rel) && staged.get(rel) !== 'U' && oid !== undefined && oid !== was.get(abs))
+      anew.set(abs, oid)
+  }
+  // A merge stopped elsewhere, or a page of another branch.
+  const theirs = ofACommit(workspaceRoot, anew, sinceMs)
+  return files.filter((abs) => {
+    const rel = relPosix(workspaceRoot, abs)
+    const oid = oids.get(rel)
+    if (staged.has(rel)) return staged.get(rel) === 'U' || theirs.has(abs)
+    if (oid === was.get(abs) || !moved(abs, oid)) return false
     return ![...gitlinks].some((g) => rel.startsWith(`${g}/`))
   })
+}
+
+/**
+ * The ones of `staged` (absolute path → the version staged) that a commit holds
+ * or a merge brought, not a `git add`: one of any branch has it, or a merge,
+ * rebase or cherry-pick stopped since `sinceMs`. Asked of git once a repository.
+ */
+export function ofACommit(
+  workspaceRoot: string,
+  staged: ReadonlyMap<string, string>,
+  sinceMs: number,
+): Set<string> {
+  const out = new Set<string>()
+  for (const [dir, group] of byRepo(workspaceRoot, staged.keys())) {
+    const ask = (cmd: string[]): string => {
+      const proc = Bun.spawnSync({
+        cmd,
+        env: listingEnv(dir, workspaceRoot),
+        cwd: dir,
+        stdout: 'pipe',
+        stderr: 'ignore',
+      })
+      return proc.exitCode === 0 ? decodeGitZ(proc.stdout).text : ''
+    }
+    const [gitDir = '', common = ''] = ask([
+      executablePath('git'),
+      ...['rev-parse', '--absolute-git-dir', '--git-common-dir'],
+    ]).split('\n')
+    const since = Math.floor(sinceMs)
+    const stopped = ['MERGE_HEAD', 'REBASE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD'].some(
+      (f) => (lstatOrAbsent(path.join(gitDir, f))?.mtimeMs ?? 0) >= since,
+    )
+    if (gitDir !== '' && stopped) {
+      for (const abs of group) out.add(abs)
+      continue
+    }
+    // An object git wrote since then is in no commit, unless a fetch brought both:
+    // the log below reads every commit of the repository.
+    const fetched = (lstatOrAbsent(path.join(gitDir, 'FETCH_HEAD'))?.mtimeMs ?? 0) >= since
+    const objects = path.resolve(dir, common, 'objects')
+    const born = (oid: string): number =>
+      lstatOrAbsent(path.join(objects, oid.slice(0, 2), oid.slice(2)))?.birthtimeMs ?? 0
+    const oidOf = new Map(
+      group
+        .map((abs) => [abs, staged.get(abs)!.replace(/^.*:/, '')] as const)
+        .filter(([, oid]) => fetched || born(oid) < since),
+    )
+    if (oidOf.size === 0) continue
+    // `:<mode> <mode> <oid> <oid> <status>\0<path>\0`
+    const fields = ask(
+      gitOf(
+        dir,
+        [...oidOf.keys()],
+        ...['log', '--all', '--format=', '--raw', '--no-abbrev', '--no-renames', '--relative'],
+        ...['-z', ...[...new Set(oidOf.values())].map((oid) => `--find-object=${oid}`)],
+      ),
+    ).split('\0')
+    const held = new Set<string>()
+    for (let i = 0; i + 1 < fields.length; i++) {
+      const at = /:\d+ \d+ ([0-9a-f]+) ([0-9a-f]+) [A-Z]\d*$/.exec(fields[i]!)
+      if (at === null) continue
+      held.add(`${at[1]!} ${fields[i + 1]!}`).add(`${at[2]!} ${fields[i + 1]!}`)
+    }
+    for (const [abs, oid] of oidOf) if (held.has(`${oid} ${relPosix(dir, abs)}`)) out.add(abs)
+  }
+  return out
 }
 
 /** The ones of `files` (absolute) whose version in git's index is in no commit checked out: a `git add` put it there. */
@@ -4613,6 +4769,7 @@ function writeIndexBlob(b: IndexBlob, bytes: Uint8Array): void {
   // The mode a checkout gives it: the index's, under the umask.
   const want = (b.held.startsWith('100755:') ? 0o777 : 0o666) & ~peekUmask()
   const temp = `${b.abs}.vx-${process.pid}-${Date.now().toString(36)}`
+  mkdirSync(path.dirname(b.abs), { recursive: true })
   try {
     // A link's blob is its target.
     if (b.held.startsWith('120000:')) symlinkSync(new TextDecoder().decode(bytes), temp)

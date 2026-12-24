@@ -49,6 +49,7 @@ import {
   slashBraceExpansions,
   splitNegations,
   staticPrefix,
+  fixedStart,
   statOrAbsent,
   stripTrailingSlash,
   tailText,
@@ -73,6 +74,8 @@ import {
   inOrder,
   listGitFiles,
   runGitLsFiles,
+  sameNames,
+  startingWith,
   underHeads,
 } from './git-inputs.js'
 import { FILE_HASH_RACY_MS, racyWindowMs, removalStarted } from '../memo/index.js'
@@ -260,7 +263,7 @@ function workspaceFilesToken(
   const unlisted = ignoredReach(plan.reach, snapshot, { dir: workspaceRoot, cache })
   const beside = unlisted.length === 0 ? '' : cache.unlistedRecords(workspaceRoot, unlisted)
   if (beside === undefined) return undefined
-  const digest = cache.declarationDigest(workspaceRoot, snapshot, key, plan.takes, plan.heads)
+  const digest = cache.declarationDigest(workspaceRoot, snapshot, key, plan.takes, plan.scan)
   return digest === undefined ? undefined : `\0ws\0${key}\0${digest}${beside}`
 }
 
@@ -270,6 +273,8 @@ interface WsPlan {
   reach: ReturnType<typeof reachOf>
   takes: (rel: string) => boolean
   heads: string[] | undefined
+  /** Where a path it takes can be (`scanPrefixes`), or null: anywhere. */
+  scan: string[] | null
 }
 
 const wsPlans = new Map<string, WsPlan>()
@@ -292,6 +297,7 @@ function wsPlanOf(declared: readonly string[] | undefined): WsPlan | undefined {
       reach: reachOf(positive),
       takes: (rel) => isPositive(rel) || mayHold(rel),
       heads: headsOf(positive),
+      scan: scanPrefixes(positive, []),
     }
   }
   if (plan !== undefined) {
@@ -2509,6 +2515,7 @@ async function removeAll(
   try {
     if (files.length <= SYNC_CLEAN_MAX) {
       for (const f of files) {
+        removed.going(f)
         if (keepOpen && trashed(f)) continue
         try {
           rmSync(f, { force: true })
@@ -2524,23 +2531,24 @@ async function removeAll(
       return files
     }
     await Promise.all(
-      files.map((f) =>
-        rm(f, { force: true })
+      files.map((f) => {
+        removed.going(f)
+        return rm(f, { force: true })
           .catch((err: NodeJS.ErrnoException) => {
             if (!denied(err, f)) throw err
             return rm(f, { force: true })
           })
           .catch((err: NodeJS.ErrnoException) => {
             throw refused(f, err)
-          }),
-      ),
+          })
+      }),
     )
     return files
   } finally {
     if (!keepOpen) giveBack(reopened)
     if (keepOpen && trash !== undefined && trash.going.size > 0)
-      void Promise.all(trash.going).then(removed)
-    else removed()
+      void Promise.all(trash.going).then(removed.ended)
+    else removed.ended()
   }
 }
 
@@ -2867,6 +2875,17 @@ function isDirectory(p: string): boolean {
   }
 }
 
+const sortedLists = new WeakMap<readonly string[], boolean>()
+
+/** Whether a listing is in code-unit order, looked at once: a binary search then answers for good. */
+function isSorted(of: readonly string[]): boolean {
+  const files = sameNames(of)
+  let yes = sortedLists.get(files)
+  if (yes === undefined)
+    sortedLists.set(files, (yes = files.every((f, i) => i === 0 || files[i - 1]! <= f)))
+  return yes
+}
+
 /**
  * The literals no path in `files` answers (by itself or anything under it). Git
  * lists in order, so a binary search answers; a listing out of code-unit order
@@ -2884,7 +2903,7 @@ function unanswered(
       return (
         files[lowerBoundOf(files, lit)] === lit ||
         files[lowerBoundOf(files, under)]?.startsWith(under) === true ||
-        files.some((rel) => rel === lit || rel.startsWith(under))
+        (!isSorted(files) && files.some((rel) => rel === lit || rel.startsWith(under)))
       )
     },
     newIgnored,
@@ -3205,9 +3224,14 @@ function scanPrefixes(positive: readonly string[], ownOutputs: readonly string[]
   const prefixes: string[] = []
   for (const g of asTrees(globs)) {
     const p = staticPrefix(g)
-    if (p === '.' || p === '/' || path.isAbsolute(p) || p === '..' || p.startsWith('../'))
-      return null
-    prefixes.push(p)
+    if (p === '/' || path.isAbsolute(p) || p === '..' || p.startsWith('../')) return null
+    // `config/app*.json` starts further on than its folder, which may hold a
+    // file of every package's. A pattern that goes deeper takes any linked
+    // folder beside its own (`mayHoldMatch`).
+    const last = g.slice(p === '.' ? 0 : p.length + 1)
+    const start = last.includes('/') || last.includes('**') ? p : fixedStart(g)
+    if (start === '.' || start === '') return null
+    prefixes.push(start)
   }
   // A range is every path starting with its prefix: sorted, one a kept prefix
   // starts is in its range already (a literal's `x/**` beside `x`, or a
@@ -3370,10 +3394,35 @@ function dirLinkInput(abs: string, oids: ReadonlyMap<string, string> | undefined
   const oid = oids?.get(abs)
   if (oid !== undefined && !oid.startsWith('120000:')) return false
   try {
-    return lstatSync(abs).isSymbolicLink() && statSync(abs).isDirectory()
+    if (!lstatSync(abs).isSymbolicLink()) return false
   } catch {
     return false
   }
+  try {
+    // One git holds that leads nowhere yet may lead to a folder once a task made
+    // it: dropped, a clean checkout's key named no file and replayed its first
+    // build. An untracked one is an editor's lock.
+    return statOrAbsent(abs)?.isDirectory() ?? oid !== undefined
+  } catch {
+    // A loop.
+    return false
+  }
+}
+
+/**
+ * The ones of `rels` (from the root) that `declaresInput` can take through these
+ * root-anchored globs. With a list of its own per package (`dist/<name>/**`),
+ * asking each of every changed path took 4,000 packages 32 s.
+ */
+export function underRootGlobs(
+  rels: readonly string[],
+  globs: readonly string[],
+): readonly string[] {
+  const scan = scanPrefixes(
+    globs.filter((g) => !g.startsWith('!')),
+    [],
+  )
+  return scan === null ? rels : startingWith(rels, scan)
 }
 
 /**
@@ -4005,7 +4054,8 @@ function reachOf(entries: readonly string[]): {
 
 /** Every directory holding a listed path, `''` for the root, once per listing. */
 const listedDirsMemo = new WeakMap<readonly string[], Set<string>>()
-function listedDirs(listed: readonly string[]): Set<string> {
+function listedDirs(of: readonly string[]): Set<string> {
+  const listed = sameNames(of)
   let dirs = listedDirsMemo.get(listed)
   if (dirs !== undefined) return dirs
   dirs = new Set([''])
@@ -4049,10 +4099,11 @@ const belowMemo = new Map<string, (rel: string) => boolean>()
  * their fixed prefixes. Asking each folder of the workspace was tasks x folders.
  */
 function reachedDirs(l: InputListing): readonly string[] {
-  let memo = reachedMemo.get(l.listed)
+  const listed = sameNames(l.listed)
+  let memo = reachedMemo.get(listed)
   if (memo === undefined) {
-    const known = listedDirs(l.listed)
-    reachedMemo.set(l.listed, (memo = { sorted: [...known].sort(), byEntries: new Map() }))
+    const known = listedDirs(listed)
+    reachedMemo.set(listed, (memo = { sorted: [...known].sort(), byEntries: new Map() }))
   }
   const { sorted, byEntries } = memo
   let dirs = byEntries.get(l.below)
@@ -4110,9 +4161,11 @@ export function addedInput(
   quick = false,
   /** A file that counts as no input. */
   skip: (abs: string) => boolean = () => false,
+  /** A folder that moved is named, though nothing in it is new. */
+  anyMove = false,
 ): string | undefined {
   for (const l of listings) {
-    const found = addedTo(l, keyFiles, listedAt, quick, skip)
+    const found = addedTo(l, keyFiles, listedAt, quick, skip, anyMove)
     if (found !== undefined) return found
   }
   return undefined
@@ -4151,6 +4204,7 @@ function addedTo(
   listedAt: number,
   quick: boolean,
   skip: (abs: string) => boolean,
+  anyMove: boolean,
 ): string | undefined {
   const candidates: string[] = []
   for (const lit of l.literals) {
@@ -4159,7 +4213,11 @@ function addedTo(
   }
   const known = listedDirs(l.listed)
   let movedDir: string | undefined
-  const looks = (l.missing?.length ?? 0) === 0 ? sharedLooks : undefined
+  // Git is no command: once it switched, no earlier look answers for another task.
+  const looks =
+    (l.missing?.length ?? 0) === 0 && l.git?.switchedSince(listedAt, l.workspaceRoot) !== true
+      ? sharedLooks
+      : undefined
   const folders = looks?.of(l, listedAt)
   const lookedAt = sweepReads?.at ?? Date.now()
   for (const asked of folders === undefined ? askedDirs(l) : looks!.toAsk(folders)) {
@@ -4222,12 +4280,13 @@ function addedTo(
     if (shared && (moved || !quick) && candidates.length === candidatesBefore)
       looks!.saw(folders, asked, lookedAt)
   }
-  if (!candidates.some((c) => mayHoldNew(l, c, keyFiles, skip)))
-    // A name that came and went: a tool's own temp file as a rule, but a file
-    // of the other branch when git switched there and back.
-    return movedDir !== undefined && l.git?.switchedSince(listedAt, movedDir) === true
+  // A name that came and went: a tool's own temp file as a rule, but a file
+  // of the other branch when git switched there and back.
+  const cameAndWent = (): string | undefined =>
+    movedDir !== undefined && (anyMove || l.git?.switchedSince(listedAt, movedDir) === true)
       ? movedDir
       : undefined
+  if (!candidates.some((c) => mayHoldNew(l, c, keyFiles, skip))) return cameAndWent()
   const added = (rel: string): string | undefined => {
     if (isInstalledPath(rel) || l.nested(rel)) return undefined
     const abs = path.resolve(l.root, rel)
@@ -4245,7 +4304,7 @@ function addedTo(
     // Named itself, and not new to this task (saved before it came).
     if (known !== at) ask.push(c)
   }
-  if (ask.length === 0) return undefined
+  if (ask.length === 0) return cameAndWent()
   const env = listingEnv(l.root, l.workspaceRoot)
   const byName = ask.length <= MAX_ASKED_PATHS && ask.every((c) => ownedByRoot(l.root, c))
   const { files } = runGitLsFiles(l.root, env, byName ? ask : undefined)
@@ -4266,7 +4325,8 @@ function addedTo(
     l.root,
     ask.filter((c) => c !== '' && !files.some((f) => f === c || f.startsWith(`${c}/`))),
   )
-  return undefined
+  // Or gone before git looked.
+  return cameAndWent()
 }
 
 /** Paths one `git ls-files` is asked for by name; past it, the whole folder is listed. */

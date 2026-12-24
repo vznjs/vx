@@ -53,6 +53,14 @@ export async function saveVerdict(
   ran: Attempts,
   check: KeyCheck,
 ): Promise<SaveVerdict> {
+  try {
+    return await verdictOf(m, ran, check)
+  } finally {
+    m.guard.unwatch()
+  }
+}
+
+async function verdictOf(m: MissRun, ran: Attempts, check: KeyCheck): Promise<SaveVerdict> {
   const { args, policy, hash } = m
   const passed = ran.exitCode === 0
   if (passed && policy.save && (policy.deferred || ran.result.outputs?.kind === 'deferred')) {
@@ -92,7 +100,7 @@ export async function saveVerdict(
   // make a target with its sources) passes next run as up to date over the
   // old bytes, and that run saves them. A re-check that found one dated
   // them already.
-  if (!check.unkeyed) await backdateUnsaved(m)
+  if (!check.unkeyed) await m.guard.whileDating(() => backdateUnsaved(m))
   // An uncached task saves nothing, but a dependant folding its key would
   // save what it built from a dependency's moved output (one with none
   // reads nothing after it). `severity: 'error'` fails either kind.
@@ -103,6 +111,14 @@ export async function saveVerdict(
     (args.noDependants !== true || policy.stability.severity === 'error')
   )
     await upstreamOutputsHeld(m, ran.result, check)
+  if (
+    passed &&
+    !policy.cacheable &&
+    !check.unkeyed &&
+    args.noDependants !== true &&
+    !(await m.guard.outputsAreItsOwn(hash))
+  )
+    check.unkeyed = true
   if (!policy.cacheable || policy.remoteOnly || policy.deferred) return { kind: 'none' }
   return args.noDependants === true ? { kind: 'count' } : { kind: 'mark' }
 }
@@ -150,6 +166,7 @@ export async function applySave(
           outputs,
           wsOutputs,
           writtenOver: () => m.guard.writtenOver(),
+          onLost: (file) => args.run.keyedTasks?.lost(node.id, file),
           ...(result.foreignOutputs === undefined ? {} : { foreignOutputs: result.foreignOutputs }),
           captured: m.inputs.captured,
           command: m.storedCommand,
@@ -274,6 +291,7 @@ export async function applySave(
         (outputs.length > 0 || wsOutputs.length > 0)
       ) {
         try {
+          m.guard.markWent()
           const marked = await markWrittenOutputs({
             node,
             hash,
@@ -286,6 +304,8 @@ export async function applySave(
           })
           if (args.run.kept !== undefined) noteLeft(node, marked.files)
           if (marked.thin && outputsGone(m, ran)) check.unkeyed = true
+          // What is built on it is held to the marks: git's file took one.
+          if (m.guard.writtenOver() !== undefined) check.unkeyed = true
         } catch (err) {
           if (!isErrno(err)) throw err
           forgetUndeclaredWrites(

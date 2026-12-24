@@ -149,3 +149,16 @@ it('a kept output an uncached task never writes clears nothing', async () => {
   for (let i = 0; i < 3; i++) await go('build')
   expect(await read('dist/log')).toBe('x\nx\nx\n')
 }, 30_000)
+
+it('a kept build that leaves an output folder empty goes on from its files', async () => {
+  await workspace(
+    `build: { exec: { command: 'mkdir -p dist maps && cat src/a >> dist/log' },
+      inputs: { files: ['src/**'] }, outputs: { files: ['dist/**', 'maps/**'], clean: false }, cache: true }`,
+    { 'src/a': 'a\n' },
+    'dist/\nmaps/\n',
+  )
+  await go('build')
+  await writeFile(path.join(app, 'src/a'), 'b\n')
+  await go('build')
+  expect(await read('dist/log')).toBe('a\nb\n')
+}, 30_000)

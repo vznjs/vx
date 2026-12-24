@@ -1,7 +1,7 @@
 // What a run says and does when a file under a task moved while it ran: the
 // line names what moved and who moved it, or the advice cannot work.
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
@@ -33,6 +33,102 @@ describe('a file under a task moved while it ran', () => {
   afterEach(async () => {
     await rm(root, { recursive: true, force: true })
   })
+
+  // Each leaves a folder's change time later than its date, as a rename does, and moves no file.
+  for (const [what, command] of [
+    ['chmods its folder', 'chmod 700 .'],
+    ['chmods the workspace', 'chmod 700 "$(git rev-parse --show-toplevel)"'],
+    ['copies a dated folder onto its own', 'cp -a ../dated/. .'],
+  ] as const)
+    it(`a task that ${what} is saved`, async () => {
+      await project(
+        `build: { exec: { command: 'mkdir -p dist; cat src/a > dist/o; ${command}' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true }`,
+      )
+      await mkdir(path.join(dir, 'src'), { recursive: true })
+      await writeFile(path.join(dir, 'src', 'a'), 'a')
+      const dated = path.join(dir, '../dated')
+      await mkdir(dated, { recursive: true })
+      await utimes(dated, 1.7e9, 1.7e9)
+      commit()
+      const r = await vx(root, ['run', 'build', '--all'])
+      expect(r.code).toBe(0)
+      expect(r.text).not.toContain('changed after its key was taken')
+      expect(r.text).toMatch(/local 1↑/)
+    }, 30_000)
+
+  // A rename moves no time of the files inside: the entry held the other folder's build.
+  for (const put of ['left', 'put back'] as const)
+    it(`a source folder moved while the task runs, and ${put}: nothing is saved`, async () => {
+      await project(
+        `build: { exec: { command: 'mkdir -p dist; touch dist/on; while [ ! -e dist/go ]; do sleep 0.02; done; cat src/one/a src/two/a > dist/o; touch dist/read; while [ ! -e dist/end ]; do sleep 0.02; done; rm dist/on dist/go dist/read dist/end' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true }`,
+      )
+      for (const n of ['one', 'two']) {
+        await mkdir(path.join(dir, 'src', n))
+        await writeFile(path.join(dir, 'src', n, 'a'), `${n}\n`)
+        await utimes(path.join(dir, 'src', n, 'a'), 1.7e9, 1.7e9)
+      }
+      commit()
+      const at = (f: string) => path.join(dir, f)
+      const until = async (f: string): Promise<void> => {
+        while (!existsSync(at(f))) await Bun.sleep(5)
+      }
+      const swap = async (): Promise<void> => {
+        await rename(at('src/one'), path.join(root, 'aside'))
+        await rename(at('src/two'), at('src/one'))
+        await rename(path.join(root, 'aside'), at('src/two'))
+      }
+      // Older than the run by more than any clock's tick.
+      await Bun.sleep(2_100)
+      const run = vx(root, ['run', 'build', '--all'])
+      await until('dist/on')
+      await swap()
+      await writeFile(at('dist/go'), '')
+      await until('dist/read')
+      if (put === 'put back') await swap()
+      await writeFile(at('dist/end'), '')
+      const r = await run
+      expect(r.code).toBe(0)
+      expect(await readFile(at('dist/o'), 'utf8')).toBe('two\none\n')
+      expect(r.text).toContain('changed after its key was taken')
+      expect(r.text).not.toMatch(/local 1↑/)
+    }, 30_000)
+
+  it("a library's source folder moved, and put back, while the app that reads it builds: nothing is saved", async () => {
+    await project(
+      `build: { dependsOn: ['lib#build'], exec: { command: 'mkdir -p dist; touch dist/on; while [ ! -e dist/go ]; do sleep 0.02; done; cat ../lib/src/one/a ../lib/src/two/a > dist/o; touch dist/read; while [ ! -e dist/end ]; do sleep 0.02; done; rm dist/on dist/go dist/read dist/end' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true }`,
+    )
+    const lib = await addProject(
+      root,
+      'lib',
+      `export default { tasks: { build: { exec: { command: 'mkdir -p dist; echo > dist/o' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true } } }`,
+    )
+    for (const n of ['one', 'two']) {
+      await mkdir(path.join(lib, 'src', n), { recursive: true })
+      await writeFile(path.join(lib, 'src', n, 'a'), `${n}\n`)
+    }
+    commit()
+    const at = (f: string) => path.join(dir, f)
+    const until = async (f: string): Promise<void> => {
+      while (!existsSync(at(f))) await Bun.sleep(5)
+    }
+    const swap = async (): Promise<void> => {
+      await rename(path.join(lib, 'src/one'), path.join(root, 'aside'))
+      await rename(path.join(lib, 'src/two'), path.join(lib, 'src/one'))
+      await rename(path.join(root, 'aside'), path.join(lib, 'src/two'))
+    }
+    await Bun.sleep(2_100)
+    const run = vx(root, ['run', 'app#build'])
+    await until('dist/on')
+    await swap()
+    await writeFile(at('dist/go'), '')
+    await until('dist/read')
+    await swap()
+    await writeFile(at('dist/end'), '')
+    const r = await run
+    expect(r.code).toBe(0)
+    expect(await readFile(at('dist/o'), 'utf8')).toBe('two\none\n')
+    expect(r.text).toContain("an input of lib#build, changed after that task's key was taken")
+  }, 30_000)
 
   it('names every input the task rewrote, three and a count', async () => {
     const files = ['a', 'b', 'c', 'd', 'e']

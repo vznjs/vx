@@ -445,7 +445,16 @@ export class ChangeJudge {
    */
   unseen(moved: readonly (string | null)[]): void {
     for (const abs of moved)
-      for (const p of abs === null ? [...this.pending.keys()] : [abs]) this.lastState.set(p, UNSEEN)
+      for (const p of abs === null ? [...this.pending.keys()] : [abs]) {
+        this.lastState.set(p, UNSEEN)
+        // macOS names only the folder that was put in place of another.
+        if (this.pending.has(p)) continue
+        for (const [dir, label] of this.pending)
+          if (p.startsWith(dir + path.sep)) {
+            this.pending.set(p, label)
+            break
+          }
+      }
   }
 
   /**
@@ -470,6 +479,7 @@ export class ChangeJudge {
       if (this.lastState.get(abs) === settledState(abs)) moved.add(abs)
     this.movedMidCycle.clear()
     const unseen: (string | null)[] = []
+    const ended: string[] = []
     for (const abs of moved) {
       if (abs !== null) {
         const was = this.lastState.get(abs)
@@ -483,12 +493,16 @@ export class ChangeJudge {
               'out',
             )
           }
+          ended.push(abs)
           continue
         }
         this.driftedLast.add(abs)
       }
       unseen.push(abs)
     }
+    // Another path keeps the chain going, so its next run moves these again:
+    // forgotten here, two sets took turns to start a cycle, for ever.
+    if (unseen.length > 0) for (const abs of ended) this.driftedLast.add(abs)
     this.unseen(unseen)
   }
 

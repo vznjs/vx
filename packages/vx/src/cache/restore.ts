@@ -899,7 +899,10 @@ async function copyTree(
     if (replaced.size > 0) {
       const over = await Promise.allSettled(
         [...replaced].map(([rel, temp]) =>
-          renameOver(temp, placeOf(rel)).catch(renamedIn(temp, rel)),
+          (dated.savedOver?.(placeOf(rel)) === true
+            ? rm(temp, { force: true })
+            : renameOver(temp, placeOf(rel)).then(() => dated.laid?.(placeOf(rel)))
+          ).catch(renamedIn(temp, rel)),
         ),
       )
       const failed = over.find((c) => c.status === 'rejected')
@@ -1167,7 +1170,7 @@ async function restoreOutputsOnce(
   // at ingest, so a missing declared size is allowed; the ceiling applies to
   // both.
   const tree = treeIno === undefined ? undefined : treePathOf(ix, hash)
-  const written = new Dated(outputs?.datedAt)
+  const written = new Dated(outputs?.datedAt, outputs?.savedOver, outputs?.laid)
   const aside = new Map<string, string>()
   let restored = false
   const endExtract = span('restore: extract')

@@ -15,6 +15,7 @@ import {
   readlinkSync,
   rmSync,
   symlinkSync,
+  lutimesSync,
   utimesSync,
 } from 'node:fs'
 import path from 'node:path'
@@ -52,6 +53,23 @@ export class FoundOutputs {
 
   constructor(private readonly workspaceRoot: string) {}
 
+  /**
+   * Before a retry's command: a file that no longer holds what was put back was
+   * saved by a user since, and is put back so after this attempt. Answers one.
+   */
+  savedSince(): string | undefined {
+    let saved: string | undefined
+    for (const [f, copy] of this.copies) {
+      const st = lstatOrAbsent(f)
+      if (st?.isFile() !== true || copy.at === undefined || sameBytes(f, copy)) continue
+      const at = path.join(this.stage(), `saved-${String(this.asides++)}`)
+      copyFileSync(f, at, constants.COPYFILE_FICLONE)
+      this.copies.set(f, { mode: st.mode, atime: st.atime, mtime: st.mtime, at })
+      saved = f
+    }
+    return saved
+  }
+
   /** Copies `files` aside, sharing their blocks where the disk can. */
   keep(files: Iterable<string>): void {
     for (const f of files) {
@@ -88,11 +106,13 @@ export class FoundOutputs {
 
   /**
    * `before` as the retry finds it, each file a failed attempt moved put
-   * back. What it held is kept where `theirs` says a user may have typed it.
+   * back. What it held is kept where `theirs` says a user may have typed it,
+   * and told to `keep`: the copy here goes with the next attempt's, or a kill.
    */
   putBack(
     before: ReadonlyMap<string, OutputStamp>,
     theirs: (file: string) => boolean = () => false,
+    keep?: (file: string) => void,
   ): ReadonlyMap<string, OutputStamp> {
     const moved = this.moved(before)
     if (moved.length === 0) return before
@@ -104,11 +124,17 @@ export class FoundOutputs {
         theirs(f) && lstatOrAbsent(f)?.isFile() === true && !sameBytes(f, copy)
           ? path.join(this.stage(), `replaced-${String(this.asides++)}`)
           : undefined
-      if (kept !== undefined) copyFileSync(f, kept, constants.COPYFILE_FICLONE)
+      if (kept !== undefined) {
+        copyFileSync(f, kept, constants.COPYFILE_FICLONE)
+        keep?.(f)
+      }
+      this.makeWay(path.dirname(f))
       rmSync(f, { recursive: true, force: true })
       mkdirSync(path.dirname(f), { recursive: true })
-      if (copy.link !== undefined) symlinkSync(copy.link, f)
-      else {
+      if (copy.link !== undefined) {
+        symlinkSync(copy.link, f)
+        lutimesSync(f, copy.atime, copy.mtime)
+      } else {
         copyFileSync(copy.at!, f, constants.COPYFILE_FICLONE)
         chmodSync(f, copy.mode & 0o7777)
         utimesSync(f, copy.atime, copy.mtime)
@@ -119,6 +145,16 @@ export class FoundOutputs {
       else this.replaced.set(f, { at: kept, left: now })
     }
     return out
+  }
+
+  /** Removes a file a failed attempt put in the place of `dir`, or of a folder above it. */
+  private makeWay(dir: string): void {
+    for (let at = dir; at.length > this.workspaceRoot.length; at = path.dirname(at)) {
+      const st = lstatOrAbsent(at)
+      if (st === undefined) continue
+      if (st.isFile()) rmSync(at)
+      return
+    }
   }
 
   /** `files` hold their start again, laid by vx after `putBack`: no attempt wrote them. */

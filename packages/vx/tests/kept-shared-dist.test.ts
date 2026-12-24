@@ -3,77 +3,26 @@
 // restore, a later task's), the next build starts clean, or its save would hold
 // a mix for every machine.
 import { Database } from 'bun:sqlite'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { mkdir, rm, stat, unlink, utimes, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { afterEach, expect, it } from 'bun:test'
+import { expect, it } from 'bun:test'
+import {
+  app,
+  dist,
+  fresh,
+  holds,
+  removeEach,
+  root,
+  run,
+  setUp,
+  src,
+  task,
+  TIMEOUT,
+} from './helpers/kept-shared-dist.js'
 import { vx } from './helpers/vx.js'
-import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
 
-const TIMEOUT = 60_000
-let root = ''
-let app = ''
-afterEach(async () => {
-  await rm(root, { recursive: true, force: true })
-})
-
-// As `tsc --incremental`: a record of what each output was built from, written
-// last; an output is written only where its source is not the record's.
-const INC = `import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-const [ext, rec] = process.argv.slice(2)
-const had = existsSync(rec) ? JSON.parse(readFileSync(rec, 'utf8')) : {}
-const now = {}
-const extra = existsSync('types') ? readFileSync('types/x', 'utf8') : ''
-mkdirSync('dist', { recursive: true })
-for (const f of readdirSync('src')) {
-  now[f] = readFileSync('src/' + f, 'utf8') + (ext === 'd' && f === 'one' ? extra : '')
-  if (had[f] !== now[f]) writeFileSync('dist/' + f + '.' + ext, now[f])
-  if (existsSync('die')) {
-    const how = readFileSync('die', 'utf8').trim()
-    rmSync('die')
-    if (how === 'exit') process.exit(1)
-    process.kill(process.pid, how)
-    await Bun.sleep(1000)
-  }
-}
-for (const f of Object.keys(had)) if (now[f] === undefined) rmSync('dist/' + f + '.' + ext, { force: true })
-writeFileSync(rec, JSON.stringify(now))
-`
-const task = (ext: string, more: string, exec = ''): string =>
-  `{ ${more} exec: { command: 'bun inc.mjs ${ext} .rec-${ext}' ${exec} },
-     outputs: { files: ['dist/**', '.rec-${ext}'], clean: false }, cache: true }`
-
-async function setUp(tasks: string): Promise<void> {
-  root = await makeWorkspace({ prefix: 'vx-kept-shared-', workspaceFile: false })
-  await writeFile(
-    path.join(root, '.vx/workspace.mjs'),
-    `export default { plugins: [], run: { rules: { exclusiveOutputs: false } } }`,
-  )
-  await writeFile(
-    path.join(root, '.gitignore'),
-    '.vx/cache/\n.vx/tmp/\ndist\n.rec-*\ndie\n.hung\ngen\n',
-  )
-  app = await addProject(root, 'app', {
-    config: `export default { tasks: ${tasks} }`,
-    files: { 'src/one': 'v1\n', 'src/two': 'v1\n', 'inc.mjs': INC },
-  })
-  gitIn(root)('add', '-A')
-  gitIn(root)('commit', '-q', '-m', 'fixture')
-}
-const src = (f: string, text: string) => writeFile(path.join(app, 'src', f), `${text}\n`)
-const run = async (code = 0): Promise<string> => {
-  const r = await vx(root, ['run', 'packages/app#build'])
-  expect(r.code, r.text).toBe(code)
-  return r.text
-}
-const dist = (): string[] => readdirSync(path.join(app, 'dist')).toSorted()
-const holds = (f: string): string => readFileSync(path.join(app, 'dist', f), 'utf8').trim()
-/** What a fresh checkout gets from the cache. */
-async function fresh(): Promise<void> {
-  for (const f of ['dist', '.rec-js', '.rec-d'])
-    await rm(path.join(app, f), { recursive: true, force: true })
-  await run()
-}
+removeEach()
 
 const BUILD = `{ build: ${task('js', "inputs: { files: ['src/**', 'inc.mjs'] },")} }`
 for (const how of ['SIGABRT', 'SIGKILL', 'SIGTERM'])
@@ -174,6 +123,31 @@ it(
 )
 
 it(
+  "an uncached later task's file of a deleted source stays gone from a kept folder",
+  async () => {
+    await setUp(`{ gen: ${task('js', "inputs: { files: ['src/**', 'inc.mjs'] },")},
+      build: { dependsOn: ['gen'],
+        exec: { command: 'echo x >> dist/index; while read p; do echo page > dist/$p.html; done < pages' },
+        inputs: { files: ['pages'] }, outputs: { files: ['dist/**'] }, cache: false } }`)
+    await writeFile(path.join(app, 'pages'), 'b0\n')
+    await run()
+    const two = (await stat(path.join(app, 'dist/two.js'))).ino
+    await src('one', 'v2')
+    await run()
+    expect(holds('index')).toBe('x')
+    // What it kept is kept still.
+    expect((await stat(path.join(app, 'dist/two.js'))).ino).toBe(two)
+    await writeFile(path.join(app, 'pages'), 'b1\n')
+    const all = ['b1.html', 'index', 'one.js', 'two.js']
+    await run()
+    expect(dist()).toEqual(all)
+    await fresh()
+    expect([dist(), holds('index')]).toEqual([all, 'x'])
+  },
+  TIMEOUT,
+)
+
+it(
   'an uncached later task that writes over the files takes none from a kept folder',
   async () => {
     // Its record is in no outputs: cleared, the folder kept only what one edit made.
@@ -191,6 +165,24 @@ it(
       'v1\ntop',
     ])
     expect((await stat(path.join(app, 'dist/two.js'))).ino).toBe(two)
+  },
+  TIMEOUT,
+)
+
+it(
+  'an uncached later task that keeps its files writes them all once they were taken',
+  async () => {
+    await setUp(TWO.replace(/cache: true }\s*}$/, 'cache: false } }'))
+    await run()
+    await src('one', 'v2')
+    for (let i = 0; i < 2; i++) {
+      await run()
+      expect(dist()).toEqual(['one.d', 'one.js', 'two.d', 'two.js'])
+    }
+    await unlink(path.join(app, 'src/two'))
+    await run()
+    await fresh()
+    expect(dist()).toEqual(['one.d', 'one.js'])
   },
   TIMEOUT,
 )
@@ -335,6 +327,52 @@ it(
     await writeFile(path.join(app, 'last'), '3')
     expect(await run()).not.toContain('not saved')
     expect(dist()).toEqual(['.z', 'c', 'one.js', 'z'])
+  },
+  TIMEOUT,
+)
+
+// Such a run writes the page again and saves nothing, or not for the tasks left
+// out: no entry held it as it lay, and the folder went, though the compiler's
+// undeclared record still called its files built.
+for (const flag of ['--no-cache', '--exclude-dependencies'])
+  it(
+    `a page a later task wrote in a ${flag} run takes no file of the kept task along`,
+    async () => {
+      await setUp(`{
+        js: { cache: true, inputs: { files: ['src/**'] }, exec: { command: 'bun inc.mjs js .rec-js' },
+          outputs: { files: ['dist/**'], clean: false } },
+        build: { dependsOn: ['js'], cache: true, exec: { command: 'mkdir -p dist; echo p > dist/p.html' },
+          inputs: { files: [] }, outputs: { files: ['dist/*.html'] } },
+      }`)
+      await run()
+      await src('one', 'v2')
+      const r = await vx(root, ['run', 'packages/app#build', flag])
+      expect(r.code, r.text).toBe(0)
+      await src('one', 'v3')
+      await run()
+      expect(dist()).toEqual(['one.js', 'p.html', 'two.js'])
+      expect(holds('one.js')).toBe('v3')
+      await rm(path.join(app, 'dist'), { recursive: true })
+      await run()
+      expect(dist()).toEqual(['one.js', 'p.html', 'two.js'])
+    },
+    TIMEOUT,
+  )
+
+it(
+  'an old page of an uncached later task is in no entry made after vx cache clean',
+  async () => {
+    await setUp(`{ gen: ${task('js', "inputs: { files: ['src/**', 'inc.mjs'] },")},
+      build: { dependsOn: ['gen'], exec: { command: 'echo page > dist/$(cat page).html' },
+        inputs: { files: ['page'] }, outputs: { files: ['dist/*.html'] }, cache: false } }`)
+    await writeFile(path.join(app, 'page'), 'old')
+    await run()
+    await vx(root, ['cache', 'clean'])
+    await writeFile(path.join(app, 'page'), 'new')
+    await src('one', 'v2')
+    await run()
+    await fresh()
+    expect(dist()).toEqual(['new.html', 'one.js', 'two.js'])
   },
   TIMEOUT,
 )

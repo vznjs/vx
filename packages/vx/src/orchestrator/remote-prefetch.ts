@@ -63,6 +63,9 @@ export interface PrefetchArgs {
   held?: ((ids: readonly string[], missed: readonly string[]) => void) | undefined
   /** Told the remote's hits under keys whose probes were asked before their writers ran (`earlyKeysLate`), by task. */
   earlyHeld?: ((hits: readonly StableKey[]) => void) | undefined
+  /** Settles once each of `ids` is over. */
+  over?: ((ids: readonly string[]) => Promise<void>) | undefined
+  isOver?: ((id: string) => boolean) | undefined
   /** `--profile`'s run events: the keys' derivation and the batch probe, `ts` on `performance.now()`. */
   spans?: Record<string, unknown>[] | undefined
 }
@@ -117,11 +120,16 @@ const OVER: unique symbol = Symbol('the graph is done')
 interface Answer {
   readonly held: ReadonlySet<string>
   readonly complete: boolean
+  /** This machine held them all: no remote was asked. */
+  readonly local?: boolean
+  /** The keys this machine holds. */
+  readonly here?: ReadonlySet<string>
 }
 
 async function runPrefetch(args: PrefetchArgs): Promise<void> {
   const keysAt = performance.now()
-  const sure = await deriveStableKeys({ ...args, fetchOnly: true })
+  const unstable = new Set<string>()
+  const sure = await deriveStableKeys({ ...args, fetchOnly: true, unstable })
   span(args.spans, 'stable keys', keysAt, { keys: sure.length })
   let ended = false
   void args.ended?.then(() => (ended = true))
@@ -142,17 +150,23 @@ async function runPrefetch(args: PrefetchArgs): Promise<void> {
   // Keys whose probes are asked again once their writers ran: fetched ahead,
   // told as missed only above a miss.
   let early: StableKey[] = []
+  let above: ReadonlySet<string> = new Set()
   if (late !== undefined && !ended) {
     const known = new Set(sure.map((k) => k.node.id))
+    // Above a miss too, where that asks no command again: a remote says once for
+    // all that it has none of them, not to each layer as its turn comes.
+    const kept = lateAbove(
+      args.nodes,
+      late,
+      missed.map((k) => k.node.id),
+      new Set(sure.flatMap((k) => k.node.config.inputs?.workspaceRuntime ?? [])),
+    )
+    above = kept.above
     early = await deriveStableKeys({
       ...args,
       fetchOnly: true,
       hashCache: earlyHashCache(args.hashCache),
-      late: lateAbove(
-        args.nodes,
-        late,
-        missed.map((k) => k.node.id),
-      ),
+      late: kept.late,
     }).then(
       (keys) => keys.filter((k) => !known.has(k.node.id)),
       () => [],
@@ -161,13 +175,110 @@ async function runPrefetch(args: PrefetchArgs): Promise<void> {
   const second = fetchKeys(args, early)
   void bounded(second.answer)
   const there = (await second.answer).held
-  const earlyHits = early.filter((k) => there.has(k.hash))
+  const earlyHits = early.filter((k) => there.has(k.hash) && !above.has(k.node.id))
   args.earlyHeld?.(earlyHits)
   args.held?.(
     [...sure.filter((k) => answer.held.has(k.hash)), ...earlyHits].map((k) => k.node.id),
     withFolding(args.nodes, sure, missed),
   )
-  await Promise.all([first.done, second.done])
+  await Promise.all([
+    first.done,
+    second.done,
+    answer.local === true
+      ? undefined
+      : fetchAsSettled(args, sure, unstable, answer.here ?? new Set(), () => ended),
+  ])
+}
+
+/**
+ * The keys that read what another task writes (a build over its `gen`'s
+ * files), fetched once those writers are over. Left to each task's own lookup,
+ * a chain of such builds was downloaded one after another: 30 packages at 60 ms
+ * an answer took 2.5 s. Only a download follows: the task still takes its own
+ * key as it starts.
+ */
+async function fetchAsSettled(
+  args: PrefetchArgs,
+  sure: readonly StableKey[],
+  unstable: ReadonlySet<string>,
+  here: ReadonlySet<string>,
+  ended: () => boolean,
+): Promise<void> {
+  if (args.over === undefined) return
+  const mine = new Set(sure.flatMap((k) => (here.has(k.hash) ? [k.node.id] : [])))
+  const { asked, late } = aboveWhatMoved(args.nodes, unstable, mine)
+  const settled = new Set<string>()
+  const known = new Map(sure.map((k) => [k.node.id, k.hash]))
+  const pulls: Promise<void>[] = []
+  let left = asked
+  // Each time costs a walk of the graph: a chain that keys on built files has a
+  // time for each of its layers.
+  for (let times = 0; times < 4 && left.size > 0 && !ended(); times++) {
+    // Every writer is a dependency of a task without a key that has one itself.
+    const writers = new Set<string>()
+    for (const id of left)
+      for (const d of args.nodes.get(id)!.deps)
+        if (!left.has(d) && !settled.has(d) && args.nodes.get(d)?.config.exec !== undefined)
+          writers.add(d)
+    if (writers.size === 0) break
+    await Promise.race([args.over([...writers]), args.ended])
+    if (ended()) break
+    for (const d of writers) settled.add(d)
+    // One that waits for no other of them asks for itself now: the walk below
+    // would only hold up its command.
+    const behind = (id: string): boolean =>
+      args.nodes.get(id)!.deps.some((d) => left.has(d) && args.isOver?.(d) !== true)
+    if (![...left].some(behind)) break
+    const still = new Set<string>()
+    const keys = await deriveStableKeys({
+      ...args,
+      fetchOnly: true,
+      hashCache: earlyHashCache(args.hashCache),
+      late,
+      settled,
+      known,
+      unstable: still,
+    })
+    const before = left
+    for (const k of keys) known.set(k.node.id, k.hash)
+    pulls.push(
+      fetchKeys(
+        args,
+        keys.filter((k) => before.has(k.node.id)),
+      ).done,
+    )
+    left = new Set([...still].filter((id) => asked.has(id)))
+  }
+  await Promise.all(pulls)
+}
+
+/**
+ * Of the tasks without a key (`unstable`): those above one that runs or comes
+ * from a remote, with what their keys fold (`asked`), and the rest (`late`),
+ * which most likely stand as they were. Keyed again too, 800 packages with a
+ * generator each cost every edit 64 ms.
+ */
+function aboveWhatMoved(
+  nodes: ReadonlyMap<string, TaskNode>,
+  unstable: ReadonlySet<string>,
+  /** The tasks whose results this machine holds. */
+  mine: ReadonlySet<string>,
+): { asked: ReadonlySet<string>; late: ReadonlySet<string> } {
+  const moved = new Set<string>()
+  const order = topoOrder(nodes)
+  for (const id of order) {
+    if (mine.has(id)) continue
+    const node = nodes.get(id)!
+    if (
+      node.deps.some((d) => moved.has(d)) ||
+      (!unstable.has(id) && node.config.exec !== undefined)
+    )
+      moved.add(id)
+  }
+  const asked = new Set([...unstable].filter((id) => moved.has(id)))
+  for (const id of order.reverse())
+    if (asked.has(id)) for (const d of nodes.get(id)!.deps) if (unstable.has(d)) asked.add(d)
+  return { asked, late: new Set([...unstable].filter((id) => !asked.has(id))) }
 }
 
 /**
@@ -218,6 +329,7 @@ async function pullKeys(
     answered({
       held: new Set(stableKeys.map((k) => k.hash).filter(holds)),
       complete,
+      ...(held === null ? {} : { here: held }),
     })
   if (stableKeys.length === 0) {
     tell(() => false, true)
@@ -235,7 +347,7 @@ async function pullKeys(
     (await args.cache.localHasMany?.([...new Set(stableKeys.map((k) => k.hash))])) ?? null
   let toPrefetch = held === null ? stableKeys : stableKeys.filter((k) => !held.has(k.hash))
   if (toPrefetch.length === 0) {
-    tell(() => true, true)
+    answered({ held: new Set(stableKeys.map((k) => k.hash)), complete: true, local: true })
     return
   }
   const uniqueHashes = [...new Set(toPrefetch.map((k) => k.hash))]

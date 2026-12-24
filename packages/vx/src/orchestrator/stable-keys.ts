@@ -26,6 +26,7 @@ import {
   namedOutright,
 } from '../cache/index.js'
 import {
+  GLOB_WILDCARDS,
   braceAlternatives,
   checkIgnore,
   ignoreProbes,
@@ -84,6 +85,12 @@ export interface DeriveStableKeysArgs {
    * another's outputs counts too. Its key reads none of them.
    */
   fetchOnly?: boolean
+  /** Tasks that are over: what they write lies on disk, so a key that reads it can be taken. */
+  settled?: ReadonlySet<string>
+  /** Keys an earlier walk of this run made and found stable: not made again. */
+  known?: ReadonlyMap<string, string>
+  /** Filled with the tasks whose key an upstream may still change. */
+  unstable?: Set<string>
   /** Tasks whose probes are answered for each alone (`ComputeHashArgs.probesAfterWrites`). */
   probesAfterWrites?: ReadonlySet<string>
 }
@@ -225,8 +232,7 @@ export function rootOutputLinks(
 }
 
 /**
- * The links a reader of a dependency its key leaves out may read through,
- * with what each names, workspace-relative: `shared/**` over `shared ->
+ * The links a task that has dependencies may read through, with what each names, workspace-relative: `shared/**` over `shared ->
  * packages/lib/gen` reads what `lib` generates, by a name no output has.
  */
 export function readerLinks(
@@ -237,18 +243,28 @@ export function readerLinks(
 ): Map<string, string> {
   const out = new Map<string, string>()
   const heads = new Set<string>()
-  for (const n of nodes.values())
-    if (n.config.inputs?.tasks !== undefined || n.orderOnly !== undefined) {
-      const at = relPosix(workspaceRoot, n.projectDir)
-      for (const h of headsOf(n.config.inputs?.workspaceFiles)) heads.add(h)
-      for (const h of headsOf(n.config.inputs?.files))
-        heads.add(h === '' ? at : path.posix.join(at, h))
-    }
-  if (heads.size === 0) return out
+  // A task whose key folds its dependencies reads them early all the same: the
+  // links git lists are enough there, as a look at every folder that every
+  // task names cost each run.
+  const folding = new Set<string>()
+  const listed = [...tracked, ...loose]
+  for (const n of nodes.values()) {
+    const { inputs } = n.config
+    const leavesOut = inputs?.tasks !== undefined || n.orderOnly !== undefined
+    if (!leavesOut && (inputs === undefined || n.deps.length === 0 || listed.length === 0)) continue
+    const into = leavesOut ? heads : folding
+    const at = relPosix(workspaceRoot, n.projectDir)
+    for (const h of headsOf(inputs?.workspaceFiles)) into.add(h)
+    for (const h of headsOf(inputs?.files)) into.add(h === '' ? at : path.posix.join(at, h))
+  }
+  if (heads.size + folding.size === 0) return out
   const at = new Set<string>()
   for (const h of heads) for (const f of [...foldersAbove(h), h]) if (f !== '') at.add(f)
-  for (const l of [...tracked, ...loose])
-    if (heads.has('') || foldersAbove(l).some((f) => heads.has(f))) at.add(l)
+  const through = new Set<string>()
+  for (const h of folding) for (const f of [...foldersAbove(h), h]) through.add(f)
+  const isRead = (f: string): boolean => heads.has(f) || folding.has(f)
+  for (const l of listed)
+    if (through.has(l) || isRead('') || foldersAbove(l).some(isRead)) at.add(l)
   for (const l of at) {
     let to: string
     try {
@@ -303,10 +319,26 @@ export function throughReaderLinks(
   return reached.size === 0 ? globs : [...globs, ...reached]
 }
 
+/** `files`, and each name one has through a link of `links`. */
+export function namesThroughLinks(
+  files: readonly string[],
+  links: ReadonlyMap<string, string> | undefined,
+): readonly string[] {
+  if (links === undefined || links.size === 0) return files
+  const out = new Set(files)
+  for (const f of out)
+    for (const [at, to] of links) {
+      // Links in a circle name ever longer paths.
+      if (out.size >= files.length + 1000) return [...out]
+      if (f === to || f.startsWith(`${to}/`)) out.add(at + f.slice(to.length))
+    }
+  return [...out]
+}
+
 /**
  * Whether a task's root outputs may lie where any task of the graph reads or
- * writes: at, above or below a project's folder, a root input, a file a plugin
- * keys on, a link (`rootOutputLinks`) or another task's root output. Each
+ * writes: at, above or below a project's folder (of the root package, what its
+ * tasks name), a root input, a file a plugin keys on, a link (`rootOutputLinks`) or another task's root output. Each
  * package's own folder of one root `dist` is in no key, and a workspace of
  * them keyed every dependant late, its entry read one by one. Where a key
  * leaves a dependency out, every root output is taken as read: only a key
@@ -321,16 +353,30 @@ function rootOutputReach(
   const any = (outputs: readonly string[] | undefined): boolean => (outputs?.length ?? 0) > 0
   if (anyTaskFilter(nodes)) return any
   const read = new Set<string>([...args.claimedFiles, ...args.gitFilesCache.outputLinks])
+  // Whether a wildcard such as `*.json` reads what lies right at the root.
+  let atRoot = false
   for (const n of nodes.values()) {
     if (n.orderOnly !== undefined) return any
-    read.add(relPosix(workspaceRoot, n.projectDir))
-    for (const h of headsOf(n.config.inputs?.workspaceFiles)) read.add(h)
+    const project = relPosix(workspaceRoot, n.projectDir)
+    if (project !== '') read.add(project)
+    const globs = [
+      ...(n.config.inputs?.workspaceFiles ?? []),
+      // The root package's own folder holds every root output: what its tasks name there.
+      ...(project === ''
+        ? [...(n.config.inputs?.files ?? []), ...(n.config.outputs?.files ?? [])]
+        : []),
+    ]
+    for (const g of globs)
+      if (g.startsWith('!')) continue
+      else if (oneLevel(g)) atRoot = true
+      else for (const h of headsOf([g])) read.add(h)
   }
   if (read.has('') || read.has('.')) return any
   const above = new Set<string>()
   for (const p of [...read, ...writers.keys()]) for (const a of foldersAbove(p)) above.add(a)
   const free = (head: string): boolean =>
     head !== '' &&
+    !(atRoot && !head.includes('/')) &&
     writers.get(head) === 1 &&
     !read.has(head) &&
     !above.has(head) &&
@@ -342,6 +388,54 @@ function rootOutputReach(
       if (is === undefined) reached.set(h, (is = !free(h)))
       return is
     })
+}
+
+/**
+ * Whether `node` names a place some task's root output may lie in: its own
+ * folder, a root input, a link. For a key that only fetches (`fetchOnly`): the
+ * task keys itself again as it starts, so a place this does not see costs one
+ * needless answer. One task anywhere that leaves a dependency out of its key
+ * had every package that writes to a root `dist` fetched layer by layer.
+ */
+function rootOutputReader(
+  args: Pick<DeriveStableKeysArgs, 'nodes' | 'workspaceRoot' | 'gitFilesCache'>,
+): (node: TaskNode) => boolean {
+  const { nodes, workspaceRoot } = args
+  const writers = rootOutputHeadsOf(nodes)
+  if (writers.size === 0) return () => false
+  const above = new Set<string>()
+  for (const p of writers.keys()) for (const a of foldersAbove(p)) above.add(a)
+  const meets = (head: string): boolean =>
+    head === '' ||
+    writers.has(head) ||
+    above.has(head) ||
+    foldersAbove(head).some((a) => writers.has(a))
+  // Every task of a project, and every one with the same root inputs, asks alike.
+  const met = new Map<string, boolean>()
+  const asked = (key: string, heads: () => readonly string[]): boolean => {
+    let is = met.get(key)
+    if (is === undefined) met.set(key, (is = heads().some(meets)))
+    return is
+  }
+  return ({ projectDir, config: { inputs } }) => {
+    const at = relPosix(workspaceRoot, projectDir)
+    const files = inputs?.files ?? []
+    if (files.length > 0) {
+      // The root package's folder holds every root output: what it names counts.
+      if (at !== '' ? asked(at, () => [at]) : asked(`\0${files.join('\0')}`, () => headsOf(files)))
+        return true
+    }
+    // `*.json` starts nowhere, yet names files right at the root alone.
+    const root = (inputs?.workspaceFiles ?? []).filter(
+      (g) => g.includes('/') || !GLOB_WILDCARDS.test(g),
+    )
+    return (
+      root.length > 0 &&
+      asked(`\0\0${root.join('\0')}`, () =>
+        headsOf(throughReaderLinks(root, args.gitFilesCache.readerLinks)),
+      )
+    )
+  }
 }
 
 /** What `computeTaskHash` reads for `node`. */
@@ -379,7 +473,7 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
     (n) => hashInputs(args, n, []),
   )
   const keyById = args.keys ?? new Map<string, string>()
-  const unstableById = new Set<string>()
+  const unstableById = args.unstable ?? new Set<string>()
   // Transitive-upstream output producers in topo order, the stability gate's
   // inputs. The reach is transitive: a producer behind a no-output intermediate
   // still poisons the key.
@@ -418,12 +512,21 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
   // not built.
   const anyUnfolded = anyTaskFilter(args.nodes)
   const wsOutputUpstreamById = new Map<string, boolean>()
+  // The declared ones among them, apart for a key that only fetches.
+  const rootOutputUpstreamById = new Map<string, boolean>()
   const upstreamByDeps = new Map<
     string,
-    { outputProjects: ProjectSet; wide: ProjectSet | undefined; wsOutputUpstream: boolean }
+    {
+      outputProjects: ProjectSet
+      wide: ProjectSet | undefined
+      wsOutputUpstream: boolean
+      rootOutputUpstream: boolean
+    }
   >()
   const noProjects = projects.empty()
+  const reached: ReachedOutputs = new Map()
   const rootOutputRead = rootOutputReach(args)
+  const readsRootOutput = args.fetchOnly === true ? rootOutputReader(args) : () => true
   const stableKeys: StableKey[] = []
   // Workspace-relative project dirs, for the reach test of a
   // `workspaceFiles` reader against its upstream producers.
@@ -443,6 +546,7 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
       const outputs = new Union(projects)
       const wideUnion = new Union(projects)
       let wsOutputUpstream = false
+      let rootOutputUpstream = false
       for (const dep of node.deps) {
         const depNode = args.nodes.get(dep)
         if (!depNode) continue
@@ -451,9 +555,11 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
         const wideOfDep = wideById.get(dep)
         if (wideOfDep !== undefined) wideUnion.addAll(wideOfDep)
         if (wsOutputUpstreamById.get(dep) === true) wsOutputUpstream = true
+        if (rootOutputUpstreamById.get(dep) === true) rootOutputUpstream = true
+        if (args.settled?.has(dep) === true) continue
         const depOut = depNode.config.outputs
         if ((depOut?.files?.length ?? 0) > 0) outputs.add(depNode.projectName)
-        if (rootOutputRead(depOut?.workspaceFiles)) wsOutputUpstream = true
+        if (rootOutputRead(depOut?.workspaceFiles)) rootOutputUpstream = true
         // An uncached producer declares no outputs, yet a same-project reader
         // after it (`tasks: []` decouples the key, not the order) read what it
         // wrote: the up-front key was the pre-producer one (turborepo#13788).
@@ -476,10 +582,12 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
         outputProjects: outputs.result() ?? noProjects,
         wide: wideUnion.result(),
         wsOutputUpstream,
+        rootOutputUpstream,
       }
       upstreamByDeps.set(depsKey, up)
     }
-    const { outputProjects, wide, wsOutputUpstream } = up
+    const { outputProjects, wide, rootOutputUpstream } = up
+    const wsOutputUpstream = up.wsOutputUpstream || (rootOutputUpstream && readsRootOutput(node))
     let rewriters: ProjectSet | undefined
     let unfolded: ProjectSet | undefined
     let folds: ((dep: string) => boolean) | undefined
@@ -487,7 +595,7 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
     let wsUnfoldedHere = false
     for (const dep of anyUnfolded ? node.deps : []) {
       const depNode = args.nodes.get(dep)
-      if (!depNode) continue
+      if (!depNode || args.settled?.has(dep) === true) continue
       const cached = depNode.config.cache === true
       // The cached twin: a formatter rewriting its own input ahead of a reader
       // that folds no key of it replayed seed B's build under seed A on the
@@ -530,7 +638,8 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
     }
     outputProjectsById.set(id, outputProjects)
     if (wide !== undefined) wideById.set(id, wide)
-    wsOutputUpstreamById.set(id, wsOutputUpstream)
+    wsOutputUpstreamById.set(id, up.wsOutputUpstream)
+    rootOutputUpstreamById.set(id, rootOutputUpstream)
     if (rewriters !== undefined) rewritersById.set(id, rewriters)
     if (unfolded !== undefined) unfoldedById.set(id, unfolded)
     if (wsRewriter) wsRewriters.add(id)
@@ -569,6 +678,7 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
               readableOf,
               fetchOnly: args.fetchOnly,
               links: args.gitFilesCache.readerLinks,
+              reached,
             },
           ))
       )
@@ -578,7 +688,7 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
 
     let hash: string
     try {
-      hash = await computeTaskHash(hashInputs(args, node, upstream))
+      hash = args.known?.get(id) ?? (await computeTaskHash(hashInputs(args, node, upstream)))
     } catch (err) {
       // Asked before its writer ran, a probe may fail: it has no key yet.
       if (args.late === undefined) throw err
@@ -600,6 +710,7 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
           readableOf,
           fetchOnly: args.fetchOnly,
           links: args.gitFilesCache.readerLinks,
+          reached,
         },
       )
     if (unstable) unstableById.add(id)
@@ -614,6 +725,7 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
       !outputProjects.has(node.projectName) &&
       unfolded?.has(node.projectName) !== true &&
       !wsOutputUpstream &&
+      !rootOutputUpstream &&
       !wsUnfoldedHere
     )
       args.uncachedKeys?.set(id, hash)
@@ -883,18 +995,27 @@ export function earlyKeysLate(
  * `late` with the `missed` tasks and all above them: built on one that no store
  * holds, a task is held by none either, and asking its commands early only
  * asks them twice (a first build asked each `npm --version` again).
+ * `asked`, the workspace commands this run has answers of, cost nothing more:
+ * a task with no other command is not late, only in `above`.
  */
 export function lateAbove(
   nodes: ReadonlyMap<string, TaskNode>,
   late: ReadonlySet<string>,
   missed: Iterable<string>,
-): ReadonlySet<string> {
+  asked: ReadonlySet<string> = new Set(),
+): { late: ReadonlySet<string>; above: ReadonlySet<string> } {
   const above = new Set(missed)
-  if (above.size === 0) return late
-  for (const id of topoOrder(nodes))
-    if (nodes.get(id)!.deps.some((d) => above.has(d))) above.add(id)
-  for (const id of late) above.add(id)
-  return above
+  if (above.size === 0) return { late, above }
+  const all = new Set(late)
+  for (const id of topoOrder(nodes)) {
+    const node = nodes.get(id)!
+    if (!node.deps.some((d) => above.has(d))) continue
+    above.add(id)
+    const { runtime, workspaceRuntime } = node.config.inputs ?? {}
+    if ((runtime?.length ?? 0) > 0 || workspaceRuntime?.some((c) => !asked.has(c)) === true)
+      all.add(id)
+  }
+  return { late: all, above }
 }
 
 /**
@@ -1039,6 +1160,8 @@ export function dependsOnSiblingOutputs(
     fetchOnly?: boolean | undefined
     /** `readerLinks`. */
     links?: ReadonlyMap<string, string> | undefined
+    /** One derivation's answers: its outputs and dirs stay as they are. */
+    reached?: ReachedOutputs
   },
 ): boolean {
   const declared = node.config.inputs
@@ -1090,30 +1213,62 @@ export function dependsOnSiblingOutputs(
     // outputs meet the globs, and not through an output git ignores whole that
     // no entry names: vueuse's readers keyed late over an ignored `index.json`.
     // Undeclared writes: the whole project dir.
-    const heads: string[] = []
+    const answers =
+      sameProject?.reached === undefined ? undefined : reachOf(sameProject.reached, wsInputs)
     for (const p of upstreamOutputProjects) {
-      const d = dirByProject.get(p)
-      if (d === undefined) return true
-      const outputs = sameProject?.outputsOf.get(p)
-      if (
-        sameProject === undefined ||
-        sameProject.wide?.has(p) === true ||
-        outputs === undefined ||
-        outputs.length === 0
-      ) {
-        heads.push(d)
-        continue
+      const wide = sameProject === undefined || sameProject.wide?.has(p) === true
+      const known = wide ? answers?.wide : answers?.declared
+      let reached = known?.get(p)
+      if (reached === undefined) {
+        reached = reachesOutputsOf(p, wsInputs, dirByProject, wide ? undefined : sameProject)
+        known?.set(p, reached)
       }
-      const rooted = (o: string): string => (d === '' || d === '.' ? o : `${d}/${o}`)
-      const all = outputs.filter((o) => !o.startsWith('!')).map(rooted)
-      const readable = (sameProject.readableOf?.get(p) ?? outputs)
-        .filter((o) => !o.startsWith('!'))
-        .map(rooted)
-      for (const o of withNamedIgnored(wsInputs, all, readable)) heads.push(literalPrefix(o))
+      if (reached) return true
     }
-    return workspaceInputsReach(wsInputs, heads)
   }
   return false
+}
+
+/** Whether `wsInputs` reach project `p`'s declared outputs, or its whole dir without `declared`. */
+function reachesOutputsOf(
+  p: string,
+  wsInputs: readonly string[],
+  dirByProject: ReadonlyMap<string, string>,
+  declared:
+    | {
+        outputsOf: ReadonlyMap<string, readonly string[]>
+        readableOf?: ReadonlyMap<string, readonly string[]>
+      }
+    | undefined,
+): boolean {
+  const d = dirByProject.get(p)
+  if (d === undefined) return true
+  const outputs = declared?.outputsOf.get(p)
+  if (outputs === undefined || outputs.length === 0) return workspaceInputsReach(wsInputs, [d])
+  const rooted = (o: string): string => (d === '' || d === '.' ? o : `${d}/${o}`)
+  const all = outputs.filter((o) => !o.startsWith('!')).map(rooted)
+  const readable = (declared!.readableOf?.get(p) ?? outputs)
+    .filter((o) => !o.startsWith('!'))
+    .map(rooted)
+  const heads = withNamedIgnored(wsInputs, all, readable).map(literalPrefix)
+  // None left: `*.json` at the root, which starts nowhere, reaches none either.
+  return heads.length > 0 && workspaceInputsReach(wsInputs, heads)
+}
+
+/**
+ * Per `workspaceFiles` list, which projects' outputs it reaches: thousands of
+ * tasks name one root file, and each asked every package below it again.
+ */
+export type ReachedOutputs = Map<
+  string,
+  { declared: Map<string, boolean>; wide: Map<string, boolean> }
+>
+
+function reachOf(memo: ReachedOutputs, wsInputs: readonly string[]) {
+  const key = wsInputs.join('\0')
+  let of = memo.get(key)
+  if (of === undefined) memo.set(key, (of = { declared: new Map(), wide: new Map() }))
+  return of
 }
 
 /**
@@ -1209,7 +1364,11 @@ export function workspaceInputsReach(
   for (const raw of workspaceFiles) {
     if (raw.startsWith('!')) continue
     const prefix = literalPrefix(raw)
-    if (prefix === '') return true
+    if (prefix === '') {
+      // `*.json` matches where it starts and in no folder below.
+      if (oneLevel(raw) && dirs.every((d) => d.includes('/'))) continue
+      return true
+    }
     for (const dir of dirs) {
       if (dir === '' || dir === '.') return true
       if (prefix === dir || prefix.startsWith(`${dir}/`) || dir.startsWith(`${prefix}/`))
@@ -1217,6 +1376,12 @@ export function workspaceInputsReach(
     }
   }
   return false
+}
+
+/** Whether a glob names files of one folder alone: a wildcard with no `/` and no `**`. */
+const oneLevel = (glob: string): boolean => {
+  const g = normalizeGlob(glob)
+  return !g.includes('/') && !g.includes('**') && !isLiteralPattern(g)
 }
 
 /** A glob's leading literal segments, `''` when its first holds a wildcard. */
