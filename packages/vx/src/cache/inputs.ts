@@ -4437,7 +4437,10 @@ function madeLast(
   return entries.some((e) => {
     if (l.isInput(dir === '' ? e.name : `${dir}/${e.name}`)) return false
     const made = lstatOrAbsent(path.join(abs, e.name))?.birthtimeMs ?? 0
-    return Math.abs(made - st.mtimeMs) < 1 && Math.abs(made - st.ctimeMs) < 1
+    // Linux stamps the new name by its last clock tick, and a folder looked at
+    // since its last change by the exact time: up to a tick (10 ms) later.
+    const byIt = (ms: number): boolean => ms - made > -1 && ms - made < 11
+    return byIt(st.mtimeMs) && byIt(st.ctimeMs)
   })
 }
 
