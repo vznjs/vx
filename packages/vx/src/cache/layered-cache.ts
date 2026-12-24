@@ -636,7 +636,7 @@ export class LayeredCache implements CacheLayer {
 
   private async heldByRemote(hash: string): Promise<boolean> {
     for (const lane of this.readable) {
-      const info = await lane.has(hash)
+      const info = await Promise.race([lane.has(hash), lane.whenStopped.then(() => null)])
       if (info === null) continue
       if (!this.infos.has(hash)) this.infos.set(hash, info)
       return true

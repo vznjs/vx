@@ -203,20 +203,20 @@ export class RemoteLane {
 
   /**
    * `answer`, or a throw once `run.pluginTimeout` passes with none: a remote
-   * never breaks a run, and a `get` that never settled held its task and the
+   * never breaks a run, and a `get` or `has` that never settled held its task and the
    * run forever. It bounds the wait for an answer; the body's bytes are
    * bounded apart, by the time between them (`endsOnStop`). The throw is a
    * miss, said as every failure is; `'0ms'` bounds nothing. A layer whose server
    * is there names its own bound (`answerMs`): one that starts on the first
    * request answered after 4 s, and each hit asked meanwhile was run instead.
    */
-  private bounded<T>(answer: Promise<T>): Promise<T> {
+  private bounded<T>(method: string, answer: Promise<T>): Promise<T> {
     const ms = teardownTimeoutMs()
     if (ms === 0) return answer
     let timer: { clear: () => void } | undefined
     const late = new Promise<never>((_, reject) => {
       const say = (after: string): Stalled => {
-        const err = new Stalled(`get() did not answer within ${after} — degraded to a miss`)
+        const err = new Stalled(`${method}() did not answer within ${after} — degraded to a miss`)
         reject(err)
         return err
       }
@@ -255,7 +255,10 @@ export class RemoteLane {
     if (this.absent.has(hash)) return null
     let found: unknown
     try {
-      found = await this.asked('has', () => this.remote.has(hash))
+      found = await this.bounded(
+        'has',
+        this.asked('has', () => this.remote.has(hash)),
+      )
     } catch (err) {
       this.report('probe', hash, err)
       return null
@@ -364,7 +367,10 @@ export class RemoteLane {
     }
     let result: unknown
     try {
-      result = await this.bounded(this.asked('get', () => this.remote.get(hash)))
+      result = await this.bounded(
+        'get',
+        this.asked('get', () => this.remote.get(hash)),
+      )
     } catch (err) {
       this.report('download', hash, err)
       return err instanceof Stalled ? err : undefined

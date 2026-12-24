@@ -16,8 +16,11 @@ let logFile: string
 const store = new Map<string, Uint8Array>()
 /** Waited out before a download answers. */
 let slow: () => Promise<void> = async () => {}
+/** Waited out before `has` answers. */
+let asked: () => Promise<void> = async () => {}
 const layer: RemoteCacheLayer = {
   async has(hash) {
+    await asked()
     return store.has(hash) ? {} : null
   },
   async get(hash) {
@@ -34,6 +37,7 @@ const layer: RemoteCacheLayer = {
 beforeEach(async () => {
   store.clear()
   slow = async () => {}
+  asked = async () => {}
   root = await makeWorkspace({ prefix: 'vx-lends-' })
   logFile = path.join(root, 'ran.log')
   for (const name of ['a', 'b', 'own1', 'own2'])
@@ -162,6 +166,21 @@ it('builds start at once beside a limit of one download', async () => {
   expect(begunBefore).toBe(1)
   expect(ended).toBe(5)
 }, 30_000)
+
+it('a remote that never says whether it holds a key costs its build no wait past the time limit', async () => {
+  await fresh()
+  slow = () => Bun.sleep(1_000)
+  asked = () => new Promise(() => {})
+  const was = process.env['VX_RUN_PLUGIN_TIMEOUT']
+  process.env['VX_RUN_PLUGIN_TIMEOUT'] = '200ms'
+  try {
+    const r = await go(undefined, 1)
+    expect(r.ok).toBe(true)
+  } finally {
+    if (was === undefined) delete process.env['VX_RUN_PLUGIN_TIMEOUT']
+    else process.env['VX_RUN_PLUGIN_TIMEOUT'] = was
+  }
+}, 20_000)
 
 // Two downloads asked for while they stood in line held the one place, each to
 // its end or its time limit, and own1 and own2 stood idle behind them.
