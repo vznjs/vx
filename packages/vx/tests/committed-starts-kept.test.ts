@@ -6,7 +6,7 @@ import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { adder, at, build, freshEach, HIT, list, root, TIMEOUT } from './helpers/committed-adder.js'
 import { writeLocalWorkspace } from './helpers/local-workspace.js'
-import { vxSync } from './helpers/vx.js'
+import { BIN, vxSync } from './helpers/vx.js'
 import { git } from './helpers/workspace.js'
 
 freshEach()
@@ -43,6 +43,35 @@ it(
     build()
     await Bun.write(at('src/a.txt'), 'b\n')
     await Bun.write(at('.type'), '')
+    build()
+    expect(await list()).toBe('base b')
+    const dir = at('.vx/cache/committed/overwritten/out')
+    const kept = await Promise.all(
+      (await readdir(dir)).map((n) => readFile(path.join(dir, n), 'utf8')),
+    )
+    expect(kept.join('')).toContain('typed')
+  },
+  TIMEOUT,
+)
+
+it(
+  'text saved while an attempt fails is among the last versions when vx is killed during the retry',
+  async () => {
+    await adder(
+      ', retries: 1',
+      'cat src/a.txt >> out/list; if [ -f .again ]; then rm .again; : > .retry; sleep 5; fi; if [ -f .type ]; then mv .type .again; echo typed >> out/list; exit 1; fi',
+    )
+    build()
+    await Bun.write(at('src/a.txt'), 'b\n')
+    await Bun.write(at('.type'), '')
+    const vx = Bun.spawn([process.execPath, BIN, 'run', 'build'], {
+      cwd: root,
+      env: { ...process.env, HOME: at('.thome') },
+      stdio: ['ignore', 'ignore', 'ignore'],
+    })
+    while (!existsSync(at('.retry'))) await Bun.sleep(5)
+    vx.kill('SIGKILL')
+    await vx.exited
     build()
     expect(await list()).toBe('base b')
     const dir = at('.vx/cache/committed/overwritten/out')

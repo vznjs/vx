@@ -1148,7 +1148,9 @@ export class OutputGuard {
     const back = (
       m: ReadonlyMap<string, OutputStamp> | undefined,
     ): ReadonlyMap<string, OutputStamp> | undefined =>
-      m === undefined ? undefined : this.found.putBack(m, theirs)
+      m === undefined
+        ? undefined
+        : this.found.putBack(m, theirs, (f) => keepOverwritten(this.args.run.workspaceRoot, f))
     this.stampedBefore = back(this.stampedBefore)
     this.wsStampedBefore = back(this.wsStampedBefore)
     this.committedBefore = back(this.committedBefore)
