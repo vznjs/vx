@@ -28,7 +28,10 @@
 //   - judging a sandboxed task's write records resolved each record's path
 //     anew: a test shard's thousands held vx's loop 2.6 s, past the DTE
 //     relay's 6 s silence on a busy CI worker, which lost the worker
-//     (CI run 46013136782).
+//     (CI run 46013136782);
+//   - a sandboxed task behind groups resolved each output folder it may read
+//     for its grants, its links, its report, its notes and its judgement,
+//     and walked it: 500 such builds spent 6 s of 30 on it (2026-12-24).
 //
 // Unsafe: strace ptraces its tracee, which a sandboxed shard cannot host.
 // Linux only — strace is Linux's. CI's Linux job installs strace for the
@@ -731,6 +734,62 @@ describe.skipIf(strace === null)('what vx asks the kernel once', () => {
       )
       const asked = calls.filter((c) => c.path.startsWith(project + '/') && c.name !== 'execve')
       expect(asked.length).toBeLessThanOrEqual(10)
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'a sandboxed task looks at each output it may read a few times, and never inside one',
+    async () => {
+      const root = await makeWorkspace({ dir, prefix: 'behind-groups-' })
+      const names = Array.from({ length: 20 }, (_, i) => `p${i}`)
+      for (const [i, name] of names.entries()) {
+        await addProject(root, name, {
+          config: `export default { tasks: {
+            build: {
+              exec: { command: 'mkdir -p dist/in && cp src/a.txt dist/in/',
+                sandbox: { allow: { read: ['src'], write: ['dist'] } } },
+              inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+            },
+            all: { dependsOn: ['build'${i === 0 ? '' : `, 'p${i - 1}#all'`}] },
+          } }\n`,
+          files: { 'src/a.txt': name },
+        })
+      }
+      await addProject(root, 'app', {
+        config: `export default { tasks: { t: {
+          exec: { command: 'cat src/a.txt ../*/dist/in/a.txt', sandbox: { allow: { read: ['src'] } } },
+          dependsOn: ['p19#all'], inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true,
+        } } }\n`,
+        files: { 'src/a.txt': 'app' },
+      })
+      gitInitCommit(root)
+      for (const args of [['lock'], ['run', 'all', '--all']]) {
+        const p = Bun.spawnSync({
+          cmd: [process.execPath, path.join(SRC, 'bin.ts'), ...args],
+          cwd: root,
+          env: process.env,
+          stderr: 'pipe',
+        })
+        expect(`${p.exitCode}\n${p.stderr.toString()}`).toStartWith('0\n')
+      }
+      const calls = await trace(
+        dir,
+        `
+        process.chdir(${JSON.stringify(root)})
+        process.argv.splice(2, Infinity, 'run', 'app#t')
+        await import('$SRC/bin.ts')
+        `,
+      )
+      // Ten of them, clear of the nearest three (15 looks each).
+      const looks = names.slice(0, 10).map((n) => path.join(root, 'packages', n, 'dist'))
+      const most = Math.max(...looks.map((p) => on(calls, p).length))
+      // 8. Each reader of the request resolving every path for itself: 17.
+      expect(most).toBeGreaterThan(0)
+      expect(most).toBeLessThanOrEqual(10)
+      expect(
+        looks.flatMap((p) => on(calls, path.join(p, 'in'))).filter((c) => c === 'openat'),
+      ).toEqual([])
     },
     TIMEOUT,
   )

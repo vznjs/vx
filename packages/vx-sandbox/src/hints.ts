@@ -225,7 +225,12 @@ export async function addHints(
         })
       }
       const partial = listedInPart(denials.listed, {
-        granted: [...grantedRead, ...(args.config.walled?.reads ?? []), ...args.config.allowWrite],
+        laid: baselines.allowRead,
+        granted: [
+          ...args.config.allowRead,
+          ...(args.config.walled?.reads ?? []),
+          ...args.config.allowWrite,
+        ],
         walls: [...baselines.denyRead, ...(args.config.walled?.walls ?? [])],
         within: args.reportWithin,
         // The cwd note above says it for the cwd.
@@ -253,15 +258,20 @@ export async function addHints(
     const cwd = toRealPath(args.cwd)
     // A Linux write grant binds what it names readable too: `write: ['.']`
     // and `writeRoot` read their cwd.
-    const granted = [
-      ...grantedRead,
+    const reads = [
+      ...args.config.allowRead,
       ...(args.config.walled?.reads ?? []),
       ...(process.platform === 'linux' ? args.config.allowWrite : []),
-    ].map(toRealPath)
+    ]
     const declaresNone = !args.config.allowRead.some((g) =>
       atOrUnder(toRealPath(path.resolve(args.cwd, g)), cwd),
     )
-    if (declaresNone && !granted.some((g) => atOrUnder(cwd, g))) {
+    if (
+      declaresNone &&
+      // The baselines are real paths already, one for each dependency's output.
+      !baselines.allowRead.some((g) => atOrUnder(cwd, g)) &&
+      !reads.some((g) => atOrUnder(cwd, toRealPath(g)))
+    ) {
       cwdPassNoted = true
       violations.push({
         timestamp: new Date(),
@@ -327,7 +337,12 @@ export async function addHints(
       // As traced or resolved: the cheap cut before listedInPart's capped reads.
       denials.listed.filter((d) => atOrUnder(d, args.reportWithin) || atOrUnder(d, project)),
       {
-        granted: [...grantedRead, ...(args.config.walled?.reads ?? []), ...args.config.allowWrite],
+        laid: baselines.allowRead,
+        granted: [
+          ...args.config.allowRead,
+          ...(args.config.walled?.reads ?? []),
+          ...args.config.allowWrite,
+        ],
         walls: [...baselines.denyRead, ...(args.config.walled?.walls ?? [])],
         within: args.reportWithin,
         // The note above says it for the cwd.
@@ -558,6 +573,8 @@ function upstreamWritesHint(paths: readonly string[], within: string): SandboxVi
 function listedInPart(
   listed: readonly string[],
   opts: {
+    /** Real paths, bound as they are (`canonicalBaselines`). */
+    laid: readonly string[]
     granted: readonly string[]
     walls: readonly string[]
     within: string
@@ -576,7 +593,7 @@ function listedInPart(
   const walls = opts.walls.map(toRealPath)
   const skip = opts.skip.map(toRealPath)
   const named = new Set(opts.named)
-  const literal: string[] = []
+  const literal: string[] = [...opts.laid]
   // A glob grant shows each folder on the way to what it may match: its
   // literal head resolved, then segment by segment until a `**`.
   const globs: { head: string; segs: InstanceType<typeof Bun.Glob>[]; deep: boolean }[] = []

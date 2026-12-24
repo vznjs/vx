@@ -2069,6 +2069,9 @@ export function mayWriteFingerprint(
   `gen/notes.txt` under `gen/**/*.js`), which no key answers for, and an
   edit to it was a stale hit. A glob with no head binds the files it
   matches, so `*.tsbuildinfo` never grants the dependency's whole project.
+  A folder claimed whole (`dist`, `dist/**`, no `!` entry) is bound
+  without a walk: a task behind groups may read thousands of them, and
+  each one costs every such task again.
   `reported` is each head walked, added to the request's `reportLinked`:
   a refused read there is a file beside the outputs. A link is bound only
   inside a directory bound whole (alone, its target would be bound),

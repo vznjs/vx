@@ -682,13 +682,14 @@ export async function parseStraceViolations(
   // An entry of a read cut around the walls that is a link is laid as
   // that link: its target is granted only by a grant of its own.
   const cut = cutLinks(args.config.walled)
+  const real = realPathOnce(false)
   const allowAbs = new Set<string>([
+    ...baselines.allowRead.map((p) => real(absolutize(p))),
     // A grant SRT could not mount (`bindableReads`, `bindableWrites`)
     // permits nothing.
-    ...[
-      ...baselines.allowRead,
-      ...bindableReads(args.config.allowRead).filter((r) => !cut.has(r)),
-    ].map((p) => toRealPath(absolutize(p))),
+    ...bindableReads(args.config.allowRead)
+      .filter((r) => !cut.has(r))
+      .map((p) => toRealPath(absolutize(p))),
     ...args.config.allowWrite.filter((w) => bindableWrites([w]).length > 0).map((w) => writeAt(w)),
   ])
   // A write glob no mount holds is a write grant too (`refusedWrites`
@@ -814,7 +815,6 @@ export async function parseStraceViolations(
   // What each path on a link chain is, read once for the whole trace.
   const links = new Map<string, string | null>()
   const laid = laidLinks(args.config)
-  const real = realPathOnce(false)
   const led = ledTo(text)
   // `cat tool/../lib/f` with `lib/` granted and `tool/` not: the kernel
   // looks for `tool` first. The path reads as `lib/f`, granted, so the miss
@@ -1898,16 +1898,22 @@ export function refusedWrites(
   const touched = new Set<string>()
   let source = false
   // What the sandbox lays: a link in a folder outside it is not there.
-  const mounted = new Set([...binds, ...readable.map((r) => real(absolutize(r)))])
+  // Resolved only for a record that asks: a task behind groups may read
+  // thousands of folders, and most of its writes are bound.
+  let realReads: string[] | undefined
+  const readsReal = (): string[] => (realReads ??= readable.map((r) => real(absolutize(r))))
+  let laidThere: Set<string> | undefined
+  const mounted = (): Set<string> => (laidThere ??= new Set([...binds, ...readsReal()]))
   const links = new Map<string, string | null>()
-  const shown = new Set(readable.map((r) => real(absolutize(r))))
+  let readsShown: Set<string> | undefined
+  const shown = (): Set<string> => (readsShown ??= new Set(readsReal()))
   // An uncovered write outside the project that landed in an open mask, but
   // for a folder on the way to what a glob names.
   const gone = (syscall: string, abs: string): boolean =>
     (open.size > 0 || stages.length > 0) &&
     (cwdReal === undefined || !atOrUnder(abs, cwdReal)) &&
     takesAny(abs) &&
-    !isUnderAny(abs, shown) &&
+    !isUnderAny(abs, shown()) &&
     !(
       syscall.startsWith('mkdir') &&
       (unheldDirs.some((d) => atOrUnder(d, abs)) ||
@@ -1951,7 +1957,7 @@ export function refusedWrites(
     const hid =
       landing(through, i) === through
         ? undefined
-        : hiddenLink(through, real(through), mounted, denies, links, laid, true)
+        : hiddenLink(through, real(through), mounted(), denies, links, laid, true)
     const viaLink =
       hid === undefined
         ? {}
@@ -2003,7 +2009,7 @@ export function refusedWrites(
     if (!bound && either && inSandbox(abs, binds, readable)) continue
     // A copy step that tries a hard link first: refused across the mounts,
     // it linked nothing, and its source is a file the task may read.
-    if (!bound && moveSource && syscall.startsWith('link') && isUnderAny(abs, shown)) continue
+    if (!bound && moveSource && syscall.startsWith('link') && isUnderAny(abs, shown())) continue
     // A timestamp change there met the read-only bind too: no byte and no
     // time moved. `tsc -b` touches an up-to-date dependency's buildinfo when
     // its sources are newer (a branch switched and back, the dependency a
