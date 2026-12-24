@@ -134,27 +134,45 @@ export function pluginFailure(
 }
 
 /**
- * The declared sandbox plugin's runtime. One of another release than core
- * calls internals core no longer has, and its bug reached the scheduler as
- * vx's own ("internal error … is not a function"): it names both versions.
+ * The declared sandbox plugin's runtime, which core calls as its own code: a
+ * team's own sandbox plugin that broke was "a bug in vx, report it". Its
+ * failure names it and the method. vx's own is handed over as it is, but for one
+ * of another release: it calls internals core no longer has, and names both
+ * versions.
  */
 export function sandboxOf(plugins: readonly VxPlugin[], core?: string): SandboxRuntime | undefined {
   const plugin = plugins.find((p) => p.sandbox !== undefined)
-  if (plugin === undefined || skewNote(plugin.name, core) === '') return plugin?.sandbox
-  const named = (err: unknown): unknown =>
-    isBug(err) ? pluginFailure(plugin, 'sandbox', err, core) : err
-  return new Proxy(plugin.sandbox!, {
-    get(runtime, key) {
+  if (plugin === undefined) return undefined
+  const ours = plugin.name.startsWith('@vzn/')
+  if (ours && skewNote(plugin.name, core) === '') return plugin.sandbox
+  const runtime = plugin.sandbox!
+  // Over an empty object: a proxy over a frozen one may not answer another function.
+  return new Proxy({} as SandboxRuntime, {
+    get(_, key) {
+      const hook = `sandbox.${String(key)}`
+      const named = (err: unknown): unknown =>
+        (ours ? isBug(err) : !(err instanceof UserError))
+          ? pluginFailure(plugin, hook, err, core)
+          : err
       const value: unknown = Reflect.get(runtime, key)
+      if (value === undefined && typeof key === 'string')
+        throw new UserError(`plugin '${plugin.name}' has no ${hook}, which vx needs`)
       if (typeof value !== 'function') return value
+      const checked = (answer: unknown): unknown => {
+        if (key === 'runSandboxed' && (typeof answer !== 'object' || answer === null))
+          throw new UserError(
+            `plugin '${plugin.name}' failed in ${hook}: returned ${describeValue(answer)}, not the task's result`,
+          )
+        return answer
+      }
       return (...args: unknown[]) => {
         try {
           const answer: unknown = Reflect.apply(value, runtime, args)
           return answer instanceof Promise
-            ? answer.catch((err: unknown) => {
+            ? answer.then(checked, (err: unknown) => {
                 throw named(err)
               })
-            : answer
+            : checked(answer)
         } catch (err) {
           throw named(err)
         }
