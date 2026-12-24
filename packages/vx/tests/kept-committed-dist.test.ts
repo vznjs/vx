@@ -464,6 +464,15 @@ it(
     await run()
     expect(dist()).toEqual(['.rec', 'one.js', 'two.js'])
     expect([holds('one.js'), holds('two.js')]).toEqual(['v1', 'v3'])
+    // Now it writes them all: none was one the tool had no need to write.
+    for (const f of ['one', 'two']) await src(f, 'v4')
+    await run()
+    gitIn(root)('commit', '-q', '-a', '-m', 'v4')
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await run()
+    expect(dist()).toEqual(['.rec', 'one.js', 'two.js'])
+    await run()
+    expect(await run()).toMatch(/build[^\n]*(up-to-date|restored)/)
   },
   TIMEOUT,
 )

@@ -1496,10 +1496,10 @@ Skipped when:
 
 A committed output the task rewrites starts from what git holds, as on a
 clean checkout: a command that appends to it (`cat x >> out/log`) writes the
-same file every run, cached, uncached or under `--no-cache`. A whole folder of
-them that is gone (`rm -rf dist`) comes back first, as an incremental tool's
-committed state file calls it built. An edit of your
-own is never written over: the next runs start from it too. Two saves land
+same file every run, cached, uncached or under `--no-cache`. After you delete
+all of them (`rm -rf dist`) the command starts from nothing; with `clean: false`
+they come back first where a state file left beside them calls them built. An
+edit of your own is never written over: the next runs start from it too. Two saves land
 where vx cannot tell yours from the command's, and what vx writes over is
 then kept under `.vx/cache/committed/replaced/`, and a line names it once a
 run shows that the command leaves the file alone:

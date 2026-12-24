@@ -1264,20 +1264,13 @@ function goneStarts(args: ComputeHashArgs): ReadonlyMap<string, string> | undefi
   const keeps = config.outputs.clean === false
   const half = keeps && wipedSince(root, id)
   // All of it is gone (`rm -rf dist`), as a person asks for who wants a deleted
-  // source's page out. Laid where the last pass wrote every file git holds; of a
-  // part, a tool's record would name pages that are not there.
-  const whole =
-    !beside &&
-    !keeps &&
-    !shared &&
-    [...(mine ?? [])].every(([abs]) => !under(abs) || wroteLast(root, id, abs))
+  // source's page out: the command starts from nothing. Git's version of a part
+  // brings a tool's record back without its pages; all of it, and a page the
+  // tool had no need to write reads as one whose source is gone.
+  if (!beside && !keeps && !shared && [...(mine?.keys() ?? [])].every(under)) return undefined
   const held = new Map<string, string>()
   for (const [abs, oid] of mine ?? []) {
     if (heldStat(abs) !== undefined) continue
-    if (!beside && !keeps && !shared && under(abs)) {
-      if (whole && !run.isFiltered(abs)) held.set(abs, oid)
-      continue
-    }
     const back =
       // Not where the shared folder went with it: the tool's record stays gone, and
       // the tool never removes a page it does not know.
