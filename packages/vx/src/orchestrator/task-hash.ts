@@ -8,6 +8,7 @@ import {
   notedCommitted,
   removedLast,
   cameBack,
+  endedWithout,
   wipedSince,
   wroteLast,
 } from './committed-notes.js'
@@ -34,6 +35,7 @@ import {
   type Reached,
   workspaceSpelling,
   committedOutputOids,
+  stagedDeletions,
   listInputsAhead,
   filesToken,
   foldHead,
@@ -1344,7 +1346,10 @@ function goneStarts(
   // brings a tool's record back without its pages; all of it, and a page the
   // tool had no need to write reads as one whose source is gone.
   const fromNothing =
-    !beside && !keeps && !shared && !wipedSince(root, id) && [...(mine?.keys() ?? [])].every(under)
+    !beside && !shared && !wipedSince(root, id) && [...(mine?.keys() ?? [])].every(under)
+  // Its build after that failed: git's pages laid now would bring back the one
+  // whose source is gone, and an incremental tool removes none it does not know.
+  const again = keeps && !shared && wiped.length === 0 && wipedSince(root, id)
   // What it wrote last is gone too, though `dist` is there: another step filled it since.
   // Not one a task it shares the folder with removed, as its source went.
   const partGone =
@@ -1355,6 +1360,11 @@ function goneStarts(
         ![id, ...others].some((o) => removedLast(root, o, abs)) &&
         wroteLast(root, id, abs),
     )
+  const stayedGone = staysGone(args)
+  const recordStands = onlyWiped(wiped, mine)
+  // A person took its page with it, as an incremental tool never does. Told by
+  // the name: any other page gone is one to lay, or the tool would leave it out.
+  const sources = new Set((shared ? [] : goneInputs(args)).map(stemOf))
   const held = new Map<string, string>()
   for (const [abs, oid] of mine ?? []) {
     if (heldStat(abs) !== undefined) continue
@@ -1362,14 +1372,14 @@ function goneStarts(
       if (!run.isFiltered(abs)) held.set(abs, oid)
       continue
     }
-    if (fromNothing) continue
+    if (fromNothing || again) continue
     const back =
       // Not where the shared folder went with it: the tool's record stays gone, and
       // the tool never removes a page it does not know.
       (removedLast(root, id, abs) &&
         !(shared && ((!beside && under(abs)) || partGone || wipedSince(root, id)))) ||
-      (beside && under(abs)) ||
-      (!shared && wroteLast(root, id, abs))
+      (beside && under(abs) && !stayedGone(abs)) ||
+      (!shared && !sources.has(stemOf(abs)) && !stayedGone(abs) && wroteLast(root, id, abs))
     // Gone with its whole folder and not all this task's to lay: a tool's own
     // record there would name files that are not. It starts from nothing.
     if (!back && keeps && !beside && under(abs)) return undefined
@@ -1385,13 +1395,67 @@ function goneStarts(
   // out. With neither it starts from nothing for what is gone, and writes both.
   if (
     !shared &&
-    [...(mine?.keys() ?? [])].some((abs) => !held.has(abs) && heldStat(abs) === undefined)
+    [...(mine?.keys() ?? [])].some(
+      (abs) =>
+        !held.has(abs) &&
+        heldStat(abs) === undefined &&
+        !(beside && recordStands && stayedGone(abs)),
+    )
   )
     for (const [abs, oid] of held) if (!keepsFolder(abs, oid)) held.delete(abs)
   return held.size > 0 ? held : undefined
 }
 
-/** The committed files gone from the task's project, its outputs aside. */
+/**
+ * Whether the task's last pass ended without the committed `abs`: a deleted
+ * source's page, say. Not once such a source is there again.
+ */
+function staysGone({
+  node: { id, addsToOutputsOf = [], outputsAddedToBy = [] },
+  workspaceRoot: root,
+  gitFilesCache: run,
+}: Pick<ComputeHashArgs, 'node' | 'workspaceRoot' | 'gitFilesCache'>): (abs: string) => boolean {
+  if (addsToOutputsOf.length + outputsAddedToBy.length > 0 || cameBack(root, id, run))
+    return () => false
+  const without = endedWithout(root, id)
+  return (abs) => without.has(relPosix(root, abs)) && !removedLast(root, id, abs)
+}
+
+/** Whether whole folders are gone (`wiped`) and nothing else of `mine`: a record beside them tells of the last pass. */
+const onlyWiped = (
+  wiped: readonly string[],
+  mine: ReadonlyMap<string, string> | undefined,
+): boolean =>
+  [...(mine?.keys() ?? [])].every(
+    (abs) => heldStat(abs) !== undefined || wiped.some((dir) => abs.startsWith(dir + path.sep)),
+  )
+
+/**
+ * The task's committed outputs that were gone as the run began and still are.
+ * None in a folder tasks share, where nothing tells whose a missing one is.
+ */
+export function goneOutputs({
+  node: { config, projectDir, addsToOutputsOf = [], outputsAddedToBy = [] },
+  workspaceRoot,
+  gitFilesCache: run,
+}: Pick<ComputeHashArgs, 'node' | 'workspaceRoot' | 'gitFilesCache'>): readonly string[] {
+  const gone = run === undefined ? [] : goneFrom(run).files
+  if (run === undefined || gone.length === 0) return []
+  if (addsToOutputsOf.length + outputsAddedToBy.length > 0) return []
+  const mine = committedOutputOids(config, projectDir, workspaceRoot, gone, run.stagedOids, true)
+  return [...(mine?.keys() ?? [])].filter((abs) => heldStat(abs) === undefined)
+}
+
+const stagedGoneOf = new WeakMap<GitFilesCache, readonly string[]>()
+
+/** `stagedDeletions`, asked of git once a run, and only where a task's page is gone. */
+function stagedGone(run: GitFilesCache, root: string): readonly string[] {
+  let gone = stagedGoneOf.get(run)
+  if (gone === undefined) stagedGoneOf.set(run, (gone = stagedDeletions(root)))
+  return gone
+}
+
+/** The committed files gone from the task's project, its outputs aside: with a page gone, ones whose deletion is staged too. */
 export function goneSources({
   node,
   workspaceRoot,
@@ -1402,19 +1466,38 @@ export function goneSources({
   const gone = goneFrom(run).files.filter((f) => f.startsWith(projectDir + path.sep))
   if (gone.length === 0) return gone
   const mine = committedOutputOids(config, projectDir, workspaceRoot, gone, run.stagedOids, true)
-  return gone.filter((f) => mine?.has(f) !== true && heldStat(f) === undefined)
+  const sources = gone.filter((f) => mine?.has(f) !== true)
+  if (mine !== undefined && mine.size > 0) {
+    const staged = stagedGone(run, workspaceRoot).filter((f) => f.startsWith(projectDir + path.sep))
+    const outputs = committedOutputOids(
+      config,
+      projectDir,
+      workspaceRoot,
+      staged,
+      new Map(staged.map((f) => [f, ''])),
+      true,
+    )
+    sources.push(...staged.filter((f) => outputs?.has(f) !== true))
+  }
+  return sources.filter((f) => heldStat(f) === undefined)
 }
 
+/** A file's name up to its first dot: `src/two.ts` makes `dist/two.js` and `dist/two.d.ts`. */
+const stemOf = (abs: string): string => path.basename(abs).split('.', 1)[0]!
+
 /** Whether one of `goneSources` is a file the task's inputs name: a page's source. */
-export function inputGone(args: Parameters<typeof goneSources>[0]): boolean {
+export const inputGone = (args: Parameters<typeof goneSources>[0]): boolean =>
+  goneInputs(args).length > 0
+
+function goneInputs(args: Parameters<typeof goneSources>[0]): readonly string[] {
   const { config, projectDir } = args.node
   const files = config.inputs?.files ?? []
   const wsFiles = config.inputs?.workspaceFiles ?? []
   const gone = goneSources(args)
-  if (gone.length === 0) return false
+  if (gone.length === 0) return gone
   const inProject = outputMatcher(files)
   const inRoot = outputMatcher(wsFiles)
-  return gone.some(
+  return gone.filter(
     (abs) => inProject(relPosix(projectDir, abs)) || inRoot(relPosix(args.workspaceRoot, abs)),
   )
 }
@@ -1439,10 +1522,14 @@ export function pageStaysGone(
   // (`goneStarts`).
   const own = config.cache === true && !outside ? [node.id] : []
   const tasks = [...own, ...(node.addsToOutputsOf ?? []), ...adders.map((a) => a.id)]
+  // `rm -rf dist` after a pass that ended without it: the rest goes back, with the record.
+  const wiped = wipedFolders(run, config, projectDir, workspaceRoot)
+  const stayed = wiped.length > 0 && onlyWiped(wiped, mine) ? staysGone(args) : () => false
   return [...(mine?.keys() ?? [])].some(
     (abs) =>
       !held.has(abs) &&
       heldStat(abs) === undefined &&
+      !stayed(abs) &&
       !tasks.some((id) => removedLast(workspaceRoot, id, abs)),
   )
 }

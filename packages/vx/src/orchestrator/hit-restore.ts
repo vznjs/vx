@@ -72,7 +72,7 @@ import { noteKept, noteOwnFiles, tookFiles } from './kept-notes.js'
 import { laidRows } from './laid-rows.js'
 import { entryHolds, isAddersMark, markAdders } from './miss-save.js'
 import { decodeOutputLog } from './output-log.js'
-import { goneSources, heldStarts, heldStat } from './task-hash.js'
+import { goneOutputs, goneSources, heldStarts, heldStat } from './task-hash.js'
 import { taskPolicy } from './task-policy.js'
 import { expandGroupUpstream } from './upstream.js'
 
@@ -600,8 +600,9 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         taskPolicy(args).clearsAlone,
       )
       const git = args.run.gitFilesCache
-      if (committedAt.length > 0 && git !== undefined)
-        noteGone(args.run.workspaceRoot, node.id, goneSources({ node, ...args.run }), git)
+      const out = goneOutputs({ node, ...args.run })
+      if (committedAt.length + out.length > 0 && git !== undefined)
+        noteGone(args.run.workspaceRoot, node.id, goneSources({ node, ...args.run }), out, git)
       if (committedAt.length > 0)
         dropRunning(
           args.run.workspaceRoot,

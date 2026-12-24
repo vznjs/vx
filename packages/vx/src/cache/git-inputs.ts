@@ -4832,6 +4832,26 @@ export function indexOids(workspaceRoot: string, files: readonly string[]): Map<
   return out
 }
 
+/** The files (absolute) `HEAD` holds under `workspaceRoot` and git's index does not (`git rm`); none where git can't say. */
+export function stagedDeletions(workspaceRoot: string): string[] {
+  const proc = Bun.spawnSync({
+    cmd: [
+      executablePath('git'),
+      ...['diff-index', '--cached', '--diff-filter=D', '--no-renames', '--ignore-submodules'],
+      ...['--name-only', '--relative', '-z', 'HEAD', '--', '.'],
+    ],
+    env: listingEnv(workspaceRoot, workspaceRoot),
+    cwd: workspaceRoot,
+    stdout: 'pipe',
+    stderr: 'ignore',
+  })
+  if (proc.exitCode !== 0) return []
+  const rels = decodeGitZ(proc.stdout)
+    .text.split('\0')
+    .filter((rel) => rel !== '')
+  return rels.map((rel) => path.join(workspaceRoot, rel))
+}
+
 interface IndexBlob {
   abs: string
   held: string

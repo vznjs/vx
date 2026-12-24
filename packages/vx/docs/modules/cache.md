@@ -2280,6 +2280,7 @@ export function broughtByGit(
   sinceMs: number, // when the run began: a merge that stopped since brought what is staged
 ): string[] // the ones a commit that came in (a pull) changed, added or removed since `was` (path to index OID), or left in conflict
 export function indexOids(workspaceRoot: string, files: readonly string[]): Map<string, string> // what the index holds now for each absolute path, as stagedOid
+export function stagedDeletions(workspaceRoot: string): string[] // the absolute paths HEAD holds and the index does not (`git rm`)
 export function storedOids(files: readonly string[]): Map<string, string> // the blob OID `git add` would give each absolute path, through its filters
 export function writeBlobsTo(files: ReadonlyMap<string, string>, to: (abs: string) => string): void // any version git has of each, as writeIndexBlobs, into the file `to` names
 export function recordedByGit(

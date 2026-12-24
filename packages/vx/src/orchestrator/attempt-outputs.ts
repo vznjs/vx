@@ -81,6 +81,7 @@ import {
   noteGone,
   cameBack,
   noteWiped,
+  wipedSince,
   removedLast,
   noteRunning,
   hasStart,
@@ -135,6 +136,7 @@ import {
   keepsFolder,
   outputFolders,
   pageStaysGone,
+  goneOutputs,
   goneSources,
   inputGone,
   wipedFolders,
@@ -332,7 +334,9 @@ export class OutputGuard {
     // holds none of (an edit of theirs popped from a stash), or that stay gone.
     // Not where a task before it took files away: what is there lacks pages too.
     let asIsHere: ReadonlyMap<string, string> | undefined
-    if (keepOutputs && attempt === 1 && held !== undefined && !additionsTaken(args))
+    // A `.gitkeep` is no record.
+    const lays = held !== undefined && [...held].some(([abs, oid]) => !keepsFolder(abs, oid))
+    if (keepOutputs && attempt === 1 && held !== undefined && lays && !additionsTaken(args))
       if (
         (await this.fromEdit(held)) ||
         // Of a record popped from a stash too: it names no page its tool removed.
@@ -368,6 +372,7 @@ export class OutputGuard {
     const stamps = additive && (write || cleans)
     const lies = attempt === 1 && cleans && !additive && (await this.asItLies(held))
     if (lies) await this.noteLain()
+    const alone = !additive && (node.outputsAddedToBy ?? []).length === 0 && !this.wipedNow().any
     const clean =
       cleans &&
       !additive &&
@@ -380,6 +385,8 @@ export class OutputGuard {
         (held?.size ?? 0) === 0 &&
         !leftHalfWay(args) &&
         !(this.fileGone() && !((await this.strayRecord(held)) && this.goneFromGit())) &&
+        // All there is since `rm -rf dist` a failed build made: its record may name pages it never wrote.
+        !(alone && wipedSince(args.run.workspaceRoot, node.id)) &&
         !(await this.halfGone()) &&
         ((await this.strayRecord(held)) || !(await this.unknownFound())) &&
         !(await this.cutShort(held))
@@ -1289,8 +1296,9 @@ export class OutputGuard {
       noteLeftAlone(root, this.args.node.id, left, this.args.run.gitFilesCache, this.noted, clears)
       noteRemoved(root, this.args.node.id, removed)
       const { node, run } = this.args
-      if (run.gitFilesCache !== undefined)
-        noteGone(root, node.id, goneSources({ node, ...run }), run.gitFilesCache)
+      const git = run.gitFilesCache
+      if (git !== undefined)
+        noteGone(root, node.id, goneSources({ node, ...run }), goneOutputs({ node, ...run }), git)
     }
     settleUnsure(this.args, this.asked, (k) => left.includes(relPosix(root, k.abs)))
     this.asked = []
