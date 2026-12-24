@@ -384,7 +384,7 @@ export class OutputGuard {
         // tells of the last build's, and it would write only what changed.
         (held?.size ?? 0) === 0 &&
         !leftHalfWay(args) &&
-        !(this.fileGone() && !((await this.strayRecord(held)) && this.goneFromGit())) &&
+        !(this.fileGone() && !((await this.strayRecord(held)) && (await this.recordStays()))) &&
         // All there is since `rm -rf dist` a failed build made: its record may name pages it never wrote.
         !(alone && wipedSince(args.run.workspaceRoot, node.id)) &&
         !(await this.halfGone()) &&
@@ -900,16 +900,23 @@ export class OutputGuard {
   }
 
   /**
-   * Whether git holds each file the last entry has and the folder misses: one
-   * deleted before a `git stash`, gone again with the pop that brought back the
-   * tool's record, which so names none of them.
+   * Whether a clean would leave the tool's record where it takes new pages: git
+   * holds it, and it names them as built. One git ignores goes with the clean,
+   * and the tool builds all again, but for a page gone with its source.
    */
-  private goneFromGit(): boolean {
+  private async recordStays(): Promise<boolean> {
     const { node, run } = this.args
-    const staged = run.gitFilesCache?.stagedOids
-    // With no source gone, a page missing is one to build again.
-    if (staged === undefined || !inputGone({ node, ...run })) return false
-    return this.missing().every((abs) => staged.has(abs))
+    const git = run.gitFilesCache
+    const staged = git?.stagedOids
+    if (staged === undefined) return false
+    const listed = git?.listedAtStart?.ignored
+    if (listed !== undefined) {
+      const ignored = ignoredBy(run.workspaceRoot, listed)
+      const goes = (f: string): boolean => !staged.has(f) && ignored(f)
+      if (!(await this.outputsNow()).some(goes) && !(await this.wsOutputsNow()).some(goes))
+        return true
+    }
+    return inputGone({ node, ...run }) && this.missing().every((abs) => staged.has(abs))
   }
 
   /** `halfGone` of a task that adds to another's outputs: that one's restore took some of its files. */

@@ -1287,6 +1287,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'git-takes-back-kept-dist',
     'listing-names-kept',
     'kept-committed-dist',
+    'kept-committed-record',
     'kept-committed-steps',
     'kept-shared-dist',
     'prefetch-behind-generators',
