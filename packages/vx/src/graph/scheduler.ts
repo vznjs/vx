@@ -314,15 +314,13 @@ class GraphRun {
         : options.restoreTier !== undefined && options.restoreTier.size > 0
           ? tieredReverseDepCount(nodes, options.restoreTier)
           : (options.reverseDeps?.() ?? computeReverseDepCount(nodes))
-    // A group runs nothing: ranked by a plugin's weights, or by none, it stood
+    // A group runs nothing: ranked by a rule's weights, or by none, it stood
     // behind tasks that matter less than what waits for it.
     const ranked = (weights: ReadonlyMap<string, number>): ((id: string) => number) => {
       const of = mergePriorities(baseline, weights)
       return (id) => (isGroupTask(nodes.get(id)!) ? Number.POSITIVE_INFINITY : of(id))
     }
-    const priority: (id: string) => number = options.priorities
-      ? ranked(options.priorities)
-      : (id) => baseline.get(id) ?? 0
+    const priority = ranked(options.priorities ?? new Map())
 
     this.restoreTier = options.restoreTier && new Set(options.restoreTier)
     this.idle = idleServers(nodes, this.dependents, this.restoreTier, this.idleGroups)
