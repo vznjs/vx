@@ -2136,3 +2136,63 @@ it(
   },
   TIMEOUT,
 )
+
+// What another of its entries left was cleared after the restore alone, so the
+// file stood where this entry's folder goes, and the folder where its file does.
+it(
+  'overlapping outputs: a second task whose file becomes a folder, and back, is restored',
+  async () => {
+    const root = await additive({ prefix: 'vx-overlap-kind-' })
+    const app = await addProject(root, 'app', {
+      files: { src: 'file' },
+      config: `export default { tasks: {
+        base: { cache: true, exec: { command: 'mkdir -p docs; echo b > docs/base' },
+          inputs: { files: [] }, outputs: { files: ['docs/**'] } },
+        docs: { dependsOn: ['base'], cache: true, exec: { command: 'rm -rf docs/latest; ' +
+            'if [ $(cat src) = file ]; then echo 1 > docs/latest; else mkdir -p docs/latest/sub; echo 2 > docs/latest/page; fi' },
+          inputs: { files: ['src'] }, outputs: { files: ['docs/**'] } },
+        extra: { dependsOn: ['docs'], cache: true, exec: { command: 'if [ -d docs/latest ]; then echo e > docs/latest/extra; fi' },
+          inputs: { files: [] }, outputs: { files: ['docs/**'] } } } }`,
+    })
+    const shape = async (src: string): Promise<string[]> => {
+      await writeFile(path.join(app, 'src'), src)
+      expect((await run({ cwd: root, tasks: ['app#extra'], log: silent })).ok).toBe(true)
+      // An empty folder is in no entry of a task that shares its outputs.
+      const found = readdirSync(path.join(app, 'docs'), { recursive: true }).map(String)
+      return found.filter((f) => f !== 'latest/sub').sort()
+    }
+    try {
+      for (let i = 0; i < 2; i++) {
+        expect(await shape('file')).toEqual(['base', 'latest'])
+        expect(await shape('folder')).toEqual(['base', 'latest', 'latest/extra', 'latest/page'])
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+  TIMEOUT,
+)
+
+// Its key folds the files git holds under its outputs, and could not read the folder.
+it(
+  'overlapping outputs: a task runs after one that made a folder of a committed file',
+  async () => {
+    const root = await additive({ prefix: 'vx-overlap-committed-kind-' })
+    const app = await addProject(root, 'app', {
+      files: { 'docs/latest': '1' },
+      config: `export default { tasks: {
+        docs: { cache: true, exec: { command: 'rm -rf docs/latest; mkdir docs/latest; echo 2 > docs/latest/page' },
+          inputs: { files: [] }, outputs: { files: ['docs/**'] } },
+        stamp: { dependsOn: ['docs'], cache: true, exec: { command: 'echo b > docs/base' },
+          inputs: { files: [] }, outputs: { files: ['docs/**'] } } } }`,
+    })
+    try {
+      gitInitCommit(root)
+      expect((await run({ cwd: root, tasks: ['app#stamp'], log: silent })).ok).toBe(true)
+      expect(readdirSync(path.join(app, 'docs')).sort()).toEqual(['base', 'latest'])
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+  TIMEOUT,
+)
