@@ -3,7 +3,13 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'bun:test'
 import { withForwardArgs } from '@vzn/vx'
-import { foldScriptHooks, npmVarsNamed, scriptCommand, yarnPnp } from '../src/script-command.js'
+import {
+  foldScriptHooks,
+  npmVarsNamed,
+  scriptCommand,
+  yarnPnp,
+  yarnRun,
+} from '../src/script-command.js'
 
 describe('scriptCommand — a script body becomes the task command', () => {
   it('inlines a body that stands on its own in sh', () => {
@@ -55,7 +61,7 @@ describe('scriptCommand — a script body becomes the task command', () => {
 
   it('quotes a script name the shell would split or expand', () => {
     // `yarn run a b` ran script `a` with an argument; `$(…)` ran in sh.
-    expect(scriptCommand('build all', 'x', {}, true)).toBe("yarn run 'build all'")
+    expect(scriptCommand('build all', 'x', {}, yarnRun('build all'))).toBe("yarn run 'build all'")
     expect(scriptCommand("it's$(id)", 'run x')).toBe(`yarn run 'it'\\''s$(id)'`)
   })
 })
@@ -63,7 +69,7 @@ describe('scriptCommand — a script body becomes the task command', () => {
 describe("Yarn Plug'n'Play: no node_modules, so every script runs through `yarn run`", () => {
   it('a PnP workspace runs the script by name, hooks and all left to yarn', () => {
     const scripts = { prebuild: 'gen', build: 'node -e "require(\'left-pad\')"' }
-    expect(scriptCommand('build', scripts.build, scripts, true)).toBe('yarn run build')
+    expect(scriptCommand('build', scripts.build, scripts, yarnRun('build'))).toBe('yarn run build')
   })
 
   it.each([

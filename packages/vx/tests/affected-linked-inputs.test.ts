@@ -215,11 +215,19 @@ it('a run selects an edit behind a git-ignored link its inputs name', async () =
   }
   expect(affected()).toEqual([])
   await writeFile(path.join(root, 'shared', 'd', 'y.txt'), 'Y2\n')
-  // `f` names one file behind the link: a moved link to a folder counts as the folder.
+  // `f`, and `j` below, name a part of the folder behind the link: any edit there counts.
   expect(affected()).toEqual(['f#build', 'g#build', 'h#build', 'j#build'])
   gitIn(root)('checkout', '-q', '--', '.')
   await writeFile(path.join(root, 'shared', 'x.txt'), 'V2\n')
-  expect(affected()).toEqual(['c#build', 'd#build', 'f#build', 'g#build', 'h#build', 'i#build'])
+  expect(affected()).toEqual([
+    'c#build',
+    'd#build',
+    'f#build',
+    'g#build',
+    'h#build',
+    'i#build',
+    'j#build',
+  ])
 })
 
 // `dist -> build`, `build` git-ignored, under the task's own `dist/**`: the

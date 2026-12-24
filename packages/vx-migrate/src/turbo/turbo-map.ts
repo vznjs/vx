@@ -28,10 +28,11 @@ import {
   npmVarsNamed,
   type Owner,
   readsLifecycleEvent,
+  managerRun,
+  runByManager,
   runsScriptHooks,
   scriptCommand,
   yarnPnp,
-  yarnRun,
 } from '../script-command.js'
 import {
   dropOwnOutputInputs,
@@ -1580,7 +1581,7 @@ export async function mapTurboWorkspace(
           name,
           script as string,
           scripts,
-          pnp,
+          managerRun(name, meta.dir, pnp, hookMemo),
           runsScriptHooks(meta.dir, hookMemo) ?? false,
           opts.manifestField === undefined ||
             opts.filesRead?.(meta.dir).has('npm_lifecycle_event') === true,
@@ -2009,7 +2010,7 @@ function npmScriptEnv(
   // built `undefined`).
   const named = new Set([...npmVarsNamed(exec.command), ...(opts.filesRead?.(meta.dir) ?? [])])
   // `yarn run <name>` sets its own.
-  const live = opts.manifestField === undefined && exec.command !== yarnRun(script)
+  const live = opts.manifestField === undefined && !runByManager(exec.command, script)
   const wanted = (v: string) => named.has(v) || live
   const field = (path: string, value: string, text = false): unknown =>
     opts.manifestField?.(path, text) ?? value

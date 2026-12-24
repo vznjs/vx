@@ -39,6 +39,7 @@ import type { PackageMeta } from './packages.js'
 import { relPosix } from './paths.js'
 import {
   foldScriptHooks,
+  managerRun,
   type Owner,
   ownerOf,
   readsLifecycleEvent,
@@ -1195,14 +1196,17 @@ export function migrateScripts(
         continue
       }
 
-      const command = foldScriptHooks(
-        hook(`pre${name}`) ? (scripts[`pre${name}`] as string) : undefined,
-        own,
-        hook(`post${name}`) ? (scripts[`post${name}`] as string) : undefined,
-        name,
-        filesRead(meta.dir).has('npm_lifecycle_event'),
-      )
-      if (hooks.length > 0) {
+      const whole = managerRun(name, meta.dir, false, hookMemo)
+      const command =
+        whole ??
+        foldScriptHooks(
+          hook(`pre${name}`) ? (scripts[`pre${name}`] as string) : undefined,
+          own,
+          hook(`post${name}`) ? (scripts[`post${name}`] as string) : undefined,
+          name,
+          filesRead(meta.dir).has('npm_lifecycle_event'),
+        )
+      if (hooks.length > 0 && whole === undefined) {
         todos.push(
           `${hooksBy} ran ${hooks.map((h) => `\`${h}\``).join(' and ')} around this script without being asked; folded into the command in that order`,
         )

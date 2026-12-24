@@ -61,13 +61,14 @@ export function scriptCommand(
   name: string,
   body: string,
   scripts: Readonly<Record<string, unknown>> = {},
-  pnp = false,
+  /** The command, where the manager must run the script itself (`managerRun`). */
+  whole?: string,
   /** `runsScriptHooks`'s manager, or false where it runs no `pre` / `post` hook. */
   hooks: boolean | string = true,
   /** `foldScriptHooks`'s `events`. */
   events = false,
 ): string {
-  if (pnp) return yarnRun(name)
+  if (whole !== undefined) return whole
   const hook = (h: string): string | undefined =>
     runsHook(hooks, h, body) && usable(scripts[h]) ? scripts[h] : undefined
   const parts = [hook(`pre${name}`), body, hook(`post${name}`)]
@@ -284,6 +285,44 @@ export function npmConfigVars(manifest: {
 export function yarnRun(name: string): string {
   return `yarn run ${shellQuote(name)}`
 }
+
+const pnpmRun = (name: string): string => `pnpm run ${shellQuote(name)}`
+
+/** Whether `command` is `<manager> run <name>`, which sets the script's own environment. */
+export function runByManager(command: string, name: string): boolean {
+  return command === yarnRun(name) || command === pnpmRun(name)
+}
+
+/**
+ * The whole command of a script its manager must run itself: each one under
+ * Plug'n'Play, and under pnpm one that `syncInjectedDepsAfterScripts` names.
+ * After it pnpm copies the package into the projects that install it injected;
+ * inlined, those built with the old copy, green.
+ */
+export function managerRun(
+  name: string,
+  dir: string,
+  pnp: boolean,
+  memo: Map<string, Owner>,
+): string | undefined {
+  if (pnp) return yarnRun(name)
+  const { manager, at } = ownerOf(dir, memo)
+  if (manager !== 'pnpm') return undefined
+  let synced = syncedBy.get(memo)
+  if (synced === undefined) syncedBy.set(memo, (synced = new Map()))
+  let named = synced.get(at)
+  if (named === undefined) {
+    let list: unknown
+    try {
+      list = yamlRecord(readIn(at, 'pnpm-workspace.yaml'))?.['syncInjectedDepsAfterScripts']
+    } catch {}
+    synced.set(at, (named = Array.isArray(list) ? list : []))
+  }
+  return named.includes(name) ? pnpmRun(name) : undefined
+}
+
+/** The scripts each pnpm workspace syncs after, read once per mapping (its `memo`). */
+const syncedBy = new WeakMap<Map<string, Owner>, Map<string, readonly unknown[]>>()
 
 /**
  * Yarn ≥ 2 links Plug'n'Play unless `.yarnrc.yml` names another `nodeLinker`.

@@ -31,13 +31,14 @@ import { withoutTakenBackBut } from '../glob-grammar.js'
 import { manifestGraph, type ManifestGraph } from '../manifest-graph.js'
 import { guardOutputs, mapRunCommands, NX_ENV_READY, shellQuote } from '../nx-command.js'
 import {
+  managerRun,
   npmConfigVars,
   npmVarsNamed,
   type Owner,
+  runByManager,
   runsScriptHooks,
   scriptCommand,
   yarnPnp,
-  yarnRun,
 } from '../script-command.js'
 import {
   ownFileTakeBacks,
@@ -322,7 +323,8 @@ type MapOpts = MapNxOptions & {
   readonly rootDeps: ReadonlySet<string>
   /** The root TypeScript config Nx folds into every task's hash, if any. */
   readonly rootTsConfig: string | undefined
-  readonly pnp: boolean
+  /** `managerRun` of a script in a directory. */
+  readonly whole: (script: string, dir: string) => string | undefined
   /** The manager owning a directory, where it runs `pre` / `post` hooks; false where none (`runsScriptHooks`). */
   readonly hooks: (dir: string) => string | false
   /** Tasks per `syncGenerators` list, said once in the notes. */
@@ -414,6 +416,7 @@ export async function mapNxWorkspace(
 
   const { namedInputs, cacheable, globalSync } = await readNxJsonFacts(root)
   const hookMemo = new Map<string, Owner>()
+  const pnp = yarnPnp(root)
   const mapOpts: MapOpts = {
     ...opts,
     cacheable: new Set([...opts.cacheable, ...cacheable]),
@@ -421,7 +424,7 @@ export async function mapNxWorkspace(
     rootTsConfig: ['tsconfig.base.json', 'tsconfig.json'].find((f) =>
       existsSync(path.join(root, f)),
     ),
-    pnp: yarnPnp(root),
+    whole: (script, dir) => managerRun(script, dir, pnp, hookMemo),
     hooks: (dir) => runsScriptHooks(dir, hookMemo) ?? false,
     syncTasks: new Map(),
     ignoredOutputs:
@@ -1036,7 +1039,7 @@ function buildTask(
     scripts,
     todos,
     dotenv,
-    opts.pnp,
+    (script) => opts.whole(script, meta.dir),
     opts.hooks(meta.dir),
     meta.packageJson,
     opts.manifestField,
@@ -1610,7 +1613,7 @@ function mapCommand(
   scripts: Record<string, unknown>,
   todos: string[],
   dotenv: TaskDotenv,
-  pnp: boolean,
+  whole: (script: string) => string | undefined,
   hooks: string | false,
   manifest: { readonly name?: unknown; readonly version?: unknown },
   manifestField: MapNxOptions['manifestField'],
@@ -1693,28 +1696,19 @@ function mapCommand(
         script,
         body,
         scripts,
-        pnp,
+        whole(script),
         hooks,
         manifestField === undefined || filesRead.has('npm_lifecycle_event'),
       )
       // `yarn run <name>` sets its own.
-      const env =
-        command === yarnRun(script)
-          ? {}
-          : npmScriptEnv(
-              command,
-              script,
-              command !== body,
-              manifest,
-              manifestField,
-              todos,
-              filesRead,
-            )
+      const env = runByManager(command, script)
+        ? {}
+        : npmScriptEnv(command, script, command !== body, manifest, manifestField, todos, filesRead)
       const mapped = shell(guardOutputs(command, outputsOptions), undefined, {
         env,
         readyWhen: undefined,
       })
-      return command === yarnRun(script) ? { ...mapped, runsScript: true } : mapped
+      return runByManager(command, script) ? { ...mapped, runsScript: true } : mapped
     }
     todos.push(
       body === undefined
