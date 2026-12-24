@@ -39,6 +39,8 @@ export function dropCi(env: Record<string, string | undefined>): void {
     'TF_BUILD',
     'JENKINS_URL',
     'TEAMCITY_VERSION',
+    'CODEBUILD_BUILD_ID',
+    'BUILDER_OUTPUT',
   ])
     delete env[name]
 }

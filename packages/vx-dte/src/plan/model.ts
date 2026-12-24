@@ -83,7 +83,15 @@ export function leaves(
 ): boolean {
   const { exec, cache } = up.config
   if (cache === true || exec?.command === undefined || exec.persistent !== undefined) return false
-  if (leavesFiles(up)) return true
+  return leavesFiles(up) || sharesServer(nodes, up, reader)
+}
+
+/** Whether `up` used a server that `reader` uses too. */
+export function sharesServer(
+  nodes: ReadonlyMap<string, TaskNode>,
+  up: TaskNode,
+  reader: TaskNode,
+): boolean {
   const used = serversOf(nodes, up.id)
   if (used.length === 0) return false
   const uses = serversOf(nodes, reader.id, true)

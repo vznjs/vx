@@ -1,7 +1,7 @@
 // Which files of the checkout an order's key may fold (`RunOrder.keyedBy`),
 // by core's own rule for a task's inputs.
 
-import { realpathSync } from 'node:fs'
+import { readlinkSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 import type { TaskNode, WorkerRuntime } from '@vzn/vx'
 import type { KeyedFiles, RunOrder } from './messages.js'
@@ -168,11 +168,15 @@ export async function committedLinks(root: string): Promise<string[]> {
   })
   const [listed, exit] = await Promise.all([new Response(p.stdout).text(), p.exited])
   if (exit !== 0) throw new Error(`git ls-files exited ${exit}: the links it tracks are not known`)
-  return listed
+  return linksListed(listed)
+}
+
+/** The links in what `git ls-files -s -z` printed. */
+const linksListed = (listed: string): string[] =>
+  listed
     .split('\0')
     .filter((line) => line.startsWith('120000 '))
     .map((line) => line.slice(line.indexOf('\t') + 1))
-}
 
 /** The committed links under `root` and what each leads to, both relative to it; none that leaves it. */
 async function linksOf(root: string): Promise<Map<string, string>> {
@@ -228,6 +232,66 @@ export function grouped(all: readonly TaskFiles[]): KeyedFiles[] | undefined {
   ]
 }
 
+/** Whether one folder is the other or holds it; '' is the root. */
+const meet = (a: string, b: string): boolean =>
+  a === b || a === '' || b === '' || a.startsWith(`${b}/`) || b.startsWith(`${a}/`)
+
+type Declares = { readonly project: string } & Parameters<typeof filesOf>[0]
+
+/** Whether files the globs of `a` name may be ones `b` names, committed links in `root` followed. */
+export function mayMeet(root: string, a: Declares, b: Declares): boolean {
+  const links = linksIn(root)
+  const heads = (d: Declares): string[] => {
+    const { files, workspaceFiles } = filesOf(d)
+    const own = files.filter((g) => !g.startsWith('!'))
+    const wide = workspaceFiles.filter((g) => !g.startsWith('!'))
+    return [
+      ...own.map((g) => path.posix.join(d.project, fixedHead(g)).replace(/^\.$/, '')),
+      ...wide.map(fixedHead),
+    ].flatMap((h) => {
+      const at = liesAt(root, h)
+      // A glob walks into the links below its folder too.
+      return [at, ...links.filter((l) => meet(at, l)).map((l) => liesAt(root, l))]
+    })
+  }
+  const theirs = heads(b)
+  return heads(a).some((x) => theirs.some((y) => meet(x, y)))
+}
+
+/** The committed links under `root`, asked once a process for each. */
+const linksIn = (root: string): readonly string[] => {
+  let had = linksOfRoot.get(root)
+  if (had === undefined) {
+    const r = Bun.spawnSync(['git', 'ls-files', '-s', '-z'], { cwd: root, stderr: 'ignore' })
+    linksOfRoot.set(root, (had = linksListed(r.stdout.toString())))
+  }
+  return had
+}
+const linksOfRoot = new Map<string, readonly string[]>()
+
+/** Where `at` lies past the links on its way, there yet or not (`realpath` needs it there); '' where unknown. */
+function liesAt(root: string, at: string): string {
+  let done = ''
+  const rest = at.split('/').reverse()
+  for (let hops = 0; rest.length > 0;) {
+    const next = path.posix.join(done, rest.pop()!)
+    let link: string
+    try {
+      link = readlinkSync(path.join(root, next))
+    } catch {
+      // quiet: no link, or nothing there yet: it lies where it says
+      done = next
+      continue
+    }
+    const to = path.relative(root, path.resolve(root, path.dirname(next), link))
+    // Out of the root it may come back in, and a loop has no end: any file.
+    if (to.startsWith('..') || ++hops > 40) return ''
+    rest.push(...to.split('/').reverse())
+    done = ''
+  }
+  return done === '.' ? '' : done
+}
+
 /** Whether a file of `outputs`, declared in `project`, may be one that `d` names. */
 export function mayRead(
   d: TaskFiles,
@@ -235,8 +299,6 @@ export function mayRead(
   outputs: { readonly files: readonly string[]; readonly workspaceFiles: readonly string[] },
 ): boolean {
   if (d.files.inputs.workspaceFiles.length > 0) return true
-  const meet = (a: string, b: string): boolean =>
-    a === b || a === '' || b === '' || a.startsWith(`${b}/`) || b.startsWith(`${a}/`)
   // The folder a glob starts from: before its first wildcard.
   const head = (g: string): string => {
     const cut = g.search(/[*?[{\\]/)

@@ -313,6 +313,12 @@ export function dte(options: DteOptions = {}) {
     !multi || worker === undefined
       ? (platform ?? home)
       : `${worker}:${platform ?? homeOfType(worker)}`
+  const where = (n: TaskNode): string => placeOf(n.worker, n.platform) ?? ''
+  const platformOf = (n: TaskNode): string => where(n).slice(where(n).indexOf(':') + 1)
+  /** Whether `up` can't run where `d` does, by the type or platform it names. */
+  const keptOff = (up: TaskNode, d: TaskNode): boolean =>
+    (multi && up.config.exec?.worker !== undefined && up.worker !== d.worker) ||
+    (up.config.exec?.platforms !== undefined && platformOf(up) !== platformOf(d))
   /** A worker's place: its size's type, else (one that joined on its own) the first type of its platform. */
   const joinedPlace = (
     size: string | undefined,
@@ -680,14 +686,7 @@ export function dte(options: DteOptions = {}) {
       // worker type or platform it may name otherwise: refused here, not
       // run there (2026-11-08).
       const { apart } = await import('./orchestrator.js')
-      const where = (n: TaskNode): string => placeOf(n.worker, n.platform) ?? ''
-      const platformOf = (n: TaskNode): string => where(n).slice(where(n).indexOf(':') + 1)
-      const bound = apart(
-        graph,
-        (u, d) =>
-          (multi && u.config.exec?.worker !== undefined && u.worker !== d.worker) ||
-          (u.config.exec?.platforms !== undefined && platformOf(u) !== platformOf(d)),
-      )
+      const bound = apart(graph, { root: ctx.workspaceRoot, apart: keptOff })
       if (bound !== undefined)
         throw new UserError(
           `dte(): ${bound.dependant} runs on ${where(graph.get(bound.dependant)!)} and reads what uncached ${bound.upstream} leaves where it runs, which cannot be there: its exec.worker or exec.platforms say ${where(graph.get(bound.upstream)!)}. Cache ${bound.upstream}, or run both alike`,
@@ -874,6 +873,7 @@ export function dte(options: DteOptions = {}) {
         adapter: adapter !== undefined,
         home,
         placeOf: (n) => placeOf(n.worker, n.platform),
+        apart: keptOff,
         joinedPlace,
         // One the plan let go before it joined: stopped, unless its adapter cannot, and then taken when it joins.
         cancel: (ids) =>

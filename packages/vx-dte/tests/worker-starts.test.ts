@@ -158,7 +158,9 @@ it('fails a test whose worker’s copy of a setup wrote no output', async () => 
       'app/vx.config.mjs': `export default { name: 'app', tasks: {
         setup: { exec: { command: '[ -e ${once} ] && exit 0; touch ${once}; mkdir -p gen; echo v > gen/v' }, inputs: { files: ['src/**'] }, outputs: { files: ['gen/v'] } },
         first: { exec: { command: 'cat gen/v', worker: 'a' }, dependsOn: ['setup'], inputs: { files: ['src/**'] } },
-        test: { exec: { command: 'cat gen/v || echo none', worker: 'b' }, dependsOn: ['setup'], inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true } } }`,
+        // Holds b until the setup ran on a: its copy there is the second.
+        hold: { exec: { command: 'until [ -e ${once} ]; do sleep 0.05; done', worker: 'b' }, inputs: { files: ['src/**'] }, outputs: { files: [] } },
+        test: { exec: { command: 'cat gen/v || echo none', worker: 'b' }, dependsOn: ['setup', 'hold'], inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true } } }`,
     })
     await expect(dte('app#first', 'app#test')).rejects.toThrow(
       'app#setup ran again for it and failed (no file matched gen/v)',

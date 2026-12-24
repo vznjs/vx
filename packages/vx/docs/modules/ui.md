@@ -166,13 +166,13 @@ export function sayLine(tone: Tone, line: string, verb?: string): void // lineNo
 
 ### Colour detection
 
-| Env                                                                                                                                        | Result                                                            |
-| ------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------- |
-| `NO_COLOR=<non-empty>`                                                                                                                     | off — overrides `FORCE_COLOR`                                     |
-| `FORCE_COLOR=0` / `false`                                                                                                                  | off, even on a TTY                                                |
-| `FORCE_COLOR=<any other>` or `=`                                                                                                           | on                                                                |
-| any CI: `CI`, `GITHUB_ACTIONS`, `GITLAB_CI`, `BUILDKITE`, `CIRCLECI`, `TF_BUILD`, `JENKINS_URL` or `TEAMCITY_VERSION` set, not `0`/`false` | on: a CI log looks like the terminal, though the output is a pipe |
-| neither                                                                                                                                    | on iff `stream.isTTY === true` and `TERM` is not `dumb`           |
+| Env                                                                                                                                                                                | Result                                                            |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `NO_COLOR=<non-empty>`                                                                                                                                                             | off — overrides `FORCE_COLOR`                                     |
+| `FORCE_COLOR=0` / `false`                                                                                                                                                          | off, even on a TTY                                                |
+| `FORCE_COLOR=<any other>` or `=`                                                                                                                                                   | on                                                                |
+| any CI: `CI`, `GITHUB_ACTIONS`, `GITLAB_CI`, `BUILDKITE`, `CIRCLECI`, `TF_BUILD`, `JENKINS_URL`, `TEAMCITY_VERSION`, `CODEBUILD_BUILD_ID` or `BUILDER_OUTPUT` set, not `0`/`false` | on: a CI log looks like the terminal, though the output is a pipe |
+| neither                                                                                                                                                                            | on iff `stream.isTTY === true` and `TERM` is not `dumb`           |
 
 `0` and `false` are the convention's "off" (supports-color, chalk,
 Node). `orchestrator.run()` passes `{ enabled: false }` when the caller

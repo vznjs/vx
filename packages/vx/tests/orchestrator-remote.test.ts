@@ -69,6 +69,8 @@ const CI_VARS = [
   'TF_BUILD',
   'JENKINS_URL',
   'TEAMCITY_VERSION',
+  'CODEBUILD_BUILD_ID',
+  'BUILDER_OUTPUT',
   'CI',
 ]
 /** `fn` on a machine that is (`ci`) or is not CI, whatever this one is. */
