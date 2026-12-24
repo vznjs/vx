@@ -72,6 +72,8 @@ export function declaredFiles(
   const links = (): Promise<ReadonlyMap<string, string>> => (read ??= linksOf(root))
 
   const by = (k: KeyedFiles, file: string, git: Git): boolean => {
+    // A glob names no ignored file, and one of the declarations it stands for may (`gen/v`).
+    if (k.any === true && git === 'ignored') return k.projects.some((p) => under(file, p))
     const { config } = of(k)
     const wide = isWide(k)
     return k.projects.some(
@@ -157,9 +159,8 @@ function first(all: readonly string[], at: string): number {
   return lo
 }
 
-/** The committed links under `root` and what each leads to, both relative to it; none that leaves it. */
-async function linksOf(root: string): Promise<Map<string, string>> {
-  const out = new Map<string, string>()
+/** The committed links under `root`, relative to it. */
+export async function committedLinks(root: string): Promise<string[]> {
   const p = Bun.spawn(['git', 'ls-files', '-s', '-z'], {
     cwd: root,
     stdin: 'ignore',
@@ -167,17 +168,23 @@ async function linksOf(root: string): Promise<Map<string, string>> {
   })
   const [listed, exit] = await Promise.all([new Response(p.stdout).text(), p.exited])
   if (exit !== 0) throw new Error(`git ls-files exited ${exit}: the links it tracks are not known`)
+  return listed
+    .split('\0')
+    .filter((line) => line.startsWith('120000 '))
+    .map((line) => line.slice(line.indexOf('\t') + 1))
+}
+
+/** The committed links under `root` and what each leads to, both relative to it; none that leaves it. */
+async function linksOf(root: string): Promise<Map<string, string>> {
+  const out = new Map<string, string>()
   const real = realpathSync(root)
-  for (const line of listed.split('\0')) {
-    if (!line.startsWith('120000 ')) continue
-    const at = line.slice(line.indexOf('\t') + 1)
+  for (const at of await committedLinks(root))
     try {
       const to = path.relative(real, realpathSync(path.join(root, at)))
       if (to !== '' && !to.startsWith('..')) out.set(at, to)
     } catch {
       // quiet: a link to nothing leads to no file
     }
-  }
   return out
 }
 
@@ -216,6 +223,7 @@ export function grouped(all: readonly TaskFiles[]): KeyedFiles[] | undefined {
     {
       projects: [...new Set(all.map((d) => d.project))],
       inputs: { files: ['**/*'], workspaceFiles: [] },
+      any: true,
     },
   ]
 }
@@ -248,9 +256,20 @@ export const filesOf = (d: {
   workspaceFiles: [...(d.workspaceFiles ?? [])],
 })
 
-/** The files a cached task names one by one, no glob, in `inputs.files`. */
-export function literals(node: TaskNode | undefined): { named?: string[] } {
+/**
+ * What a cached task's key may hold though git ignores it: its inputs, when
+ * one names a file or a folder outright (`gen/v`, `gen/**`).
+ */
+export function outright(node: TaskNode | undefined): { named?: ReturnType<typeof filesOf> } {
   if (node?.config.cache !== true) return {}
-  const named = (node.config.inputs?.files ?? []).filter((g) => !/[*?[\]{}!\\]/.test(g))
-  return named.length === 0 ? {} : { named }
+  const named = filesOf(node.config.inputs ?? {})
+  return [...named.files, ...named.workspaceFiles].some((g) => fixedHead(g) !== '') ? { named } : {}
+}
+
+/** The folders of `glob` before its first wildcard, or all of it: '' for none, and for a negated one. */
+export function fixedHead(glob: string): string {
+  if (glob.startsWith('!')) return ''
+  const at = glob.search(/[*?[\]{}\\]/)
+  const head = at === -1 ? glob : glob.slice(0, glob.lastIndexOf('/', at) + 1)
+  return path.posix.normalize(head).replace(/^\.$/, '').replace(/\/$/, '')
 }

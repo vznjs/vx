@@ -15,9 +15,10 @@ import {
   sayRemoteFault,
 } from '../cache/index.js'
 import type { CapturedChunk } from '../exec/index.js'
-import { lstatOrAbsent, secretMask, thrownMessage } from '../util/index.js'
+import { lstatOrAbsent, relPosix, secretMask, thrownMessage } from '../util/index.js'
 import { LINK_MODE, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
-import { noteLaid, ownLeftovers } from './hit-restore.js'
+import { ownLeftovers } from './hit-restore.js'
+import { laidRows, noteLaid } from './laid-rows.js'
 import { decodeOutputLog, encodeOutputLog, maskedOutputLog } from './output-log.js'
 
 /** The task a `TaskArtifacts` call names: where its outputs are and what ran. */
@@ -49,6 +50,8 @@ export interface ArtifactTask {
   readonly keep?: boolean
   /** The copy a restore lays (`TaskArtifacts.copyOf`), and no other build of the key: null when no cache holds it. */
   readonly copy?: string
+  /** Called once a restore holds the entry, before it lays a file: what must be read or cleared here first. */
+  readonly before?: () => Promise<void>
 }
 
 /** What a task's run left besides its files: its output, and its time and usage. */
@@ -130,10 +133,34 @@ export interface TaskArtifacts {
    * size, over a limit), or undefined where the upload only failed.
    */
   refused?(key: string): Promise<string | undefined>
+  /**
+   * Whether the entry `restore` laid for `task` this run holds `file`
+   * (absolute); undefined when it laid none. A folder a task keeps
+   * (`outputs.clean: false`) holds files of older runs beside it.
+   */
+  laid?(
+    task: { readonly id: string; readonly projectDir: string },
+    file: string,
+  ): boolean | undefined
 }
 
 export function taskArtifacts(cache: CacheLayer, workspaceRoot: string): TaskArtifacts {
+  const laidNames = new WeakMap<object, ReadonlySet<string>>()
   return {
+    laid(task, file) {
+      const rows = laidRows(cache, task.id)
+      if (rows === undefined) return undefined
+      let names = laidNames.get(rows)
+      if (names === undefined) laidNames.set(rows, (names = new Set(rows.map((r) => r.path))))
+      const has = (base: string, prefix: string): boolean => {
+        // Under a folder's link, it is the link the entry holds.
+        for (let at = file; at.startsWith(base + path.sep); at = path.dirname(at))
+          if (names.has(prefix + relPosix(base, at))) return true
+        return false
+      }
+      return has(task.projectDir, '') || has(workspaceRoot, WORKSPACE_OUTPUT_PREFIX)
+    },
+
     async save(key, task, run) {
       const [ownTree, rootTree] = await Promise.all([
         resolveOutputTree({
@@ -194,6 +221,7 @@ export function taskArtifacts(cache: CacheLayer, workspaceRoot: string): TaskArt
       if (entry === null) return null
       // The remote held another build too.
       if (task.copy !== undefined && (await cache.copyOf?.(key)) !== task.copy) return null
+      await task.before?.()
       await cache.restoreOutputs(key, task.projectDir, workspaceRoot, task.outputs)
       // Stamped as a hit's restore stamps them: the run's save of an
       // additive task saves a found file only when an entry's stamped row

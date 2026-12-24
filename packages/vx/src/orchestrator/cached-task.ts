@@ -13,7 +13,7 @@
 import { keepNote, noteEnded, noteKept } from './kept-notes.js'
 import { tagged } from '../ui/index.js'
 import path from 'node:path'
-import { fsClockNow, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
+import { bothClocksNow, fsClockNow, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
 import {
   ArtifactVanishedError,
   type CacheEntry,
@@ -30,9 +30,11 @@ import type { ExecuteArgs } from './execute-task.js'
 import { OutputGuard } from './attempt-outputs.js'
 import { upstreamOutputsHere } from './attempt-request.js'
 import { GivenBack, runAttempts } from './attempt.js'
-import { forgetLaid, restoreHit, sweepLanded } from './hit-restore.js'
+import { forgetLaid } from './laid-rows.js'
+import { restoreHit, sweepLanded } from './hit-restore.js'
 import {
   addedInputOf,
+  backdateUnsaved,
   fingerprintMoved,
   type KeyCheck,
   uncachedInputHeld,
@@ -336,18 +338,18 @@ async function runMiss(
   const keyRows: TaskInputComponent[] = []
   const failsOnMove =
     policy.stability.severity === 'error' && policy.stability.strategy !== 'unchecked'
-  const wantsFacts = keyedTasks?.isFolded(node.id) === true || failsOnMove
+  // Run elsewhere, its executor says what moved there: only its rows are wanted.
+  const elsewhere = args.executor.capabilities?.remote === true
+  const wantsFacts = !elsewhere && (keyedTasks?.isFolded(node.id) === true || failsOnMove)
   const newKey =
     inputs.described === undefined &&
     node.config.inputs !== undefined &&
     node.config.exec?.persistent === undefined &&
-    args.executor.capabilities?.remote !== true &&
     args.run.keyRowsKept?.(hash) === false
   const unsavedFacts =
     inputs.described === undefined &&
     node.config.inputs !== undefined &&
     node.config.exec?.persistent === undefined &&
-    args.executor.capabilities?.remote !== true &&
     (wantsFacts || newKey)
       ? await describeTaskInputs({
           ...hashArgsOf(args),
@@ -378,7 +380,7 @@ async function runMiss(
     inputs.described === undefined
       ? fsClockNow(args.run.cacheDir ?? path.join(args.run.workspaceRoot, '.vx'))
       : undefined
-  forgetLaid(args)
+  forgetLaid(args.run.cache, args.node.id)
   // An uncached task's dependants judge the hits it folds by what it finds:
   // only for one that may save. Each start looks at every task under it that
   // no save found unmoved, so a run that saves nothing was tasks².
@@ -410,8 +412,21 @@ async function runMiss(
     if (!(err instanceof GivenBack && (err.soFar?.attempt ?? 0) > 0)) m.guard.dropFound()
     throw err
   }
-  m.guard.dropFound()
-  await m.guard.noteLeft('exitCode' in ran && ran.exitCode === 0)
+  m.guard.dropFound(!isLocalExecutor(args.executor))
+  const passed = 'exitCode' in ran && ran.exitCode === 0
+  const outs = 'outcome' in ran ? undefined : ran.result.outputs
+  // Files still on their way are judged once here: before, the last build's
+  // were taken for this one's, and its own then for an edit.
+  const landed =
+    outs?.kind === 'trailing'
+      ? outs.landed
+          .finally(() => m.guard.noteLeft(passed))
+          .then(() => (policy.save ? undefined : backdateUnsaved(m)))
+      : undefined
+  if (landed === undefined) await m.guard.noteLeft(passed)
+  // A throw before anything waits for it is said by its waiter, not by the process.
+  landed?.catch(() => {})
+  if (landed === undefined) await m.guard.noteOwn()
   noteEnded(args)
   if ('outcome' in ran) return ran.outcome
   // A failure saves no entry: its key's rows are kept as an uncached task's,
@@ -442,8 +457,7 @@ async function runMiss(
     )
   }
   if (ran.exitCode === 0 && (ran.result.changed?.length ?? 0) > 0)
-    keyedTasks?.changedElsewhere(node, ran.result.changed!)
-  const landed = ran.result.outputs?.kind === 'trailing' ? ran.result.outputs.landed : undefined
+    keyedTasks?.changedElsewhere(node, ran.result.changed!, args.run.gitFilesCache?.readerLinks)
   // Run on another machine, its entry laid here (now, or `landed`): what
   // that machine's tree never held goes before the save reads this disk.
   const sweeps =
@@ -572,8 +586,7 @@ export function prepareKey(args: ExecuteArgs): void {
     return
   const policy = taskPolicy(args)
   if (!policy.cacheable) return
-  const at = fsClockNow(args.run.cacheDir ?? path.join(args.run.workspaceRoot, '.vx'))
-  const atMs = Date.now()
+  const { at, atMs } = bothClocksNow(args.run.cacheDir ?? path.join(args.run.workspaceRoot, '.vx'))
   const listedMs = args.run.gitFilesCache?.droppedAtMs(args.node.projectDir)
   const taken = earlyKey(args, policy).then(async (hash): Promise<PreparedKey> => {
     if (hash !== undefined) return { key: { hash }, at, atMs, early: true }
@@ -638,6 +651,9 @@ async function keyFor(
   const prepared = args.run.preparedKeys?.get(args.node.id)
   if (prepared !== undefined) {
     args.run.preparedKeys!.delete(args.node.id)
+    // Its key waits for a download only here (`earlyKey`).
+    if (args.run.probesAfterWrites?.has(args.node.id) === true)
+      await args.run.waitsWithSlot?.(args.node.id)
     const { key, at, atMs, listedMs, early, got, miss } = await prepared
     if (early !== true) args.run.keyedTasks?.keyedAt(args, at, atMs, listedMs)
     return got === undefined ? key : { ...key, got, ...(miss !== undefined ? { miss } : {}) }
@@ -692,6 +708,7 @@ async function probe(
   if (fingerprintMoved(args)) return null
   const cacheOpStart = performance.now()
   const endProbe = span('cache.get')
+  if (got !== undefined) await args.run.waitsWithSlot?.(args.node.id)
   const hit = await (got ?? args.run.cache.get(hash, getContext(args.node, policy.exec.command)))
   endProbe()
   return hit ? restoreOrMiss(args, hash, hit, cacheOpStart, taskStartNs) : null

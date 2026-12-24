@@ -2,7 +2,7 @@
 // them. Workers compare trees, not commits, so a run on uncommitted changes
 // still matches the trees a worker checks out from them.
 
-import { existsSync, lstatSync, rmSync } from 'node:fs'
+import { existsSync, lstatSync, realpathSync, rmSync } from 'node:fs'
 import { copyFile, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -14,10 +14,11 @@ import { CHANGED_NAMED } from './messages.js'
  * A commit of the tracked files as they are now (`HEAD`'s when none changed),
  * and its tree; both empty when git cannot say. `edited`: some changed, so
  * the commit is one made on `HEAD`. `head`: `HEAD`'s, which a remote may hold.
+ * `absent`: the files a sparse checkout left off disk.
  */
 export async function snapshot(
   root: string,
-): Promise<{ commit: string; tree: string; head: string; edited?: true }> {
+): Promise<{ commit: string; tree: string; head: string; edited?: true; absent?: string[] }> {
   const none = { commit: '', tree: '', head: '' }
   const head = (await git(['rev-parse', '--verify', '-q', 'HEAD^{commit}'], root))?.trim()
   if (head === undefined || head === '') return none
@@ -49,7 +50,11 @@ export async function snapshot(
       // quiet: no index yet, so HEAD's tree is its tracked set.
       if ((await git(['read-tree', head], root, env)) === undefined) return none
     }
-    await unflag(top, env)
+    const real = realpathSync(root)
+    const absent = (await unflag(top, env))
+      .map((f) => path.relative(real, path.join(top, f)))
+      .filter((f) => !f.startsWith('../'))
+    const off = absent.length === 0 ? {} : { absent }
     // The executable bit as on disk, which core keys from an lstat under
     // `core.fileMode=false` too: there `add -u` staged no `chmod +x`, workers
     // checked the file out 644, and saved what it built under the key of its
@@ -62,13 +67,15 @@ export async function snapshot(
     const tree = (await git(['write-tree'], root, env))?.trim()
     if (tree === undefined || tree === '') return none
     const was = (await git(['rev-parse', `${head}^{tree}`], root))?.trim()
-    if (tree === was) return { commit: head, tree, head }
+    if (tree === was) return { commit: head, tree, head, ...off }
     // The commit is nobody's, so it needs no one's identity: a CI runner with
     // none made `git stash create` fail.
     const commit = (
       await git(['commit-tree', tree, '-p', head, '-m', 'vx dte'], root, IDENTITY)
     )?.trim()
-    return commit === undefined || commit === '' ? none : { commit, tree, head, edited: true }
+    return commit === undefined || commit === ''
+      ? none
+      : { commit, tree, head, edited: true, ...off }
   } finally {
     live.delete(dir)
     await rm(dir, { recursive: true, force: true })
@@ -116,7 +123,11 @@ export async function changedFiles(
  * holds otherwise, so these are the bytes its key read: a worktree that smudged
  * LF to CRLF built CRLF output under the key of the LF file, a stale hit.
  */
-export async function unfilter(root: string): Promise<string[]> {
+export async function unfilter(
+  root: string,
+  /** Only these files, workspace-relative. */
+  only?: (file: string) => boolean,
+): Promise<string[]> {
   const top = (await git(['rev-parse', '--show-toplevel'], root))?.trim()
   if (top === undefined || top === '') return []
   const vars = await git(['var', '-l'], top)
@@ -133,6 +144,10 @@ export async function unfilter(root: string): Promise<string[]> {
     if (m !== null) blobs.set(m[2]!, m[1]!)
   }
   let paths = [...blobs.keys()]
+  if (only !== undefined) {
+    const under = (await git(['rev-parse', '--show-prefix'], root))?.trimEnd() ?? ''
+    paths = paths.filter((p) => p.startsWith(under) && only(p.slice(under.length)))
+  }
   if (!every) paths = await filtered(top, paths)
   // `--stdin-paths` reads lines; a file off disk (a sparse checkout's) is no checkout.
   paths = paths.filter((p) => !p.includes('\n') && isFile(path.join(top, p)))
@@ -257,11 +272,12 @@ const WORKSPACE_FILES = PROJECT_CONFIG_FILENAMES.map((n) => `.vx/workspace${path
  * takes those files from disk: it passed over them, and the tree kept HEAD's
  * blob of a file core's key hashed as edited, a stale hit. A skip-worktree file
  * off disk (a sparse checkout's) stays flagged: its bytes are the index's, not
- * a deletion.
+ * a deletion. Returns those.
  */
-async function unflag(top: string, env: Record<string, string>): Promise<void> {
+async function unflag(top: string, env: Record<string, string>): Promise<string[]> {
   const listed = await git([...UNSPARSE, 'ls-files', '-v', '-z'], top, env)
-  if (listed === undefined) return
+  if (listed === undefined) return []
+  const absent: string[] = []
   const assumed: string[] = []
   const skipped: string[] = []
   for (const entry of listed.split('\0')) {
@@ -270,7 +286,7 @@ async function unflag(top: string, env: Record<string, string>): Promise<void> {
     const file = entry.slice(2)
     // Lower case is assume-unchanged; S (s: both flags) skip-worktree.
     if (tag !== tag.toUpperCase()) assumed.push(file)
-    if ((tag === 'S' || tag === 's') && existsSync(path.join(top, file))) skipped.push(file)
+    if (tag === 'S' || tag === 's') (existsSync(path.join(top, file)) ? skipped : absent).push(file)
   }
   // One flag a call: given both, update-index clears the first and skips
   // the second.
@@ -292,6 +308,7 @@ async function unflag(top: string, env: Record<string, string>): Promise<void> {
         `dte(): git could not take ${files[0]} (flagged assume-unchanged or skip-worktree) from disk, so workers would run its committed bytes: ${err.trim()}`,
       )
   }
+  return absent
 }
 
 // A sparse checkout's patterns kept `add` off a file outside them that is

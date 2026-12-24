@@ -89,6 +89,38 @@ it('dispatches one workflow run per size for the workers one demand starts', asy
   }
 })
 
+// One 502 from the CI's API ended the run before a worker had started.
+it('dispatches again after GitHub failed', async () => {
+  const answers = [502, 504]
+  let asked = 0
+  const server = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    fetch: (req) => {
+      if (!new URL(req.url).pathname.endsWith('/dispatches')) return Response.json({ jobs: [] })
+      asked++
+      const status = answers.shift()
+      return status === undefined
+        ? Response.json({ workflow_run_id: 7 })
+        : new Response(null, { status })
+    },
+  })
+  Object.assign(process.env, {
+    GITHUB_API_URL: `http://127.0.0.1:${server.port}`,
+    GITHUB_REPOSITORY: 'o/r',
+    GITHUB_TOKEN: 'ght',
+    GITHUB_REF_NAME: 'main',
+  })
+  try {
+    const why: string[] = []
+    await github().spawn(spawn('small#1', 'small', (w) => why.push(w)))
+    for (let i = 0; i < 250 && asked < 3; i++) await Bun.sleep(20)
+    expect([asked, why]).toEqual([3, []])
+  } finally {
+    await server.stop(true)
+  }
+})
+
 it('hands its workers the variables env names, as the env input', async () => {
   const bodies: { inputs: Record<string, string> }[] = []
   const server = Bun.serve({
@@ -177,7 +209,7 @@ it("writes the controls in GitHub's words as escapes", async () => {
   const server = Bun.serve({
     port: 0,
     hostname: '127.0.0.1',
-    fetch: () => new Response('\x1b]0;PWNED\x07\rok', { status: 500 }),
+    fetch: () => new Response('\x1b]0;PWNED\x07\rok', { status: 400 }),
   })
   Object.assign(process.env, {
     GITHUB_API_URL: `http://127.0.0.1:${server.port}`,
@@ -188,7 +220,7 @@ it("writes the controls in GitHub's words as escapes", async () => {
     const why: string[] = []
     void github({ workflow: 'workers.yml' }).spawn(spawn('small#1', 'small', (w) => why.push(w)))
     for (let i = 0; i < 50 && why.length === 0; i++) await Bun.sleep(20)
-    expect(why).toEqual(['github(): dispatching workers.yml: 500 \\x1b]0;PWNED\\x07\\x0dok'])
+    expect(why).toEqual(['github(): dispatching workers.yml: 400 \\x1b]0;PWNED\\x07\\x0dok'])
   } finally {
     await server.stop(true)
   }

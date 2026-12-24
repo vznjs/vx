@@ -794,7 +794,8 @@ describe.skipIf(!available || process.platform !== 'linux')(
       async () => {
         const o = await runApp('echo t > ../../stray.txt')
         expect(o?.status).toBe('failed')
-        expect(fixture.log.join('\n')).toContain('Read-only file system')
+        // The shell writes its line in pieces, and each is logged as it comes.
+        expect(fixture.log.join('').replace(/\s/g, '')).toContain('Read-onlyfilesystem')
       },
       TIMEOUT,
     )

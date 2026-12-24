@@ -14,6 +14,7 @@ import {
   committedFiles,
   committedPastOutputLinks,
   type GitFilesCache,
+  OutputMovedError,
   resolveOutputTree,
   outputWalkTakes,
   resolveOutputs,
@@ -46,6 +47,7 @@ import {
 import { type Logger, warnOf } from '../report/index.js'
 import { atOrUnder } from '../sandbox/index.js'
 import type { OutputSet } from './attempt-outputs.js'
+import { laidRows } from './laid-rows.js'
 
 /** A snapshot request for `recordOutputDirs`, taken at run end. */
 export interface OutputDirSnapshot {
@@ -240,6 +242,8 @@ export interface SaveMissArgs {
   outputsMissing?: (() => boolean) | undefined
   /** A committed output written over since the save was decided (absolute). */
   writtenOver?: (() => string | undefined) | undefined
+  /** The save found an output changed (absolute): it is not the one a dependant's key names. */
+  onLost?: ((file: string) => void) | undefined
 }
 
 /** What a measured save cost, on the outcome once it lands. */
@@ -328,39 +332,44 @@ export async function saveMiss(
   const { node, cache, log } = a
   const endResolve = span('miss: resolve outputs')
   // An additive task owns only the files it wrote (item 588), no directory.
-  const tree = without(
-    a.foreignOutputs,
-    a.ownOutputFiles !== undefined
-      ? { files: a.ownOutputFiles, emptyDirs: [], special: [] }
-      : await resolveOutputTree({
-          projectDir: node.projectDir,
-          outputs: a.outputs,
-          nestedProjectDirs: a.nestedProjectDirs,
-          inputs: {
+  const own = laidOnly(a)
+  const tree = own.project(
+    without(
+      a.foreignOutputs,
+      a.ownOutputFiles !== undefined
+        ? { files: a.ownOutputFiles, emptyDirs: [], special: [] }
+        : await resolveOutputTree({
             projectDir: node.projectDir,
-            workspaceRoot: a.workspaceRoot,
-            declared: node.config.inputs,
-          },
-          special: true,
-        }),
-    a.ownOutputFiles === undefined,
+            outputs: a.outputs,
+            nestedProjectDirs: a.nestedProjectDirs,
+            inputs: {
+              projectDir: node.projectDir,
+              workspaceRoot: a.workspaceRoot,
+              declared: node.config.inputs,
+            },
+            special: true,
+          }),
+      a.ownOutputFiles === undefined,
+    ),
   )
   const outputFiles = tree.files
-  const wsTree = without(
-    a.foreignOutputs,
-    a.ownWsOutputFiles !== undefined
-      ? { files: a.ownWsOutputFiles, emptyDirs: [], special: [] }
-      : await resolveWorkspaceOutputTree({
-          workspaceRoot: a.workspaceRoot,
-          outputs: a.wsOutputs,
-          inputs: {
-            projectDir: node.projectDir,
+  const wsTree = own.workspace(
+    without(
+      a.foreignOutputs,
+      a.ownWsOutputFiles !== undefined
+        ? { files: a.ownWsOutputFiles, emptyDirs: [], special: [] }
+        : await resolveWorkspaceOutputTree({
             workspaceRoot: a.workspaceRoot,
-            declared: node.config.inputs,
-          },
-          special: true,
-        }),
-    a.ownWsOutputFiles === undefined,
+            outputs: a.wsOutputs,
+            inputs: {
+              projectDir: node.projectDir,
+              workspaceRoot: a.workspaceRoot,
+              declared: node.config.inputs,
+            },
+            special: true,
+          }),
+      a.ownWsOutputFiles === undefined,
+    ),
   )
   const wsOutputFiles = wsTree.files
   endResolve()
@@ -534,7 +543,7 @@ export async function saveMiss(
     // Tier-3 input fingerprint: the digest rows captured by the pre-exec
     // describe above, persisted with the entry inside `cache.save`'s
     // transaction. Miss path only — the warm/hit path never reaches here.
-    await cache.save({
+    const landing = cache.save({
       hash: a.hash,
       projectDir: node.projectDir,
       outputFiles,
@@ -542,6 +551,7 @@ export async function saveMiss(
       // The root an output symlink's target must stay inside, outputs.workspaceFiles or not.
       workspaceRoot: a.workspaceRoot,
       ...(held ? { held } : {}),
+      ...(a.writtenOver !== undefined ? { writtenOver: a.writtenOver } : {}),
       ...(wsOutputFiles.length > 0 ? { workspaceOutputFiles: wsOutputFiles } : {}),
       ...(wsTree.emptyDirs.length > 0 ? { workspaceOutputDirs: wsTree.emptyDirs } : {}),
       inputComponents: a.captured.map((c) => ({ entryHash: a.hash, ...c })),
@@ -556,6 +566,15 @@ export async function saveMiss(
         ...(a.cpuMs !== undefined ? { cpuMs: a.cpuMs } : {}),
         ...(a.peakRssBytes !== undefined ? { peakRssBytes: a.peakRssBytes } : {}),
       },
+    })
+    await landing.catch((err: unknown) => {
+      if (err instanceof OutputMovedError) a.onLost?.(err.file)
+      // Gone as it was packed: a checkout removes a file before it writes it.
+      else {
+        const { code, path: file } = err as NodeJS.ErrnoException
+        if (code === 'ENOENT' && file !== undefined) a.onLost?.(file)
+      }
+      throw err
     })
     endSave()
     // Local writes off (`--cache-policy local:`, or an unwritable cache
@@ -592,6 +611,9 @@ export async function saveMiss(
     }
     const stamped = cache.memo.recordOutputStamps?.(a.hash, node.projectDir, a.workspaceRoot)
     if (stamped !== undefined) await stamped
+    // Saved whole, then put back by git before its stamp: left unstamped, it reads as unknown, not moved.
+    const over = a.writtenOver?.()
+    if (over !== undefined) a.onLost?.(over)
     const compared = cache.memo.settleResaved?.(a.hash, node.projectDir, a.workspaceRoot)
     if (compared !== undefined) await compared
     // The directory snapshot behind the next hit's skip-restore, taken at
@@ -632,6 +654,33 @@ export async function saveMiss(
   }
   await save()
   return { landed: Promise.resolve({ ...facts, saved: true }) }
+}
+
+type Tree = { files: string[]; emptyDirs: string[]; special: string[] }
+
+/**
+ * What of the output folders a save of `a` takes. A task that keeps its
+ * outputs (`clean: false`) and ran elsewhere landed beside what lay here:
+ * its entry is what that machine made, so one key holds one content.
+ */
+function laidOnly(a: SaveMissArgs): {
+  project: (tree: Tree) => Tree
+  workspace: (tree: Tree) => Tree
+} {
+  const rows =
+    a.ranElsewhere === true && a.node.config.outputs?.clean === false
+      ? laidRows(a.cache, a.node.id)
+      : undefined
+  if (rows === undefined) return { project: (t) => t, workspace: (t) => t }
+  const names = new Set(rows.map((r) => r.path.replace(/\/$/, '')))
+  const only = (base: string, prefix: string) => (tree: Tree) => {
+    const laid = (abs: string): boolean => names.has(prefix + relPosix(base, abs))
+    return { ...tree, files: tree.files.filter(laid), emptyDirs: tree.emptyDirs.filter(laid) }
+  }
+  return {
+    project: only(a.node.projectDir, ''),
+    workspace: only(a.workspaceRoot, WORKSPACE_OUTPUT_PREFIX),
+  }
 }
 
 /** Whether `files` and `wsFiles` are what the store's entry under this key laid, each as it laid it. */

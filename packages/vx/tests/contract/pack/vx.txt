@@ -123,6 +123,7 @@ src/memo/local-memo.ts
 src/memo/lockfile-memo.ts
 src/memo/output-index.ts
 src/memo/remote-hits.ts
+src/memo/share-bytes.ts
 src/memo/stat-thread.ts
 src/memo/written.ts
 src/orchestrator/admission.ts
@@ -152,6 +153,7 @@ src/orchestrator/index.ts
 src/orchestrator/input-recheck.ts
 src/orchestrator/kept-notes.ts
 src/orchestrator/keyed-projects.ts
+src/orchestrator/laid-rows.ts
 src/orchestrator/late-servers.ts
 src/orchestrator/live-usage.ts
 src/orchestrator/local-executor.ts
@@ -314,6 +316,7 @@ src/workspace/plugin-skew.ts
 src/workspace/project-loader.ts
 src/workspace/repo-id.ts
 src/workspace/workspace.ts
+types/cache/archive.d.ts
 types/cache/cache-dir.d.ts
 types/cache/cache.d.ts
 types/cache/checkpointer.d.ts
@@ -330,6 +333,7 @@ types/cache/prune.d.ts
 types/cache/remote-lane.d.ts
 types/cache/run-store.d.ts
 types/cache/store-index.d.ts
+types/cache/tar-stream.d.ts
 types/cache/unswept.d.ts
 types/cache/zstd.d.ts
 types/config.d.ts
@@ -375,6 +379,7 @@ types/memo/local-memo.d.ts
 types/memo/lockfile-memo.d.ts
 types/memo/output-index.d.ts
 types/memo/remote-hits.d.ts
+types/memo/share-bytes.d.ts
 types/memo/written.d.ts
 types/orchestrator/affected-tasks.d.ts
 types/orchestrator/attempt-outputs.d.ts

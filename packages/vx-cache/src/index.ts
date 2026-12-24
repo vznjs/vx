@@ -70,6 +70,10 @@ function expiryOf(jwt: string): number {
 
 /** A lent token ending sooner than this is asked again first, so a request never carries a spent one. */
 const LEND_MARGIN_MS = 5 * 60_000
+/** How long after GitHub gave no new token it is asked again, while the one held lasts. */
+const ASK_AGAIN_MS = 20_000
+/** How long a job that had a token goes on asking GitHub for the next one. */
+const RENEW_MS = 30_000
 /** A connection that dropped, not a server that answered: an upload is sent again. */
 const RESET = new Set(['ECONNRESET', 'EPIPE', 'ECONNREFUSED'])
 /**
@@ -586,7 +590,12 @@ export class VxCacheLayer implements RemoteCacheLayer {
     const lent = this.lent?.()
     if (lent !== undefined) return lent
     if (!this.github) return this.env['VX_CACHE_TOKEN'] ?? ''
-    if (this.idToken !== undefined && Date.now() < this.idToken.exp - marginMs) {
+    const now = Date.now()
+    if (
+      this.idToken !== undefined &&
+      now < this.idToken.exp &&
+      (now < this.idToken.exp - marginMs || now < this.askAfter)
+    ) {
       return this.idToken.jwt
     }
     // One ask for the requests that need it at once: each asked its own, a
@@ -596,6 +605,8 @@ export class VxCacheLayer implements RemoteCacheLayer {
   }
 
   private asking: Promise<string> | undefined
+  /** GitHub gave no new token: the one held is used until then, not each request's tries first. */
+  private askAfter = 0
   /** A failed ask was said: the requests that shared it say nothing. */
   private tokenFailed = false
 
@@ -607,6 +618,7 @@ export class VxCacheLayer implements RemoteCacheLayer {
    */
   private async askOnce(ask: URL): Promise<Response> {
     this.sent.add(this.env['ACTIONS_ID_TOKEN_REQUEST_TOKEN']!)
+    const begun = Date.now()
     for (let attempt = 1; ; attempt++) {
       let res: Response | undefined
       let failure: unknown
@@ -619,12 +631,16 @@ export class VxCacheLayer implements RemoteCacheLayer {
         failure = err
       }
       if (res !== undefined && res.status !== 429 && res.status < 500) return res
-      if (attempt > this.config.retries) {
+      // A job that had a token asks again as its last tasks end, that one spent, for the uploads
+      // of the whole run: 5 s without an answer threw them all away.
+      const spent = this.idToken !== undefined && Date.now() >= this.idToken.exp
+      const patient = spent && Date.now() - begun < RENEW_MS
+      if (attempt > this.config.retries && !patient) {
         if (res === undefined) throw failure
         return res
       }
       await res?.body?.cancel()
-      await this.wait(1000 * attempt)
+      await this.wait(1000 * Math.min(attempt, 5))
     }
   }
 
@@ -638,6 +654,12 @@ export class VxCacheLayer implements RemoteCacheLayer {
       jwt = ((await jsonUpTo(res, SMALL_ANSWER_BYTES, 'it')) as { value?: unknown } | null)?.value
       if (typeof jwt !== 'string' || jwt === '') throw new Error('no token in its answer')
     } catch (err) {
+      // The token held still works: lent on, it is asked for minutes before
+      // it ends, and is asked for again until then.
+      if (this.idToken !== undefined && Date.now() < this.idToken.exp) {
+        this.askAfter = Date.now() + ASK_AGAIN_MS
+        return this.idToken.jwt
+      }
       this.disabled = true
       throw new Error(
         `GitHub's OIDC endpoint: ${err instanceof Error ? err.message : String(err)}; remote cache off for this run`,

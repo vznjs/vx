@@ -7,6 +7,7 @@
 import { readFileSync } from 'node:fs'
 import { refuseUnknownOptions, secretNamed, UserError, ui, type PluginOptionKinds } from '@vzn/vx'
 import type { WorkerSpawn, DteAdapter, Handed } from './plugin.js'
+import { sendAgain } from './host.js'
 import { printable } from './printable.js'
 
 export interface GithubOptions {
@@ -372,20 +373,28 @@ export function github(options: GithubOptions = {}): DteAdapter {
     let res: Response
     const end = Date.now() + DISPATCH_WAIT_MS
     for (let i = 0; ;) {
-      res = await call(`/repos/${repo}/actions/workflows/${workflow}/dispatches`, {
-        method: 'POST',
-        body: JSON.stringify({
-          ref: refs[i],
-          inputs: {
-            run: first.run,
-            relay: first.relay,
-            sha,
-            size,
-            workers: JSON.stringify(workers.map((a) => a.id)),
-            ...(options.env === undefined ? {} : { env: handed }),
-          },
-        }),
-      })
+      const ref = refs[i]
+      const sent = await sendAgain(
+        () =>
+          call(`/repos/${repo}/actions/workflows/${workflow}/dispatches`, {
+            method: 'POST',
+            body: JSON.stringify({
+              ref,
+              inputs: {
+                run: first.run,
+                relay: first.relay,
+                sha,
+                size,
+                workers: JSON.stringify(workers.map((a) => a.id)),
+                ...(options.env === undefined ? {} : { env: handed }),
+              },
+            }),
+          }),
+        over.promise,
+      )
+      // The run ended meanwhile: it needs no worker.
+      if (sent === undefined) return
+      res = sent
       if (res.ok) break
       const text = printable((await res.text()).slice(0, 200))
       const reset = limitReset(res)

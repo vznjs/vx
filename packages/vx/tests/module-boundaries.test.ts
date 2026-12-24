@@ -97,6 +97,7 @@ const ALLOWED: Record<string, readonly string[]> = {
   ],
   index: [
     'util',
+    'memo',
     'config',
     'version',
     'settings',

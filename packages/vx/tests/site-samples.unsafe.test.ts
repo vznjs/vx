@@ -1392,7 +1392,10 @@ describe('the plugins guide rosters every hook a shipped plugin fills', () => {
       ],
       '@vzn/vx-history': [(await pkg('vx-history'))['vxHistory']!()],
       '@vzn/vx-reapi': [(await pkg('vx-reapi'))['reapi']!({ endpoint: 'grpc://localhost:1' })],
-      '@vzn/vx-migrate': ['turbo', 'nx', 'turboCache', 'nxCache'].map((f) => migrate[f]!()),
+      '@vzn/vx-migrate': [
+        ...['turbo', 'nx', 'nxCache'].map((f) => migrate[f]!()),
+        migrate['turboCache']!({ oidc: true }),
+      ],
     }
     for (const [k, v] of Object.entries(ci)) {
       if (v === undefined) delete process.env[k]

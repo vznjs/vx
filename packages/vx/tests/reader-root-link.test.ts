@@ -21,8 +21,9 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
-for (const [name, link, glob, cached] of [
+for (const [name, link, glob, cached, own = 'tasks: []'] of [
   ['the folder', 'packages/lib/gen', 'shared/**', true],
+  ['the folder of a task its key folds', 'packages/lib/gen', 'shared/**', true, ''],
   ['the folder of an uncached task', 'packages/lib/gen', 'shared/**', false],
   ['a folder above it', 'packages/lib', 'shared/gen/**', true],
 ] as const)
@@ -44,7 +45,7 @@ for (const [name, link, glob, cached] of [
       at('packages/app/vx.config.mjs'),
       `export default { tasks: { build: { dependsOn: ['lib#gen'],
          exec: { command: 'mkdir -p out; cp ../lib/gen/g.txt out/o' },
-         inputs: { files: ['src/**'], workspaceFiles: ['${glob}'], tasks: [] },
+         inputs: { files: ['src/**'], workspaceFiles: ['${glob}'], ${own} },
          outputs: { files: ['out/**'] }, cache: true } } }`,
     )
     gitInit(root)
@@ -53,7 +54,7 @@ for (const [name, link, glob, cached] of [
     git(root, 'commit', '-q', '-m', 'initial')
     for (const source of ['a', 'b', 'a', 'c']) {
       await Bun.write(at('packages/lib/want'), source)
-      vxSync(root, ['run', 'build', '--all'])
+      expect(vxSync(root, ['run', 'build', '--all']).text).not.toContain('not saved')
       expect(await readFile(at('packages/app/out/o'), 'utf8')).toBe(source)
     }
   }, 60_000)

@@ -51,6 +51,17 @@ export async function keyExcludedDependencies(
     ...keyedDeps(node),
     ...(args.dropped.get(node.id) ?? []),
   ]
+  const makersOf = (ids: readonly string[]): string[] => {
+    const makers: string[] = []
+    const seen = new Set(ids)
+    for (const id of seen) {
+      const node = nodeOf(id)
+      const { files = [], workspaceFiles = [] } = node.config.outputs ?? {}
+      if (files.length + workspaceFiles.length > 0) makers.push(id)
+      if (isGroupTask(node)) for (const dep of fullDeps(node)) seen.add(dep)
+    }
+    return makers
+  }
   // Each key's promise is made after its dependencies' promises, in a
   // post-order walk on an explicit stack, so nothing recurses once per edge: a
   // dropped chain is as deep as the graph, and the builder takes 50,000. The
@@ -85,7 +96,9 @@ export async function keyExcludedDependencies(
     for (const dep of fullDeps(node)) if (!keys.has(dep)) stack.push([dep, false])
   }
   for (const [id, lost] of args.dropped) {
-    args.nodes.get(id)!.excludedUpstream = await outcomes(lost)
+    const node = args.nodes.get(id)!
+    node.excludedUpstream = await outcomes(lost)
+    node.excludedMakers = makersOf(lost)
   }
   const left = [...keys.keys()].filter((id) => args.keyOnly.has(id))
   return new Map((await outcomes(left)).map((o) => [o.node.id, o]))

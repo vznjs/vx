@@ -49,6 +49,7 @@ import {
   slashBraceExpansions,
   splitNegations,
   staticPrefix,
+  fixedStart,
   statOrAbsent,
   stripTrailingSlash,
   tailText,
@@ -73,6 +74,7 @@ import {
   inOrder,
   listGitFiles,
   runGitLsFiles,
+  startingWith,
   underHeads,
 } from './git-inputs.js'
 import { FILE_HASH_RACY_MS, racyWindowMs, removalStarted } from '../memo/index.js'
@@ -260,7 +262,7 @@ function workspaceFilesToken(
   const unlisted = ignoredReach(plan.reach, snapshot, { dir: workspaceRoot, cache })
   const beside = unlisted.length === 0 ? '' : cache.unlistedRecords(workspaceRoot, unlisted)
   if (beside === undefined) return undefined
-  const digest = cache.declarationDigest(workspaceRoot, snapshot, key, plan.takes, plan.heads)
+  const digest = cache.declarationDigest(workspaceRoot, snapshot, key, plan.takes, plan.scan)
   return digest === undefined ? undefined : `\0ws\0${key}\0${digest}${beside}`
 }
 
@@ -270,6 +272,8 @@ interface WsPlan {
   reach: ReturnType<typeof reachOf>
   takes: (rel: string) => boolean
   heads: string[] | undefined
+  /** Where a path it takes can be (`scanPrefixes`), or null: anywhere. */
+  scan: string[] | null
 }
 
 const wsPlans = new Map<string, WsPlan>()
@@ -292,6 +296,7 @@ function wsPlanOf(declared: readonly string[] | undefined): WsPlan | undefined {
       reach: reachOf(positive),
       takes: (rel) => isPositive(rel) || mayHold(rel),
       heads: headsOf(positive),
+      scan: scanPrefixes(positive, []),
     }
   }
   if (plan !== undefined) {
@@ -562,7 +567,8 @@ const STANDING_DIRS = 200
  * since: then git would list the same. Undefined: ask git. A name moves its
  * folder's ctime, so an unmoved folder holds what it held; a moved one is read,
  * and stands when it holds its listed names and none but ignored ones beside
- * them. An uncached step before each package's build had git asked once per
+ * them. Below one that arrived whole (`mv new src/icons`) every folder is read:
+ * a rename leaves their times. An uncached step before each package's build had git asked once per
  * package on every run.
  */
 function standingListing(
@@ -577,20 +583,37 @@ function standingListing(
   let names: Map<string, Set<string>> | undefined
   const ignored = (rel: string): boolean =>
     cache!.underIgnoredOutput(relPosix(cache!.top!, base + rel)) || cache!.knownIgnored(base + rel)
+  const pathOf = (rel: string): string => (rel === '' ? dir : base + rel)
+  const isMoved = (rel: string): boolean => {
+    const st = lstatOrAbsent(pathOf(rel))
+    return st === undefined || !before(st.ctimeMs, last.atMs)
+  }
+  const arrivals = new Map<string, boolean>([['', false]])
+  const arrived = (rel: string): boolean => {
+    let is = arrivals.get(rel)
+    if (is === undefined) {
+      const slash = rel.lastIndexOf('/')
+      const parent = slash < 0 ? '' : rel.slice(0, slash)
+      is = arrived(parent) || (isMoved(rel) && isMoved(parent))
+      arrivals.set(rel, is)
+    }
+    return is
+  }
   const stack = [...known]
   try {
     for (let seen = 0; stack.length > 0; seen++) {
       if (seen > STANDING_DIRS) return undefined
       const rel = stack.pop()!
-      const abs = rel === '' ? dir : base + rel
+      const abs = pathOf(rel)
       const listed = known.has(rel)
       const st = lstatOrAbsent(abs)
       if (st?.isDirectory() !== true) return undefined
       // A repository below: its own index names its files.
       if (rel !== '' && lstatOrAbsent(`${abs}/.git`) !== undefined) return undefined
       const rules = lstatOrAbsent(`${abs}/.gitignore`)
-      if (rules !== undefined && !before(rules.ctimeMs, last.atMs)) return undefined
-      const moved = !before(st.ctimeMs, last.atMs)
+      const came = arrived(rel)
+      if (rules !== undefined && (came || !before(rules.ctimeMs, last.atMs))) return undefined
+      const moved = came || !before(st.ctimeMs, last.atMs)
       // Its own rules hid it, and are gone.
       if (moved && rules === undefined && cache!.namedIgnored(`${abs}/.gitignore`)) return undefined
       const entries = moved ? readdirSync(abs, { withFileTypes: true }) : subdirsOf(abs, st.ctimeMs)
@@ -2687,6 +2710,15 @@ function pruneScope(base: string, outputs: readonly string[]): PruneScope {
   return scope
 }
 
+/**
+ * Whether a clean of `outputs` under `base` (both absolute) takes a directory
+ * it emptied: `dist` itself, only what is below it for `dist/**`.
+ */
+export function clearsDir(base: string, outputs: readonly string[]): (dir: string) => boolean {
+  const scope = pruneScope(base, outputs)
+  return (dir) => dir !== path.resolve(base) && inScope(dir, scope)
+}
+
 function inScope(dir: string, scope: PruneScope): boolean {
   return (
     scope.below.some((r) => dir.startsWith(r + path.sep)) ||
@@ -2840,6 +2872,16 @@ function isDirectory(p: string): boolean {
   }
 }
 
+const sortedLists = new WeakMap<readonly string[], boolean>()
+
+/** Whether a listing is in code-unit order, looked at once: a binary search then answers for good. */
+function isSorted(files: readonly string[]): boolean {
+  let yes = sortedLists.get(files)
+  if (yes === undefined)
+    sortedLists.set(files, (yes = files.every((f, i) => i === 0 || files[i - 1]! <= f)))
+  return yes
+}
+
 /**
  * The literals no path in `files` answers (by itself or anything under it). Git
  * lists in order, so a binary search answers; a listing out of code-unit order
@@ -2857,7 +2899,7 @@ function unanswered(
       return (
         files[lowerBoundOf(files, lit)] === lit ||
         files[lowerBoundOf(files, under)]?.startsWith(under) === true ||
-        files.some((rel) => rel === lit || rel.startsWith(under))
+        (!isSorted(files) && files.some((rel) => rel === lit || rel.startsWith(under)))
       )
     },
     newIgnored,
@@ -3178,9 +3220,14 @@ function scanPrefixes(positive: readonly string[], ownOutputs: readonly string[]
   const prefixes: string[] = []
   for (const g of asTrees(globs)) {
     const p = staticPrefix(g)
-    if (p === '.' || p === '/' || path.isAbsolute(p) || p === '..' || p.startsWith('../'))
-      return null
-    prefixes.push(p)
+    if (p === '/' || path.isAbsolute(p) || p === '..' || p.startsWith('../')) return null
+    // `config/app*.json` starts further on than its folder, which may hold a
+    // file of every package's. A pattern that goes deeper takes any linked
+    // folder beside its own (`mayHoldMatch`).
+    const last = g.slice(p === '.' ? 0 : p.length + 1)
+    const start = last.includes('/') || last.includes('**') ? p : fixedStart(g)
+    if (start === '.' || start === '') return null
+    prefixes.push(start)
   }
   // A range is every path starting with its prefix: sorted, one a kept prefix
   // starts is in its range already (a literal's `x/**` beside `x`, or a
@@ -3358,8 +3405,11 @@ export function underRootGlobs(
   rels: readonly string[],
   globs: readonly string[],
 ): readonly string[] {
-  const heads = headsOf(globs.filter((g) => !g.startsWith('!')))
-  return heads === undefined ? rels : underHeads(rels, heads)
+  const scan = scanPrefixes(
+    globs.filter((g) => !g.startsWith('!')),
+    [],
+  )
+  return scan === null ? rels : startingWith(rels, scan)
 }
 
 /**
@@ -3547,7 +3597,10 @@ export function committedOutputOids(
     if (rel !== undefined && plan?.isPositive(rel) === true && !plan.isExcluded(rel)) return
     if (named?.(relPosix(workspaceRoot, abs), false) === true) return
     if (files[lowerBoundOf(files, abs)] !== abs && !files.includes(abs)) return
-    ;(out ??= new Map()).set(abs, staged.get(abs)!)
+    // With `gone`, git may hold it no more: a `git add -A` beside the run
+    // staged its deletion, and the task's start was then `undefined`.
+    const oid = staged.get(abs)
+    if (oid !== undefined) (out ??= new Map()).set(abs, oid)
   }
   // The changed set is a handful of files beside a task's thousands: each is
   // asked whether it is an own output first, then found among the inputs.
@@ -4142,7 +4195,11 @@ function addedTo(
   }
   const known = listedDirs(l.listed)
   let movedDir: string | undefined
-  const looks = (l.missing?.length ?? 0) === 0 ? sharedLooks : undefined
+  // Git is no command: once it switched, no earlier look answers for another task.
+  const looks =
+    (l.missing?.length ?? 0) === 0 && l.git?.switchedSince(listedAt, l.workspaceRoot) !== true
+      ? sharedLooks
+      : undefined
   const folders = looks?.of(l, listedAt)
   const lookedAt = sweepReads?.at ?? Date.now()
   for (const asked of folders === undefined ? askedDirs(l) : looks!.toAsk(folders)) {
@@ -4796,12 +4853,13 @@ function literalSpecials(
   excluded: (rel: string) => boolean,
   nested: (rel: string) => boolean,
 ): string[] | undefined {
+  // The walk asks for `a.xml` and `a.xml/**`: the second only holds for a folder.
+  const named = patterns.filter((p) => isLiteralPattern(p))
+  const both = new Set(named.map((p) => `${stripTrailingSlash(p)}/**`))
+  if (!patterns.every((p) => both.has(p) || isLiteralPattern(p))) return undefined
   const out: string[] = []
-  for (const p of patterns) {
-    // The walk asks for `a.xml` and `a.xml/**`: the second only holds for a folder.
-    const head = p.endsWith('/**') ? p.slice(0, -3) : p
-    if (!isLiteralPattern(head)) return undefined
-    const abs = path.resolve(cwd, stripTrailingSlash(normalizeGlob(head)))
+  for (const p of named) {
+    const abs = path.resolve(cwd, stripTrailingSlash(normalizeGlob(p)))
     const st = lstatOrAbsent(abs)
     if (st === undefined || st.isFile() || st.isSymbolicLink()) continue
     if (st.isDirectory()) return undefined

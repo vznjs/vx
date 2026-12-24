@@ -5,7 +5,7 @@
 import { realpathSync } from 'node:fs'
 import { chmod, lstat, readdir, realpath, rm, rmdir, stat } from 'node:fs/promises'
 import path from 'node:path'
-import { outputDirPrefixes, restorableOutput } from '@vzn/vx'
+import { clearsDir, outputDirPrefixes, restorableOutput } from '@vzn/vx'
 
 /**
  * Undefined for a path that is not there; any other error is thrown. Read as
@@ -131,9 +131,10 @@ async function opened(abs: string, act: () => Promise<void>, keepOpen = false): 
  * Remove the directories a clear emptied (`left`: the files it removed) and
  * the empty ones it met, bottom-up, as core's clean does: an entry keeps an
  * empty directory, so one an earlier run left was saved and replayed by every
- * hit. Only strictly below a glob's static root (`dist` for `dist/**`, the
- * project for `build-*\/**`), where the globs could fill it (not a `!` subtree), never in a nested project, never
- * one `keep` names (another entry's).
+ * hit. Only where core's clean takes one (`clearsDir`): `dist` for `dist`, only
+ * below it for `dist/**`. `cp -r src dist` into a `dist` left empty wrote
+ * `dist/src`, and it was saved. Where the globs could fill it (not a `!`
+ * subtree), never in a nested project, never one `keep` names (another entry's).
  */
 export async function pruneDirs(
   root: string,
@@ -145,19 +146,18 @@ export async function pruneDirs(
   keep: (dir: string) => boolean,
   keepOpen = false,
 ): Promise<void> {
-  const roots = (base: string, globs: readonly string[]): string[] => {
-    const named = globs.filter((g) => !g.startsWith('!'))
-    if (named.length === 0) return []
-    const dirs = outputDirPrefixes(named)
-    return (dirs ?? ['']).map((d) => (d === '' ? base : base === '' ? d : `${base}/${d}`))
+  if (outputs.files.length + outputs.workspaceFiles.length === 0) return
+  const takesOwn = clearsDir(path.join(root, project), outputs.files)
+  const takesWs = clearsDir(root, outputs.workspaceFiles)
+  const takes = (dir: string): boolean => {
+    const at = path.join(root, dir)
+    return (at.startsWith(path.join(root, project) + path.sep) && takesOwn(at)) || takesWs(at)
   }
-  const scope = [...roots(project, outputs.files), ...roots('', outputs.workspaceFiles)]
-  if (scope.length === 0) return
   const fills = names(project, outputs)
   const inRoot = names('', { files: [], workspaceFiles: outputs.workspaceFiles })
   const prunable = (dir: string): boolean =>
     dir !== '.' &&
-    scope.some((r) => r === '' || dir.startsWith(`${r}/`)) &&
+    takes(dir) &&
     fills(`${dir}/x`) &&
     (inRoot(`${dir}/x`) || !nested.some((n) => dir === n || dir.startsWith(`${n}/`))) &&
     !keep(dir)
@@ -176,6 +176,44 @@ export async function pruneDirs(
       }),
     )
     level = parents
+  }
+}
+
+/**
+ * Removes under `root` the files a task removed where it ran (`removed`, as
+ * its worker named them) that its outputs, `ours`, name: a restore lays files
+ * and removes none. A folder of its outputs that empties goes too: a file may
+ * come where it stood. `kept` gets one a link on its path leads elsewhere: the
+ * remove would reach into another project or off the workspace.
+ */
+export async function removeGone(
+  root: string,
+  removed: readonly unknown[],
+  ours: (file: string) => boolean,
+  kept: (file: string) => void = () => {},
+): Promise<void> {
+  const base = await realpath(root)
+  const real = new Map<string, string | undefined>()
+  for (const f of removed) {
+    if (typeof f !== 'string' || f.split('/').includes('..') || !ours(f)) continue
+    const dir = path.dirname(f)
+    if (!real.has(dir)) real.set(dir, await realpath(path.join(root, dir)).catch(absent))
+    const where = real.get(dir)
+    if (where === undefined) continue
+    if (where !== path.join(base, dir)) {
+      kept(f)
+      continue
+    }
+    await removeLeft(path.join(root, f))
+    for (let d = dir; ours(d); d = path.dirname(d))
+      if (
+        !(await rmdir(path.join(root, d)).then(
+          () => true,
+          // quiet: one still holding something stays
+          () => false,
+        ))
+      )
+        break
   }
 }
 
@@ -217,6 +255,18 @@ export function trackedPastLinks(
   root: string,
   tracked: { has(file: string): boolean },
 ): { has(file: string): boolean } {
+  const past = pastLinks(root)
+  return {
+    has(file) {
+      if (tracked.has(file)) return true
+      const real = past(file)
+      return real !== undefined && tracked.has(real)
+    },
+  }
+}
+
+/** Where a file named through a linked folder lies in `root`; undefined for one that lies where it says, or outside. */
+export function pastLinks(root: string): (file: string) => string | undefined {
   const realRoot = realOf(root)
   const dirs = new Map<string, string | undefined>()
   const realDir = (dir: string): string | undefined => {
@@ -231,17 +281,14 @@ export function trackedPastLinks(
     dirs.set(dir, named)
     return named
   }
-  return {
-    has(file) {
-      if (tracked.has(file)) return true
-      const dir = path.posix.dirname(file)
-      const real = dir === '.' ? undefined : realDir(dir)
-      return real !== undefined && tracked.has(`${real}/${path.posix.basename(file)}`)
-    },
+  return (file) => {
+    const dir = path.posix.dirname(file)
+    const real = dir === '.' ? undefined : realDir(dir)
+    return real === undefined ? undefined : `${real}/${path.posix.basename(file)}`
   }
 }
 
-const realOf = (p: string): string | undefined => {
+export const realOf = (p: string): string | undefined => {
   try {
     return realpathSync(p)
   } catch {

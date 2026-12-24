@@ -668,6 +668,23 @@ restore there.
   restores its output, never its files.
 - Under `--cache-download=toplevel` or `none`, a task's files it defers land
   here only if a task here needs them.
+- A task whose dependency `--exclude-dependencies` left out is refused by
+  name when that dependency has outputs: no worker has its files.
+
+**What a task starts from.** The bytes one machine would start it from,
+whatever ran on its worker before.
+
+<details><summary>Details</summary>
+
+- A committed output starts as the commit has it, or as edited here: the
+  run sends an edited one with the task.
+- A retry starts from what the first try found.
+- A file its dependency deleted is gone on every worker that runs a
+  dependant.
+- An uncached task's copy on another worker has as many tries as the task,
+  and one that wrote no declared output failed.
+
+</details>
 
 **Sandboxed tasks.** A sandboxed task runs on a worker inside the worker's
 own sandbox, with the same `exec.sandbox`, built there
@@ -713,6 +730,11 @@ bounds a run's.
 - Two runs that make one key at once each land their own; the cache keeps
   one whole entry, and a later hit lands that one.
 - A cached one is saved here once its files land.
+- A file someone writes in its output folder here while it runs stays as
+  they wrote it. This machine then saves no entry of it.
+- Under `outputs.clean: false` an older run's files stay beside the ones
+  that land. A hit restores only the entry, and a task keyed on one of
+  those older files is not saved, since no worker has it.
 - An output over 256 KB is read from the entry first.
 - A task that declares no output (a test, a lint) is done here once its
   worker says so.
@@ -791,7 +813,7 @@ answers "1.4.3" on this worker, "1.4.4" on the run's machine, …``.
 **Dependencies' files.** A worker restores, by key, the declared outputs of
 every task the one it runs depends on.
 
-- It restores each after its own dependencies, so an additive task's
+- It downloads them at once and lays each after its own dependencies, so an additive task's
   rewrite of an upstream file stands.
 - It skips the ones it ran or restored before.
 - Before a restore it removes other files under those outputs, as a hit
@@ -988,6 +1010,9 @@ executor declares `timeouts`).
   is not learned as the task's either.
 
 </details>
+
+**CI faults.** A `5xx` or no answer from GitHub or GitLab to a request for
+workers is asked again for up to a minute.
 
 **Relay faults.** A relay that answers nothing for 10 s, every try counted,
 fails every task not done (`the relay is unreachable`).

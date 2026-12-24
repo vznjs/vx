@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } f
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, describe, expect, it } from 'bun:test'
-import { fsClockNow } from '../src/memo/index.js'
+import { bothClocksNow, fsClockNow } from '../src/memo/index.js'
 
 const base = mkdtempSync(path.join(os.tmpdir(), 'vx-fs-clock-now-'))
 afterAll(() => rmSync(base, { recursive: true, force: true }))
@@ -36,5 +36,15 @@ describe('fsClockNow', () => {
     // A tie reads as after (an extra cycle, never a missed edit). A loaded
     // CI worker tied 1 of 200 where this host ties none; unfixed, 49 of 50.
     expect(ties).toBeLessThan(10)
+  })
+})
+
+describe('bothClocksNow', () => {
+  // Held up between the two, a generator's file read as changed after the key that read it.
+  it('reads both clocks again when the machine held it up between them', () => {
+    const times = [0, 50, 60, 61, 70]
+    expect(bothClocksNow(base, () => times.shift()!).atMs).toBe(61)
+    let n = 0
+    expect(bothClocksNow(base, () => (n += 100)).atMs).toBe(600)
   })
 })

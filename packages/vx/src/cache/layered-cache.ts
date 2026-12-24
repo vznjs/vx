@@ -34,6 +34,7 @@ import {
   type TaskMemo,
   type Uploaded,
 } from './layer.js'
+import { OutputMovedError } from './archive.js'
 import { RemoteLane, Stalled, type ResolvedRemote } from './remote-lane.js'
 import {
   savedDownloadBudgetMs,
@@ -266,6 +267,13 @@ export class LayeredCache implements CacheLayer {
   private readonly inflight = new Map<string, Promise<boolean>>()
   /** The run's: a task gives its slot away while it waits for a download. */
   lend?: (taskId: string, download: Promise<unknown>) => Promise<void>
+  /** Downloads tasks wait for, by task: one begun before its task had a slot lent none. */
+  private readonly downloading = new Map<string, Promise<unknown>>()
+  /** `taskId` has its slot now, and waits for the lookup begun before: it lends the slot too. */
+  async waitsWithSlot(taskId: string): Promise<void> {
+    const download = this.downloading.get(taskId)
+    if (download !== undefined) await this.lend?.(taskId, download)
+  }
 
   /**
    * Hashes whose local artifact came FROM a remote this run, mapped to how long
@@ -399,8 +407,16 @@ export class LayeredCache implements CacheLayer {
     // waits on the run's batch probe: a hit would pay two round trips before
     // its first byte.
     const pulled = this.awaitOrRun(hash, this.pullFromRemote(hash, ctx))
-    if (ctx !== undefined && this.lend !== undefined) await this.lend(ctx.taskId, pulled)
-    const ingested = await pulled
+    let ingested: boolean
+    if (ctx !== undefined && this.lend !== undefined) {
+      this.downloading.set(ctx.taskId, pulled)
+      try {
+        await this.lend(ctx.taskId, pulled)
+        ingested = await pulled
+      } finally {
+        this.downloading.delete(ctx.taskId)
+      }
+    } else ingested = await pulled
     if (!ingested) return null
 
     // Read past the local READ gate: the gate keeps PRE-EXISTING local entries
@@ -519,11 +535,13 @@ export class LayeredCache implements CacheLayer {
 
   /** When each task run in place of its download is over, by its stored time. */
   private readonly runsUntil: number[] = []
+  /** The run's `concurrency`. */
+  places = Number.POSITIVE_INFINITY
   private roomToRun(durationMs: number): boolean {
     const now = runTime()
     const free = this.runsUntil.findIndex((until) => until <= now)
     if (free !== -1) this.runsUntil[free] = now + durationMs
-    else if (this.runsUntil.length < os.availableParallelism())
+    else if (this.runsUntil.length < Math.min(this.places, os.availableParallelism()))
       this.runsUntil.push(now + durationMs)
     else return false
     return true
@@ -706,8 +724,10 @@ export class LayeredCache implements CacheLayer {
       try {
         packed = await this.local.packArtifactBytes(args)
       } catch (err) {
-        for (const lane of writable) lane.report('upload', hash, err)
         this.sent.set(hash, Promise.resolve(false))
+        // The run's to say: what is built on it is not saved either.
+        if (err instanceof OutputMovedError) throw err
+        for (const lane of writable) lane.report('upload', hash, err)
         return
       }
     }

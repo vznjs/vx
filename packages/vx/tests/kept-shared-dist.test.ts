@@ -199,6 +199,28 @@ it(
 )
 
 it(
+  'an uncached later task that writes over the files takes none from a kept folder',
+  async () => {
+    // Its record is in no outputs: cleared, the folder kept only what one edit made.
+    await setUp(`{ gen: ${task('js', "inputs: { files: ['src/**', 'inc.mjs'] },").replace(", '.rec-js'", '')},
+      build: { dependsOn: ['gen'],
+        exec: { command: 'for f in dist/*.js; do grep -q top $f || echo top >> $f; done' },
+        inputs: { files: [] }, outputs: { files: ['dist/**'] }, cache: false } }`)
+    await run()
+    const two = (await stat(path.join(app, 'dist/two.js'))).ino
+    await src('one', 'v2')
+    await run()
+    expect([dist(), holds('one.js'), holds('two.js')]).toEqual([
+      ['one.js', 'two.js'],
+      'v2\ntop',
+      'v1\ntop',
+    ])
+    expect((await stat(path.join(app, 'dist/two.js'))).ino).toBe(two)
+  },
+  TIMEOUT,
+)
+
+it(
   'an uncached later task that keeps its files writes them all once they were taken',
   async () => {
     await setUp(TWO.replace(/cache: true }\s*}$/, 'cache: false } }'))
@@ -356,6 +378,105 @@ it(
     await writeFile(path.join(app, 'last'), '3')
     expect(await run()).not.toContain('not saved')
     expect(dist()).toEqual(['.z', 'c', 'one.js', 'z'])
+  },
+  TIMEOUT,
+)
+
+// Such a run writes the page again and saves nothing, or not for the tasks left
+// out: no entry held it as it lay, and the folder went, though the compiler's
+// undeclared record still called its files built.
+for (const flag of ['--no-cache', '--exclude-dependencies'])
+  it(
+    `a page a later task wrote in a ${flag} run takes no file of the kept task along`,
+    async () => {
+      await setUp(`{
+        js: { cache: true, inputs: { files: ['src/**'] }, exec: { command: 'bun inc.mjs js .rec-js' },
+          outputs: { files: ['dist/**'], clean: false } },
+        build: { dependsOn: ['js'], cache: true, exec: { command: 'mkdir -p dist; echo p > dist/p.html' },
+          inputs: { files: [] }, outputs: { files: ['dist/*.html'] } },
+      }`)
+      await run()
+      await src('one', 'v2')
+      const r = await vx(root, ['run', 'packages/app#build', flag])
+      expect(r.code, r.text).toBe(0)
+      await src('one', 'v3')
+      await run()
+      expect(dist()).toEqual(['one.js', 'p.html', 'two.js'])
+      expect(holds('one.js')).toBe('v3')
+      await rm(path.join(app, 'dist'), { recursive: true })
+      await run()
+      expect(dist()).toEqual(['one.js', 'p.html', 'two.js'])
+    },
+    TIMEOUT,
+  )
+
+it(
+  'three tasks over one committed folder: an undone edit leaves its page',
+  async () => {
+    await setUp(`{
+      copy: ${PLAIN('', 'mkdir -p dist; echo c > dist/c')},
+      js: ${task('js', "dependsOn: ['copy'], inputs: { files: ['src/**'] },").replaceAll('.rec-js', 'dist/.rec')},
+      build: ${PLAIN("dependsOn: ['js'],", 'for f in dist/*.js; do cat $f > .t; cat .t > $f; done; rm .t')},
+    }`)
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    await run()
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    await src('two', 'v2')
+    await run()
+    await src('two', 'v1')
+    await src('one', 'v3')
+    await run()
+    expect([holds('one.js'), holds('two.js')]).toEqual(['v3', 'v1'])
+  },
+  TIMEOUT,
+)
+
+it.each(['dist/.rec-', '.rec-'])(
+  'a committed folder two kept tasks share comes back whole each time it is deleted (record: %s)',
+  async (rec) => {
+    const kept = (ext: string, more: string): string => task(ext, more).replaceAll('.rec-', rec)
+    await setUp(`{
+      js: ${kept('js', "inputs: { files: ['src/**'] },")},
+      build: ${kept('d', "dependsOn: ['js'], inputs: { files: ['src/**', 'types/**'] },")},
+    }`)
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    await run()
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    await src('one', 'v2')
+    await run()
+    for (const _ of [1, 2, 3]) {
+      await rm(path.join(app, 'dist'), { recursive: true })
+      await run()
+      expect(dist().filter((f) => !f.startsWith('.'))).toEqual([
+        'one.d',
+        'one.js',
+        'two.d',
+        'two.js',
+      ])
+    }
+  },
+  TIMEOUT,
+)
+
+it(
+  'a committed page whose source is deleted and put back is built again',
+  async () => {
+    await setUp(
+      `{ build: ${task('js', "inputs: { files: ['src/**'] },").replaceAll('.rec-js', 'dist/.rec')} }`,
+    )
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    await run()
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    await src('two', 'v2')
+    await run()
+    await unlink(path.join(app, 'src/two'))
+    await run()
+    await src('two', 'v1')
+    await run()
+    expect(dist()).toEqual(['.rec', 'one.js', 'two.js'])
   },
   TIMEOUT,
 )

@@ -69,6 +69,23 @@ export function fsClockNow(dir: string): number {
   return stampIn(dir) ?? Date.now() - lagMs
 }
 
+/**
+ * One moment on the file system's clock (`at`) and on `Date.now()` (`atMs`),
+ * for times of the one read on the other. Held up between the two reads by a
+ * busy machine, a file written before the moment read as written after it: read again.
+ */
+export function bothClocksNow(
+  dir: string,
+  now: () => number = Date.now,
+): { at: number; atMs: number } {
+  for (let tries = 3; ; tries--) {
+    const before = now()
+    const at = fsClockNow(dir)
+    const atMs = now()
+    if (atMs - before < FS_CLOCK_TICK_MS / 2 || tries === 1) return { at, atMs }
+  }
+}
+
 /** The file `stampIn` writes: open, already unlinked, in `dir`. */
 let held: { dir: string; fd: number } | undefined
 const BYTE = new Uint8Array(1)

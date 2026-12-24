@@ -150,6 +150,27 @@ it('says a trigger GitLab refused, by status and body', async () => {
   )
 })
 
+// One 502 from the CI's API ended the run before a worker had started.
+it('triggers again after GitLab failed', async () => {
+  const answers = [502, 504]
+  reply = () => {
+    const status = answers.shift()
+    return status === undefined
+      ? Response.json({ id: 1 }, { status: 201 })
+      : new Response(null, { status })
+  }
+  await gitlab().spawn(worker)
+  expect(calls).toHaveLength(3)
+  // Not past the run's end.
+  reply = () => new Response(null, { status: 502 })
+  const adapter = gitlab()
+  const sent = adapter.spawn(worker)
+  await Bun.sleep(100)
+  await adapter.close!()
+  await sent
+  expect(calls).toHaveLength(4)
+})
+
 // GitLab.com's new projects let no one set pipeline variables (17.7): every
 // trigger failed with GitLab's words alone, which name no setting.
 it('says where to let the job set pipeline variables when GitLab refuses them', async () => {

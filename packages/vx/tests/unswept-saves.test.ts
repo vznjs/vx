@@ -4,6 +4,7 @@
 import { existsSync } from 'node:fs'
 import { readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { Database } from 'bun:sqlite'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
 import { BIN, vx } from './helpers/vx.js'
 import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
@@ -78,6 +79,19 @@ async function savedNotEnded(edit: boolean, file = 'a'): Promise<Bun.Subprocess>
   await Bun.sleep(700)
   return proc
 }
+/** Both saves are in the store, `looked` at again too: a busy machine takes longer than any fixed wait. */
+async function stored(looked: boolean): Promise<void> {
+  const [file] = [...new Bun.Glob('vx/stores/*/store.db').scanSync({ cwd: `${root}-home` })]
+  const db = new Database(`${root}-home/${file!}`, { readonly: true })
+  try {
+    const rows = db.query<{ n: number }, []>(
+      `SELECT count(*) AS n FROM entries${looked ? ' WHERE unswept IS NULL' : ''}`,
+    )
+    while (rows.get()!.n < 2) await Bun.sleep(20)
+  } finally {
+    db.close()
+  }
+}
 const kill = async (proc: Bun.Subprocess): Promise<void> => {
   proc.kill('SIGKILL')
   await proc.exited
@@ -100,7 +114,9 @@ it('a killed run leaves no build of a file added and gone since', async () => {
 }, 30_000)
 
 it('what a killed run saved, with nothing moved, is kept', async () => {
-  await kill(await savedNotEnded(false))
+  const proc = await savedNotEnded(false)
+  await stored(false)
+  await kill(proc)
   await rm(at('packages/app/ran'))
   await run(root)
   expect(existsSync(at('packages/app/ran'))).toBe(false)
@@ -109,7 +125,9 @@ it('what a killed run saved, with nothing moved, is kept', async () => {
 it('what a killed run saved is kept whatever became of the files since', async () => {
   // Each looked at soon after its save: a fresh clone, or a deleted `dist`,
   // leaves the next run nothing to tell an edit by.
-  await kill(await savedNotEnded(false))
+  const proc = await savedNotEnded(false)
+  await stored(true)
+  await kill(proc)
   await rm(at('packages/app/ran'))
   await rm(at('packages/app/dist'), { recursive: true })
   await writeFile(at('packages/lib/src/a'), 'one\n')

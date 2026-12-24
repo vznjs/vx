@@ -530,6 +530,12 @@ export interface CacheLayer {
      * (`copyOf`) of the one a remote holds.
      */
     held?: boolean
+    /**
+     * An output written over since the task left it, or undefined. Asked once
+     * the files to pack are looked at: a save may wait in a queue, and what
+     * `git checkout` put there meanwhile is no output of the task's.
+     */
+    writtenOver?: () => string | undefined
   }): Promise<void>
   /**
    * Adopt an artifact produced elsewhere (a remote hit): stream it to

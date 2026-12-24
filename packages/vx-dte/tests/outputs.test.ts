@@ -2,6 +2,7 @@ import * as fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, expect, it, mock } from 'bun:test'
+import { lastOf } from '../src/worker.js'
 
 const read: string[] = []
 const realReaddir = fs.readdir
@@ -170,8 +171,9 @@ it('names the files of a node_modules under an output’s own folder, never the 
   expect(await of('**/*.js')).toEqual(['n/a.js'])
 })
 
-// An entry keeps empty folders: an old build's came back with every hit.
-it('prunes what a clear emptied under an output whose first folder is a wildcard', async () => {
+// An entry keeps empty folders: an old build's came back with every hit. The
+// folder itself goes only for an output that names it, as core's clean does.
+it('prunes what a clear emptied, as core prunes it', async () => {
   const at = path.join(root, 'w')
   for (const d of ['build-web/old', 'src/empty'])
     await fs.mkdir(path.join(at, d), { recursive: true })
@@ -179,7 +181,14 @@ it('prunes what a clear emptied under an output whose first folder is a wildcard
   const empty: string[] = []
   await outputFiles(root, 'w', outputs, empty)
   await pruneDirs(root, 'w', outputs, [], [], empty, () => false)
-  expect((await fs.readdir(at, { recursive: true })).sort()).toEqual(['src', 'src/empty'])
+  expect((await fs.readdir(at, { recursive: true })).sort()).toEqual([
+    'build-web',
+    'src',
+    'src/empty',
+  ])
+  const whole = { files: ['src'], workspaceFiles: [] }
+  await pruneDirs(root, 'w', whole, [], [], ['w/src/empty'], () => false)
+  expect(await fs.readdir(at)).toEqual(['build-web'])
 })
 
 // A root codegen's `packages/app/gen/**`: every package is nested in the root project, so none was cleared, and a
@@ -207,4 +216,16 @@ it('fails on a folder the disk fails to list', async () => {
     'EIO',
   )
   failing = undefined
+})
+
+it('sends the last lines of a stopped task that fit, from a line’s start', () => {
+  const line = (text: string) => ({ text, err: false })
+  const log = [line('one\n'), line('two\n'), line('three\n')]
+  expect(lastOf(log, 1_000)).toEqual(log)
+  const last = lastOf(log, 80)
+  expect(last[0]!.text).toContain('left out')
+  expect(last.at(-1)).toEqual(line('three\n'))
+  // One chunk longer than all that fits.
+  const [, tail] = lastOf([line(`${'x'.repeat(1_000)}\nend\n`)], 80)
+  expect(tail).toEqual(line('end\n'))
 })

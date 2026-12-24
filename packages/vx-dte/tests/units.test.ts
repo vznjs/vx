@@ -1329,9 +1329,11 @@ function fakeArtifacts() {
   const shared: string[] = []
   const artifacts: TaskArtifacts = {
     async save() {},
-    async restore(key) {
+    async restore(key, task) {
       restored.push(key)
-      return saved.get(key) ?? null
+      const log = saved.get(key) ?? null
+      if (log !== null) await task.before?.()
+      return log
     },
     async output(key) {
       return saved.get(key) ?? null
@@ -4816,10 +4818,17 @@ for (const sent of [true, false]) {
         let release = (): void => {}
         const gate = new Promise<void>((r) => (release = r))
         const restore = h.store.artifacts.restore.bind(h.store.artifacts)
+        const asked: string[] = []
         h.store.artifacts.restore = async (key, task) => {
+          asked.push(task.id)
           if (task.id === 'g') await gate
-          laid.push(task.id)
-          return restore(key, task)
+          return restore(key, {
+            ...task,
+            async before() {
+              await task.before?.()
+              laid.push(task.id)
+            },
+          })
         }
         const a = await h.worker(2, 'a')
         const g = h.o.execute({ ...h.req('g'), download: 'trailing' })
@@ -4844,7 +4853,8 @@ for (const sent of [true, false]) {
         expect(await a.batches()).toEqual([['u']])
         await a.finish('u', runKey(R, 'u'))
         await Bun.sleep(100)
-        expect(laid).toEqual([])
+        // Downloaded meanwhile: one after another, a chain took the sum of them.
+        expect([asked, laid]).toEqual([['g', 'u'], []])
         release()
         if (res.outputs?.kind === 'trailing') await res.outputs.landed
         await u
@@ -5685,8 +5695,9 @@ it('a worker restores a dependency again after a task cleared its files', async 
         async resend() {
           return false
         },
-        async restore() {
+        async restore(_key, task) {
           restores++
+          await task.before?.()
           await mkdir(path.join(root, 'p/dist'), { recursive: true })
           await writeFile(path.join(root, 'p/dist/a.txt'), 'd')
           return []
@@ -5791,7 +5802,8 @@ it('a worker lays a dependency’s outputs exactly as its entry holds them', asy
         async resend() {
           return false
         },
-        async restore(key) {
+        async restore(key, task) {
+          await task.before?.()
           await mkdir(path.join(root, 'p/dist/types'), { recursive: true })
           await writeFile(
             path.join(root, key === 'k-d' ? 'p/dist/a.txt' : 'p/dist/types/t.d.ts'),
@@ -5848,6 +5860,109 @@ it('a worker lays a dependency’s outputs exactly as its entry holds them', asy
       0,
       'p/dist/a.txt\np/dist/types/t.d.ts\n',
     ])
+  } finally {
+    await served.stop()
+  }
+})
+
+it('a worker asks for its dependencies’ entries at once and lays them in order', async () => {
+  const root = await tmp()
+  await mkdir(path.join(root, 'p/dist'), { recursive: true })
+  await mkdir(path.join(root, 'p/n/dist'), { recursive: true })
+  await mkdir(path.join(root, 'p/dist/types'), { recursive: true })
+  await writeFile(path.join(root, 'p/dist/stale.txt'), 'old')
+  await writeFile(path.join(root, 'p/dist/types/stale.d.ts'), 'old')
+  await writeFile(path.join(root, 'p/n/dist/kept.txt'), 'nested')
+  const seen: string[] = []
+  const second = Promise.withResolvers<void>()
+  const served = servedRelay()
+  try {
+    const o = sealOrchestrator(
+      await join(served.url, R, 'orchestrator', null, undefined),
+      R,
+      secretProof('s'),
+    )
+    const code = runWorker({
+      relay: served.url,
+      run: R,
+      root,
+      token: async () => undefined,
+      proof: secretProof('s'),
+      artifacts: () => ({
+        async save() {},
+        async output() {
+          return null
+        },
+        async share() {
+          return false
+        },
+        async resend() {
+          return false
+        },
+        async restore(key, task) {
+          seen.push(`ask ${key}`)
+          // The first one's download ends only after the second's is asked for.
+          if (key === 'k-d') await Promise.race([second.promise, Bun.sleep(1000)])
+          else second.resolve()
+          await task.before?.()
+          seen.push(`lay ${key}`)
+          await mkdir(path.join(root, 'p/dist/types'), { recursive: true })
+          await writeFile(
+            path.join(root, key === 'k-d' ? 'p/dist/a.txt' : 'p/dist/types/t.d.ts'),
+            'd',
+          )
+          return []
+        },
+      }),
+    })
+    const order = {
+      task: 't',
+      runKey: runKey(R, 't'),
+      deps: [
+        {
+          task: 'd',
+          key: 'k-d',
+          project: 'p',
+          outputs: { files: ['**/dist/**'], workspaceFiles: [] },
+          nested: ['p/n'],
+        },
+        // Over the first's outputs, as an additive task's are.
+        {
+          task: 'd2',
+          key: 'k-d2',
+          project: 'p',
+          outputs: { files: ['dist/types/**'], workspaceFiles: [] },
+          nested: [],
+        },
+      ],
+      nested: [],
+      command: 'find p/dist -type f | sort > seen.txt && test -f p/n/dist/kept.txt',
+      cwd: '',
+      project: '',
+      env: {},
+      outputs: { files: [], workspaceFiles: [] },
+      cores: 1,
+      memory: 0,
+    } as unknown as RunOrder
+    let end: number | undefined
+    for (let i = 0; i < 100 && end === undefined; i++) {
+      for (const { from, body } of flat(await o.poll())) {
+        const m = body as { type: string; id?: string; result?: { exitCode: number } }
+        if (from === 'relay' && m.type === 'joined') {
+          await o.send(m.id!, { type: 'welcome', name: 'a', cache: { refs: [], lent: {} } })
+          await o.send(m.id!, { type: 'batch', n: 1, root, realRoot: root, tasks: [order] })
+        } else if (m.type === 'end') {
+          end = m.result!.exitCode
+          await o.send(from, { type: 'exit' })
+        }
+      }
+    }
+    expect(await code).toBe(0)
+    expect([end, await readFile(path.join(root, 'seen.txt'), 'utf8')]).toEqual([
+      0,
+      'p/dist/a.txt\np/dist/types/t.d.ts\n',
+    ])
+    expect(seen).toEqual(['ask k-d', 'ask k-d2', 'lay k-d', 'lay k-d2'])
   } finally {
     await served.stop()
   }
@@ -5934,7 +6049,8 @@ it('a worker removes empty folders under outputs, as a hit or a clean here does'
         async resend() {
           return false
         },
-        async restore() {
+        async restore(_key, task) {
+          await task.before?.()
           await writeFile(path.join(root, 'p/dist/a.txt'), 'd')
           return []
         },

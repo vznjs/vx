@@ -103,6 +103,8 @@ export interface TaskNode {
    * `deps`, so a key is the same whatever the selection.
    */
   excludedUpstream?: TaskOutcome[]
+  /** Of `excludedUpstream`, groups looked through, the tasks with outputs: this disk alone has their files. */
+  excludedMakers?: string[]
   /**
    * Folders inside `projectDir` its outputs never reach, absolute: every nested
    * project of the workspace, in the run or not, and every nested workspace.
@@ -2342,6 +2344,8 @@ interface Overlap {
   ) => UserError
   /** The refusal when the reader depends on the writer unfolded, yet `glob` keys none of the output. */
   unkeyed: (reader: TaskNode, glob: string, unknown: boolean) => UserError
+  /** The error for a reader that leaves out of its key a writer whose files stay on another machine. */
+  remote: (reader: TaskNode) => UserError
 }
 
 /** Each overlapped output, root-relative, and what reads it, by glob list and field. */
@@ -2382,8 +2386,30 @@ function refuseOverlaps(
   // ignores unless the glob names the ignored path. Found from what each reader
   // leaves out, usually nothing: every reader against every output was N².
   const decoupled = new Map<Overlap, Set<TaskNode>>()
+  const decouple = (o: Overlap, reader: TaskNode): void => {
+    const list = decoupled.get(o)
+    if (list === undefined) decoupled.set(o, new Set([reader]))
+    else list.add(reader)
+  }
+  // A few reads a task are asked pair by pair: all that lies below each reader
+  // was 7 of 11 s for 6,000 packages reading their dependencies' `dist`.
+  let pairs = 0
+  for (const by of found.values()) for (const o of by.values()) pairs += o.readers.length
+  const few = pairs <= 8 * nodes.size
+  if (few && leaving.size > 0)
+    for (const by of found.values())
+      for (const o of by.values())
+        for (const reader of o.readers)
+          if (
+            leaving.has(reader.id) &&
+            reader.config.inputs !== undefined &&
+            !o.back(reader) &&
+            dependsOn(reader, o.writer) &&
+            !folds(reader, o.writer)
+          )
+            decouple(o, reader)
   const byWriter = new Map<string, Overlap[]>()
-  if (leaving.size > 0)
+  if (!few && leaving.size > 0)
     for (const by of found.values())
       for (const o of by.values()) {
         const list = byWriter.get(o.writer.id)
@@ -2397,15 +2423,13 @@ function refuseOverlaps(
     if (set === undefined) readersOf.set(o.readers, (set = new Set(o.readers)))
     return set.has(reader)
   }
-  for (const id of leaving) {
+  for (const id of few ? [] : leaving) {
     const reader = nodes.get(id)!
     if (reader.config.inputs === undefined) continue
     for (const w of leftOut(reader))
       for (const o of byWriter.get(w) ?? []) {
         if (!reads(o, reader) || o.back(reader)) continue
-        const list = decoupled.get(o)
-        if (list === undefined) decoupled.set(o, new Set([reader]))
-        else list.add(reader)
+        decouple(o, reader)
       }
   }
   const refuseLeft = (o: Overlap, reader: TaskNode, left: 'keyed' | 'folded' | 'neither'): void =>
@@ -2468,7 +2492,14 @@ function refuseOverlaps(
         o.reach.some((r) => afterWildcard(r.glob).some((seg) => hidden.includes(seg)))
       if (!reached && !spelled) continue
       // What leaving the writer out of the key, or folding it, would do.
-      const left = blindOf(g, o) === undefined ? 'keyed' : pass.has(g) ? 'folded' : 'neither'
+      // Nor may its key hash the bytes of one whose files never come here.
+      const left = neverWritesLocally(o.writer)
+        ? 'neither'
+        : blindOf(g, o) === undefined
+          ? 'keyed'
+          : pass.has(g)
+            ? 'folded'
+            : 'neither'
       for (const reader of leftOf(o))
         // A reader whose key folds the writer needs none of its bytes.
         if (reached || !dependsOn(reader, o.writer)) refuseLeft(o, reader, left)
@@ -2478,6 +2509,12 @@ function refuseOverlaps(
     for (const o of by.values()) {
       const readers = decoupled.get(o)
       if (readers === undefined) continue
+      // Listed here, where the writer's files never are, its key named none of
+      // them and never moved: the first result was a hit whatever they became.
+      if (neverWritesLocally(o.writer)) {
+        for (const reader of readers) refuse(o.remote(reader))
+        continue
+      }
       const blind = blindOf(g, o)
       if (blind === undefined) continue
       for (const reader of readers) refuse(o.unkeyed(reader, blind, !pass.has(g)))
@@ -2585,6 +2622,9 @@ function reachability(
   return {
     closure,
     reaches: (from, to) => {
+      // Kept short: a task over every package has them all as its next.
+      const near = next(from)
+      if (near.length <= 64 && nodes.has(to) && near.includes(to)) return true
       const times = asked.get(from) ?? 0
       asked.set(from, times + 1)
       // One task that reads every package's output asks once for each.
@@ -2840,6 +2880,15 @@ function readsOutputs(
             'VX_E_INPUT_IS_OUTPUT',
           )
         },
+        remote: (task) =>
+          new UserError(
+            `${task.id} reads ${JSON.stringify(gi.slice(at.length))} in inputs.${field}, which matches ` +
+              `${writer.node.id}'s output ${shown} — ${writer.node.id} is exec.remote: 'only', so its files ` +
+              `never come to this machine and ${task.id}'s key never sees them. Drop that entry, and fold ` +
+              `${task.deps.includes(writer.node.id) ? writer.node.id : `the dependency it reaches ${writer.node.id} through`} ` +
+              `into its inputs.tasks.`,
+            'VX_E_INPUT_IS_OUTPUT',
+          ),
         unkeyed: (task, glob, unknown) => {
           const fixes = [
             // A name with no folder of its own (`**/*.gen.ts`) is walked nowhere: only folding keys it.

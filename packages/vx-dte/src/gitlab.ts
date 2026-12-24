@@ -9,6 +9,7 @@
 
 import { refuseUnknownOptions, type PluginOptionKinds, ui } from '@vzn/vx'
 import type { DteAdapter, WorkerSpawn } from './plugin.js'
+import { sendAgain } from './host.js'
 import { printable } from './printable.js'
 
 export interface GitlabOptions {
@@ -27,6 +28,8 @@ export function gitlab(options: GitlabOptions = {}): DteAdapter {
   const watched = new Map<number, Map<number, WorkerSpawn>>()
   let watch: ReturnType<typeof setTimeout> | undefined
   let closed = false
+  /** Settled as the run ends: no trigger is tried past it. */
+  const over = Promise.withResolvers<void>()
   let warned = false
   const look = (ms: number): void => {
     watch = setTimeout(() => {
@@ -68,7 +71,7 @@ export function gitlab(options: GitlabOptions = {}): DteAdapter {
         const workers: WorkerSpawn[] = []
         const sent = Promise.resolve().then(() => {
           if (waves.get(a.size) === mine) waves.delete(a.size)
-          return trigger(workers).then((id) => {
+          return trigger(workers, over.promise).then((id) => {
             if (id === undefined || closed) return
             watched.set(id, new Map(workers.map((w) => [slotOf(w), w])))
             if (watch === undefined) look(WATCH_FIRST_MS)
@@ -100,6 +103,7 @@ export function gitlab(options: GitlabOptions = {}): DteAdapter {
 
     async close() {
       closed = true
+      over.resolve()
       clearTimeout(watch)
     },
   }
@@ -135,7 +139,10 @@ async function jobsOf(id: number): Promise<GitlabJob[]> {
 }
 
 /** One pipeline for a wave of one size's workers. */
-async function trigger(workers: readonly WorkerSpawn[]): Promise<number | undefined> {
+async function trigger(
+  workers: readonly WorkerSpawn[],
+  over: Promise<void>,
+): Promise<number | undefined> {
   const { CI_API_V4_URL: base, CI_PROJECT_ID: project, CI_JOB_TOKEN: token } = process.env
   if (!base || !project || !token) {
     const missing = Object.entries({
@@ -172,11 +179,17 @@ async function trigger(workers: readonly WorkerSpawn[]): Promise<number | undefi
     form.set('token', token)
     form.set('ref', refs[i]!)
     for (const [k, v] of Object.entries(vars)) form.set(`variables[${k}]`, v)
-    const res = await fetch(`${base}/projects/${project}/trigger/pipeline`, {
-      method: 'POST',
-      body: form,
-      signal: AbortSignal.timeout(10_000),
-    })
+    const res = await sendAgain(
+      () =>
+        fetch(`${base}/projects/${project}/trigger/pipeline`, {
+          method: 'POST',
+          body: form,
+          signal: AbortSignal.timeout(10_000),
+        }),
+      over,
+    )
+    // The run ended meanwhile: it needs no worker.
+    if (res === undefined) return undefined
     if (res.ok) {
       // quiet: an answer naming no pipeline leaves its jobs unwatched
       const said = (await res.json().catch(() => undefined)) as { id?: unknown } | null | undefined

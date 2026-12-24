@@ -590,6 +590,48 @@ export function underHeads(
   snapshot: readonly string[],
   heads: readonly string[],
 ): readonly string[] {
+  const list = sortedOnce(snapshot)
+  const at = new Set<number>()
+  for (const head of heads) {
+    addAbove(list, head, at)
+    addExact(list, head, at)
+    // `/` sorts after `-` and `.`: `dir-x` lies between `dir` and `dir/a`.
+    const end = lowerBoundOf(list, `${head}0`)
+    for (let i = lowerBoundOf(list, `${head}/`); i < end; i++) at.add(i)
+  }
+  return picksOf(list, at)
+}
+
+/** The same for `starts` of any length (`scanPrefixes`): the paths that begin with one, and those above it. */
+export function startingWith(
+  snapshot: readonly string[],
+  starts: readonly string[],
+): readonly string[] {
+  const list = sortedOnce(snapshot)
+  const at = new Set<number>()
+  for (const start of starts) {
+    addAbove(list, start, at)
+    for (let i = lowerBoundOf(list, start); list[i]?.startsWith(start) === true; i++) at.add(i)
+  }
+  return picksOf(list, at)
+}
+
+function picksOf(list: readonly string[], at: ReadonlySet<number>): readonly string[] {
+  return [...at].sort((x, y) => x - y).map((i) => list[i]!)
+}
+
+function addExact(list: readonly string[], rel: string, at: Set<number>): void {
+  // A path listed twice (tracked and untracked spellings) is taken once each.
+  for (let i = lowerBoundOf(list, rel); list[i] === rel; i++) at.add(i)
+}
+
+/** The folders above `rel`: git lists a linked one as a path. */
+function addAbove(list: readonly string[], rel: string, at: Set<number>): void {
+  for (let i = rel.lastIndexOf('/'); i > 0; i = rel.lastIndexOf('/', i - 1))
+    addExact(list, rel.slice(0, i), at)
+}
+
+function sortedOnce(snapshot: readonly string[]): readonly string[] {
   let ordered = sortedMemo.get(snapshot)
   if (ordered === undefined) {
     let sorted = true
@@ -602,23 +644,7 @@ export function underHeads(
     ordered = sorted ? snapshot : [...snapshot].sort()
     sortedMemo.set(snapshot, ordered)
   }
-  const list = ordered
-  const lowerBound = (key: string): number => lowerBoundOf(list, key)
-  const at = new Set<number>()
-  const exact = (rel: string): void => {
-    let i = lowerBound(rel)
-    // A path listed twice (tracked and untracked spellings) is taken once each.
-    for (; list[i] === rel; i++) at.add(i)
-  }
-  for (const head of heads) {
-    for (let i = head.lastIndexOf('/'); i > 0; i = head.lastIndexOf('/', i - 1))
-      exact(head.slice(0, i))
-    exact(head)
-    // `/` sorts after `-` and `.`: `dir-x` lies between `dir` and `dir/a`.
-    const end = lowerBound(`${head}0`)
-    for (let i = lowerBound(`${head}/`); i < end; i++) at.add(i)
-  }
-  return [...at].sort((x, y) => x - y).map((i) => list[i]!)
+  return ordered
 }
 
 const sortedMemo = new WeakMap<readonly string[], readonly string[]>()
@@ -1594,7 +1620,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     snapshot: readonly string[],
     key: string,
     takes: (rel: string) => boolean,
-    heads?: readonly string[],
+    /** `WsPlan.scan`. */
+    scan: readonly string[] | null = null,
   ): string | undefined {
     if (this.get(root) !== snapshot) return
     // A marked path the declaration takes moved it, and its task lists the
@@ -1620,7 +1647,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     const now = Date.now()
     let joined = ''
     let refused = false
-    for (const rel of heads === undefined ? snapshot : underHeads(snapshot, heads)) {
+    for (const rel of scan === null ? snapshot : startingWith(snapshot, scan)) {
       if (!takes(rel)) continue
       let record = records.get(rel)
       if (record === undefined) {
@@ -1812,6 +1839,22 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   }
 
   /**
+   * When the git command that holds the index's lock now took it (ms), or
+   * undefined. `until`: it has written its index there, so no file after that
+   * is its own (`git commit -a` holds the lock while its editor is open).
+   */
+  indexLocked(): { at: number; until: number } | undefined {
+    if (this.listedIndex === undefined) return undefined
+    const lock = lstatOrAbsent(`${this.listedIndex.file}.lock`)
+    if (lock === undefined) return undefined
+    return {
+      // Zero where the disk keeps no such time.
+      at: lock.birthtimeMs || lock.mtimeMs,
+      until: lock.size === 0 ? Number.POSITIVE_INFINITY : lock.mtimeMs,
+    }
+  }
+
+  /**
    * The index's own time (ms) while no git command holds its lock, else
    * undefined. A checkout writes its files under that lock and dates the index
    * after them: a file written after this time and before the look is not git's.
@@ -1819,8 +1862,9 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   indexAtRest(): number | undefined {
     if (this.listedIndex === undefined) return undefined
     const { file } = this.listedIndex
-    const st = lstatOrAbsent(file)
-    return lstatOrAbsent(`${file}.lock`) === undefined ? st?.mtimeMs : undefined
+    // The lock first: a checkout that ends between the two looks shows its new time.
+    if (lstatOrAbsent(`${file}.lock`) !== undefined) return undefined
+    return lstatOrAbsent(file)?.mtimeMs
   }
 
   /**
@@ -4335,7 +4379,9 @@ function eachBlob(
     const facts = repoFacts(dir)
     if (facts === null) throw new Error(`git could not give ${abs} as committed: no repository`)
     let repo = repos.get(facts.gitDir)
-    if (repo === undefined) repos.set(facts.gitDir, (repo = { dir, blobs: [] }))
+    // Asked from the top: an output folder may go meanwhile (`rm -rf dist`).
+    const top = facts.prefix === '' ? dir : path.resolve(dir, facts.prefix.replace(/[^/]+/g, '..'))
+    if (repo === undefined) repos.set(facts.gitDir, (repo = { dir: top, blobs: [] }))
     // `--path` is the top's, whatever the cwd: an attribute file below it
     // names the filters.
     repo.blobs.push({ abs, held, oid, at: `${facts.prefix}${path.basename(abs)}` })
@@ -4369,7 +4415,7 @@ export async function recordedByGit(
     let out: string
     try {
       const proc = Bun.spawn({
-        cmd: [executablePath('git'), 'ls-files', '-s', '-z', '--debug', '--', '.'],
+        cmd: gitOf(dir, group, 'ls-files', '-s', '-z', '--debug'),
         env: listingEnv(dir, workspaceRoot),
         cwd: dir,
         stdout: 'pipe',
@@ -4434,7 +4480,7 @@ export async function writtenByGit(
 }
 
 /**
- * The first of `outputs` a commit that came in (a pull, a checkout of a
+ * The ones of `was` and `found` a commit that came in (a pull, a checkout of a
  * branch) changed, added or removed since the listing, or left in conflict.
  * `was`: absolute path → the OID it had; `found`: the ones on disk now. What
  * is staged and in no commit is an `add`, maybe the command's own. A file of
@@ -4446,7 +4492,7 @@ export function broughtByGit(
   was: ReadonlyMap<string, string>,
   found: readonly string[],
   moved: () => boolean,
-): string | undefined {
+): string[] {
   const ask = (...args: string[]): string | undefined => {
     const proc = Bun.spawnSync({
       cmd: [executablePath('git'), ...args, '--', '.'],
@@ -4459,13 +4505,13 @@ export function broughtByGit(
   }
   const listed = ask('ls-files', '-s', '-z')
   const changes = ask('diff-index', '--cached', '--name-status', '--relative', '-z', 'HEAD')
-  if (listed === undefined || changes === undefined) return undefined
+  if (listed === undefined || changes === undefined) return []
   const { oids, gitlinks } = parseLsFilesOutput(listed, new Set())
   // `<status>\0<path>\0`
   const staged = new Map<string, string>()
   const fields = changes.split('\0')
   for (let i = 0; i + 1 < fields.length; i += 2) staged.set(fields[i + 1]!, fields[i]!)
-  return [...was.keys(), ...found].find((abs) => {
+  return [...was.keys(), ...found].filter((abs) => {
     const rel = relPosix(workspaceRoot, abs)
     if (staged.has(rel)) return staged.get(rel) === 'U'
     if (oids.get(rel) === was.get(abs) || !moved()) return false
@@ -4478,17 +4524,7 @@ export function stagedOnly(workspaceRoot: string, files: Iterable<string>): Set<
   const out = new Set<string>()
   for (const [dir, group] of byRepo(workspaceRoot, files)) {
     const proc = Bun.spawnSync({
-      cmd: [
-        executablePath('git'),
-        'diff-index',
-        '--cached',
-        '--name-only',
-        '--relative',
-        '-z',
-        'HEAD',
-        '--',
-        '.',
-      ],
+      cmd: gitOf(dir, group, 'diff-index', '--cached', '--name-only', '--relative', '-z', 'HEAD'),
       env: listingEnv(dir, workspaceRoot),
       cwd: dir,
       stdout: 'pipe',
@@ -4499,6 +4535,16 @@ export function stagedOnly(workspaceRoot: string, files: Iterable<string>): Set<
     for (const f of group) if (names.has(relPosix(dir, f))) out.add(f)
   }
   return out
+}
+
+/** Past this many files git is asked for their whole folder: it compares each path with each name. */
+const NAMED_FILES = 100
+
+/** `git <args>` in `dir` for `files` (absolute) by name: a task that writes at both ends of a big repository had all of it listed. */
+function gitOf(dir: string, files: readonly string[], ...args: string[]): string[] {
+  const git = executablePath('git')
+  if (files.length > NAMED_FILES) return [git, ...args, '--', '.']
+  return [git, '--literal-pathspecs', ...args, '--', ...files.map((f) => relPosix(dir, f))]
 }
 
 /**
@@ -4536,7 +4582,7 @@ export function indexOids(workspaceRoot: string, files: readonly string[]): Map<
   const out = new Map<string, string>()
   for (const [dir, group] of byRepo(workspaceRoot, files)) {
     const proc = Bun.spawnSync({
-      cmd: [executablePath('git'), 'ls-files', '-s', '-z', '--', '.'],
+      cmd: gitOf(dir, group, 'ls-files', '-s', '-z'),
       env: listingEnv(dir, workspaceRoot),
       cwd: dir,
       stdout: 'pipe',
@@ -4612,6 +4658,7 @@ function writeIndexBlob(b: IndexBlob, bytes: Uint8Array): void {
   // The mode a checkout gives it: the index's, under the umask.
   const want = (b.held.startsWith('100755:') ? 0o777 : 0o666) & ~peekUmask()
   const temp = `${b.abs}.vx-${process.pid}-${Date.now().toString(36)}`
+  mkdirSync(path.dirname(b.abs), { recursive: true })
   try {
     // A link's blob is its target.
     if (b.held.startsWith('120000:')) symlinkSync(new TextDecoder().decode(bytes), temp)

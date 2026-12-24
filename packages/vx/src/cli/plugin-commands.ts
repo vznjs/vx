@@ -294,7 +294,8 @@ async function openVerbRemotes(
  */
 function lazyArtifacts(open: () => Promise<TaskArtifacts>): Required<TaskArtifacts> {
   let opened: Promise<TaskArtifacts> | undefined
-  const artifacts = (): Promise<TaskArtifacts> => (opened ??= open())
+  let ready: TaskArtifacts | undefined
+  const artifacts = (): Promise<TaskArtifacts> => (opened ??= open().then((a) => (ready = a)))
   return {
     save: async (key, task, run) => (await artifacts()).save(key, task, run),
     restore: async (key, task) => (await artifacts()).restore(key, task),
@@ -312,6 +313,8 @@ function lazyArtifacts(open: () => Promise<TaskArtifacts>): Required<TaskArtifac
       ),
     resend: async (key) => (await artifacts()).resend(key),
     uploaded: async (key) => (await artifacts()).uploaded?.(key),
+    // Never opened, it laid nothing.
+    laid: (task, file) => ready?.laid?.(task, file),
   }
 }
 

@@ -206,6 +206,8 @@ export interface RunContext {
   deferredSaves?: Map<string, Promise<SaveFacts>>
   /** Keys taken while a task waited for its slot (`prepareKey`), by task id; its dispatch takes its own. */
   preparedKeys?: Map<string, Promise<PreparedKey>>
+  /** Asked as a task waits for a lookup `prepareKey` began: its slot is lent while that downloads. */
+  waitsWithSlot?: (taskId: string) => Promise<void>
   /** Tasks in `deferredSaves` whose save waits for files still coming here: their dependants do not. */
   trailingSaves?: Set<string>
   /**

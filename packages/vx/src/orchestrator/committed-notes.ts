@@ -37,6 +37,7 @@ const dirOf = (root: string): string => path.join(root, '.vx', 'cache', 'committ
 const noteOf = (root: string, rel: string): string => path.join(dirOf(root), xxh3hex(rel))
 const copyOf = (root: string, rel: string): string => `${noteOf(root, rel)}.start`
 const leftOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.left`
+const removedOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.removed`
 
 /** The edit of a user a command started from: its identity as a key folds it, and what git held then. */
 export interface OwnStart {
@@ -633,6 +634,30 @@ export function wroteLast(root: string, taskId: string, abs: string): boolean {
   // Built from an edit of theirs: that one is gone with the file.
   if (note.start !== undefined) return false
   return leftAlone(root, taskId)?.has(rel) === false
+}
+
+/** Notes the committed outputs (workspace-relative) `taskId`'s pass removed, as their sources went. */
+export function noteRemoved(root: string, taskId: string, rels: readonly string[]): void {
+  const file = removedOf(root, taskId)
+  try {
+    if (rels.length === 0) rmSync(file, { force: true })
+    else writeFileSync(file, JSON.stringify(rels))
+  } catch {
+    // A tree vx cannot write: a page put back is built once its source changes.
+  }
+}
+
+/**
+ * Whether `taskId`'s last pass here removed the committed `abs`. A tool's
+ * record of git's version names it, so the next command starts with both.
+ */
+export function removedLast(root: string, taskId: string, abs: string): boolean {
+  try {
+    const rels = JSON.parse(readFileSync(removedOf(root, taskId), 'utf8')) as string[]
+    return rels.includes(relPosix(root, abs))
+  } catch {
+    return false
+  }
 }
 
 export function noteLeftAlone(

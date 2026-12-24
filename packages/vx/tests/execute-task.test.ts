@@ -619,7 +619,7 @@ describe('execute-task — what the outcome and the request carry', () => {
       // A file only that checkout holds was never one the task changed.
       expect((await run(['proj/src/zz.ts'])).status).toBe('failed')
       expect(f.err.join('')).toContain(
-        '`proj/src/zz.ts` is in the checkout where it ran, untracked there, but not in this one',
+        '`proj/src/zz.ts` is in the checkout where it ran, but not in this one',
       )
       expect((await run(['proj/other.txt'])).status).toBe('success')
       // A committed file it regenerates as its own output is none of its inputs.
@@ -669,7 +669,7 @@ describe('execute-task — what the outcome and the request carry', () => {
       const stray = await run(['proj/src/zz.txt'])
       expect([stray.status, stray.cache?.saved]).toEqual(['success', undefined])
       expect(f.err.join('')).toContain(
-        '`proj/src/zz.txt` is in the checkout where it ran, untracked there, but not in this one — the result stands',
+        '`proj/src/zz.txt` is in the checkout where it ran, but not in this one — the result stands',
       )
       expect(f.err.join('')).not.toContain('declare it in outputs')
       // Under its own outputs it is none of the key's.

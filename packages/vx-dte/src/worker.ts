@@ -5,8 +5,8 @@
 // cache by the keys its order names, and its own files and output go
 // there under its key; the relay carries only orders and status.
 
-import { lstatSync, readFileSync, realpathSync, type Stats } from 'node:fs'
-import { lstat, readlink } from 'node:fs/promises'
+import { existsSync, lstatSync, readFileSync, realpathSync, type Stats } from 'node:fs'
+import { chmod, lstat, mkdir, readlink, rm, symlink, writeFile } from 'node:fs/promises'
 import os, { constants } from 'node:os'
 import path from 'node:path'
 import {
@@ -23,6 +23,7 @@ import {
   workerRuntime,
   isUserError,
   UserError,
+  writtenMs,
   type CacheFacts,
   type CapturedChunk,
   type TaskArtifacts,
@@ -40,6 +41,7 @@ import {
   type Load,
   type WorkerInfo,
   type RunOrder,
+  type StartFile,
   type ToOrchestrator,
   type ToWorker,
   type WiredResult,
@@ -49,12 +51,20 @@ import {
   names,
   outputFiles,
   pruneDirs,
+  realOf,
+  removeGone,
   removeLeft,
   trackedPastLinks,
 } from './outputs.js'
 import { containerOf, type Container } from './container.js'
 import { serverFit } from './server-fit.js'
-import { declaredFiles, type Git } from './declared.js'
+import {
+  committedLinks,
+  declaredFiles,
+  type DeclaredFiles,
+  fixedHead,
+  type Git,
+} from './declared.js'
 import { changedFiles, snapshot, unfilter } from './tree.js'
 import { sealWorker, type Proof } from './seal.js'
 import { join, ORCHESTRATOR_SILENT, RelayError, unsent as unsentBy } from './wire.js'
@@ -174,6 +184,8 @@ async function serve(
   const ahead = new Map<string, WiredDep[]>()
   /** Each dependency sent whole, by its task: an order after names it alone (`WiredDep`). */
   const known = new Map<string, DepOrder>()
+  /** What each order's command starts from (`ToWorker`'s `start`), until its batch comes. */
+  const starting = new Map<string, StartFile[]>()
   const work = new Set<Promise<void>>()
   let root = opts.root
   let realRoot = opts.root
@@ -245,6 +257,25 @@ async function serve(
   const present = new Map<string, Promise<void>>()
   /** Of `present`, which files each holds: a task that clears one makes it absent. */
   const holds = new Map<string, (file: string) => boolean>()
+  /** Of `present`, the files each one's run removed, which laying it again removes again. */
+  const removes = new Map<string, readonly string[]>()
+  /**
+   * The entries that name one of `files` are laid again for the next task that
+   * needs them. So is one whose file such an entry removes: laid before, it
+   * would be gone. `files` gets those too.
+   */
+  const dropHeld = (files: string[]): void => {
+    for (let again = true; again;) {
+      again = false
+      for (const [key, held] of holds) {
+        if (!files.some(held)) continue
+        present.delete(key)
+        holds.delete(key)
+        files.push(...(removes.get(key) ?? []))
+        again = true
+      }
+    }
+  }
   /**
    * The files under its outputs each task left here, run or restored, with
    * their stamps then: a dependant reads them so, and its key names no others.
@@ -274,6 +305,17 @@ async function serve(
     return of
   }
   const keyedFiles = declaredFiles(opts.root, tracked, rt)
+  /** The files here that the run's checkout left out (`absent`): it took each key without them. */
+  const absent = new Set<string>()
+  let absentFiles: DeclaredFiles | undefined
+  const unkeyedHere = async (m: RunOrder): Promise<string[]> => {
+    if (absent.size === 0) return []
+    absentFiles ??= declaredFiles(opts.root, absent, rt)
+    const under = committedUnder(m).filter((f) => absent.has(f))
+    return [...under, ...(await absentFiles.committed(m))].filter((f) =>
+      keyedFiles.input(m, f, 'tracked'),
+    )
+  }
   /**
    * The commands running here. `writes`: the folder whose files it may write
    * ('' any), none when undefined. `met` once another that may write its
@@ -285,6 +327,8 @@ async function serve(
   const serverAt = new Map<string, string>()
   /** Where each task that ran here puts its files: an order after names it alone (`RunOrder.made`). */
   const placed = new Map<string, Pick<RunOrder, 'project' | 'outputs'>>()
+  /** Puts back what each running task's failed command did to files others read; the uncached tasks to make again. */
+  const undo = new Map<string, () => Promise<string[]>>()
   // Each task runs in a process group of its own, which a Ctrl-C or a CI
   // job's stop never reaches: a worker that died of the signal left its tasks running. So
   // it stops them, as `vx run` stops its own, and leaves. Once: a second
@@ -449,9 +493,22 @@ async function serve(
         present.set(k, Promise.resolve())
         holds.set(k, names(m.project, m.outputs))
       }
+    // Before the run hears of it: a task sent here next reads what it should.
+    const spoiled =
+      result.exitCode !== 0 ||
+      result.timedOut === true ||
+      result.outputsMissing !== undefined ||
+      refused(result.violations)
+        ? ((await undo.get(m.task)?.()) ?? [])
+        : []
     const copy = bare ? undefined : await artifacts.copyOf?.(saved)
     const endedAt = Date.now()
     const t = times.get(m.task)
+    // Cancelled, its last lines go with it: a stopped run reads no remote.
+    const last =
+      running.get(m.task)?.signal.aborted === true && stored !== undefined
+        ? lastOf(stored, TRAIL_LOG_BYTES)
+        : undefined
     const end: ToOrchestrator = {
       type: 'end',
       task: m.task,
@@ -460,6 +517,7 @@ async function serve(
         ...result,
         ...(copy === undefined ? {} : { copy }),
         ...(took === true ? { sent: true as const } : {}),
+        ...(spoiled.length === 0 ? {} : { spoiled }),
       },
       startedAt: t?.startedAt ?? endedAt,
       ranAt: t?.ranAt ?? endedAt,
@@ -472,7 +530,9 @@ async function serve(
       stored !== undefined &&
       bytesOf(stored) <= TRAIL_LOG_BYTES
         ? { log: [...stored] }
-        : {}),
+        : last === undefined
+          ? {}
+          : { log: last }),
       load: frame(),
     }
     for (const part of parts(end)) await say(part)
@@ -525,7 +585,7 @@ async function serve(
     )
   })
   /** Runs a task the orchestrator sent: it fits what this worker has free. */
-  const start = (m: RunOrder): void => {
+  const start = (m: RunOrder, from: readonly StartFile[] = []): void => {
     const t: { startedAt: number; ranAt?: number } = { startedAt: Date.now() }
     times.set(m.task, t)
     const done = (): void => {
@@ -533,7 +593,7 @@ async function serve(
       t.ranAt = Date.now()
       ran.add(m.task)
     }
-    const p = runTask(m, done)
+    const p = runTask(m, from, done)
       .catch(async (err: unknown) => {
         // The task's own error (a sandbox this machine cannot host, an
         // `exec.sandbox` it refuses) fails it, as core fails it. Taken as a
@@ -561,6 +621,7 @@ async function serve(
         running.delete(m.task)
         work.delete(p)
         times.delete(m.task)
+        undo.delete(m.task)
       })
     work.add(p)
   }
@@ -629,16 +690,59 @@ async function serve(
     )
   }
 
-  /** The files `m` names one by one in `inputs.files` that are here though git ignores them, `held` aside. */
-  const unlisted = (m: RunOrder, held: readonly ((file: string) => boolean)[]): string[] =>
-    (m.named ?? [])
-      .map((f) => path.posix.join(m.project, f))
-      .filter(
-        (f) =>
-          !tracked.has(f) &&
-          !held.some((of) => of(f)) &&
-          statAt(path.join(opts.root, f))?.isDirectory() === false,
-      )
+  /** The files here that `m`'s key holds though git ignores them (`outright`), `held` aside. */
+  const unlisted = async (
+    m: RunOrder,
+    held: readonly ((file: string) => boolean)[],
+  ): Promise<string[]> => {
+    if (m.named === undefined) return []
+    // One named through a linked folder, git lists where it lies.
+    const git = trackedPastLinks(opts.root, tracked)
+    const found = new Set<string>()
+    const heads = new Set(
+      [
+        ...m.named.files.map((g) => [fixedHead(g), m.project] as const),
+        ...m.named.workspaceFiles.map((g) => [fixedHead(g), ''] as const),
+      ].flatMap(([h, dir]) => (h === '' ? [] : [path.posix.join(dir, h)])),
+    )
+    for (const head of heads) {
+      // Installed, it is the machine's, and thousands of files.
+      if (git.has(head) || trackedDirs.has(head) || /(^|\/)node_modules(\/|$)/.test(head)) continue
+      const st = statAt(path.join(opts.root, head))
+      if (st === undefined) continue
+      if (!st.isDirectory()) found.add(head)
+      else
+        for (const f of new Bun.Glob('**').scanSync({ cwd: path.join(opts.root, head), dot: true }))
+          found.add(`${head}/${f}`)
+    }
+    const reads = names(m.project, m.named)
+    const out = [...found].filter((f) => reads(f) && !git.has(f) && !held.some((of) => of(f)))
+    // Through a committed link git lists the link alone: what lies behind it is told by the link's name.
+    for (const link of await (linked ??= committedLinks(opts.root)))
+      for (const h of heads) {
+        const below = h.startsWith(`${link}/`) ? h.slice(link.length + 1) : ''
+        if (below === '' && h !== link && !link.startsWith(`${h}/`)) continue
+        const real = realOf(path.join(opts.root, link, below))
+        const to = real && path.relative(realOf(opts.root)!, real)
+        if (!to || /^\.\.(\/|$)|(^|\/)node_modules(\/|$)/.test(to)) continue
+        if (tracked.has(to) || trackedDirs.has(to)) continue
+        const theirs = statAt(real)?.isDirectory()
+          ? new Bun.Glob('**').scanSync({ cwd: real, dot: true })
+          : ['']
+        for (const f of theirs) {
+          const as = path.posix.join(link, below, f)
+          if (reads(as) && !held.some((of) => of(path.posix.join(to, f)))) out.push(as)
+        }
+      }
+    return out
+  }
+  let linked: Promise<string[]> | undefined
+
+  /** The folders git tracks a file under. */
+  const trackedDirs = new Set<string>()
+  for (const f of tracked)
+    for (let d = path.posix.dirname(f); d !== '.' && !trackedDirs.has(d); d = path.posix.dirname(d))
+      trackedDirs.add(d)
 
   /** What git says of a file under `outputs` of a task in `project`, as the checkout is now. */
   const gitOf = async (project: string, outputs: RunOrder['outputs']) => {
@@ -678,7 +782,63 @@ async function serve(
     return h.digest('hex').slice(0, 32)
   }
 
-  const runTask = async (m: RunOrder, free: () => void): Promise<void> => {
+  /** Whether a file is a committed one of `m`'s outputs that no upstream's outputs name. */
+  const committedOf = (
+    m: RunOrder,
+    upstream: readonly ((file: string) => boolean)[],
+  ): ((file: string) => boolean) => {
+    const own = names(m.project, m.outputs)
+    return (f) =>
+      own(f) &&
+      leftUnder([f], tracked, m.nested, upstream, m.outputs.workspaceFiles).committed.length === 1
+  }
+
+  /**
+   * After `m`'s command failed: its committed outputs as the commit has them,
+   * and what it changed of its upstreams' files (`found`, their stamps before
+   * it) taken away with their entries' marks, so each is laid again for the
+   * next task here. Returns the uncached ones, which must run again: on one
+   * machine a retry starts from what the first try did, and so does the next
+   * task of a worker whose retry went elsewhere.
+   */
+  const undone = async (
+    m: RunOrder,
+    upstream: readonly ((file: string) => boolean)[],
+    found: ReadonlyMap<string, Stamp>,
+  ): Promise<string[]> => {
+    const under = await outputFiles(opts.root, m.project, m.outputs)
+    const git = trackedPastLinks(opts.root, tracked)
+    const { held } = leftUnder(under, git, m.nested, upstream, m.outputs.workspaceFiles)
+    const is = await stamps(held.map((f) => path.join(opts.root, f)))
+    const changed = new Set(
+      [...found]
+        .filter(([f, was]) => !sameStamp(was, is.get(f)))
+        .map(([f]) => path.relative(opts.root, f)),
+    )
+    const here = held.filter((f) => changed.has(f) || !found.has(path.join(opts.root, f)))
+    for (const f of here) {
+      changed.add(f)
+      await removeLeft(path.join(opts.root, f))
+    }
+    await pruneDirs(opts.root, m.project, m.outputs, m.nested, here, [], () => false)
+    const mine = committedOf(m, upstream)
+    await putBack(opts.root, base.commit, (f) => mine(f) || changed.has(f))
+    if (changed.size === 0) return []
+    const theirs = [...changed]
+    dropHeld(theirs)
+    return (m.made ?? []).filter((id) => {
+      const at = placed.get(id)
+      if (at === undefined || m.deps.some((d) => d.task === id)) return false
+      return theirs.some(names(at.project, at.outputs))
+    })
+  }
+
+  const runTask = async (
+    m: RunOrder,
+    from: readonly StartFile[],
+    free: () => void,
+  ): Promise<void> => {
+    const again = placed.has(m.task)
     // A run of it here supersedes what an earlier one left.
     lie.delete(m.task)
     placed.set(m.task, { project: m.project, outputs: m.outputs })
@@ -687,33 +847,58 @@ async function serve(
     // A fact the run's keys hold answers otherwise here: this worker runs
     // nothing of the run, and the orchestrator refuses it, as another tree.
     if (differing !== undefined) return
+    // Downloaded side by side and laid one by one, each after its own
+    // dependencies: an app on 11 saved libraries of 1 s each waited 11 s.
+    let above: Promise<unknown> = Promise.resolve()
+    const coming: Promise<unknown>[] = []
+    const all = new Map<string, Promise<void>>()
     for (const d of m.deps) {
-      let got = present.get(d.key)
-      if (got === undefined) {
-        got = clearFor(d)
-          .then(() =>
-            artifacts.restore(d.key, {
-              id: d.task,
-              projectDir: path.join(opts.root, d.project),
-              command: '',
-              outputs: d.outputs,
-              ...(d.copy === undefined ? {} : { copy: d.copy }),
-            }),
-          )
-          .then((log) => {
-            if (log === null)
-              throw new UserError(
-                `${d.task}'s entry ${d.key}, as the run has it, is in no cache this worker reads`,
-              )
-            lay(d.task, d.project, d.outputs)
-          })
-        present.set(d.key, got)
-        holds.set(d.key, names(d.project, d.outputs))
-        // quiet: awaited below, where its error is the task's fault
-        got.catch(() => present.delete(d.key))
+      const here = present.get(d.key)
+      if (here !== undefined) {
+        all.set(d.key, here)
+        above = Promise.allSettled([above, here])
+        continue
       }
+      const after = above
+      const room = coming[coming.length - DOWNLOADS_AT_ONCE]
+      const got = Promise.resolve(room)
+        .then(() =>
+          artifacts.restore(d.key, {
+            id: d.task,
+            projectDir: path.join(opts.root, d.project),
+            command: '',
+            outputs: d.outputs,
+            ...(d.copy === undefined ? {} : { copy: d.copy }),
+            before: async () => {
+              await after
+              // Not before its turn: one laid earlier would spare what an older run left there.
+              holds.set(d.key, names(d.project, d.outputs))
+              if (d.removed !== undefined) removes.set(d.key, d.removed)
+              await clearFor(d)
+              // A committed or upstream's file its run removed: this checkout has
+              // it still, and it may stand where the entry holds another kind.
+              if (d.removed !== undefined)
+                await removeGone(opts.root, d.removed, names(d.project, d.outputs))
+            },
+          }),
+        )
+        .then((log) => {
+          if (log === null)
+            throw new UserError(
+              `${d.task}'s entry ${d.key}, as the run has it, is in no cache this worker reads`,
+            )
+          lay(d.task, d.project, d.outputs)
+        })
+      present.set(d.key, got)
+      all.set(d.key, got)
+      // quiet: awaited below, where its error is the task's fault
+      const settled = got.catch(() => void present.delete(d.key))
+      coming.push(settled)
+      above = settled
+    }
+    for (const d of m.deps) {
       try {
-        await got
+        await all.get(d.key)
       } catch (err) {
         // No worker reads it either: the task fails, naming it. Taken as a
         // fault, each worker it reached was dropped and the run waited on a
@@ -755,6 +940,9 @@ async function serve(
         return at === undefined ? [] : [names(at.project, at.outputs)]
       }),
     ]
+    // Its last run here (a retry, a copy made again) left its committed
+    // outputs as it wrote them: this one starts from the commit's, as the first did.
+    if (again) await putBack(opts.root, base.commit, committedOf(m, upstream))
     const empty: string[] = []
     const under = await outputFiles(opts.root, m.project, m.outputs, empty)
     const {
@@ -775,11 +963,7 @@ async function serve(
     // A committed file under its outputs it deletes is gone here, not there:
     // no restore removes one.
     const mine = committed.map((f) => path.join(opts.root, f))
-    for (const [key, held] of holds)
-      if (cleared.some(held)) {
-        present.delete(key)
-        holds.delete(key)
-      }
+    dropHeld([...cleared])
     for (const f of cleared) await removeLeft(path.join(opts.root, f), true)
     await pruneDirs(
       opts.root,
@@ -797,6 +981,7 @@ async function serve(
       writeIndexBlobs(
         new Map(Object.entries(m.committed).map(([f, blob]) => [path.join(opts.root, f), blob])),
       )
+    if (from.length > 0) await layStarts(opts.root, from)
     // Built here: the walls, real paths and grants are this machine's.
     const serves = (m.servers ?? []).map((sv) => sv.task)
     // Counted a user once its server is up: `onServer` makes the set.
@@ -889,6 +1074,7 @@ async function serve(
         c.met = true
     }
     commands.add(command)
+    undo.set(m.task, () => undone(m, upstream, found))
     // A write's ctime is the kernel's last tick, up to 10 ms back.
     const ranFrom = Date.now() - 10
     ui.print('out', ui.status('info', m.task, ui.dim('running')))
@@ -1055,7 +1241,9 @@ async function serve(
       ...added.filter((f) => f === '.' || (since(f) && keyedFiles.input(m, f, 'untracked'))),
       // Named in its inputs, ignored by git, made by no task it depends on:
       // the run's machine, where it is absent, took the key without it.
-      ...unlisted(m, [own, ...upstream]),
+      ...(await unlisted(m, [own, ...upstream])),
+      // Committed, and left off the run's disk by its sparse checkout: the same.
+      ...(await unkeyedHere(m)).filter((f) => !own(f)),
     ])
     const at = stampsOf(opts.root, raw)
     const changed = [...raw].filter(
@@ -1111,6 +1299,17 @@ async function serve(
     // One another task changed that nothing its key folds declares is not in it.
     const ofIt = new Set([...strays, ...left, ...added, ...rebuilt, ...other])
     let unkeyed = false
+    /** Whether another task's output lies in `f` as that task left it, or is still to: the run has it from there. */
+    const anothers = async (f: string): Promise<boolean> => {
+      for (const [id, d] of placed) {
+        if (id === m.task || !names(d.project, d.outputs)(f)) continue
+        const lay = await lie.get(id)
+        const was = lay?.get(f)
+        if (lay === undefined || (was && sameStamp(was, stampsOf(opts.root, [f]).get(f))))
+          return true
+      }
+      return false
+    }
     // What the run hears of: not what an earlier task there changed and its key does not name.
     const told: string[] = []
     for (const f of changed) {
@@ -1121,7 +1320,11 @@ async function serve(
             ? undefined
             : await keyedFiles.named(m, f)
       if (as !== undefined) unkeyed = true
-      if (as !== undefined || writtenSince(path.join(opts.root, f), ranFrom)) told.push(f)
+      if (
+        as !== undefined ||
+        (writtenSince(path.join(opts.root, f), ranFrom) && !(await anothers(f)))
+      )
+        told.push(f)
       // Behind a committed link: the declaration names it there.
       if (as !== undefined && as !== f) told.push(as)
     }
@@ -1130,7 +1333,7 @@ async function serve(
       res.timedOut !== true &&
       res.leftRunning !== true &&
       !stop.signal.aborted &&
-      res.violations.length === 0 &&
+      !refused(res.violations) &&
       res.deadServers === undefined &&
       !unkeyed &&
       removed.length === 0 &&
@@ -1145,7 +1348,7 @@ async function serve(
       !stop.signal.aborted &&
       res.leftRunning !== true &&
       res.timedOut !== true &&
-      res.violations.length === 0
+      !refused(res.violations)
     )
       lay(m.task, m.project, m.outputs)
     const laid = m.readBy === undefined ? undefined : await digestOf(m)
@@ -1227,6 +1430,11 @@ async function serve(
           )
         } else if (m.type === 'deps') {
           ahead.set(m.task, [...(ahead.get(m.task) ?? []), ...m.deps])
+        } else if (m.type === 'absent') {
+          for (const f of m.files) if (tracked.has(f)) absent.add(f)
+          absentFiles = undefined
+        } else if (m.type === 'start') {
+          starting.set(m.task, [...(starting.get(m.task) ?? []), ...m.files])
         } else if (m.type === 'cancel') {
           running.get(m.task)?.abort()
         } else if (m.type === 'unserve') {
@@ -1255,6 +1463,8 @@ async function serve(
           for (const t of m.tasks) {
             const sent = ahead.get(t.task)
             ahead.delete(t.task)
+            const from = starting.get(t.task)
+            starting.delete(t.task)
             // Learned in the order sent, a task run already too: the run counts them sent.
             let missing: string | undefined
             const deps = (sent === undefined ? t.deps : [...sent, ...t.deps]).map((d): DepOrder => {
@@ -1274,7 +1484,7 @@ async function serve(
               await say({ type: 'fault', task: t.task, reason }).catch(unsent('fault'))
               continue
             }
-            start({ ...t, deps })
+            start({ ...t, deps }, from)
           }
         }
       }
@@ -1331,6 +1541,8 @@ interface Mark {
 
 /** How often the run queue is read: a test shard's spawns come and go within a second. */
 const CROWD_EVERY_MS = 200
+/** A task's dependencies downloaded at once, as core's `cache.concurrency.download` at its least. */
+const DOWNLOADS_AT_ONCE = 64
 /** The share of the CPUs' time busy at which a Mac may be crowded. */
 const FULL = 0.9
 
@@ -1575,7 +1787,24 @@ function procStat(): string | undefined {
  * workspace-relative: its outputs and nested projects' files are not its
  * project's inputs.
  */
-type Stamp = { size: number; mtimeMs: number; ino: number; ctimeMs: number }
+type Stamp = {
+  size: number
+  mtimeMs: number
+  ino: number
+  ctimeMs: number
+  /** When its bytes were last written (core's `writtenMs`), and when it was read. */
+  writtenMs: number
+  at: number
+}
+
+const stampOf = (file: string, st: Stats): Stamp => ({
+  size: st.size,
+  mtimeMs: st.mtimeMs,
+  ino: st.ino,
+  ctimeMs: st.ctimeMs,
+  writtenMs: writtenMs(file, st),
+  at: Date.now(),
+})
 
 /** Each file's stat, by absolute path. */
 async function stamps(files: readonly string[]): Promise<Map<string, Stamp>> {
@@ -1583,8 +1812,7 @@ async function stamps(files: readonly string[]): Promise<Map<string, Stamp>> {
   for (const f of files) {
     // quiet: a file gone is one with no stamp
     const st = await lstat(f).catch(() => undefined)
-    if (st !== undefined)
-      out.set(f, { size: st.size, mtimeMs: st.mtimeMs, ino: st.ino, ctimeMs: st.ctimeMs })
+    if (st !== undefined) out.set(f, stampOf(f, st))
   }
   return out
 }
@@ -1594,22 +1822,96 @@ const sameStamp = (was: Stamp, is: Stamp | undefined): boolean =>
   is.size === was.size &&
   is.mtimeMs === was.mtimeMs &&
   is.ino === was.ino &&
-  is.ctimeMs === was.ctimeMs
+  // A hard link made of it moves its ctime alone: its bytes are older than the look.
+  (is.ctimeMs === was.ctimeMs || (is.writtenMs < is.ctimeMs && is.writtenMs < was.at))
 
 /** `lstat` stamps by workspace-relative file, those gone left out. Sync: a dependency's thousands of files took seconds one await each. */
 function stampsOf(root: string, files: Iterable<string>): Map<string, Stamp> {
   const out = new Map<string, Stamp>()
   for (const f of files) {
     const st = statAt(path.join(root, f))
-    if (st !== undefined)
-      out.set(f, { size: st.size, mtimeMs: st.mtimeMs, ino: st.ino, ctimeMs: st.ctimeMs })
+    if (st !== undefined) out.set(f, stampOf(path.join(root, f), st))
   }
   return out
 }
 
 /** One removed counts: nothing says when. */
-const writtenSince = (file: string, ms: number): boolean =>
-  (statAt(file)?.ctimeMs ?? Infinity) >= ms
+const writtenSince = (file: string, ms: number): boolean => {
+  const st = statAt(file)
+  return st === undefined || writtenMs(file, st) >= ms
+}
+
+/**
+ * The commit's version of each tracked file `mine` names that is other here,
+ * its mode or link too. Something else in its place goes: a failed run may
+ * leave a folder there, or a file where its folder was.
+ */
+async function putBack(
+  root: string,
+  commit: string,
+  mine: (file: string) => boolean,
+): Promise<void> {
+  // Outside git: nothing is committed.
+  if (commit === '') return
+  const p = Bun.spawn(
+    ['git', 'diff', '--raw', '--no-abbrev', '-z', '--relative', '--no-renames', commit, '--', '.'],
+    { cwd: root, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' },
+  )
+  const [out, err, exit] = await Promise.all([
+    new Response(p.stdout).text(),
+    new Response(p.stderr).text(),
+    p.exited,
+  ])
+  if (exit !== 0) throw new Error(`git diff: ${err.trim()}`)
+  // Each `:<mode> <mode> <oid> <oid> <status>\0<path>\0`, the commit's first.
+  const blobs = new Map<string, string>()
+  const fields = out.split('\0')
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const [mode, , oid] = fields[i]!.slice(1).split(' ')
+    const file = fields[i + 1]!
+    // Not in the commit, or a submodule's.
+    if (mode === '000000' || mode === '160000' || !mine(file)) continue
+    await clearWay(root, file)
+    blobs.set(path.join(root, file), `${mode}:${oid}`)
+  }
+  if (blobs.size === 0) return
+  writeIndexBlobs(blobs)
+  await unfilter(root, (f) => blobs.has(path.join(root, f)))
+}
+
+/** Lays what a task's command starts from (`ToWorker`'s `start`). */
+async function layStarts(root: string, files: readonly StartFile[]): Promise<void> {
+  const by = new Map<string, { as: StartFile['as']; bytes: Buffer[] }>()
+  for (const { file, as, bytes } of files) {
+    let f = by.get(file)
+    if (f === undefined) by.set(file, (f = { as, bytes: [] }))
+    if (bytes !== undefined) f.bytes.push(Buffer.from(bytes, 'base64'))
+  }
+  for (const [file, { as, bytes }] of by) {
+    const at = path.join(root, file)
+    await clearWay(root, file)
+    await rm(at, { force: true })
+    if (as === 'gone') continue
+    await mkdir(path.dirname(at), { recursive: true })
+    const all = Buffer.concat(bytes)
+    if (as === 'link') await symlink(all.toString(), at)
+    else {
+      await writeFile(at, all)
+      if (as === 'exec') await chmod(at, 0o777 & ~process.umask())
+    }
+  }
+}
+
+/** Takes away what keeps `file` from being written where it says: a folder in its place, a file or a link in a folder's. */
+async function clearWay(root: string, file: string): Promise<void> {
+  const parts = file.split('/')
+  for (let i = 1; i <= parts.length; i++) {
+    const at = path.join(root, ...parts.slice(0, i))
+    const st = statAt(at)
+    if (st === undefined) return
+    if (st.isDirectory() !== i < parts.length) await rm(at, { recursive: true, force: true })
+  }
+}
 
 /** `ask` for all who ask while one runs: each gets an answer begun after it asked. */
 export function shared<T>(ask: () => Promise<T>): () => Promise<T> {
@@ -1736,8 +2038,20 @@ const mayWrite = (at: string | undefined, project: string): boolean =>
 
 /** The checkout's tracked files, relative to `root`; none outside git. */
 export function trackedFiles(root: string): Set<string> {
-  const r = Bun.spawnSync(['git', 'ls-files', '-z'], { cwd: root, stderr: 'pipe' })
-  if (r.exitCode === 0) return new Set(r.stdout.toString().split('\0').filter(Boolean))
+  const r = Bun.spawnSync(['git', 'ls-files', '-v', '-z'], { cwd: root, stderr: 'pipe' })
+  if (r.exitCode === 0)
+    return new Set(
+      r.stdout
+        .toString()
+        .split('\0')
+        .filter(
+          (e) =>
+            e !== '' &&
+            // One a sparse checkout left out: no task here removed it.
+            !(e[0]!.toLowerCase() === 's' && !existsSync(path.join(root, e.slice(2)))),
+        )
+        .map((e) => e.slice(2)),
+    )
   const repo = Bun.spawnSync(['git', 'rev-parse', '--git-dir'], {
     cwd: root,
     stdout: 'ignore',
@@ -1808,6 +2122,20 @@ const esc = (p: string): string => JSON.stringify(p).slice(1, -1)
 
 /** Makes each bind that is missing here: the empty files it made, to take back. */
 const gb = (n: number): string => `${(n / 1e9).toFixed(1)} GB`
+
+/** The end of `log` that fits `max` bytes of a message, from a line's start. */
+export function lastOf(log: readonly CapturedChunk[], max: number): CapturedChunk[] {
+  let bytes = 0
+  let from = log.length
+  while (from > 0 && (bytes += bytesOf(log[from - 1]!) + 1) <= max) from--
+  const out = log.slice(from)
+  if (from === 0) return out
+  // One chunk alone may be longer than all that fits.
+  const cut = log[from - 1]!
+  const tail = cut.text.slice(-Math.floor(max / 8))
+  if (out.length === 0) out.push({ ...cut, text: tail.slice(tail.indexOf('\n') + 1) })
+  return [{ text: '... (its output before this is left out)\n', err: false }, ...out]
+}
 
 /** The most of a result one send carries: a relay frame is 1 MiB, which sealing grows by a third. */
 const PART_BYTES = 256 * 1024
@@ -1890,3 +2218,7 @@ function leftOut(root: string, m: RunOrder): string {
     `${r.file} is in it: it would not come back from this worker. Write ${wholeTreeOf(r.glob, r.folder)}`
   )
 }
+
+/** Whether one of `violations` fails its task: a hint is a note on a pass, not a refusal. */
+export const refused = (violations: readonly { hint?: boolean }[] | undefined): boolean =>
+  violations?.some((v) => v.hint !== true) === true

@@ -381,3 +381,24 @@ it(
   },
   TIMEOUT,
 )
+
+// Laid again before each run for the command to delete, the page kept every
+// run from being saved until its removal was committed.
+it(
+  'a command that deletes a committed page whose source is gone is saved by the next run',
+  async () => {
+    await adder('', 'rm -rf out; mkdir out; for f in src/*; do cp $f out/$(basename $f); done')
+    await Bun.write(at('src/b.txt'), 'b\n')
+    build()
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'two')
+    await Bun.write(at('src/b.txt'), 'b2\n')
+    build()
+    await rm(at('src/b.txt'))
+    build()
+    build()
+    expect(build()).toMatch(HIT)
+    expect(await readdir(at('out'))).toEqual(['a.txt'])
+  },
+  TIMEOUT,
+)

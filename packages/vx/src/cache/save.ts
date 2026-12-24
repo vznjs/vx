@@ -17,6 +17,7 @@ import {
 } from '../util/index.js'
 import {
   ArchiveSecurityError,
+  OutputMovedError,
   type ArtifactPlan,
   extractArtifactStream,
   scanArtifact,
@@ -45,6 +46,7 @@ import {
   zstdContentSize,
   zstdEncoder,
 } from './zstd.js'
+import { TarFormatError } from './tar-stream.js'
 import { isIndexLocked } from '../index-db/index.js'
 import { WalCheckpointer } from './checkpointer.js'
 import { sweepMark } from './unswept.js'
@@ -456,6 +458,7 @@ type PackArgs = Pick<
   | 'workspaceOutputFiles'
   | 'workspaceOutputDirs'
   | 'workspaceRoot'
+  | 'writtenOver'
 >
 
 /** Archive name → absolute source path for every declared output. */
@@ -496,6 +499,10 @@ export async function packSavedBytes(ix: StoreIndex, args: PackArgs): Promise<Ui
  * it: the read's own error held only the errno and the absolute path.
  */
 function unreadableOutput(err: unknown, args: PackArgs): unknown {
+  // Cut or grown between the plan's stat and its read.
+  if (err instanceof TarFormatError)
+    for (const [name, abs] of outputsOf(args))
+      if (err.message.startsWith(`${name}: `)) return new OutputMovedError(name, abs)
   const e = err as { code?: unknown; path?: unknown }
   if (e?.code !== 'EACCES' || typeof e.path !== 'string') return err
   for (const [name, abs] of outputsOf(args)) {
@@ -527,8 +534,8 @@ async function planWithin(ix: StoreIndex, args: PackArgs): Promise<ArtifactPlan>
   return plan
 }
 
-export function planOutputs(args: PackArgs): Promise<ArtifactPlan> {
-  return planArtifact({
+export async function planOutputs(args: PackArgs): Promise<ArtifactPlan> {
+  const plan = await planArtifact({
     key: args.hash,
     stdout: args.entry.stdout ?? '',
     outputs: outputsOf(args),
@@ -542,6 +549,13 @@ export function planOutputs(args: PackArgs): Promise<ArtifactPlan> {
     root: args.workspaceRoot ?? args.projectDir,
     projectDir: args.projectDir,
   })
+  // After the plan's look: a write from here on is refused as the bytes are read.
+  const over = args.writtenOver?.()
+  if (over !== undefined) {
+    const root = over.startsWith(args.projectDir + path.sep) ? args.projectDir : args.workspaceRoot
+    throw new OutputMovedError(relPosix(root ?? args.projectDir, over), over)
+  }
+  return plan
 }
 
 /**

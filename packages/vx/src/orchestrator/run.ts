@@ -811,6 +811,7 @@ async function runOnBus(
   } = prepared
   const maskInvocation = invocationMask(nodes.values())
   const concurrency = options.concurrency ?? machineParallelism()
+  if (prepared.cache instanceof LayeredCache) prepared.cache.places = concurrency
   // An earlier cycle's servers: those this graph starts again unchanged stay
   // up; the rest go now, before anything binds their ports. A stop meanwhile
   // ends the run here, having run nothing.
@@ -1332,6 +1333,14 @@ async function runOnBus(
     let prefetchDone: Promise<void> = Promise.resolve()
     const earlyHeld = Promise.withResolvers<ReadonlyMap<string, string>>()
     const graphDone = Promise.withResolvers<void>()
+    const overs = new Set<string>()
+    /** Each task somebody waits for, settled once it is over. */
+    const overWaits = new Map<string, ReturnType<typeof Promise.withResolvers<void>>>()
+    const overOf = (id: string): ReturnType<typeof Promise.withResolvers<void>> => {
+      let one = overWaits.get(id)
+      if (one === undefined) overWaits.set(id, (one = Promise.withResolvers<void>()))
+      return one
+    }
     /** `--profile`'s run events beside the tasks: the cache probe's. */
     const runSpans: Record<string, unknown>[] = []
     // A remote that is read answers which tasks it holds: demand settles
@@ -1361,6 +1370,8 @@ async function runOnBus(
           earlyHeld: (hits) => {
             earlyHeld.resolve(new Map(hits.map((k) => [k.node.id, k.hash])))
           },
+          isOver: (id) => overs.has(id),
+          over: (ids) => Promise.all(ids.map((id) => overOf(id).promise)).then(() => {}),
           spans: options.profile === undefined ? undefined : runSpans,
         }).finally(() => earlyHeld.resolve(new Map())),
       )
@@ -1419,6 +1430,7 @@ async function runOnBus(
               nestedDirsByProject,
               gitFilesCache,
               hashCache,
+              fingerprintWatch,
             }),
         }),
       )
@@ -1570,6 +1582,7 @@ async function runOnBus(
       deferSave: saveLane.defer,
       deferredSaves,
       preparedKeys,
+      ...(cache instanceof LayeredCache ? { waitsWithSlot: (id) => cache.waitsWithSlot(id) } : {}),
       trailingSaves,
       replayHeard: (node) => replayHeard(bus, node),
       commandWindows: windows,
@@ -1974,6 +1987,8 @@ async function runOnBus(
         log.taskStart?.(node)
       },
       onFinish: (o) => {
+        overs.add(o.node.id)
+        overOf(o.node.id).resolve()
         if (thrownOn.size > 0 && o.placement?.where === undefined) {
           const failure = thrownOn.get(o.node.id)
           if (failure !== undefined) {

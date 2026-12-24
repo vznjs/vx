@@ -1,7 +1,7 @@
 // Whether a miss is saved, decided in one place (`saveVerdict`), and what
 // each verdict does to the cache and the run's facts (`applySave`).
 
-import { span } from '../util/index.js'
+import { printable, span } from '../util/index.js'
 import { warnOf } from '../report/index.js'
 import type { Attempts } from './attempt.js'
 import { missingOutputs, outputsStep, type OwnOutputs } from './attempt-outputs.js'
@@ -56,10 +56,12 @@ export async function saveVerdict(
   const { args, policy, hash } = m
   const passed = ran.exitCode === 0
   if (passed && policy.save && (policy.deferred || ran.result.outputs?.kind === 'deferred')) {
+    const ended = nothingLeftRunning(m, ran) && nothingLacked(m, ran)
     const materialize =
       ran.result.outputs?.kind === 'deferred' ? ran.result.outputs.materialize : undefined
     if (materialize === undefined) return { kind: 'defer', keyed: false }
     const keyed =
+      ended &&
       (await keyStillTrue(m, ran.result, check)) &&
       (await upstreamOutputsHeld(m, ran.result, check)) &&
       (await upstreamInputsHeld(m, check)) &&
@@ -73,6 +75,7 @@ export async function saveVerdict(
     passed &&
     policy.save &&
     nothingLeftRunning(m, ran) &&
+    nothingLacked(m, ran) &&
     (await keyStillTrue(m, ran.result, check)) &&
     (await upstreamOutputsHeld(m, ran.result, check)) &&
     (await upstreamInputsHeld(m, check)) &&
@@ -100,6 +103,14 @@ export async function saveVerdict(
     (args.noDependants !== true || policy.stability.severity === 'error')
   )
     await upstreamOutputsHeld(m, ran.result, check)
+  if (
+    passed &&
+    !policy.cacheable &&
+    !check.unkeyed &&
+    args.noDependants !== true &&
+    !(await m.guard.outputsAreItsOwn(hash))
+  )
+    check.unkeyed = true
   if (!policy.cacheable || policy.remoteOnly || policy.deferred) return { kind: 'none' }
   return args.noDependants === true ? { kind: 'count' } : { kind: 'mark' }
 }
@@ -133,6 +144,7 @@ export async function applySave(
         })
       return { saved: false }
     case 'save': {
+      const theirs = result.foreignOutputs ?? []
       const { landed, gone } = await outputsStep('save', ran.exitCode, ran.spentMs, () =>
         saveMiss({
           ...verdict.own,
@@ -146,6 +158,7 @@ export async function applySave(
           outputs,
           wsOutputs,
           writtenOver: () => m.guard.writtenOver(),
+          onLost: (file) => args.run.keyedTasks?.lost(node.id, file),
           ...(result.foreignOutputs === undefined ? {} : { foreignOutputs: result.foreignOutputs }),
           captured: m.inputs.captured,
           command: m.storedCommand,
@@ -167,11 +180,15 @@ export async function applySave(
             : {
                 outputsMissing: () =>
                   missingOutputs([
-                    { base: node.projectDir, globs: outputs, nestedDirs: nestedProjectDirs },
+                    {
+                      base: node.projectDir,
+                      globs: outputs,
+                      nestedDirs: [...nestedProjectDirs, ...theirs],
+                    },
                     {
                       base: args.run.workspaceRoot,
                       globs: wsOutputs,
-                      nestedDirs: [],
+                      nestedDirs: theirs,
                       scope: 'workspace',
                     },
                   ]).length > 0,
@@ -278,6 +295,8 @@ export async function applySave(
           })
           if (args.run.kept !== undefined) noteLeft(node, marked.files)
           if (marked.thin && outputsGone(m, ran)) check.unkeyed = true
+          // What is built on it is held to the marks: git's file took one.
+          if (m.guard.writtenOver() !== undefined) check.unkeyed = true
         } catch (err) {
           if (!isErrno(err)) throw err
           forgetUndeclaredWrites(
@@ -346,6 +365,17 @@ function nothingLeftRunning(m: MissRun, ran: Attempts): boolean {
   warnOf(m.args.log)(
     `[vx] ${m.args.node.id}: a process it left running may still write its outputs — ` +
       `the result stands, but is not saved; wait for it in the command (\`wait\`)`,
+  )
+  return false
+}
+
+/** A result built without a file its key names is not that key's (`ExecuteResult.lacked`). */
+function nothingLacked(m: MissRun, ran: Attempts): boolean {
+  const { lacked } = ran.result
+  if (lacked === undefined) return true
+  warnOf(m.args.log)(
+    `[vx] ${m.args.node.id}: ${printable(lacked)} was left here by an earlier run, and where it ran it was not — ` +
+      `the result stands, but is not saved; delete the file, or let its task clear its outputs`,
   )
   return false
 }

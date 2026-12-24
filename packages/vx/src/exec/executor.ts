@@ -374,6 +374,12 @@ export interface ExecuteRequest {
   /** Present for cacheable tasks (the miss path); absent for a task without `cache: true`. */
   readonly inputs?: TaskInputs
   /**
+   * The inputs an uncached task declares, described when asked: its
+   * dependants' keys fold them, so an executor with its own checkout can hold
+   * what it runs on to them. Absent for a task with `inputs` above, or none.
+   */
+  readonly describeInputs?: () => Promise<TaskInputs>
+  /**
    * The task's cache key (cacheable tasks): the stable address an executor
    * keeping its own remote record of executions needs.
    */
@@ -401,6 +407,18 @@ export interface ExecuteRequest {
    * an executor with its own checkout writes them (`writeIndexBlobs`).
    */
   readonly committedOutputs?: ReadonlyMap<string, string>
+  /**
+   * Committed outputs the command starts from bytes git does not hold (a
+   * user's edit), absolute: this disk holds them, and an executor with its own
+   * checkout sends them.
+   */
+  readonly editedOutputs?: readonly string[]
+  /**
+   * For an executor with its own checkout: it left `file` (absolute), an
+   * output someone wrote here while the command ran there, as it is here. Core
+   * then saves nothing from this disk.
+   */
+  readonly onKeptEdit?: (file: string) => void
   /**
    * Cache reads are off for this run (`--force` / `--no-cache`), or remote
    * reads are (`--cache-policy=remote:`). An executor with its own record of
@@ -433,6 +451,8 @@ export interface ExecuteRequest {
    * or a known flake): an executor that plans ahead keeps it to come.
    */
   readonly mayRetry?: true
+  /** How many attempts the task has in all, where more than one: an executor that runs it again on another machine for a dependant there tries as often. */
+  readonly attempts?: number
   /**
    * Whether outputs must land here now. 'eager' (or absent): materialise.
    * 'deferred': leave them remote and return `outputs: {kind:'deferred'}` with
@@ -501,7 +521,8 @@ export interface ExecuteResult extends RunResult {
   readonly violations: readonly SandboxViolation[]
   /**
    * Files and folders something else put under the outputs while the command
-   * ran (absolute), where the executor can tell: a save leaves them out.
+   * ran (absolute), where the executor can tell: a save leaves them out. None
+   * for a task that may ask a program outside, which may write for it.
    */
   readonly foreignOutputs?: readonly string[]
   /**
@@ -524,6 +545,12 @@ export interface ExecuteResult extends RunResult {
    * change does.
    */
   readonly changed?: readonly string[]
+  /**
+   * A file its key folds, from this disk, that the machine which ran it did not
+   * have (workspace-relative POSIX): an older run's, in a folder its task
+   * keeps. Core does not save the result.
+   */
+  readonly lacked?: string
   /**
    * A `remote` executor's: the declared output globs that matched nothing
    * where the command ran and exited 0 (`missingOutputs`). Core fails the

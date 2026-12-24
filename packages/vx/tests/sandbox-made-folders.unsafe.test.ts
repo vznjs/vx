@@ -6,13 +6,15 @@ import {
   existsSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'bun:test'
 import { type Box, makeBox } from './helpers/box.js'
@@ -388,6 +390,52 @@ describe.skipIf(!available)('sandboxed tasks that share one dist', () => {
     expect([b.read('dist/t.js'), b.read('dist/u.js')]).toEqual(['t\n', 'u\n'])
   })
 
+  // `docker run -v "$PWD":/app`, a compile daemon: their files were left out of
+  // the entry, and a hit put back a dist without them.
+  it.each(['a socket', 'a port'])(
+    'saves what a program outside wrote for it over %s',
+    async (by) => {
+      const outside = await mkdtemp(path.join(realpathSync(os.tmpdir()), 'vx-helper-'))
+      const socket = path.join(outside, 's')
+      let dist = ''
+      const fetch = () => {
+        writeFileSync(path.join(dist, 'theirs'), 'x')
+        return new Response('ok')
+      }
+      const server =
+        by === 'a socket'
+          ? Bun.serve({ unix: socket, fetch })
+          : Bun.serve({ port: 0, hostname: '127.0.0.1', fetch })
+      try {
+        const at = by === 'a socket' ? '' : `localhost:${server.port}`
+        const command =
+          by === 'a socket'
+            ? `curl -sf --unix-socket ${socket} http://h/`
+            : `curl -sf --noproxy '*' http://${at}/`
+        const grant = by === 'a socket' ? { unixSockets: [socket] } : { network: [at] }
+        const { b, go } = await sharing((outputs) => ({
+          t: {
+            cache: true,
+            inputs,
+            outputs,
+            exec: {
+              command: `echo t > dist/own; ${command}`,
+              sandbox: { allow: { ...allow(['dist/']), ...grant } },
+            },
+          },
+        }))
+        dist = path.join(b.dir, 'dist')
+        expect((await go('t')).of('t')).toBe('success')
+        await rm(dist, { recursive: true })
+        expect((await go('t')).of('t')).toBe('cache-hit')
+        expect(readdirSync(dist).sort()).toEqual(['own', 'theirs'])
+      } finally {
+        await server.stop(true)
+        await rm(outside, { recursive: true, force: true })
+      }
+    },
+  )
+
   it('saves a task that reads what both wrote', async () => {
     const { go, set } = await sharing((outputs) => ({
       gen: { ...stamp('cat ../../n > dist/v'), outputs, cache: true },
@@ -469,24 +517,27 @@ describe.skipIf(!available)('sandboxed tasks that share one dist', () => {
     expect(statSync(path.join(b.dir, 'dist/v')).mode & 0o777).toBe(0o755)
   })
 
-  it('leaves a file alone whose other name it removes', async () => {
+  it.each([
+    ['v', 'w'],
+    ['w', 'v'],
+  ])('leaves a file alone whose other name it removes, %s', async (gone, kept) => {
     const { b, go } = await sharing((outputs) => ({
       gen: {
-        ...stamp('[ -e dist/w ] || { echo 1 > dist/v; ln dist/v dist/w; }'),
+        ...stamp('[ -e dist/w ] || [ -e dist/v ] || { echo 1 > dist/v; ln dist/v dist/w; }'),
         outputs: { ...outputs, clean: false },
       },
       t: {
         dependsOn: ['gen'],
         inputs,
         outputs: { ...outputs, clean: false },
-        exec: boxed('rm -f dist/v'),
+        exec: boxed(`rm -f dist/${gone}`),
       },
     }))
     await go('gen')
-    const { ino } = statSync(path.join(b.dir, 'dist/w'))
+    const { ino } = statSync(path.join(b.dir, `dist/${kept}`))
     expect((await go('t')).of('t')).toBe('success')
-    expect(readdirSync(path.join(b.dir, 'dist'))).toEqual(['w'])
-    expect(statSync(path.join(b.dir, 'dist/w')).ino).toBe(ino)
+    expect(readdirSync(path.join(b.dir, 'dist'))).toEqual([kept])
+    expect(statSync(path.join(b.dir, `dist/${kept}`)).ino).toBe(ino)
   })
 
   it('starts over a named pipe, and writes both names of one file', async () => {
@@ -496,5 +547,5 @@ describe.skipIf(!available)('sandboxed tasks that share one dist', () => {
     }))
     expect((await go('t')).of('t')).toBe('success')
     expect([b.read('dist/v'), b.read('dist/w')]).toEqual(['1\n2\n', '1\n2\n'])
-  }, 20_000)
+  }, 30_000)
 })

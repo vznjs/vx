@@ -187,6 +187,10 @@ export type SaveArgs = {
   inputComponents?: readonly TaskInputRow[] // entry_inputs rows, written in the save's transaction
 }
 
+export class OutputMovedError extends Error {
+  readonly file: string // absolute: it changed before its save had it, so nothing built on it is saved either
+}
+
 // `restoreOutputs` found no artifact where the probe found one, or a
 // corrupt one (A-52): a MISS (execute-task.ts runs the task).
 export class ArtifactVanishedError extends Error {
@@ -1559,6 +1563,9 @@ export function outputWalkTakes(
   nestedProjectDirs: string[],
 ): (rel: string) => boolean
 
+// Whether a clean of `outputs` under `base` takes a directory it emptied.
+export function clearsDir(base: string, outputs: readonly string[]): (dir: string) => boolean
+
 // resolveOutputs, plus the empty directories the globs match: a save keeps them.
 // `special` also lists the FIFOs, sockets and devices they name (Bun's walk
 // skips them): a save leaves them out and warns, a clean removes them.
@@ -2178,7 +2185,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     snapshot: readonly string[],
     key: string,
     takes: (rel: string) => boolean,
-    heads?: readonly string[], // its entries' fixed heads: only paths at, under or above one are asked, found in a sorted copy when git listed untracked paths last
+    scan?: readonly string[] | null, // where its entries start: only paths that begin so, or above one, are asked, found in a sorted copy when git listed untracked paths last; null for anywhere
   ): string | undefined // filesDigest of the workspace paths a workspaceFiles declaration may take in
   statOf(abs: string): Stats | undefined // a path's lstat, once until a partition moves
   identityOf(abs: string): string | undefined // a file's key identity (`hashFile`'s answer), once until the run marks a write to it
@@ -2253,7 +2260,7 @@ export function broughtByGit(
   was: ReadonlyMap<string, string>,
   found: readonly string[],
   moved: () => boolean, // whether HEAD went to other files (`switchedSince`): a commit of what lies there brings none
-): string | undefined // the first of these a commit that came in (a pull) changed, added or removed since `was` (path to index OID), or left in conflict
+): string[] // the ones a commit that came in (a pull) changed, added or removed since `was` (path to index OID), or left in conflict
 export function indexOids(workspaceRoot: string, files: readonly string[]): Map<string, string> // what the index holds now for each absolute path, as stagedOid
 export function storedOids(files: readonly string[]): Map<string, string> // the blob OID `git add` would give each absolute path, through its filters
 export function writeBlobsTo(files: ReadonlyMap<string, string>, to: (abs: string) => string): void // any version git has of each, as writeIndexBlobs, into the file `to` names

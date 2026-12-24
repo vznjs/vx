@@ -64,6 +64,7 @@ export class Cache implements CacheLayer {
     workspaceRoot?: string
     inputComponents?: readonly TaskInputRow[]
     held?: boolean
+    writtenOver?: () => string | undefined
   }): Promise<void>
   get localWritesEnabled(): boolean
   packArtifactBytes(args: SaveArgs): Promise<Uint8Array>
@@ -99,9 +100,11 @@ export class FingerprintWatch {
     private readonly extras: ReadonlyMap<string, string> = new Map(),
     private readonly run?: ExtraHashes,
   ) {}
+  asOf(at: number): FingerprintWatch
   wrote(): void
   moved(): readonly string[] | undefined
   movedOutside(): readonly string[] | undefined
+  switched
   async holds(): Promise<boolean>
   async movedExtras(): Promise<readonly string[] | undefined>
   async movedExtrasBut(
@@ -165,7 +168,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     snapshot: readonly string[],
     key: string,
     takes: (rel: string) => boolean,
-    heads?: readonly string[],
+    scan: readonly string[] | null = null,
   ): string | undefined
     OidSlot,
     { digests: Map<string, string | undefined>; records: Map<string, string | null> }
@@ -191,6 +194,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   isFiltered(abs: string): boolean
   indexMoved(): boolean
   indexBegunAfter(st: Stats): boolean
+  indexLocked(): { at: number; until: number } | undefined
   indexAtRest(): number | undefined
   cleanAtListing(abs: string): string | undefined
   noteClean(clean: (abs: string) => string | undefined): void
@@ -388,6 +392,8 @@ export function atOrUnder(p: string, dir: string): boolean
 export function braceAlternatives(pattern: string): string[]
 == function branchCacheScope (src/workspace/config-schema.ts)
 export function branchCacheScope(repo: string, branch: string): string
+== function clearsDir (src/cache/inputs.ts)
+export function clearsDir(base: string, outputs: readonly string[]): (dir: string) => boolean
 == function closeSignalChannel (src/exec/kill-tree.ts)
 export function closeSignalChannel(child: Child): void
 == function code (src/ui/components.ts)
@@ -791,6 +797,8 @@ export function writeIndexBlobs(
   files: ReadonlyMap<string, string>,
   mayWrite: (abs: string) => boolean = () => true,
 ): void
+== function writtenMs (src/memo/written.ts)
+export function writtenMs(file: string, st: Stats): number
 == function xxh3hex (src/util/hash.ts)
 export function xxh3hex(input: string | Uint8Array, seed: bigint = 0n): string
 == type AbortedOutcome (src/graph/outcome.ts)
@@ -884,6 +892,7 @@ export interface ArtifactTask {
   readonly foreign?: readonly string[] | undefined
   readonly keep?: boolean
   readonly copy?: string
+  readonly before?: () => Promise<void>
 }
 == type At (src/config.ts)
 type At<T, P extends PropertyKey> = T extends { readonly [Q in P]?: infer V } ? V : unknown
@@ -1030,6 +1039,7 @@ export interface CacheLayer {
     inputComponents?: readonly TaskInputRow[]
     absent?: boolean
     held?: boolean
+    writtenOver?: () => string | undefined
   }): Promise<void>
   ingest(hash: string, body: Blob | Response, meta: IngestMeta): Promise<void>
   recordInputs?(hash: string, components: readonly TaskInputComponent[]): void
@@ -1266,17 +1276,21 @@ export interface ExecuteRequest {
   readonly taskId: string
   readonly workspaceRoot: string
   readonly inputs?: TaskInputs
+  readonly describeInputs?: () => Promise<TaskInputs>
   readonly cacheKey?: string
   readonly unsaved?: boolean
   readonly keepOutputs?: boolean
   readonly rewrites?: 'mutable' | 'unchecked'
   readonly committedOutputs?: ReadonlyMap<string, string>
+  readonly editedOutputs?: readonly string[]
+  readonly onKeptEdit?: (file: string) => void
   readonly refresh?: boolean
   readonly remoteOnly?: boolean
   readonly platform?: string
   readonly worker?: string
   readonly attempt?: number
   readonly mayRetry?: true
+  readonly attempts?: number
   readonly download?: 'eager' | 'deferred' | 'trailing'
   readonly outputs: {
     readonly files: readonly string[]
@@ -1309,6 +1323,7 @@ export interface ExecuteResult extends RunResult {
     | { kind: 'deferred'; materialize: () => Promise<void> }
     | { kind: 'trailing'; landed: Promise<void> }
   readonly changed?: readonly string[]
+  readonly lacked?: string
   readonly outputsMissing?: readonly string[]
   readonly outputsMissingFacts?: OutputsMissingFacts
   readonly replayed?: { readonly ranMs?: number }
@@ -3022,6 +3037,10 @@ export interface TaskArtifacts {
   savedElsewhere?(key: string): void
   uploaded?(key: string): Promise<boolean | 'held' | undefined>
   refused?(key: string): Promise<string | undefined>
+  laid?(
+    task: { readonly id: string; readonly projectDir: string },
+    file: string,
+  ): boolean | undefined
 }
 == type TaskConfig (src/config.ts)
 export interface TaskConfig {
@@ -3160,6 +3179,7 @@ export interface TaskNode {
   outputsAddedToBy?: string[]
   outsideAdders?: TaskNode[]
   excludedUpstream?: TaskOutcome[]
+  excludedMakers?: string[]
   outputWalls?: readonly string[]
 }
 == type TaskOutcome (src/graph/outcome.ts)

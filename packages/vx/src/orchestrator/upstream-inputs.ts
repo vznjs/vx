@@ -39,8 +39,8 @@ import {
 } from '../cache/index.js'
 import {
   FILE_HASH_RACY_MS,
+  bothClocksNow,
   FS_CLOCK_TICK_MS,
-  fsClockNow,
   LINK_MODE,
   noticeClockStep,
   racyWindowMs,
@@ -69,6 +69,7 @@ import {
   keySnapshotOf,
   movedInput,
 } from './task-hash.js'
+import { namesThroughLinks } from './stable-keys.js'
 import { inputStabilityOf } from './task-policy.js'
 
 /** A dependency's input files listed again (`ownInputs`), less its own outputs. */
@@ -227,6 +228,8 @@ export class KeyedTasks {
   private walks = 0
   /** The entries this run saved here, for the end sweep (`sweep`). */
   private savedHere: Saved[] = []
+  /** Each task whose save found one of its outputs changed, with that file: no row names its files. */
+  private readonly lostOutputs = new Map<string, string>()
   /** Whether any task keys on `inputs.workspaceFiles`. */
   private readonly readsWorkspace: boolean
   /** Windows opened so far: a `reachedSince` answer stands until another opens. */
@@ -240,7 +243,7 @@ export class KeyedTasks {
   /** The tasks whose command ran here, while some task keeps its outputs. */
   private readonly ranHere: TaskNode[] = []
   /** What each task changed on the machine that ran it, workspace-relative (`changedElsewhere`). */
-  private readonly elsewhere = new Map<string, readonly string[]>()
+  private readonly elsewhere = new Map<string, ReadonlySet<string>>()
   /** The tasks `keyedElsewhere` said yes of. */
   private readonly misnamed = new Set<string>()
 
@@ -421,8 +424,7 @@ export class KeyedTasks {
   keyedNow(args: ExecuteArgs): void {
     const k = this.keyed.get(args.node.id)
     if (k === undefined) return
-    k.at = clockOf(args.run)
-    k.atMs = Date.now()
+    Object.assign(k, bothClocksNow(clockDirOf(args.run)))
     // Asked of a task that ran no command: a no-op, or a hit. One that ran is judged by its own re-check.
     k.listedMs = args.run.gitFilesCache?.droppedAtMs(args.node.projectDir)
     this.mark(args.node.id)
@@ -542,6 +544,11 @@ export class KeyedTasks {
     setImmediate(() => ahead.forEach(listAhead))
   }
 
+  /** An output of task `id` changed before its save had it: the end sweep drops what was built on it. */
+  lost(id: string, file: string): void {
+    this.lostOutputs.set(id, file)
+  }
+
   /** An entry saved here under `hash`: the end sweep may take it back. */
   saved(args: ExecuteArgs, hash: string): void {
     if (args.executor.capabilities?.remote !== true)
@@ -648,6 +655,14 @@ export class KeyedTasks {
     root: string,
   ): { task: string; file: string; output: boolean } | undefined {
     let found: { task: string; file: string; output: boolean } | undefined
+    // What a task under it met where it ran counts too: `node` was built from that one's files.
+    const every = new Set(files)
+    if (this.elsewhere.size > 0)
+      this.walkFolded([node], (i) => {
+        const { id } = this.nodeAt[i]!
+        if (id !== node.id) for (const f of this.notLaidOver(node, id, root)) every.add(f)
+      })
+    if (every.size === 0) return undefined
     this.walkFolded([node], (i) => {
       const { id, config, projectDir } = this.nodeAt[i]!
       // A server's inputs too: the key folds them, and its reader read what it served.
@@ -655,7 +670,7 @@ export class KeyedTasks {
       const own = outputMatcher(config.outputs?.files ?? [])
       const ws = outputMatcher(config.outputs?.workspaceFiles ?? [])
       const dir = relPosix(root, projectDir)
-      for (const file of files) {
+      for (const file of every) {
         const rel = relPosix(projectDir, path.join(root, file))
         const inside = rel.startsWith('../') ? null : rel
         const output = (inside !== null && own(inside)) || ws(file)
@@ -672,8 +687,12 @@ export class KeyedTasks {
    * Task `node`, run on another machine, changed `files` there. They are no
    * outputs of it, so they did not come back: this disk holds the old ones.
    */
-  changedElsewhere(node: TaskNode, files: readonly string[]): void {
-    this.elsewhere.set(node.id, files)
+  changedElsewhere(
+    node: TaskNode,
+    files: readonly string[],
+    links?: ReadonlyMap<string, string>,
+  ): void {
+    this.elsewhere.set(node.id, new Set(namesThroughLinks(files, links)))
   }
 
   /**
@@ -694,28 +713,57 @@ export class KeyedTasks {
   }
 
   private readsElsewhere(node: TaskNode, dir: string, root: string): boolean {
-    const by = [...this.elsewhere].filter(
-      ([id, files]) =>
-        id !== node.id &&
-        files.some((file) => {
-          const rel = relPosix(node.projectDir, path.join(root, file))
-          return declaresInput(
-            node.config,
-            rel.startsWith('../') ? null : rel,
-            file,
-            false,
-            true,
-            dir,
-          )
-        }),
-    )
-    if (by.length === 0) return false
-    const seen = new Set(node.deps)
-    for (const id of seen) {
-      if (by.some(([b]) => b === id)) return true
-      for (const d of this.nodes.get(id)?.deps ?? []) seen.add(d)
+    const declares = (file: string): boolean => {
+      const rel = relPosix(node.projectDir, path.join(root, file))
+      return declaresInput(node.config, rel.startsWith('../') ? null : rel, file, false, true, dir)
     }
+    const under = this.allUnder(node.id)
+    for (const [id, files] of this.elsewhere)
+      if (
+        under.has(id) &&
+        [...files].some(declares) &&
+        this.notLaidOver(node, id, root).some(declares)
+      )
+        return true
     return false
+  }
+
+  /**
+   * Of the files `by` changed on another machine, those `node` reads as `by`
+   * left them. The rest are outputs of a cached task between the two: that one
+   * wrote or laid them after, and its bytes came back here. A formatter over an
+   * uncached generator's committed files had all above it run again on every
+   * run. Below that task, any one said to have changed the file will do: two
+   * that ran there side by side are each said to have changed the other's.
+   */
+  private notLaidOver(node: TaskNode, by: string, root: string): string[] {
+    const files = [...(this.elsewhere.get(by) ?? [])]
+    if (files.length === 0) return files
+    const under = this.allUnder(node.id)
+    // A change made after the task that writes the file is no older than its bytes.
+    const before = this.allUnder(by)
+    const laid = new Set<string>()
+    for (const id of under) {
+      const n = this.nodes.get(id)
+      if (n === undefined || id === by || before.has(id) || n.config.cache !== true) continue
+      const own = outputMatcher(n.config.outputs?.files ?? [])
+      const ws = outputMatcher(n.config.outputs?.workspaceFiles ?? [])
+      const its = files.filter((f) => {
+        const rel = relPosix(n.projectDir, path.join(root, f))
+        return !laid.has(f) && ((!rel.startsWith('../') && own(rel)) || ws(f))
+      })
+      if (its.length === 0) continue
+      const changers = [...this.allUnder(id)].flatMap((d) => this.elsewhere.get(d) ?? [])
+      for (const f of its) if (changers.some((c) => c.has(f))) laid.add(f)
+    }
+    return files.filter((f) => !laid.has(f))
+  }
+
+  /** Every task `id` waits for, directly or not. */
+  private allUnder(id: string): ReadonlySet<string> {
+    const seen = new Set(this.nodes.get(id)?.deps)
+    for (const d of seen) for (const u of this.nodes.get(d)?.deps ?? []) seen.add(u)
+    return seen
   }
 
   /** A task that keeps its outputs was restored, its files dated after its key was taken. */
@@ -945,7 +993,12 @@ export class KeyedTasks {
     for (const { id, file, at } of moved) {
       const writers = (
         run.commandWindows?.writersDuring(file, at, at + FS_CLOCK_TICK_MS) ?? []
-      ).filter((w) => this.nodes.get(w)?.config.exec?.persistent === undefined)
+      ).filter(
+        (w) =>
+          this.nodes.get(w)?.config.exec?.persistent === undefined &&
+          // Its own save found the change: not its command's, however close behind it.
+          !(w === id && this.lostOutputs.has(id)),
+      )
       const above = this.above(id)
       const spared = new Set(writers.flatMap((w) => [...this.above(w)]))
       for (const { args, hash, at: savedAt } of this.savedHere) {
@@ -1004,6 +1057,11 @@ export class KeyedTasks {
       // On this thread: nothing else runs now, and the thread pool took as
       // long for twice the CPU (3,600 files: 9 ms).
       for (const { id, hash, projectDir } of batch) {
+        const lost = this.lostOutputs.get(id)
+        if (lost !== undefined) {
+          moved.push({ id, file: lost, at: lstatNow(lost)?.ctimeMs ?? goneAt(lost) })
+          continue
+        }
         const known = stamped.get(hash) ?? read.get(hash)
         if (known === undefined && this.nodes.get(id)?.config.cache === true) unread?.(id)
         const rows = known ?? []
@@ -1052,9 +1110,16 @@ export class KeyedTasks {
     probesMoved?: ProbesMoved,
   ): Promise<string[]> {
     const saves = this.savedHere.filter((s) => isIn(s.hash))
-    if (saves.length === 0 || (await run.fingerprintWatch?.holds()) === false) return []
+    if (saves.length === 0) return []
+    const watch = run.fingerprintWatch
+    // Another branch's install, put back by now, is no proof either.
+    if (watch !== undefined)
+      watch.switched =
+        run.gitFilesCache?.switchedSince(run.runStartedAtMs, run.workspaceRoot) === true
+    if ((await watch?.holds()) === false) return []
     const under = this.closureOf(saves, (node) => this.folded(node))
-    const left = new Set<string>()
+    // A dependency folder a task built meanwhile, under a key that took its old files.
+    const left = new Set(await run.fingerprintWatch?.movedBuilt(saves.map((s) => s.args.node)))
     const askers = new Set<string>()
     for (const id of [...under, ...saves.map((s) => s.args.node.id)]) {
       const inputs = this.nodes.get(id)?.config.inputs
@@ -1240,9 +1305,7 @@ function goneAt(file: string): number {
   }
 }
 
-function clockOf(run: RunContext): number {
-  return fsClockNow(run.cacheDir ?? path.join(run.workspaceRoot, '.vx'))
-}
+const clockDirOf = (run: RunContext): string => run.cacheDir ?? path.join(run.workspaceRoot, '.vx')
 
 async function movedInputOf(
   k: Keyed,

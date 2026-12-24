@@ -53,6 +53,35 @@ export function errorLine(text: string): string {
   return lines.find((l) => /\berror\b|^fatal:/i.test(l)) ?? lines.at(-1) ?? ''
 }
 
+/** How long a CI's API that answers 5xx, or nothing, is asked again to start workers. */
+const START_AGAIN_MS = 60_000
+
+/**
+ * The answer to `send`, asked again while the CI's API faults: one 502 failed
+ * the whole run before a worker started. Undefined once `over` settles. One it
+ * started all the same comes twice, and the second joins as one more worker.
+ */
+export async function sendAgain(
+  send: () => Promise<Response>,
+  over: Promise<void>,
+  forMs = START_AGAIN_MS,
+): Promise<Response | undefined> {
+  const until = Date.now() + forMs
+  for (let wait = 500; ; wait = Math.min(2 * wait, 10_000)) {
+    const res = await send().catch((err: unknown) =>
+      err instanceof Error ? err : new Error(String(err)),
+    )
+    if (!(res instanceof Error) && res.status < 500) return res
+    if (Date.now() + wait >= until) {
+      if (res instanceof Error) throw res
+      return res
+    }
+    if (!(res instanceof Error)) await res.body?.cancel()
+    const ended = await Promise.race([Bun.sleep(wait), over.then(() => true)])
+    if (ended === true) return undefined
+  }
+}
+
 /** A relay of the run's own on loopback, with no auth: only this machine reaches it. */
 export async function loopbackRelay(): Promise<{ url: string; stop(): void }> {
   const { serveRelay } = await import('@vzn/vx-dte-server')
