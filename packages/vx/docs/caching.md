@@ -1115,6 +1115,10 @@ the stamps its save or restore left, and withholds the entry when one
 moved: ``[vx] app#build: an output of lib#build changed while it ran (the
 task itself, a checkout, a stash, another process): `packages/lib/dist/a.js`
 — …``. One whose ctime alone moved (a chmod, a chown) is named so.
+A file added beside them counts too, when the dependency declares it: a
+dependant that reads all of `dist` read it (a build run by hand, a
+bundler left open). One added by an uncached step of the graph before the
+dependant started is that step's.
 Every task
 whose key folds the withheld one's saves nothing either (`ran over
 app#build's outputs, …`), and an uncached task with dependants is held

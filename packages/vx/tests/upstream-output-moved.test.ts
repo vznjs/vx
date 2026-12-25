@@ -6,7 +6,7 @@
 // longer holds what that task left.
 
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
@@ -665,3 +665,172 @@ it('a task after two writers of one file is saved, and not when that file moves'
   expect((await use()).cache?.saved).not.toBe(true)
   expect(status.join('\n')).toContain('app#stamp changed while it ran')
 })
+
+// Only the files the dependency's entry names were looked at: a build of it
+// run by hand, or a bundler left open, put a new one beside them.
+const WAIT = (marks: string): string =>
+  `touch ${marks}/started && while [ ! -f ${marks}/go ]; do sleep 0.01; done`
+
+it.each([
+  ['beside its files', false, 'dist/b', false],
+  ['in a new folder', false, 'dist/new/deep/b', false],
+  ['in a folder of its folders', false, 'dist/sub/b', false],
+  ['beside its root outputs', true, 'dist/b', false],
+  ['in an output folder it did not make', false, 'types/b', false],
+  ['in a folder of packages', false, 'dist/node_modules/p/b', false],
+  ['in a folder moved there', false, 'dist/moved/b', true],
+])(
+  'a file added to a dependency output %s mid-run is not replayed',
+  async (_, atRoot, file, whole) => {
+    const lib = await addProject(root, 'lib', {
+      config: `export default { tasks: { build: {
+        exec: { command: 'mkdir -p ${atRoot ? '../../out/' : ''}dist/sub/own && cd ${atRoot ? '../../out/' : ''}dist && echo A > a && echo A > sub/own/a' },
+        inputs: { files: ['src/**'] }, outputs: { ${atRoot ? "files: [], workspaceFiles: ['out/dist/**']" : "files: ['dist/**', 'types/**']"} }, cache: true,
+      } } }`,
+      files: { 'src/a': 'A\n' },
+    })
+    const out = atRoot ? path.join(root, 'out') : lib
+    const app = await addProject(root, 'app', {
+      config: `export default { tasks: { build: {
+        exec: { command: '${WAIT(marks)} && mkdir -p dist && (cd ${out} && find dist types -type f 2>/dev/null | LC_ALL=C sort) > dist/o' },
+        dependsOn: ['^build'], inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+      } } }`,
+      files: { 'src/a': 'x\n' },
+    })
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist/\ntypes/\n')
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'fixture')
+    const made = whole ? path.join(marks, 'made') : path.dirname(path.join(out, file))
+    const add = async () => {
+      await mkdir(made, { recursive: true })
+      await writeFile(path.join(made, 'b'), 'STRAY\n')
+    }
+    // Built before the run, and moved in with its files' times.
+    if (whole) await add()
+    await Bun.sleep(20)
+
+    const running = run({ cwd: root, tasks: ['build'], log: logger })
+    while (!existsSync(path.join(marks, 'started'))) await Bun.sleep(5)
+    if (whole) await rename(made, path.dirname(path.join(out, file)))
+    else await add()
+    await writeFile(path.join(marks, 'go'), '')
+    expect((await running).ok).toBe(true)
+    expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toContain('/b')
+    expect(status.filter((l) => l.includes('changed while it ran')).join()).toContain(file)
+
+    await rm(path.join(out, 'dist'), { recursive: true })
+    await rm(path.join(out, 'types'), { recursive: true, force: true })
+    await rm(path.join(app, 'dist'), { recursive: true })
+    expect((await run({ cwd: root, tasks: ['build'], log: logger })).ok).toBe(true)
+    expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('dist/a\ndist/sub/own/a\n')
+    // Saved then, and nothing more is said of it.
+    status = []
+    const again = await run({ cwd: root, tasks: ['build'], log: logger })
+    expect(again.outcomes.map((o) => o.status)).toEqual(['cache-hit', 'cache-hit'])
+    expect(status.filter((l) => l.includes('changed'))).toEqual([])
+  },
+  30_000,
+)
+
+it('a file added to an output further below is not replayed', async () => {
+  const lib = await addProject(root, 'lib', {
+    config: `export default { tasks: { build: {
+      exec: { command: 'mkdir -p dist && echo A > dist/a' },
+      inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+    } } }`,
+    files: { 'src/a': 'A\n' },
+  })
+  await addProject(root, 'mid', {
+    config: `export default { tasks: { build: { dependsOn: ['lib#build'],
+      exec: { command: 'mkdir -p dist && echo M > dist/m' },
+      inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+    } } }`,
+    files: { 'src/a': 'A\n' },
+  })
+  const app = await addProject(root, 'app', {
+    config: `export default { tasks: { build: { dependsOn: ['mid#build'],
+      exec: { command: '${WAIT(marks)} && mkdir -p dist && ls ../lib/dist > dist/o' },
+      inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+    } } }`,
+    files: { 'src/a': 'x\n' },
+  })
+  await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist/\n')
+  gitIn(root)('add', '-A')
+  gitIn(root)('commit', '-q', '-m', 'fixture')
+
+  const running = run({ cwd: root, tasks: ['build'], log: logger })
+  while (!existsSync(path.join(marks, 'started'))) await Bun.sleep(5)
+  await writeFile(path.join(lib, 'dist/b'), 'STRAY\n')
+  await writeFile(path.join(marks, 'go'), '')
+  expect((await running).ok).toBe(true)
+  expect(status.filter((l) => l.includes('changed after lib#build left it')).length).toBe(1)
+
+  await rm(path.join(lib, 'dist'), { recursive: true })
+  await rm(path.join(app, 'dist'), { recursive: true })
+  expect((await run({ cwd: root, tasks: ['build'], log: logger })).ok).toBe(true)
+  expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('a\n')
+}, 30_000)
+
+// A step after the build that says nothing of the file it adds: the dependant
+// runs after it on every run, and reads the same each time.
+it.each(['lib', 'tools'])(
+  'a file a step in %s adds before the dependant starts costs no save, a stray beside it does',
+  async (where) => {
+    const stamp = `stamp: { dependsOn: ['lib#build'],
+      exec: { command: 'sleep 0.1; echo S > ../lib/dist/s; sleep 0.1' },
+      inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: false }`
+    const lib = await addProject(root, 'lib', {
+      config: `export default { tasks: {
+        build: { exec: { command: 'mkdir -p dist && echo A > dist/a' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true },
+        ${where === 'lib' ? stamp : ''}
+      } }`,
+      files: { 'src/a': 'A\n' },
+    })
+    await addProject(root, 'tools', {
+      config: `export default { tasks: { ${where === 'tools' ? stamp : ''} } }`,
+      files: { 'src/a': 'A\n' },
+    })
+    await addProject(root, 'mid', {
+      config: `export default { tasks: { build: { dependsOn: ['lib#build', '${where}#stamp'],
+        exec: { command: 'mkdir -p dist && ls ../lib/dist > dist/o' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+      } } }`,
+      files: { 'src/a': 'x\n' },
+    })
+    const app = await addProject(root, 'app', {
+      config: `export default { tasks: { build: { dependsOn: ['mid#build'],
+        exec: { command: '${WAIT(marks)} && mkdir -p dist && ls ../lib/dist > dist/o' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+      } } }`,
+      files: { 'src/a': 'x\n' },
+    })
+    const go = async (stray: boolean) => {
+      status = []
+      const running = run({ cwd: root, tasks: ['build'], log: logger })
+      if (stray) {
+        while (!existsSync(path.join(marks, 'started'))) await Bun.sleep(5)
+        await writeFile(path.join(lib, 'dist/z'), 'STRAY\n')
+        await writeFile(path.join(marks, 'go'), '')
+      }
+      const r = await running
+      expect(r.ok).toBe(true)
+      return (id: string) => r.outcomes.find((o) => o.node.id.endsWith(id))!.status
+    }
+    await writeFile(path.join(marks, 'go'), '')
+    await go(false)
+    const again = await go(false)
+    expect([again('mid#build'), again('app#build')]).toEqual(['cache-hit', 'cache-hit'])
+    expect(status.filter((l) => l.includes('changed'))).toEqual([])
+
+    await rm(path.join(marks, 'go'))
+    await rm(path.join(marks, 'started'))
+    await writeFile(path.join(app, 'src/a'), 'y\n')
+    await go(true)
+    expect(status.filter((l) => l.includes('`packages/lib/dist/z`')).length).toBe(1)
+    await writeFile(path.join(marks, 'go'), '')
+    expect((await go(false))('app#build')).toBe('success')
+    expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('a\ns\n')
+  },
+  30_000,
+)

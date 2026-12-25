@@ -9,9 +9,9 @@ import {
   relPosix,
   staticPrefix,
 } from '../util/index.js'
-import { outputHeld, outputPath } from './input-recheck.js'
+import { outputsAdded, outputHeld, outputPath } from './input-recheck.js'
 import { type StableKey, topoOrder } from './stable-keys.js'
-import { type ComputeHashArgs, describeTaskInputs } from './task-hash.js'
+import { type ComputeHashArgs, describeTaskInputs, workspaceCleanOf } from './task-hash.js'
 import type { RunContext } from './execute-task.js'
 import type { FingerprintWatch } from './fingerprint-watch.js'
 import type { KeyedTasks, ProbesMoved } from './upstream-inputs.js'
@@ -143,7 +143,7 @@ export async function settleUnswept(args: SettleArgs): Promise<void> {
       const moved =
         asksCommand(node) ||
         (await inputWrittenSince(args, node, since, outputsOf.get(node.projectName) ?? [])) ||
-        (await outputMoved(args, node, hashOf.get(id)))
+        (await outputMoved(args, node, hashOf.get(id), since))
       if (moved) written.add(id)
     }),
   )
@@ -259,6 +259,7 @@ async function outputMoved(
   args: SettleArgs,
   node: TaskNode,
   hash: string | undefined,
+  since: number,
 ): Promise<boolean> {
   if (hash === undefined) return false
   const rows = args.localCache.memo.loadOutputFilesBatch([hash]).get(hash) ?? []
@@ -267,5 +268,12 @@ async function outputMoved(
     const abs = outputPath(r, node.projectDir, args.workspaceRoot)
     if (!outputHeld(r, abs, await lstat(abs).catch(() => undefined), rows)) return true
   }
-  return false
+  const added = outputsAdded(rows, node, {
+    root: args.workspaceRoot,
+    clean: args.hashCache && workspaceCleanOf(args.hashCache),
+    from: since,
+    wall: true,
+    projects: () => args.nestedDirsByProject.get(node.projectName) ?? [],
+  })
+  return added.next().done !== true
 }

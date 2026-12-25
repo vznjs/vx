@@ -1,7 +1,7 @@
 // After a miss's command: does the key still describe the inputs it ran
 // over? If not, the save is withheld; the result stands.
 
-import { existsSync, lstatSync, type Stats } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, type Stats } from 'node:fs'
 import { lstat, lutimes } from 'node:fs/promises'
 import path from 'node:path'
 import {
@@ -14,6 +14,7 @@ import {
 import {
   digestOrAbsent,
   fileDigest,
+  FS_CLOCK_TICK_MS,
   LINK_MODE,
   linkTargetBytes,
   nameMoved,
@@ -29,11 +30,15 @@ import { atOrUnder, wildcardAt, toRealPath } from '../sandbox/index.js'
 import {
   firstThree,
   lstatOrAbsent,
+  outputExcluded,
   outputMatcher,
   ownOutputFile,
   printable,
   relPosix,
+  restorableOutput,
   span,
+  splitNegations,
+  staticPrefix,
   taskGlobOf,
 } from '../util/index.js'
 import { warnOf } from '../report/index.js'
@@ -601,7 +606,8 @@ export async function upstreamOutputsHeld(
     }
   }
   if (!fails && leftToOneLook(m)) return true
-  const found = movedUpstreamOutput(args)
+  // An uncached step (0) may be there to add the file, as it does on every run.
+  const found = movedUpstreamOutput(args, m.inputs.commandFrom || undefined)
   if (found === undefined) return true
   const { node } = args
   const { by, moved } = found
@@ -671,9 +677,13 @@ export function upstreamMade(args: ExecuteArgs): ReadonlySet<string> {
   return out
 }
 
-/** The first dependency's output here that is not as its task left it. */
+/**
+ * The first dependency's output here that is not as its task left it, or, once
+ * the command ran, a file added to one since `from`, when it started.
+ */
 export function movedUpstreamOutput(
   args: ExecuteArgs,
+  from?: number,
 ): { by: TaskOutcome; moved: MovedOutput } | undefined {
   // Its workers read each other's outputs, never this disk's.
   if (args.executor.capabilities?.dependencyOutputs === true) return undefined
@@ -693,7 +703,22 @@ export function movedUpstreamOutput(
   ): { by: TaskOutcome; moved: MovedOutput } | undefined => {
     if (keyedTasks !== undefined)
       outputLooks.set(keyedTasks, (outputLooks.get(keyedTasks) ?? 0) + rows.length)
-    const moved = outputMoved(rows, by.node.projectDir, root, node, rewritten)
+    let moved = outputMoved(rows, by.node.projectDir, root, node, rewritten)
+    if (moved === undefined && from !== undefined) {
+      const claims = claimsOf(node, root)
+      const projects = () => keyedTasks?.projectFolders() ?? []
+      if (keyedTasks !== undefined)
+        outputLooks.set(
+          keyedTasks,
+          outputLooks.get(keyedTasks)! + outputFolders(rows, by.node, root).size,
+        )
+      const since = { root, clean: args.run.cleanOutputs, from, projects }
+      for (const { file } of outputsAdded(rows, by.node, since))
+        if (claims?.(file) !== true) {
+          moved = { file, ctimeOnly: false }
+          break
+        }
+    }
     return moved === undefined ? undefined : { by, moved }
   }
   const unread: TaskOutcome[] = []
@@ -795,6 +820,126 @@ function outputMoved(
     }
   }
   return undefined
+}
+
+/** The folders an entry's files lie in, and each its globs name (true: it holds none), by its rows. */
+const outputFoldersOf = new WeakMap<readonly OutputFileRow[], ReadonlyMap<string, boolean>>()
+
+function outputFolders(
+  rows: readonly OutputFileRow[],
+  by: TaskNode,
+  root: string,
+): ReadonlyMap<string, boolean> {
+  let folders = outputFoldersOf.get(rows)
+  if (folders !== undefined) return folders
+  const { files = [], workspaceFiles = [] } = by.config.outputs ?? {}
+  const under = (base: string, globs: readonly string[]): string[] =>
+    splitNegations(globs).positive.map((g) => path.join(base, staticPrefix(g)))
+  const tops = [...under(by.projectDir, files), ...under(root, workspaceFiles)]
+  const seen = new Map<string, boolean>()
+  let last = ''
+  for (const r of rows) {
+    const abs = outputPath(r, by.projectDir, root)
+    let dir = r.path.endsWith('/') ? abs.slice(0, -1) : path.dirname(abs)
+    // Rows lie folder by folder.
+    if (dir === last) continue
+    last = dir
+    for (; !seen.has(dir) && tops.some((t) => atOrUnder(dir, t)); dir = path.dirname(dir))
+      seen.set(dir, false)
+  }
+  // One it left empty, or did not make.
+  for (const t of tops) if (!seen.has(t)) seen.set(t, true)
+  outputFoldersOf.set(rows, (folders = seen))
+  return folders
+}
+
+export interface AddedSince {
+  readonly root: string
+  /** The workspace's `outputs.clean`. */
+  readonly clean: boolean | undefined
+  readonly from: number
+  /** `from` was read off this process's clock, not off the file system's. */
+  readonly wall?: boolean
+  /** The folders of the projects a task may write in. */
+  readonly projects: () => Iterable<string>
+}
+
+/**
+ * Each file `by` declares that lies beside the ones its entry holds (`rows`)
+ * and came there since `from`: something else put it there, and a dependant
+ * that reads the whole folder read it. Only a folder that moved since is read.
+ */
+export function* outputsAdded(
+  rows: readonly OutputFileRow[],
+  by: TaskNode,
+  since: AddedSince,
+): Generator<{ file: string; at: number }> {
+  // Another task adds here, or what lay there stays: its rows do not tell every file.
+  if (rows.length === 0 || (by.outputsAddedToBy?.length ?? 0) > 0) return
+  if (keepsOutputs(by, since.clean)) return
+  const { root, from, wall } = since
+  const moved = (ms: number): boolean =>
+    (wall === true ? ms + racyWindowMs(ms, FS_CLOCK_TICK_MS) : ms) >= from
+  const folders = outputFolders(rows, by, root)
+  let held: Set<string> | undefined
+  let takes: ReturnType<typeof outputTakes> | undefined
+  /** `whole`: moved here with all in it, which keeps its times. */
+  function* look(dir: string, whole: boolean): Generator<{ file: string; at: number }> {
+    held ??= new Set(rows.map((r) => outputPath(r, by.projectDir, root).replace(/\/$/, '')))
+    takes ??= outputTakes(by, root, since.projects)
+    for (const e of entriesOf(dir)) {
+      const abs = `${dir}/${e.name}`
+      if (held.has(abs) || folders.has(abs)) continue
+      const folder = e.isDirectory()
+      if (!takes(abs, folder)) continue
+      const st = lstatOrAbsent(abs)
+      if (st === undefined || (!whole && !moved(st.ctimeMs))) continue
+      if (folder) yield* look(abs, whole || !moved(st.mtimeMs))
+      else yield { file: abs, at: Math.max(st.ctimeMs, whole ? from : 0) }
+    }
+  }
+  for (const [dir, bare] of folders) {
+    const st = lstatOrAbsent(dir)
+    if (st?.isDirectory() !== true) continue
+    if (moved(st.mtimeMs)) yield* look(dir, false)
+    else if (bare && moved(st.ctimeMs)) yield* look(dir, true)
+  }
+}
+
+function entriesOf(dir: string) {
+  try {
+    return readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return []
+  }
+}
+
+/** Whether a save of `node` takes the file at an absolute path, or may take one in the folder there. */
+function outputTakes(
+  node: TaskNode,
+  root: string,
+  projects: () => Iterable<string>,
+): (abs: string, folder: boolean) => boolean {
+  const { files = [], workspaceFiles = [] } = node.config.outputs ?? {}
+  const nested = [...projects()].filter(
+    (p) => p !== node.projectDir && atOrUnder(p, node.projectDir),
+  )
+  const one = (base: string, globs: readonly string[], scope: 'project' | 'workspace') => {
+    const file = restorableOutput(globs, scope, base)
+    const out = outputExcluded(globs, scope, base)
+    return (abs: string, folder: boolean): boolean => {
+      const rel = relPosix(base, abs)
+      return folder ? !out(`${rel}/x`) : file(rel)
+    }
+  }
+  const own = one(node.projectDir, files, 'project')
+  const ws = one(root, workspaceFiles, 'workspace')
+  return (abs, folder) =>
+    (files.length > 0 &&
+      atOrUnder(abs, node.projectDir) &&
+      !nested.some((p) => atOrUnder(abs, p)) &&
+      own(abs, folder)) ||
+    (workspaceFiles.length > 0 && ws(abs, folder))
 }
 
 /** Where output row `r` of a task in `projectDir` lies. */

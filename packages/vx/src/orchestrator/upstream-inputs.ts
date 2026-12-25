@@ -45,6 +45,7 @@ import {
   FS_CLOCK_TICK_MS,
   LINK_MODE,
   noticeClockStep,
+  type OutputFileRow,
   racyWindowMs,
   stampGrainMs,
   writtenMs,
@@ -63,7 +64,7 @@ import { type Logger, warnOf } from '../report/index.js'
 import { hashArgsOf } from './execute-args.js'
 import type { ExecuteArgs, RunContext } from './execute-task.js'
 import type { CommandWindows } from './command-windows.js'
-import { outputHeld, outputPath, ownOutputHint, writtenBy } from './input-recheck.js'
+import { outputsAdded, outputHeld, outputPath, ownOutputHint, writtenBy } from './input-recheck.js'
 import {
   type InputFact,
   inputListingOf,
@@ -1147,15 +1148,8 @@ export class KeyedTasks {
     const moved = this.movedOutputs(run, this.savedHere, (id) => outcomes.get(id))
     end()
     const said = new Map<string, { file: string; ids: string[]; by: string | undefined }>()
-    for (const { id, file, at } of moved) {
-      const writers = (
-        run.commandWindows?.writersDuring(file, at, at + FS_CLOCK_TICK_MS) ?? []
-      ).filter(
-        (w) =>
-          this.nodes.get(w)?.config.exec?.persistent === undefined &&
-          // Its own save found the change: not its command's, however close behind it.
-          !(w === id && this.lostOutputs.has(id)),
-      )
+    for (const { id, file, at, steps = [] } of moved) {
+      const writers = steps.concat(this.writersOf(run, id, file, at))
       const above = this.above(id)
       const spared = new Set(writers.flatMap((w) => [...this.above(w)]))
       for (const { args, hash, at: savedAt } of this.savedHere) {
@@ -1186,6 +1180,61 @@ export class KeyedTasks {
       )
   }
 
+  /** The tasks whose command may have written `file`, an output of `id`, at `at`. */
+  private writersOf(run: RunContext, id: string, file: string, at: number): string[] {
+    return (run.commandWindows?.writersDuring(file, at, at + FS_CLOCK_TICK_MS) ?? []).filter(
+      (w) =>
+        this.nodes.get(w)?.config.exec?.persistent === undefined &&
+        // Its own save found the change: not its command's, however close behind it.
+        !(w === id && this.lostOutputs.has(id)),
+    )
+  }
+
+  /** The folders of the projects of this run's tasks. */
+  projectFolders(): Iterable<string> {
+    return this.projectIndex.keys()
+  }
+
+  /**
+   * The files something added to the outputs of `id` since it ended, the first
+   * by each set of `steps`: the uncached tasks above `id` that ran then, one of
+   * which may be there to add it, in another project too. Its dependants run
+   * after it each time.
+   */
+  private addedOutputs(
+    run: RunContext,
+    id: string,
+    rows: readonly OutputFileRow[],
+    outcomeOf: (id: string) => TaskOutcome | undefined,
+  ): MovedOutputOf[] {
+    const node = this.nodes.get(id)
+    const endNs = outcomeOf(id)?.timing?.endNs
+    if (node === undefined || endNs === undefined) return []
+    const wallOf = (ns: bigint): number => run.runStartedAtMs + Number(ns) / 1e6
+    const found = new Map<string, MovedOutputOf>()
+    let uncached: { id: string; from: number; to: number }[] | undefined
+    const since = {
+      root: run.workspaceRoot,
+      clean: run.cleanOutputs,
+      from: wallOf(endNs),
+      wall: true,
+      projects: () => this.projectFolders(),
+    }
+    for (const { file, at } of outputsAdded(rows, node, since)) {
+      uncached ??= [...this.above(id)].flatMap((up) => {
+        const t = outcomeOf(up)?.timing
+        if (this.nodes.get(up)?.config.cache === true || t?.startNs === undefined) return []
+        return [{ id: up, from: wallOf(t.startNs), to: wallOf(t.endNs ?? t.startNs) }]
+      })
+      const slack = racyWindowMs(at, FS_CLOCK_TICK_MS)
+      const steps = uncached.flatMap((u) => (at + slack >= u.from && at <= u.to ? [u.id] : []))
+      const by = [...this.writersOf(run, id, file, at), ...steps].join('\0')
+      const was = found.get(by)
+      if (was === undefined || at < was.at) found.set(by, { id, file, at, steps })
+    }
+    return [...found.values()]
+  }
+
   /**
    * The outputs under `saves` that are not as their task left them, a task's
    * first. `unread`: told each cached task whose files no row names yet.
@@ -1195,8 +1244,8 @@ export class KeyedTasks {
     saves: readonly Saved[],
     outcomeOf: (id: string) => TaskOutcome | undefined,
     unread?: (id: string) => void,
-  ): { id: string; file: string; at: number }[] {
-    const moved: { id: string; file: string; at: number }[] = []
+  ): MovedOutputOf[] {
+    const moved: MovedOutputOf[] = []
     const asked: { id: string; hash: string; projectDir: string }[] = []
     for (const id of this.closureOf(saves, (node) => node.deps)) {
       const o = outcomeOf(id)
@@ -1222,6 +1271,7 @@ export class KeyedTasks {
         const known = stamped.get(hash) ?? read.get(hash)
         if (known === undefined && this.nodes.get(id)?.config.cache === true) unread?.(id)
         const rows = known ?? []
+        const before = moved.length
         for (const r of rows) {
           // Never stamped here: it ran elsewhere, or its stamp was no proof.
           if (r.path.endsWith('/') || (r.mode !== LINK_MODE && r.ino === undefined)) continue
@@ -1231,6 +1281,7 @@ export class KeyedTasks {
           moved.push({ id, file: abs, at: st?.ctimeMs ?? goneAt(abs) })
           break
         }
+        if (moved.length === before) moved.push(...this.addedOutputs(run, id, rows, outcomeOf))
       }
     }
     return moved
@@ -1327,7 +1378,10 @@ export class KeyedTasks {
     const over = left.size === 0 ? undefined : this.builtOver(left)
     const above = new Set<string>()
     const unread = (id: string): void => this.above(id).forEach((up) => above.add(up))
-    for (const { id } of this.movedOutputs(run, saves, outcomeOf, unread)) unread(id)
+    for (const { id, steps = [] } of this.movedOutputs(run, saves, outcomeOf, unread)) {
+      const spared = new Set(steps.flatMap((w) => [...this.above(w)]))
+      for (const up of this.above(id)) if (!spared.has(up)) above.add(up)
+    }
     return saves.flatMap(({ args: { node }, hash }) =>
       left.has(node.id) || over?.has(node.id) === true || above.has(node.id) ? [] : [hash],
     )
@@ -1824,6 +1878,15 @@ async function behindSince(
   const since =
     readFrom === undefined ? undefined : (p: string, ms: number) => (ms > readFrom(p) ? ms : 0)
   return (await newestBehind(f, taskId, since, laid)) > at
+}
+
+/** An output of task `id` that is not as it left it, written `at`. */
+interface MovedOutputOf {
+  readonly id: string
+  readonly file: string
+  readonly at: number
+  /** An added file's: the uncached tasks above `id` that may be there to add it. */
+  readonly steps?: string[]
 }
 
 /** `lstatSync`, or undefined where it cannot be asked. */
