@@ -85,6 +85,157 @@ it('a hit that must run lets go the server held for its answer', async () => {
   expect(ran).toEqual(['web#build', 'api#dev', 'web#build', 'web#test'])
 })
 
+// The report needs the server only through the test, which is held with it.
+it('a hit that must run lets go a server a task below it is held for', async () => {
+  const back = Promise.withResolvers<string[]>()
+  const restoreTier = new Set<string>(['web#lint'])
+  const ran: string[] = []
+  const out = await within(
+    2_000,
+    runGraph({
+      nodes: new Map([
+        node('api#dev', [], true),
+        node('web#lint', []),
+        node('web#test', ['api#dev']),
+        node('docs#report', ['web#test']),
+        node('web#e2e', ['docs#report', 'api#dev']),
+      ]),
+      concurrency: 2,
+      restoreTier,
+      heldServers: new Map([['api#dev', back.promise]]),
+      promoted: [
+        (async () => {
+          await Bun.sleep(1)
+          restoreTier.add('docs#report')
+          return ['docs#report']
+        })(),
+      ],
+      onFinish: (o) => {
+        if (o.node.id === 'docs#report') back.resolve([])
+      },
+      execute: async (n) => {
+        ran.push(n.id)
+        if (n.id === 'docs#report' && !ran.includes('web#test')) throw new RestoreDemoted(n.id)
+        return { node: n, status: 'success', exitCode: 0, durationMs: 0 }
+      },
+    }),
+  )
+  expect(out).not.toBe(HUNG)
+  expect(ran.slice(1)).toEqual(['docs#report', 'api#dev', 'web#test', 'docs#report', 'web#e2e'])
+})
+
+// `web#build` is restored already, and holds back what is above it until its server ran.
+it('a hit that must run lets go a server a restored hit below it waits for', async () => {
+  const back = Promise.withResolvers<string[]>()
+  const ran: string[] = []
+  const out = await within(
+    2_000,
+    runGraph({
+      nodes: new Map([
+        node('api#dev', [], true),
+        node('web#build', ['api#dev']),
+        node('web#report', ['web#build']),
+        node('web#test', ['web#report', 'api#dev']),
+      ]),
+      concurrency: 2,
+      restoreTier: new Set(['web#build', 'web#report']),
+      heldServers: new Map([['api#dev', back.promise]]),
+      onFinish: (o) => {
+        if (o.node.id === 'web#report') back.resolve([])
+      },
+      execute: async (n) => {
+        ran.push(n.id)
+        if (n.id === 'web#report' && !ran.includes('api#dev')) {
+          await Bun.sleep(5)
+          throw new RestoreDemoted(n.id)
+        }
+        return { node: n, status: 'success', exitCode: 0, durationMs: 0 }
+      },
+    }),
+  )
+  expect(out).not.toBe(HUNG)
+  expect(ran.slice(2)).toEqual(['api#dev', 'web#report', 'web#test'])
+})
+
+it('a hit the remote named before the run began is restored once', async () => {
+  const back = Promise.withResolvers<string[]>()
+  const ran: string[] = []
+  const restoreTier = new Set(['web#build'])
+  await runGraph({
+    nodes: new Map([
+      node('api#dev', [], true),
+      node('web#build', ['api#dev']),
+      node('web#test', ['web#build', 'api#dev']),
+    ]),
+    concurrency: 2,
+    restoreTier,
+    heldServers: new Map([['api#dev', back.promise]]),
+    promoted: [Promise.resolve(['web#build'])],
+    execute: async (n) => {
+      ran.push(n.id)
+      await Bun.sleep(10)
+      if (n.id === 'web#build') back.resolve([])
+      return { node: n, status: 'success', exitCode: 0, durationMs: 0 }
+    },
+  })
+  expect(ran.sort()).toEqual(['api#dev', 'web#build', 'web#test'])
+})
+
+// A clean that may delete what a hit of the remote restored before it ran.
+it('files a remote hit laid before an uncached clean are there after it', async () => {
+  const fixture = await makeWorkspace('vx-held-remote-clean-')
+  const abort = new AbortController()
+  try {
+    const store = new Map<string, Uint8Array>()
+    const remoteCache: RemoteCacheLayer = {
+      has: async (h) => (store.has(h) ? {} : null),
+      async get(h) {
+        const b = store.get(h)
+        return b === undefined ? null : { body: new Blob([b]), durationMs: undefined }
+      },
+      async put(h, body) {
+        store.set(h, new Uint8Array(await body.arrayBuffer()))
+      },
+    }
+    await addProject(
+      fixture.root,
+      'api',
+      `export default { tasks: { dev: { exec: { command: 'echo READY; exec sleep 30', persistent: { readyWhen: 'READY' } }, inputs: { files: ['a'] } } } }`,
+    )
+    await addProject(
+      fixture.root,
+      'tools',
+      `export default { tasks: { clean: { exec: { command: 'sleep 0.5; rm -rf ../*/dist' }, inputs: { files: ['a'] } } } }`,
+    )
+    const web = await addProject(fixture.root, 'web', {
+      files: { 'src/a': '1' },
+      config: `export default { tasks: { bundle: { dependsOn: ['tools#clean', 'api#dev'],
+        exec: { command: 'mkdir -p dist; cp src/a dist/a' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true } } }`,
+    })
+    const go = async (): Promise<string[]> => {
+      const r = await run({
+        cwd: fixture.root,
+        tasks: ['bundle'],
+        log: silentLogger(fixture),
+        signal: abort.signal,
+        remoteCache,
+        handoff: { remoteReadOnlyByDefault: false },
+      })
+      expect(r.ok).toBe(true)
+      return r.outcomes.map((o) => o.node.id).sort()
+    }
+    expect(await go()).toContain('api#dev')
+    await rm(path.join(fixture.root, '.vx', 'cache'), { recursive: true, force: true })
+    await rm(path.join(web, 'dist'), { recursive: true })
+    expect(await go()).toEqual(['tools#clean', 'web#bundle'])
+    expect(existsSync(path.join(web, 'dist', 'a'))).toBe(true)
+  } finally {
+    abort.abort()
+    await rm(fixture.root, { recursive: true, force: true })
+  }
+}, 30_000)
+
 it('every task a hit, one of them only on the remote', async () => {
   const store = new Map<string, Uint8Array>()
   const remote: RemoteCacheLayer = {
@@ -445,3 +596,76 @@ it('a cached task above a build and its test of dist leaves their server off', a
     await rm(fixture.root, { recursive: true, force: true })
   }
 }, 30_000)
+
+// A CI job on an empty machine: the test's key holds what the build writes, so
+// it is known only once the build is back from the remote.
+it.each([
+  ['the build', "dependsOn: ['api#dev'],", ''],
+  ['nothing', '', ''],
+  ['a cached lint', '', "lint: { dependsOn: ['api#dev'], KEYED },"],
+])(
+  'a remote-only build and its test of dist leave the server off, used by %s too',
+  async (_, buildDeps, lint) => {
+    const fixture = await makeWorkspace('vx-held-remote-build-')
+    const abort = new AbortController()
+    try {
+      const store = new Map<string, Uint8Array>()
+      let lost = false
+      const remoteCache: RemoteCacheLayer = {
+        has: async (h) => (store.has(h) ? {} : null),
+        async get(h) {
+          await Bun.sleep(50)
+          const b = store.get(h)
+          return b === undefined || lost ? null : { body: new Blob([b]), durationMs: undefined }
+        },
+        async put(h, body) {
+          store.set(h, new Uint8Array(await body.arrayBuffer()))
+        },
+      }
+      await addProject(
+        fixture.root,
+        'api',
+        `export default { tasks: { dev: { exec: { command: 'echo READY; exec sleep 30', persistent: { readyWhen: 'READY' } }, inputs: { files: ['a'] } } } }`,
+      )
+      const keyed = `exec: { command: 'cat src/a' }, inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true`
+      const web = await addProject(fixture.root, 'web', {
+        files: { 'src/a': '1' },
+        config: `export default { tasks: {
+        build: { ${buildDeps} exec: { command: 'mkdir -p dist; cp src/a dist/a' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true },
+        ${lint.replace('KEYED', keyed)}
+        test: { dependsOn: ['build', 'api#dev'], exec: { command: 'cat dist/a' },
+          inputs: { files: ['dist/**'], tasks: ['*', '^*', '!build'] }, outputs: { files: [] }, cache: true },
+      } }`,
+      })
+      const go = async (): Promise<string[]> => {
+        await rm(path.join(fixture.root, '.vx', 'cache'), { recursive: true, force: true })
+        await rm(path.join(web, 'dist'), { recursive: true, force: true })
+        const r = await run({
+          cwd: fixture.root,
+          tasks: lint === '' ? ['test'] : ['test', 'lint'],
+          log: silentLogger(fixture),
+          signal: abort.signal,
+          remoteCache,
+          handoff: { remoteReadOnlyByDefault: false },
+        })
+        expect(r.ok).toBe(true)
+        return r.outcomes.map((o) => `${o.node.id} ${o.status}`).sort()
+      }
+      expect(await go()).toContain('api#dev success')
+      const again = await go()
+      expect(again.filter((l) => !l.includes(' cache-hit'))).toEqual([])
+      expect(again).toHaveLength(lint === '' ? 2 : 3)
+      // The remote named what it then does not give, and an edit: both run.
+      lost = true
+      expect(await go()).toContain('api#dev success')
+      lost = false
+      await writeFile(path.join(web, 'src', 'a'), '2')
+      expect(await go()).toContain('api#dev success')
+    } finally {
+      abort.abort()
+      await rm(fixture.root, { recursive: true, force: true })
+    }
+  },
+  30_000,
+)

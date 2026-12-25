@@ -408,7 +408,7 @@ export class LayeredCache implements CacheLayer {
     // its first byte.
     const pulled = this.awaitOrRun(hash, this.pullFromRemote(hash, ctx))
     let ingested: boolean
-    if (ctx !== undefined && this.lend !== undefined) {
+    if (ctx !== undefined && ctx.ahead !== true && this.lend !== undefined) {
       this.downloading.set(ctx.taskId, pulled)
       try {
         await this.lend(ctx.taskId, pulled)

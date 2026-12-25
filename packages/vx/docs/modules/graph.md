@@ -699,6 +699,8 @@ export interface ScheduleOptions {
   restoreTier?: ReadonlySet<string>
   /** Servers held until the caller adds their remote-hit dependants to `restoreTier` (the ids it added). */
   heldServers?: ReadonlyMap<string, Promise<readonly string[]>>
+  /** Tasks found to be hits while a held server still waits, in `restoreTier` by then: restored without it. */
+  promoted?: readonly Promise<readonly string[]>[]
   /** Asked of a hit restored before its deps ended, once they all have: a dep may have written over it. */
   beforeRelease?: (node: TaskNode) => Promise<void> | undefined
   /** Pool for tasks placed on an executor with its own capacity; undefined = the local pool. */
@@ -820,7 +822,11 @@ beneath it that the same walk passes through; else it dispatches as
 usual (`orchestrator/held-servers.ts` holds every server that walk would
 idle were each remote key a hit, and asks the remote for the keys above
 it). A demotion above a held server whose answer is still out dispatches
-it at once: the answer waits for the demoted task's end.
+it at once: the answer waits for the demoted task's end. A test keyed on a
+build's `dist` is asked only once the build is back
+(`orchestrator/late-servers.ts`). Where only the remote may hold that build,
+the servers go at the remote's first miss; what it holds of the tasks that need
+them joins the restore lane at once (`promoted`).
 
 A run counts dependents once: the `most-work` baseline is also every
 row's `blocks` (groups count for nothing in either), and the

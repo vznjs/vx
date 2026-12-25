@@ -56,10 +56,32 @@ export function serversToHold(
   return out
 }
 
+/** Asks the remote for a `remoteAsk` task's entry, once each, through the layered cache, which shares the prefetch's request. */
+export function remoteAsker(
+  nodes: ReadonlyMap<string, TaskNode>,
+  shortCircuit: Pick<ShortCircuit, 'remoteAsk'>,
+  cache: CacheLayer,
+): (id: string) => Promise<CacheEntry | null> {
+  const asked = new Map<string, Promise<CacheEntry | null>>()
+  return (id) => {
+    let p = asked.get(id)
+    if (p === undefined) {
+      const node = nodes.get(id)!
+      p = cache
+        .get(
+          shortCircuit.remoteAsk.get(id)!,
+          getContext(node, node.config.exec?.command ?? '', true),
+        )
+        .catch(() => null)
+      asked.set(id, p)
+    }
+    return p
+  }
+}
+
 /**
  * For each held server, whether the remote holds every dependant: one
- * `get` per dependant through the layered cache, which shares the
- * prefetch's request. All hits join the restore tier at once, so the
+ * `get` per dependant (`remoteAsker`). All hits join the restore tier at once, so the
  * scheduler finds the server idle; the first miss answers at once, with
  * nothing promoted, so the server starts without waiting on the rest.
  */
@@ -69,18 +91,7 @@ export function askRemote(
   shortCircuit: Pick<ShortCircuit, 'preProbed' | 'restoreTier' | 'remoteAsk'>,
   cache: CacheLayer,
 ): Map<string, Promise<readonly string[]>> {
-  const asked = new Map<string, Promise<CacheEntry | null>>()
-  const ask = (id: string): Promise<CacheEntry | null> => {
-    let p = asked.get(id)
-    if (p === undefined) {
-      const node = nodes.get(id)!
-      p = cache
-        .get(shortCircuit.remoteAsk.get(id)!, getContext(node, node.config.exec?.command ?? ''))
-        .catch(() => null)
-      asked.set(id, p)
-    }
-    return p
-  }
+  const ask = remoteAsker(nodes, shortCircuit, cache)
   const out = new Map<string, Promise<readonly string[]>>()
   for (const [server, ds] of held) {
     // A set: counted against a list naming one twice, the hits never

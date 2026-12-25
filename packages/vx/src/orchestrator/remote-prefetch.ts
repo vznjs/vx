@@ -483,7 +483,7 @@ function fetchPool(
  * artifact may carry. Shared with execute-task's own lookup, the other one that
  * can reach a remote.
  */
-export function getContext(node: TaskNode, command: string) {
+export function getContext(node: TaskNode, command: string, ahead?: true) {
   const outputs = node.config.outputs
   let masked: string | undefined
   return {
@@ -496,5 +496,6 @@ export function getContext(node: TaskNode, command: string) {
       return (masked ??= maskedCommand(command, node.config.exec?.env))
     },
     outputs: { files: outputs?.files ?? [], workspaceFiles: outputs?.workspaceFiles ?? [] },
+    ...(ahead === true ? { ahead } : {}),
   }
 }
