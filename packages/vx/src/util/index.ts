@@ -178,6 +178,7 @@ export {
   ignoredByGlobs,
   ignoredInputLine,
   ignoreProbes,
+  probePaths,
   gitignoreRuleOf,
   ignoredUnder,
   listedSync,

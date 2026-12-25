@@ -23,7 +23,7 @@ import {
   xxh3hex,
 } from '../util/index.js'
 import { VERSION } from '../version.js'
-import type { StableKey } from './stable-keys.js'
+import { readsIgnoredFromDisk, type StableKey } from './stable-keys.js'
 import {
   hashTaskConfig,
   inputStrategiesOf,
@@ -299,7 +299,8 @@ export function readRunKeys(
  * it made, in the order it made them, and which became stable or uncached
  * keys. Those verdicts are a function of the graph, the configs and what
  * git ignores, all in the global token, so a run under the same global
- * token keeps them and derives only the keys an edit reaches.
+ * token keeps them and derives only the keys an edit reaches. The one that
+ * asks what git lists too (`readsIgnoredFromDisk`) is asked again.
  */
 export interface RunDerivation {
   keys: Map<string, string>
@@ -341,6 +342,14 @@ export function readRunDelta(
   for (const [id, token] of files) if (was.get(id) !== token) dirty.add(id)
   const edited = dirty.size > 0
   for (const id of at.unvouched) dirty.add(id)
+  // Taken up front then: by now its folder may hold what a task writes alone.
+  const upFront = new Set([...parsed.s, ...parsed.u])
+  for (const id of dirty) {
+    const node = args.nodes.get(id)!
+    // A task with no command is in neither list, whatever its verdict.
+    const early = upFront.has(id) || node.config.exec === undefined
+    if (early && readsIgnoredFromDisk(node, args)) return undefined
+  }
   const dependants = new Map<string, string[]>()
   for (const node of args.nodes.values()) {
     for (const dep of node.deps) {

@@ -147,39 +147,50 @@ it(
   TIMEOUT,
 )
 
-it(
-  'a first task that cleans the folder leaves the pages a popped record names',
-  async () => {
-    const plain = (name: string, more: string): string =>
-      `{ ${more} inputs: { files: ['${name}/**'] }, exec: { command: 'mkdir -p dist && cp ${name}/x dist/${name}' }, outputs: { files: ['dist/**'] }, cache: true }`
-    await setUp(`{
+for (const at of ['files', 'workspaceFiles'] as const)
+  it(
+    `a first task that cleans the folder leaves the pages a popped record names (outputs.${at})`,
+    async () => {
+      const plain = (name: string, more: string): string =>
+        `{ ${more} inputs: { files: ['${name}/**'] }, exec: { command: 'mkdir -p dist && cp ${name}/x dist/${name}' }, outputs: { files: ['dist/**'] }, cache: true }`
+      const tasks = `{
       first: ${plain('lib', '')},
       kept: ${task('d', "dependsOn: ['first'], inputs: { files: ['src/**'] },").replaceAll('.rec-d', 'dist/.rec-d')},
       build: ${plain('end', "dependsOn: ['kept'],")},
-    }`)
-    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
-    for (const f of ['lib/x', 'end/x']) {
-      await mkdir(path.dirname(path.join(app, f)))
-      await writeFile(path.join(app, f), 'v1')
-    }
-    await run()
-    gitIn(root)('add', '-A')
-    gitIn(root)('commit', '-q', '-m', 'dist')
-    await src('three', 'v1')
-    await run()
-    gitIn(root)('stash', '-q', '-u')
-    await run()
-    gitIn(root)('stash', 'pop', '-q')
-    await writeFile(path.join(app, 'lib/x'), 'v2')
-    await run()
-    const all = ['.rec-d', 'end', 'lib', 'one.d', 'three.d', 'two.d']
-    expect(dist()).toEqual(all)
-    // Nor did the first one save them as its own, which its next clean takes.
-    expect((await vx(root, ['run', '--force', 'packages/app#build'])).code).toBe(0)
-    expect(dist()).toEqual(all)
-  },
-  TIMEOUT,
-)
+    }`
+      await setUp(
+        at === 'files'
+          ? tasks
+          : tasks
+              .replaceAll(
+                "outputs: { files: ['dist/**'",
+                "outputs: { files: [], workspaceFiles: ['packages/app/dist/**'",
+              )
+              .replaceAll("'dist/.rec-d'", "'packages/app/dist/.rec-d'"),
+      )
+      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+      for (const f of ['lib/x', 'end/x']) {
+        await mkdir(path.dirname(path.join(app, f)))
+        await writeFile(path.join(app, f), 'v1')
+      }
+      await run()
+      gitIn(root)('add', '-A')
+      gitIn(root)('commit', '-q', '-m', 'dist')
+      await src('three', 'v1')
+      await run()
+      gitIn(root)('stash', '-q', '-u')
+      await run()
+      gitIn(root)('stash', 'pop', '-q')
+      await writeFile(path.join(app, 'lib/x'), 'v2')
+      await run()
+      const all = ['.rec-d', 'end', 'lib', 'one.d', 'three.d', 'two.d']
+      expect(dist()).toEqual(all)
+      // Nor did the first one save them as its own, which its next clean takes.
+      expect((await vx(root, ['run', '--force', 'packages/app#build'])).code).toBe(0)
+      expect(dist()).toEqual(all)
+    },
+    TIMEOUT,
+  )
 
 it(
   'a source that went with the committed folder brings its page back',

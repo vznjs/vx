@@ -24,6 +24,7 @@ import {
   type GitEnumeration,
   type GitFilesCache,
   namedOutright,
+  readsFromDisk,
 } from '../cache/index.js'
 import {
   GLOB_WILDCARDS,
@@ -504,6 +505,8 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
     args.nestedDirsByProject,
   )
   const readableOf = readableOutputs(outputsOf, args.nodes, args.workspaceRoot, args.gitFilesCache)
+  const fromDisk: FromDisk = (dir, folder) =>
+    readsFromDisk(path.resolve(args.workspaceRoot, dir), folder, args.gitFilesCache)
   const rewritersById = new Map<string, ProjectSet>()
   const unfoldedById = new Map<string, ProjectSet>()
   const wsRewriters = new Set<string>()
@@ -676,6 +679,7 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
                 unfolded === undefined ? wide : wide === undefined ? unfolded : wide.or(unfolded),
               outputsOf,
               readableOf,
+              fromDisk,
               fetchOnly: args.fetchOnly,
               links: args.gitFilesCache.readerLinks,
               reached,
@@ -708,6 +712,7 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
           wide: unfolded === undefined ? wide : wide === undefined ? unfolded : wide.or(unfolded),
           outputsOf,
           readableOf,
+          fromDisk,
           fetchOnly: args.fetchOnly,
           links: args.gitFilesCache.readerLinks,
           reached,
@@ -1190,6 +1195,8 @@ export function dependsOnSiblingOutputs(
     outputsOf: ReadonlyMap<string, readonly string[]>
     /** The same less what git ignores whole: no key reads those. */
     readableOf?: ReadonlyMap<string, readonly string[]>
+    /** Whether a key naming the folder, root-relative or of the project, reads it from disk. */
+    fromDisk?: FromDisk
     /** `DeriveStableKeysArgs.fetchOnly`. */
     fetchOnly?: boolean | undefined
     /** `readerLinks`. */
@@ -1215,7 +1222,9 @@ export function dependsOnSiblingOutputs(
     const inputs = declared.files
     const outputs = sameProject.outputsOf.get(node.projectName) ?? []
     if (outputs.length === 0) return true
-    if (readsOutputOf(node.projectName, inputs, outputs, sameProject)) return true
+    const { fromDisk } = sameProject
+    const walked = fromDisk && ((folder: string) => fromDisk(node.projectDir, folder))
+    if (readsOutputOf(node.projectName, inputs, outputs, sameProject, walked)) return true
     // Nor where it writes inside another task's tree: restored ahead of that
     // producer, it raced the producer's clean and extract (invariant 2,
     // docs/design/overlapping-outputs-2026-09.md). `outputsOf` holds this
@@ -1272,6 +1281,7 @@ function reachesOutputsOf(
     | {
         outputsOf: ReadonlyMap<string, readonly string[]>
         readableOf?: ReadonlyMap<string, readonly string[]>
+        fromDisk?: FromDisk
       }
     | undefined,
 ): boolean {
@@ -1284,7 +1294,12 @@ function reachesOutputsOf(
   const readable = (declared!.readableOf?.get(p) ?? outputs)
     .filter((o) => !o.startsWith('!'))
     .map(rooted)
-  const heads = withNamedIgnored(wsInputs, all, readable).map(literalPrefix)
+  const { fromDisk } = declared!
+  const rel = rooted('')
+  const walked =
+    fromDisk &&
+    ((folder: string) => folder.startsWith(rel) && fromDisk(d, folder.slice(rel.length)))
+  const heads = withNamedIgnored(wsInputs, all, readable, walked).map(literalPrefix)
   // None left: `*.json` at the root, which starts nowhere, reaches none either.
   return heads.length > 0 && workspaceInputsReach(wsInputs, heads)
 }
@@ -1317,14 +1332,17 @@ function readsOutputOf(
   inputs: readonly string[],
   outputs: readonly string[],
   sameProject: { readableOf?: ReadonlyMap<string, readonly string[]> },
+  walked: ((folder: string) => boolean) | undefined,
 ): boolean {
   // An output the reader's own `!` inputs take back whole is not in its key,
   // nor one git ignores whole (a key reads only what git lists), unless an
-  // entry starts inside it (`ignoredReach` in cache/inputs.ts).
+  // entry starts inside it, or at a folder above it read from disk (`ignoredReach`
+  // in cache/inputs.ts).
   const readable = withNamedIgnored(
     inputs,
     outputs,
     sameProject.readableOf?.get(project) ?? outputs,
+    walked,
   )
   const back = inputs.filter((g) => g.startsWith('!')).map((g) => g.slice(1))
   let byBack = headsLeft.get(readable)
@@ -1339,6 +1357,42 @@ function readsOutputOf(
   return heads.length > 0 && workspaceInputsReach(inputs, heads)
 }
 
+/**
+ * Whether `node` names a folder it reads from disk that an output git ignores
+ * lies below: its key waits where a dependency writes there (`withNamedIgnored`).
+ */
+export function readsIgnoredFromDisk(
+  node: TaskNode,
+  { workspaceRoot, gitFilesCache }: { workspaceRoot: string; gitFilesCache: GitFilesCache },
+): boolean {
+  const { ignoredOutputs } = gitFilesCache
+  if (ignoredOutputs.size === 0) return false
+  const { files = [], workspaceFiles = [] } = node.config.inputs ?? {}
+  return (
+    [
+      [node.projectDir, files],
+      [workspaceRoot, workspaceFiles],
+    ] as const
+  ).some(([dir, globs]) => {
+    const rel = relPosix(workspaceRoot, dir)
+    return positiveStarts(globs).some((p) => {
+      if (p === '') return false
+      const above = rel === '' ? `${p}/` : `${rel}/${p}/`
+      for (const o of ignoredOutputs)
+        if (braceAlternatives(o).some((a) => literalPrefix(a).startsWith(above)))
+          return readsFromDisk(dir, p, gitFilesCache)
+      return false
+    })
+  })
+}
+
+/** Where each positive glob starts, per brace alternative. */
+const positiveStarts = (globs: readonly string[]): string[] =>
+  globs.filter((g) => !g.startsWith('!')).flatMap((g) => braceAlternatives(g).map(literalPrefix))
+
+/** Whether a key whose input starts at `folder`, in the folder `dir`, reads it from disk. */
+type FromDisk = (dir: string, folder: string) => boolean
+
 /** Per project's outputs, those git ignores whole with the head of each brace alternative. */
 const ignoredHeads = new WeakMap<
   readonly string[],
@@ -1352,20 +1406,22 @@ const ignoredHeads = new WeakMap<
 /**
  * `readable`, plus each output git ignores whole that a positive entry of
  * `inputs` starts inside: its literal prefix at or below the output's, per
- * brace alternative of each.
+ * brace alternative of each. So is one below an entry's folder that the key
+ * reads from disk (`walked`): `src/gen/**`, where all that lies in `src/gen` is
+ * the generated file git ignores by its name. The key was taken before it was
+ * written, so the task was never saved on a fresh machine.
  */
 function withNamedIgnored(
   inputs: readonly string[],
   outputs: readonly string[],
   readable: readonly string[],
+  walked?: (folder: string) => boolean,
 ): readonly string[] {
   if (readable.length === outputs.length) return readable
   // Each brace alternative on its own, as the key walks them: `{dist,src}/**`
   // starts inside an ignored `dist` as `dist/**` does. The inputs' heads and
   // the ignored outputs' are each read once, not once a pair.
-  const starts = inputs
-    .filter((g) => !g.startsWith('!'))
-    .flatMap((g) => braceAlternatives(g).map(literalPrefix))
+  const starts = positiveStarts(inputs)
   let ignored = ignoredHeads.get(outputs)
   if (ignored === undefined || ignored.of !== readable || ignored.size !== outputs.length) {
     const seen = new Set(readable)
@@ -1381,7 +1437,16 @@ function withNamedIgnored(
     ignoredHeads.set(outputs, ignored)
   }
   const named = ignored.heads
-    .filter(({ ats }) => ats.some((at) => starts.some((p) => p === at || p.startsWith(`${at}/`))))
+    .filter(({ ats }) =>
+      ats.some((at) =>
+        starts.some(
+          (p) =>
+            p === at ||
+            p.startsWith(`${at}/`) ||
+            (p !== '' && at.startsWith(`${p}/`) && walked?.(p) === true),
+        ),
+      ),
+    )
     .map(({ o }) => o)
   return named.length === 0 ? readable : [...readable, ...named]
 }

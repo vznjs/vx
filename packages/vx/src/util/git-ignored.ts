@@ -18,6 +18,7 @@ import {
   normalizeGlob,
   relPosix,
 } from './paths.js'
+import { lstatOrAbsent } from './real-path.js'
 import { executablePath } from './which.js'
 
 /** A directory name no ignore rule names, standing for one a task may create. */
@@ -29,6 +30,8 @@ interface IgnoreProbe {
   deep: boolean
   dir: string
   rules?: string[]
+  /** Names one path outright, which a task may make a folder (`probePaths`). */
+  literal?: true
 }
 
 /**
@@ -44,6 +47,30 @@ export function ignoreProbes(glob: string): IgnoreProbe[] | null {
     out.push(ask)
   }
   return out
+}
+
+/**
+ * The paths `vx lock` asks git about for `asks` under `root`. An output named
+ * outright (`dist`) and not there is asked as a folder too: git cannot know
+ * it is one, so a rule `dist/` ignored it on the machine that had
+ * built and not in a fresh clone. A run asks no such thing: the task may write
+ * a file there, and a key that waits is right either way.
+ */
+export function probePaths(asks: readonly IgnoreProbe[], root: string): string[] {
+  return asks.flatMap((ask) =>
+    ask.literal === true && isAbsent(path.join(root, ask.dir))
+      ? [...ask.paths, `${ask.dir}/`]
+      : ask.paths,
+  )
+}
+
+/** Nothing there yet. A folder there git sees for itself, and past a link it refuses every path asked with it. */
+function isAbsent(abs: string): boolean {
+  try {
+    return lstatOrAbsent(abs) === undefined
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -68,7 +95,7 @@ function probesOne(glob: string): IgnoreProbe | null {
   let i = 0
   for (let l; i < segs.length && (l = literalPath(segs[i]!)) !== null; i++) lits.push(l)
   const lit = lits.join('/')
-  if (i === segs.length) return { paths: [lit], deep: false, dir: lit }
+  if (i === segs.length) return { paths: [lit], deep: false, dir: lit, literal: true }
   const at = lit === '' ? '' : `${lit}/`
   const name = segs[i + 1] === undefined ? null : literalPath(segs[i + 1]!)
   if (segs[i] === '**' && name !== null) {
@@ -559,18 +586,20 @@ export function uncheckedSubmoduleSync(cwd: string, rel: string): string | null 
 
 /**
  * Of `globs` (root-relative), those git ignores whole: each probe ignored
- * and, for a deep glob, no listed file it matches (`listedMatch`).
+ * and, for a deep glob, no listed file it matches (`listedMatch`). With `root`,
+ * a literal one as the folder it may become (`probePaths`).
  */
 export function wholeIgnored(
   globs: Iterable<string>,
   ignored: ReadonlySet<string> | null,
   listedMatch: (glob: string) => boolean,
+  root?: string,
 ): Set<string> {
   const out = new Set<string>()
   if (ignored === null) return out
   for (const g of globs) {
     const asks = ignoreProbes(g)
-    if (asks === null || !asks.every((ask) => askIgnored(ask, ignored))) continue
+    if (asks === null || !asks.every((ask) => askIgnored(ask, ignored, root))) continue
     if (asks.some((ask) => ask.deep) && listedMatch(g)) continue
     out.add(g)
   }
@@ -578,7 +607,22 @@ export function wholeIgnored(
 }
 
 /** Whether git ignores every path `ask` names, by a rule that stands for the glob. */
-function askIgnored(ask: IgnoreProbe, ignored: ReadonlySet<string>): boolean {
+function askIgnored(
+  ask: IgnoreProbe,
+  ignored: ReadonlySet<string>,
+  root: string | undefined,
+): boolean {
+  // Only by a rule for the folder itself: below it no `!` counts, where
+  // `dist/*` leaves room for `!dist/keep`. A reader's own path is asked with a
+  // slash too, so whether this one is there is asked again.
+  if (
+    root !== undefined &&
+    ask.literal === true &&
+    rulesOf.get(ignored)?.get(`${ask.dir}/`)?.endsWith('/') === true &&
+    ignored.has(`${ask.dir}/`) &&
+    isAbsent(path.join(root, ask.dir))
+  )
+    return true
   if (!ask.paths.every((p) => ignored.has(p))) return false
   const rules = ask.rules
   return (
