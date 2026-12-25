@@ -365,3 +365,38 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'nothing is saved over an uncached generator whose page lost its edit while it waited',
+  async () => {
+    await adder()
+    await Bun.write(
+      at('vx.config.mjs'),
+      `export default { tasks: {
+         slow: { exec: { command: 'echo > .late; sleep 0.5' }, inputs: { files: ['src/**'] },
+           outputs: { files: ['.late'] }, cache: false },
+         lib: { dependsOn: ['slow'], cache: false,
+           exec: { command: 'grep -v GEN out/list > .t; echo GEN >> .t; cat .t > out/list' },
+           inputs: { files: ['src/**'] }, outputs: { files: ['out/list'] } },
+         build: { dependsOn: ['lib'], exec: { command: 'mkdir -p made; cat out/list > made/app' },
+           inputs: { files: ['vx.config.mjs'] }, outputs: { files: ['made/**'] }, cache: true } } }`,
+    )
+    await Bun.write(at('.gitignore'), '.vx/cache/\n.late\n.t\nmade\n')
+    build()
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'built')
+    const app = async () => (await Bun.file(at('made/app')).text()).trim()
+    await Bun.write(at('out/list'), 'draft\nGEN\n')
+    await rm(at('.late'))
+    const running = run({ cwd: root, tasks: ['build'], log: quiet, handleSignals: false })
+    while (!existsSync(at('.late'))) await Bun.sleep(5)
+    git(root, 'checkout', '-q', '--', 'out/list')
+    expect((await running).outcomes.some((o) => o.cache?.saved === true)).toBe(false)
+    expect(await app()).toBe('base\nGEN')
+    await Bun.write(at('out/list'), 'draft\nGEN\n')
+    build()
+    expect(await app()).toBe('draft\nGEN')
+    expect(build()).toMatch(HIT)
+  },
+  TIMEOUT,
+)

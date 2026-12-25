@@ -473,6 +473,11 @@ export class KeyedTasks {
     this.mark(args.node.id)
   }
 
+  /** When the task's key was taken (ms epoch). */
+  keyedMs(id: string): number {
+    return this.keyed.get(id)?.atMs ?? this.keysFromMs
+  }
+
   /** The task took its key at `at` (the file system's clock), `atMs` (ms epoch), before its dispatch (`prepareKey`). */
   keyedAt(args: ExecuteArgs, at: number, atMs: number, listedMs?: number): void {
     const k = this.keyed.get(args.node.id)

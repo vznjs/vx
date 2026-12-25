@@ -189,3 +189,53 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a page saved by hand while the first of two tasks ran stays in the runs after it',
+  async () => {
+    const outputs = `outputs: { files: ['out/**'], clean: false }, cache: true`
+    await Bun.write(
+      at('vx.config.mjs'),
+      `export default { tasks: {
+         gen: { exec: { command: 'rm -f out/*.md; cat src/a > out/a.md; [ ! -e .t ] || { rm .t; echo typed > out/hand; }' },
+           inputs: { files: ['src/**'] }, ${outputs} },
+         build: { dependsOn: ['gen'], exec: { command: 'cat out/a.md > out/index.md' },
+           inputs: { files: ['package.json'] }, ${outputs} } } }`,
+    )
+    for (const f of ['src/a', 'out/a.md', 'out/index.md']) await Bun.write(at(f), 'a\n')
+    await Bun.write(at('out/hand'), 'mine\n')
+    await writeLocalWorkspace(root)
+    await Bun.write(
+      at('.vx/workspace.mjs'),
+      workspaceWith('run: { rules: { exclusiveOutputs: false } }'),
+    )
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'two tasks')
+    build()
+    await Bun.write(at('src/a'), 'b\n')
+    await Bun.write(at('.t'), '')
+    build()
+    for (let n = 0; n < 2; n++) {
+      build()
+      expect(await text('out/hand')).toBe('typed\n')
+      expect(await text('out/index.md')).toBe('b\n')
+    }
+  },
+  TIMEOUT,
+)
+
+it(
+  'a committed output that a task with no declared outputs writes again alike is saved',
+  async () => {
+    await setUp(
+      `{ dependsOn: ['gen'], exec: { command: 'cat src/a > out/page' }, inputs: { files: ['src/**'] },
+         outputs: { files: ['out/page'] }, cache: true },
+       gen: { exec: { command: 'sleep 0.05; cp out/page .t; rm out/page; cp .t out/page' }, inputs: { files: ['src/**'] } }`,
+      { 'src/a': 'a\n', 'out/page': 'old\n' },
+    )
+    build()
+    await Bun.write(at('src/a'), 'b\n')
+    expect(build()).not.toContain('not saved')
+  },
+  TIMEOUT,
+)

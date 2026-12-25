@@ -43,6 +43,7 @@ import {
   type OutputFileRow,
   timesMayMove,
   WORKSPACE_OUTPUT_PREFIX,
+  FS_CLOCK_TICK_MS,
 } from '../memo/index.js'
 import { OutputsFailed } from '../graph/index.js'
 import { warnOf } from '../report/index.js'
@@ -91,6 +92,7 @@ import {
   hasStart,
   type OwnStart,
   savedSince,
+  userSince,
   settleUnsure,
   type Unsure,
   ownStart,
@@ -450,6 +452,13 @@ export class OutputGuard {
       // edit of the user's), not the bytes an earlier build left: one that
       // reads or appends to them saves what a clean checkout builds.
       if (!additive) this.clearWay(held)
+      if (attempt === 1) {
+        const generated = wroteBefore(args)
+        for (const abs of held.keys()) {
+          const st = heldStat(abs)
+          if (st !== undefined && !generated(st) && this.editMoved(abs, st)) this.late = abs
+        }
+      }
       const saved = this.writeStarts(held, attempt)
       if (saved.size > 0) {
         this.late = [...saved][0]
@@ -1134,7 +1143,8 @@ export class OutputGuard {
     const mayWrite = (abs: string): boolean => {
       // Put back just now with its date (`putBackFound`): another one is of a save since.
       const st = attempt > 1 ? heldStat(abs) : undefined
-      if (attempt > 1 ? st === undefined : !savedSince(root, abs)) return true
+      const user = (): boolean => savedSince(root, abs) || userSince(root, abs, held.get(abs) ?? '')
+      if (attempt > 1 ? st === undefined : !user()) return true
       if (st !== undefined && st.mtimeMs === LAID_DATE_S * 1000) return false
       saved.add(abs)
       return false
@@ -1171,6 +1181,25 @@ export class OutputGuard {
     writeIndexBlobs(blobs, mayWrite)
     if (attempt > 1) this.found.laidAgain(held.keys())
     return saved
+  }
+
+  /**
+   * Whether the key named an edit of `abs` that is gone since (`git stash`, or
+   * another edit) while the task waited. Not asked by its change time: a
+   * sandbox's links move that.
+   */
+  private editMoved(abs: string, st: Stats): boolean {
+    const { node, run } = this.args
+    const { gitFilesCache: git, keyedTasks, workspaceRoot } = run
+    // What an uncached task's dependants fold of it was taken as the run began.
+    const keyedMs =
+      (node.config.cache === true ? keyedTasks?.keyedMs(node.id) : keyedTasks?.keysFromMs) ??
+      Infinity
+    return (
+      git!.cleanAtListing(abs) === undefined &&
+      Math.max(st.mtimeMs, st.birthtimeMs) >= keyedMs - FS_CLOCK_TICK_MS &&
+      noteAt(workspaceRoot, abs, st) === undefined
+    )
   }
 
   /**
@@ -1253,6 +1282,8 @@ export class OutputGuard {
         git.cleanAtListing(abs) !== undefined &&
         noteAt(run.workspaceRoot, abs, st) === undefined
       )
+        this.late = abs
+      if (!generated && keyed === undefined && laid?.(abs) !== true && this.editMoved(abs, st))
         this.late = abs
       starts.set(abs, {
         at: identityOf(st),

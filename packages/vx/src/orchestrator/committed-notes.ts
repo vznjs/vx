@@ -768,6 +768,16 @@ export function savedSince(root: string, abs: string): boolean {
 }
 
 /**
+ * Whether a task before this one took what lies at `abs` for a user's edit and
+ * left it alone: this one's key, `keyed`, was taken before that was known.
+ */
+export function userSince(root: string, abs: string, keyed: string): boolean {
+  const st = lstatOrAbsent(abs)
+  const note = st === undefined ? undefined : noteAt(root, abs, st)
+  return note?.left === true && note.start !== undefined && note.start.id !== keyed
+}
+
+/**
  * Names the copies `keepUnsure` made of what a user typed: of a file the
  * command left alone since (`alone`), or one a killed run may have written. A
  * file the command wrote again held a build's bytes.
