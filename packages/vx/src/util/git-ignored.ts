@@ -280,11 +280,36 @@ export function nestedRepos(root: string): (abs: string) => string | undefined {
   return (abs) => at(path.dirname(abs))
 }
 
-/** Takes out of `hit` each path a nested repository holds: its own rules say, not `cwd`'s. */
-function dropNested(cwd: string, hit: Set<string>): void {
+/** `paths` (relative to `cwd`) a nested repository holds, relative to it, by its own path from `cwd`. */
+function heldByNested(cwd: string, paths: Iterable<string>): Map<string, string[]> {
   const root = path.resolve(cwd)
   const nested = nestedRepos(root)
-  for (const p of hit) if (nested(path.join(root, p)) !== undefined) hit.delete(p)
+  const held = new Map<string, string[]>()
+  for (const p of paths) {
+    const repo = nested(path.join(root, p))
+    if (repo === undefined) continue
+    const at = relPosix(root, repo)
+    const list = held.get(at)
+    const own = p.slice(at.length + 1)
+    if (list === undefined) held.set(at, [own])
+    else list.push(own)
+  }
+  return held
+}
+
+/** Takes out of `hit` each path a nested repository holds: its own rules say, not `cwd`'s. */
+function dropNested(hit: Set<string>, held: ReadonlyMap<string, readonly string[]>): void {
+  for (const [at, own] of held) for (const p of own) hit.delete(`${at}/${p}`)
+}
+
+/** Adds what the nested repository `at` ignores, each path with its rule. */
+function takeIn(hit: Set<string>, at: string, inside: ReadonlySet<string>): void {
+  const rules = new Map(rulesOf.get(hit))
+  for (const p of inside) {
+    hit.add(`${at}/${p}`)
+    rules.set(`${at}/${p}`, rulesOf.get(inside)?.get(p) ?? '')
+  }
+  rulesOf.set(hit, rules)
 }
 
 /**
@@ -313,7 +338,7 @@ export async function checkIgnore(
     const held = (await tracked()) ?? trackedSync(cwd)
     if (held === null) return null
     dropTracked(hit, held)
-    dropNested(cwd, hit)
+    dropNested(hit, heldByNested(cwd, hit))
     return hit
   } catch {
     return null
@@ -321,7 +346,9 @@ export async function checkIgnore(
 }
 
 /**
- * {@link checkIgnore} for `vx lock`, which builds its graph synchronously.
+ * {@link checkIgnore} for `vx lock`, which builds its graph synchronously. It asks
+ * each nested repository about its own paths; a run leaves those as not ignored, and
+ * their keys wait.
  * `byRules`: what the ignore rules match, tracked or not: a
  * directory holding a file added with `-f` is otherwise not reported.
  */
@@ -341,11 +368,18 @@ export function checkIgnoreSync(
       stderr: 'ignore',
     })
     const hit = ignoredOf(r.exitCode, r.stdout)
-    if (byRules || hit === null || hit.size === 0) return hit
-    const tracked = trackedSync(cwd)
-    if (tracked === null) return null
-    dropTracked(hit, tracked)
-    dropNested(cwd, hit)
+    if (byRules || hit === null) return hit
+    if (hit.size > 0) {
+      const tracked = trackedSync(cwd)
+      if (tracked === null) return null
+      dropTracked(hit, tracked)
+    }
+    const nested = heldByNested(cwd, paths)
+    dropNested(hit, nested)
+    for (const [at, own] of nested) {
+      const inside = checkIgnoreSync(path.join(cwd, at), own)
+      if (inside !== null) takeIn(hit, at, inside)
+    }
     return hit
   } catch {
     return null
@@ -400,9 +434,27 @@ export async function ignoredUnder(dir: string): Promise<string[]> {
 /**
  * What git lists under `dirs` (relative to `cwd`): tracked files and the
  * untracked ones it does not ignore, the set a key filters. Null when git
- * cannot say. A run has it from its enumeration; this is `vx lock`'s.
+ * cannot say. A run has it from its enumeration; this is `vx lock`'s. One in a
+ * nested repository is that repository's to list: `cwd`'s git names none of it.
  */
 export function listedSync(cwd: string, dirs: readonly string[]): string[] | null {
+  const nested = heldByNested(
+    cwd,
+    dirs.filter((d) => d !== '').map((d) => `${d}/${FRESH}`),
+  )
+  if (nested.size > 0) {
+    const inside = new Set<string>()
+    const out: string[] = []
+    for (const [at, own] of nested) {
+      const below = own.map((p) => p.slice(0, -FRESH.length - 1))
+      for (const d of below) inside.add(d === '' ? at : `${at}/${d}`)
+      // One git cannot answer for (a `.git` that leads nowhere) is no word on the rest.
+      for (const f of listedSync(path.join(cwd, at), below) ?? []) out.push(`${at}/${f}`)
+    }
+    const rest = dirs.filter((d) => !inside.has(d))
+    const files = rest.length === 0 ? [] : listedSync(cwd, rest)
+    return files === null ? null : [...files, ...out]
+  }
   try {
     const r = Bun.spawnSync({
       cmd: [

@@ -92,6 +92,10 @@ it("a nested repository's paths are not answered by the outer rules", async () =
     gitInit(path.join(root, d))
   }
   expect([...checkIgnoreSync(root, ['sub/pkg/dist/', 'pkg/dist/'])!]).toEqual(['pkg/dist/'])
+  // Its own rules do.
+  await writeFile(path.join(root, 'sub', '.gitignore'), 'out/\n')
+  const out = ['sub/pkg/out/', 'sub/pkg/dist/', 'pkg/out/']
+  expect([...checkIgnoreSync(root, out)!]).toEqual(['sub/pkg/out/'])
   const at = (rel: string): string => path.join(root, rel)
   // A repository the outer one ignores whole is ignored with all it holds.
   expect([
