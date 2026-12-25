@@ -56,7 +56,7 @@ import {
   UserError,
   xxh3hex,
 } from '../util/index.js'
-import { FILE_HASH_RACY_MS, fileIdentity, racyWindowMs } from '../memo/index.js'
+import { FILE_HASH_RACY_MS, fileIdentity, FS_CLOCK_TICK_MS, racyWindowMs } from '../memo/index.js'
 
 /** A name no ignore rule names, standing for a file a task may create. */
 const FRESH_NAME = '__vx_probe__'
@@ -3040,13 +3040,14 @@ function nestedRepoOf(dir: string, workspaceRoot: string): string | undefined {
 /**
  * Whether git may have written files since in the repository at `repo`, one
  * nested in the workspace's. Without a log of `HEAD`, a switch still writes
- * `HEAD`, a stash its ref and a reset `ORIG_HEAD`. A commit counts too.
+ * `HEAD`, a stash its ref and a reset `ORIG_HEAD`. A commit counts too. One
+ * just before counts only where the clock cannot tell: the files listed are its own.
  */
 function headMovedIn(repo: string, sinceMs: number): boolean {
   const at = gitFolderOf(repo)
   return ['logs/HEAD', 'reftable/tables.list', 'HEAD', 'refs/stash', 'ORIG_HEAD'].some((file) => {
     const ms = lstatOrAbsent(path.join(at, file))?.ctimeMs
-    return ms !== undefined && ms >= sinceMs - racyWindowMs(ms, FILE_HASH_RACY_MS)
+    return ms !== undefined && ms >= sinceMs - racyWindowMs(ms, FS_CLOCK_TICK_MS)
   })
 }
 
