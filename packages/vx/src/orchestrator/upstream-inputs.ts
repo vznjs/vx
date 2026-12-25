@@ -59,7 +59,7 @@ import {
   span,
   statOrAbsent,
 } from '../util/index.js'
-import { toRealPath } from '../sandbox/index.js'
+import { atOrUnder, commandWriteReach, toRealPath } from '../sandbox/index.js'
 import { type Logger, warnOf } from '../report/index.js'
 import { hashArgsOf } from './execute-args.js'
 import type { ExecuteArgs, RunContext } from './execute-task.js'
@@ -69,7 +69,6 @@ import {
   outputHeld,
   outputPath,
   ownOutputHint,
-  serversOf,
   writesAnywhere,
   writtenBy,
 } from './input-recheck.js'
@@ -1188,12 +1187,6 @@ export class KeyedTasks {
       )
   }
 
-  private persistent: readonly TaskNode[] | undefined
-  /** The run's persistent tasks. */
-  get servers(): readonly TaskNode[] {
-    return (this.persistent ??= serversOf(this.nodes))
-  }
-
   /** The tasks whose command may have written `file`, an output of `id`, at `at`. */
   private writersOf(run: RunContext, id: string, file: string, at: number): string[] {
     return (run.commandWindows?.writersDuring(file, at, at + FS_CLOCK_TICK_MS) ?? []).filter(
@@ -1205,20 +1198,40 @@ export class KeyedTasks {
   }
 
   /**
-   * Whether a task of the run may have added `file`, there since `at`, to the
-   * outputs of `id`: one that writes there, or one above `id` with no sandbox,
+   * Whether a task of the run may have added a file, there since `at`, to the
+   * outputs of `node`: one that writes there, or one above it with no sandbox,
    * which may do so on every run (a type check that writes the types of the
-   * projects it references).
+   * projects it references, a server that writes a page on its first visit).
    */
-  mayHaveAdded(run: RunContext, id: string, file: string, at: number): boolean {
-    let above: ReadonlySet<string> | undefined
-    const free = (w: string): boolean => {
-      const node = this.nodes.get(w)
-      return node !== undefined && writesAnywhere(node) && (above ??= this.above(id)).has(w)
+  mayHaveAdded(run: RunContext, node: TaskNode): (file: string, at: number) => boolean {
+    const above = this.above(node.id)
+    const free = (id: string): boolean => {
+      const n = this.nodes.get(id)
+      return n !== undefined && above.has(id) && writesAnywhere(n)
     }
-    const from = at - racyWindowMs(at, 0)
-    const by = run.commandWindows?.writersDuring(file, from, at + FS_CLOCK_TICK_MS, free) ?? []
-    return by.some((w) => this.nodes.get(w)?.config.exec?.persistent === undefined)
+    const spans = run.commandWindows?.spansOf(free) ?? []
+    const servers = [...this.nodes.values()].flatMap((n) => {
+      if (n.config.exec?.persistent === undefined) return []
+      const nested = run.outputDirsWalledIn?.(n.projectDir) ?? []
+      const reach = commandWriteReach(n, run.workspaceRoot, nested)
+      return [{ dir: n.projectDir, nested, all: reach === 'workspace' || free(n.id), reach }]
+    })
+    return (file, at) => {
+      const to = at + racyWindowMs(at, FS_CLOCK_TICK_MS)
+      return (
+        spans.some((s) => s.from <= to && s.to >= at) ||
+        servers.some(
+          (s) =>
+            s.all ||
+            (s.reach === 'project' &&
+              atOrUnder(file, s.dir) &&
+              !s.nested.some((dir) => atOrUnder(file, dir))),
+        ) ||
+        (run.commandWindows?.writersDuring(file, at, to) ?? []).some(
+          (w) => this.nodes.get(w)?.config.exec?.persistent === undefined,
+        )
+      )
+    }
   }
 
   /** The first file something outside the run added to the outputs of `id` since it ended. */
@@ -1237,10 +1250,12 @@ export class KeyedTasks {
       from: run.runStartedAtMs + Number(endNs) / 1e6,
       wall: true,
       nested: () => run.outputDirsWalledIn?.(node.projectDir) ?? [],
-      servers: () => this.servers,
     }
-    for (const added of outputsAdded(rows, node, since))
-      if (!this.mayHaveAdded(run, id, added.file, added.at)) return added
+    let own: ((file: string, at: number) => boolean) | undefined
+    for (const added of outputsAdded(rows, node, since)) {
+      own ??= this.mayHaveAdded(run, node)
+      if (!own(added.file, added.at)) return added
+    }
     return undefined
   }
 
@@ -1280,7 +1295,6 @@ export class KeyedTasks {
         const known = stamped.get(hash) ?? read.get(hash)
         if (known === undefined && this.nodes.get(id)?.config.cache === true) unread?.(id)
         const rows = known ?? []
-        const before = moved.length
         for (const r of rows) {
           // Never stamped here: it ran elsewhere, or its stamp was no proof.
           if (r.path.endsWith('/') || (r.mode !== LINK_MODE && r.ino === undefined)) continue
@@ -1290,7 +1304,6 @@ export class KeyedTasks {
           moved.push({ id, file: abs, at: st?.ctimeMs ?? goneAt(abs) })
           break
         }
-        if (moved.length > before) continue
         const added = this.addedOutput(run, id, rows, outcomeOf)
         if (added !== undefined) moved.push({ id, ...added })
       }

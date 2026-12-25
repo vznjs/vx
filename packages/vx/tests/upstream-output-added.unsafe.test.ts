@@ -4,7 +4,7 @@
 // dependant is known not to have written it.
 
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
@@ -43,16 +43,18 @@ const BOX = (marks: string): string =>
 
 describe.skipIf(!available)('a file added to a dependency output', () => {
   it.each([
-    ['beside its files', false, 'dist/b', false],
-    ['in a new folder', false, 'dist/new/deep/b', false],
-    ['in a folder of its folders', false, 'dist/sub/b', false],
-    ['beside its root outputs', true, 'dist/b', false],
-    ['in an output folder it did not make', false, 'types/b', false],
-    ['in a folder of packages', false, 'dist/node_modules/p/b', false],
-    ['in a folder moved there', false, 'dist/moved/b', true],
+    ['beside its files', false, 'dist/b', 'written'],
+    ['in a new folder', false, 'dist/new/deep/b', 'written'],
+    ['in a folder of its folders', false, 'dist/sub/b', 'written'],
+    ['beside its root outputs', true, 'dist/b', 'written'],
+    ['in an output folder it did not make', false, 'types/b', 'written'],
+    ['in a folder of packages', false, 'dist/node_modules/p/b', 'written'],
+    ['in a folder moved there', false, 'dist/moved/b', 'moved'],
+    ['by a copy that keeps folder times', false, 'dist/sub/b', 'copied'],
   ])(
     'a file added to a dependency output %s mid-run is not replayed',
-    async (_, atRoot, file, whole) => {
+    async (_, atRoot, file, how) => {
+      const whole = how === 'moved'
       const lib = await addProject(root, 'lib', {
         config: `export default { tasks: { build: {
         exec: { command: 'mkdir -p ${atRoot ? '../../out/' : ''}dist/sub/own && cd ${atRoot ? '../../out/' : ''}dist && echo A > a && echo A > sub/own/a' },
@@ -84,6 +86,7 @@ describe.skipIf(!available)('a file added to a dependency output', () => {
       while (!existsSync(path.join(marks, 'started'))) await Bun.sleep(5)
       if (whole) await rename(made, path.dirname(path.join(out, file)))
       else await add()
+      if (how === 'copied') await utimes(made, 1, 1)
       await writeFile(path.join(marks, 'go'), '')
       expect((await running).ok).toBe(true)
       expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toContain('/b')
@@ -232,5 +235,31 @@ describe.skipIf(!available)('a file added to a dependency output', () => {
     await rm(path.join(lib, 'dist'), { recursive: true })
     expect((await run({ cwd: root, tasks: ['build'], log: logger })).ok).toBe(true)
     expect(await readFile(path.join(pack, 'dist/o'), 'utf8')).toBe('a\n')
+  }, 30_000)
+
+  it('a page a server of another package adds costs a sandboxed test no save', async () => {
+    await addProject(root, 'app', {
+      config: `export default { tasks: { build: {
+        exec: { command: 'mkdir -p dist && cp src/a dist/index' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true } } }`,
+      files: { 'src/a': 'A\n' },
+    })
+    await addProject(root, 'e2e', {
+      config: `export default { tasks: {
+        serve: { dependsOn: ['app#build'], inputs: { files: ['src/**'] },
+          exec: { command: 'echo ready; sleep 0.5; echo S > ../app/dist/slug; exec sleep 100', persistent: { readyWhen: 'ready' } } },
+        e2e: { dependsOn: ['app#build', 'serve'],
+          exec: { command: 'while [ ! -f ../app/dist/slug ]; do sleep 0.01; done; mkdir -p dist && echo ok > dist/r', ${BOX(marks)} },
+          inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true },
+      } }`,
+      files: { 'src/a': 'x\n' },
+    })
+    const go = async () => {
+      const r = await run({ cwd: root, tasks: ['e2e'], log: logger })
+      expect(r.ok).toBe(true)
+      return r.outcomes.find((o) => o.node.id.endsWith('#e2e'))!.status
+    }
+    expect(await go()).toBe('success')
+    expect(await go()).toBe('cache-hit')
   }, 30_000)
 })

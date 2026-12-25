@@ -718,16 +718,16 @@ export function movedUpstreamOutput(
         clean: args.run.cleanOutputs,
         from,
         nested,
-        servers: () => keyedTasks?.servers ?? [],
       }
-      for (const { file, at } of outputsAdded(rows, by.node, since))
-        if (
-          claims?.(file) !== true &&
-          keyedTasks?.mayHaveAdded(args.run, by.node.id, file, at) !== true
-        ) {
+      let added: ((file: string, at: number) => boolean) | undefined
+      for (const { file, at } of outputsAdded(rows, by.node, since)) {
+        if (claims?.(file) === true) continue
+        added ??= keyedTasks?.mayHaveAdded(args.run, by.node)
+        if (added?.(file, at) !== true) {
           moved = { file, ctimeOnly: false }
           break
         }
+      }
     }
     return moved === undefined ? undefined : { by, moved }
   }
@@ -872,8 +872,6 @@ export interface AddedSince {
   readonly wall?: boolean
   /** The folders in its project where the task's outputs stop: other projects', other workspaces'. */
   readonly nested: () => readonly string[]
-  /** The run's persistent tasks: one that may write there makes files while its dependants run. */
-  readonly servers: () => readonly TaskNode[]
 }
 
 /**
@@ -895,7 +893,6 @@ export function* outputsAdded(
   const folders = outputFolders(rows, by, root)
   let held: Set<string> | undefined
   let takes: ReturnType<typeof outputTakes> | undefined
-  let served: ReturnType<typeof writtenByServers> | undefined
   /** `cameAt`: when `dir` was moved here with all in it, which keeps its times. */
   function* look(dir: string, cameAt?: number): Generator<{ file: string; at: number }> {
     held ??= new Set(rows.map((r) => outputPath(r, by.projectDir, root).replace(/\/$/, '')))
@@ -908,17 +905,14 @@ export function* outputsAdded(
       const st = statOf(abs)
       if (st === undefined || (cameAt === undefined && !moved(st.ctimeMs))) continue
       if (folder) yield* look(abs, cameAt ?? (moved(st.mtimeMs) ? undefined : st.ctimeMs))
-      else {
-        served ??= writtenByServers(since.servers(), root)
-        if (!served(abs)) yield { file: abs, at: Math.max(st.ctimeMs, cameAt ?? 0) }
-      }
+      else yield { file: abs, at: Math.max(st.ctimeMs, cameAt ?? 0) }
     }
   }
   for (const [dir, bare] of folders) {
     const st = statOf(dir)
     if (st?.isDirectory() !== true) continue
-    if (moved(st.mtimeMs)) yield* look(dir)
-    else if (bare && moved(st.ctimeMs)) yield* look(dir, st.ctimeMs)
+    // The ctime: a copy that keeps folder times sets the mtime back.
+    if (moved(st.ctimeMs)) yield* look(dir, bare && !moved(st.mtimeMs) ? st.ctimeMs : undefined)
   }
 }
 
@@ -941,19 +935,6 @@ function entriesOf(dir: string) {
 
 /** Whether nothing keeps the command of `node` from writing in another task's folder. */
 export const writesAnywhere = (node: TaskNode): boolean => node.config.exec?.sandbox === undefined
-
-/** The persistent tasks of `nodes`. */
-export const serversOf = (nodes: ReadonlyMap<string, TaskNode>): readonly TaskNode[] =>
-  [...nodes.values()].filter((n) => n.config.exec?.persistent !== undefined)
-
-/** Whether a persistent task may write a file: it declares no outputs, so nothing else says so. */
-function writtenByServers(servers: readonly TaskNode[], root: string): (abs: string) => boolean {
-  const reaches = servers.map((s) => ({ dir: s.projectDir, reach: commandWriteReach(s, root, []) }))
-  return (abs) =>
-    reaches.some(
-      ({ dir, reach }) => reach === 'workspace' || (reach === 'project' && atOrUnder(abs, dir)),
-    )
-}
 
 /** Whether a save of `node` takes the file at an absolute path, or may take one in the folder there. */
 function outputTakes(
