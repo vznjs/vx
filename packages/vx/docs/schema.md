@@ -2654,7 +2654,8 @@ export default defineProject({
   it fail passes, unless the task also tried to make that folder.
 - `write: ['out.txt']` at a single-package workspace's root: refused if
   its bind would make `.git`, `.vx/cache`, the cache directory or a
-  nested project writable.
+  nested project writable. The same goes for `write: ['../../gen']` in a
+  package before `gen` exists: a folder's grant ends in a slash.
 - `write: ['../.git/hooks/']`: a grant inside `.git`, `.vx/cache` or the
   cache directory is refused too; a hook planted there runs unsandboxed.
 - `write: ['dist/']` at that root stands: a directory grant is judged as

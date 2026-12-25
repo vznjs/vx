@@ -810,7 +810,9 @@ export function outputsOutsideWrites(
       const missed = braceAlternatives(o).filter((alt) => !covered(resolve(base, alt)))
       if (missed.length === 0) continue
       const spell = (g: string): string =>
-        base === projectDir ? g : path.relative(projectDir, resolve(base, g))
+        base === projectDir
+          ? g
+          : (path.relative(projectDir, resolve(base, g)) || '.') + (g.endsWith('/') ? '/' : '')
       // Cut inside its braces, `{dist/**,types/**}` gave the grant `{dist/`:
       // there each alternative is named on its own.
       const grant = grantFor(spell(o))
