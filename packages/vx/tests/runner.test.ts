@@ -1271,6 +1271,7 @@ describe('withForwardArgs', () => {
     ['control: an escaped ;', 'echo args:\\;', 'args:; --fix a b\n'],
     ['control: a quoted ;', "echo 'args:;'", 'args:; --fix a b\n'],
     ['an escaped backslash before ;', 'echo a\\\\;', 'a\\ --fix a b\n'],
+    ['an escaped ; before ;', 'echo args:\\;;', 'args:; --fix a b\n'],
   ])('%s', (_name, command, printed) => {
     expect(shOut(withForwardArgs(command, ['--fix', 'a b']))).toBe(printed)
   })
@@ -1285,6 +1286,17 @@ describe('withForwardArgs', () => {
     ['an if', 'if true; then echo args:; fi', 'args: --fix a b\n'],
     ['an if over lines', 'if true\nthen echo args:\nfi\n', 'args: --fix a b\n'],
     ['a for loop', 'for x in args:; do echo $x; done', 'args: --fix a b\n'],
+    ['a loop ending in an escaped ;', 'for x in args:; do echo $x\\;; done', 'args:; --fix a b\n'],
+    [
+      'a loop fed by a heredoc',
+      'while read x; do echo $x; done <<E\nargs:\nE',
+      'args: --fix a b\n',
+    ],
+    [
+      'a loop fed by a tab-stripped heredoc',
+      'while read x; do echo $x; done <<-E\n\targs:\n\tE',
+      'args: --fix a b\n',
+    ],
     ['a case', 'case a in a) echo args:;; esac', 'args: --fix a b\n'],
     ['a case over lines', 'case a in\na) echo args:\nesac', 'args: --fix a b\n'],
     ['control: a command substitution', 'echo $(echo args:)', 'args: --fix a b\n'],

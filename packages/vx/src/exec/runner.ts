@@ -329,7 +329,7 @@ const COMMAND_START = /(?:^|[;&|({\n]|(?:^|[\s;&|({])(?:then|do|else|elif|!))[ \
 // One redirection at the end of a command: an fd, an operator, and a
 // target word (quoted parts and `<(…)` / `>(…)` included).
 const TRAILING_REDIRECT =
-  /(?:^|[\s)])(?:&>>?|\d*(?:<<<|>>|>&|<&|<>|>\||>|<))[ \t]*(?:[<>]\([^()]*\)|(?:[^\s;&|()<>'"\\]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+)$/
+  /(?:^|[\s)])(?:&>>?|\d*(?:<<<|<<-?|>>|>&|<&|<>|>\||>|<))[ \t]*(?:[<>]\([^()]*\)|(?:[^\s;&|()<>'"\\]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+)$/
 
 /**
  * Where trailing redirections start after a compound command's closer (`(cmd)
@@ -406,7 +406,9 @@ export function withForwardArgs(command: string, args: readonly string[] | undef
     const escaped = (/\\+$/.exec(trimmed)?.[0].length ?? 0) % 2 === 1
     // Likewise a trailing `;`, `&` or `;;`: the args go before it. An escaped
     // one (`-exec … \;`) is a word.
-    const sep = /(?:^|[^;&|<>\\])(?:\\\\)*(;;|[;&])$/.exec(trimmed)?.[1]
+    const sep = /(?:^|[^;&|<>\\]|(?:^|[^\\])(?:\\\\)*\\[;&|<>])(?:\\\\)*(;;|[;&])$/.exec(
+      trimmed,
+    )?.[1]
     // After a compound command's closer the args were a syntax error (`fi
     // --fix`): they go to the last command inside. A closer counts only where a
     // command starts.
