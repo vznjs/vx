@@ -273,7 +273,7 @@ export type TakenStats = Stats & { linkTarget?: Uint8Array }
 export function wideDirMode(disk: number): boolean
 // Every directory above the rows' paths, which a restore makes first.
 export function rowAncestors(rows: readonly OutputFileRow[]): string[]
-// A racy stamp's hash of a file's bytes (`stampUnstored`'s `racyKept`);
+// A racy stamp's hash of a file's bytes, for the checks of the run that wrote it;
 // undefined past 16 MiB or when unreadable.
 export function digestOrAbsent(abs: string, size: number): number | bigint | undefined
 // `dir` and a slash: a row's path appended to it is the file's.

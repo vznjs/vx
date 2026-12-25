@@ -21,6 +21,8 @@ import { afterEach, beforeEach, describe, expect, it, setSystemTime, spyOn } fro
 import { Cache } from '../src/cache/index.js'
 import { lockfileClaim } from '../src/index.js'
 import { measureFsClockLag, racyWindowMs, setFsClockLag } from '../src/memo/fs-clock.js'
+import type { OutputIndex } from '../src/memo/output-index.js'
+import { outputHeld } from '../src/orchestrator/input-recheck.js'
 import { movedInput } from '../src/orchestrator/task-hash.js'
 import { FingerprintWatch } from '../src/orchestrator/fingerprint-watch.js'
 import { readClaimedFiles } from '../src/workspace/index.js'
@@ -216,6 +218,41 @@ describe('a whole-second stamp', () => {
     } finally {
       ;(fs.statSync as unknown as { mockRestore(): void }).mockRestore()
     }
+  })
+
+  it("stamps a cached task's output in the second it was written, for its own run", async () => {
+    // An app starts right after its library ends: found unstamped, the
+    // library's files read as moved and the app was never saved in that run.
+    const proj = path.join(root, 'proj')
+    const out = path.join(proj, 'dist', 'a.js')
+    mkdirSync(path.dirname(out), { recursive: true })
+    writeFileSync(out, 'AAAA')
+    stamp = SECOND
+    await cache.save({
+      hash: 'c1',
+      projectDir: proj,
+      outputFiles: [out],
+      entry: { taskId: 'p#build', command: 'x', durationMs: 1, stdout: '' },
+    })
+    setSystemTime(new Date(stamp + 120))
+    const { memo } = cache
+    const held = (): boolean => {
+      const rows = memo.stampedRowsOf('c1')!
+      return outputHeld(rows[0]!, out, fs.lstatSync(out), rows)
+    }
+    void memo.recordOutputStamps('c1', proj, root)
+    expect(held()).toBe(true)
+    // A same-size rewrite later in the second keeps every stat field.
+    writeFileSync(out, 'BBBB')
+    expect(held()).toBe(false)
+    // The store vouches for nothing: the next run asks the bytes.
+    expect(memo.loadOutputFilesBatch(['c1']).get('c1')![0]!.ino).toBeUndefined()
+    // The same where another checkout saved the key meanwhile.
+    const { outputs } = memo as unknown as { outputs: OutputIndex }
+    outputs.stampOwnRows('c1', memo.loadOutputFilesBatch(['c1']).get('c1')!, proj, root)
+    expect(held()).toBe(true)
+    writeFileSync(out, 'CCCC')
+    expect(held()).toBe(false)
   })
 
   it("stamps an uncached task's output in the second it was written", () => {

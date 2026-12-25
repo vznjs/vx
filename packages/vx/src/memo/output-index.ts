@@ -134,10 +134,27 @@ const FILES_JOINED = `${FILES_SELECT} FROM json_each(?) q JOIN output_files f ON
  */
 interface StampedRow extends OutputFileRow {
   stampMtimeMs?: number
-  /** The bytes' hash, for a stamp taken in its own whole second (`stampUnstored`'s `racyKept`). */
+  /** The bytes' hash, for a stamp taken in its own whole second (`racyRow`, `stampUnstored`'s `racyKept`). */
   racyDigest?: number | bigint
   /** Where times move by themselves (`timesMayMove`): the digest of the file's bytes as stamped. */
   bytes?: string
+}
+
+/** Whether a later write could still leave `s` as it is: a whole-second ctime whose second is not over. */
+const inItsSecond = (s: Stats, now: number): boolean =>
+  stampGrainMs(s.ctimeMs) !== 0 && s.ctimeMs >= now - racyWindowMs(s.ctimeMs, 0)
+
+/** `r` stamped as `s` in its own second, with the bytes' hash; unstamped where there is none. */
+function racyRow(r: OutputFileRow, abs: string, s: Stats): StampedRow {
+  const racyDigest = digestOrAbsent(abs, s.size)
+  if (racyDigest === undefined) return r
+  return {
+    ...r,
+    ino: s.ino,
+    ctimeMs: Math.floor(s.ctimeMs),
+    stampMtimeMs: s.mtimeMs,
+    racyDigest,
+  }
 }
 
 /** The file a row names in this checkout. */
@@ -736,7 +753,8 @@ export class OutputIndex {
    * restore left the tree equal to the entry. `dated` holds the mtime a restore
    * left each file with. A file whose size, mode or mtime differs, or whose
    * whole-second ctime is still racy, stays unstamped, so a later write is
-   * never vouched for. Written with the snapshots in one transaction. `seen`:
+   * never vouched for; a racy one's bytes' hash answers this run's own checks,
+   * or no dependant of a task just built was saved there. Written with the snapshots in one transaction. `seen`:
    * on a share whose times move by themselves, `seenOutputs`' answer.
    */
   recordOutputStamps(
@@ -756,6 +774,8 @@ export class OutputIndex {
     }
     const rows = current ?? this.rowsOf(hash)
     const stamps = new Map<string, [number, number, number]>()
+    // Young on a whole-second file system: this run's own checks only.
+    const racy = new Map<string, StampedRow>()
     const now = Date.now()
     for (const e of rows) {
       if (e.path.endsWith('/') || e.mode === LINK_MODE) continue
@@ -768,13 +788,14 @@ export class OutputIndex {
         if (
           s.size === e.size &&
           modeMatches(s.mode, e.mode) &&
-          (seen !== undefined || datedAt(s, dated?.get(e.path) ?? e.mtimeMs)) &&
-          // Git's racy-clean rule: on whole-second file systems a same-size
-          // rewrite in the same second keeps every stamped field. Left
-          // unstamped; a sub-second ctime is trusted.
-          (stampGrainMs(s.ctimeMs) === 0 || s.ctimeMs < now - racyWindowMs(s.ctimeMs, 0))
+          (seen !== undefined || datedAt(s, dated?.get(e.path) ?? e.mtimeMs))
         ) {
-          stamps.set(e.path, [s.ino, Math.floor(s.ctimeMs), Math.floor(s.mtimeMs)])
+          // Git's racy-clean rule: on whole-second file systems a same-size
+          // rewrite in the same second keeps every stamped field. The store
+          // gets no stamp; a sub-second ctime is trusted.
+          if (!inItsSecond(s, now))
+            stamps.set(e.path, [s.ino, Math.floor(s.ctimeMs), Math.floor(s.mtimeMs)])
+          else racy.set(e.path, racyRow(e, abs, s))
         }
       } catch {
         // gone: left unstamped
@@ -785,7 +806,7 @@ export class OutputIndex {
       hash,
       rows.map((r): StampedRow => {
         const t = stamps.get(r.path)
-        if (t === undefined) return r
+        if (t === undefined) return racy.get(r.path) ?? r
         const bytes = seen?.get(rowPath(r.path, projectDir, workspaceRoot))?.digest
         return {
           ...r,
@@ -843,15 +864,16 @@ export class OutputIndex {
       hash,
       own.map((r): StampedRow => {
         if (r.path.endsWith('/') || r.mode === LINK_MODE) return r
-        const s = lstatOrAbsent(rowPath(r.path, projectDir, workspaceRoot))
+        const abs = rowPath(r.path, projectDir, workspaceRoot)
+        const s = lstatOrAbsent(abs)
         if (
           s === undefined ||
           s.size !== r.size ||
           !modeMatches(s.mode, r.mode) ||
-          !datedAt(s, r.mtimeMs) ||
-          !(stampGrainMs(s.ctimeMs) === 0 || s.ctimeMs < now - racyWindowMs(s.ctimeMs, 0))
+          !datedAt(s, r.mtimeMs)
         )
           return r
+        if (inItsSecond(s, now)) return racyRow(r, abs, s)
         return {
           ...r,
           ino: s.ino,
@@ -916,11 +938,11 @@ export class OutputIndex {
         s.size === before.size &&
         s.mtimeMs === before.mtimeMs &&
         s.ctimeMs === before.ctimeMs &&
-        (racyKept || stampGrainMs(s.ctimeMs) === 0 || s.ctimeMs < now - racyWindowMs(s.ctimeMs, 0))
+        (racyKept || !inItsSecond(s, now))
       ) {
         // A same-size rewrite later in that second keeps every stat field:
         // the bytes' hash tells it apart.
-        if (stampGrainMs(s.ctimeMs) !== 0 && s.ctimeMs >= now - racyWindowMs(s.ctimeMs, 0)) {
+        if (inItsSecond(s, now)) {
           const digest = digestOrAbsent(abs, s.size)
           if (digest === undefined) return void rows.push(row)
           row.racyDigest = digest
