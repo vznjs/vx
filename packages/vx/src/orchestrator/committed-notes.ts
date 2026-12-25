@@ -369,8 +369,13 @@ export function noteCommitted(
       // Changed twice in a row, it may be saves still: one more pass tells.
       const bytes = bytesOf(abs)
       // Left alone with the very bytes that are in doubt (`git stash pop`): they still are.
-      const doubted = left === true && was?.unsure === true && was.bytes === bytes
-      const doubt = doubted || (unwritten ? unsure : was.unsure === true ? 'new' : undefined)
+      const still = left === true && was?.bytes === bytes ? was.unsure : undefined
+      // Popped while the command ran, the same: it did not write them a second time.
+      const popped = (): boolean =>
+        was?.unsure === 'new' && was.bytes === bytes && git?.indexMoved() === true
+      const doubted = still === true
+      const doubt =
+        doubted || (unwritten ? unsure : was.unsure === true || popped() ? 'new' : undefined)
       const made =
         !clears || start !== undefined
           ? undefined
@@ -385,7 +390,9 @@ export function noteCommitted(
         ...(made === undefined ? {} : { made }),
         ...(start !== undefined ? { start } : at ? { git: at } : {}),
         ...(left !== undefined && unwritten && !doubted
-          ? { left: true }
+          ? // Of a first build here, it may be the command's work too: the next one
+            // starts without it, and names a copy where the command leaves it so.
+            { left: true, ...(still === undefined ? {} : { unsure: still }) }
           : doubt !== undefined
             ? { unsure: doubt }
             : {}),
