@@ -1148,8 +1148,8 @@ export class KeyedTasks {
     const moved = this.movedOutputs(run, this.savedHere, (id) => outcomes.get(id))
     end()
     const said = new Map<string, { file: string; ids: string[]; by: string | undefined }>()
-    for (const { id, file, at, steps = [] } of moved) {
-      const writers = [...steps.map((s) => s.id), ...this.writersOf(run, id, file, at)]
+    for (const { id, file, at } of moved) {
+      const writers = this.writersOf(run, id, file, at)
       const above = this.above(id)
       const spared = new Set(writers.flatMap((w) => [...this.above(w)]))
       for (const { args, hash, at: savedAt } of this.savedHere) {
@@ -1158,7 +1158,6 @@ export class KeyedTasks {
         // Only a task that started after its save can have written it: it read the file as it was.
         if (at > savedAt && writers.length > 0) {
           const beside = run.commandWindows!.writersDuring(file, savedAt, savedAt)
-          for (const s of steps) if (s.from <= savedAt && s.to >= savedAt) beside.push(s.id)
           if (!writers.some((w) => beside.includes(w))) continue
         }
         // Its own rewrite of a file it declares too: its entry holds the bytes.
@@ -1193,9 +1192,8 @@ export class KeyedTasks {
 
   /**
    * The files something added to the outputs of `id` since it ended, the first
-   * by each set of `steps`: the uncached tasks above `id` that ran then, one of
-   * which may be there to add it, in another project too. Its dependants run
-   * after it each time.
+   * by each set of tasks that may have (`writersOf`): a stray is not taken for
+   * the file a step adds on every run.
    */
   private addedOutputs(
     run: RunContext,
@@ -1208,7 +1206,6 @@ export class KeyedTasks {
     if (node === undefined || endNs === undefined) return []
     const wallOf = (ns: bigint): number => run.runStartedAtMs + Number(ns) / 1e6
     const found = new Map<string, MovedOutputOf>()
-    let uncached: Step[] | undefined
     const since = {
       root: run.workspaceRoot,
       clean: run.cleanOutputs,
@@ -1217,16 +1214,9 @@ export class KeyedTasks {
       nested: () => run.outputDirsWalledIn?.(node.projectDir) ?? [],
     }
     for (const { file, at } of outputsAdded(rows, node, since)) {
-      uncached ??= [...this.above(id)].flatMap((up) => {
-        const t = outcomeOf(up)?.timing
-        if (this.nodes.get(up)?.config.cache === true || t?.startNs === undefined) return []
-        return [{ id: up, from: wallOf(t.startNs), to: wallOf(t.endNs ?? t.startNs) }]
-      })
-      const slack = racyWindowMs(at, FS_CLOCK_TICK_MS)
-      const steps = uncached.flatMap((u) => (at + slack >= u.from && at <= u.to ? [u] : []))
-      const by = [...this.writersOf(run, id, file, at), ...steps.map((s) => s.id)].join('\0')
+      const by = this.writersOf(run, id, file, at).join('\0')
       const was = found.get(by)
-      if (was === undefined || at < was.at) found.set(by, { id, file, at, steps })
+      if (was === undefined || at < was.at) found.set(by, { id, file, at, added: true })
     }
     return [...found.values()]
   }
@@ -1374,8 +1364,9 @@ export class KeyedTasks {
     const over = left.size === 0 ? undefined : this.builtOver(left)
     const above = new Set<string>()
     const unread = (id: string): void => this.above(id).forEach((up) => above.add(up))
-    for (const { id, steps = [] } of this.movedOutputs(run, saves, outcomeOf, unread)) {
-      const spared = new Set(steps.flatMap((s) => [...this.above(s.id)]))
+    for (const { id, file, at, added } of this.movedOutputs(run, saves, outcomeOf, unread)) {
+      const steps = added === true ? this.writersOf(run, id, file, at) : []
+      const spared = new Set(steps.flatMap((w) => [...this.above(w)]))
       for (const up of this.above(id)) if (!spared.has(up)) above.add(up)
     }
     return saves.flatMap(({ args: { node }, hash }) =>
@@ -1881,15 +1872,8 @@ interface MovedOutputOf {
   readonly id: string
   readonly file: string
   readonly at: number
-  /** An added file's: the uncached tasks above `id` that may be there to add it. */
-  readonly steps?: readonly Step[]
-}
-
-/** A task and when it ran. */
-interface Step {
-  readonly id: string
-  readonly from: number
-  readonly to: number
+  /** Not one of its own: a step after `id` may be there to add it. */
+  readonly added?: boolean
 }
 
 /** `lstatSync`, or undefined where it cannot be asked. */
