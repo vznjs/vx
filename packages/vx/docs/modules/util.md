@@ -2349,7 +2349,9 @@ export function ignoredInputLine(task: string, rel: string, glob: string): strin
   git tracks, or that holds a tracked file, is then taken out
   (`dropTracked`), by the caller's `tracked` list (a run's enumeration) or
   one `git ls-files` (`trackedSync`), as is a path in a nested repository
-  (`nestedRepos`), whose own rules decide;
+  (`nestedRepos`), whose own rules decide: `checkIgnoreSync` asks that
+  repository, `checkIgnore` leaves it as not ignored, so a run spawns nothing
+  more and its key waits;
   a path a `!` rule matched last is dropped, and the rule beside each
   ignored path is kept for `wholeIgnored`; null when git cannot answer
   (no work tree). Each path is sent as
@@ -2365,7 +2367,8 @@ export function ignoredInputLine(task: string, rel: string, glob: string): strin
 --directory` in a directory, absolute, an ignored directory named
   whole. For a sandboxed task's walls (`unkeyedIgnoredOf`).
 - `listedSync`: `git ls-files --cached --others --exclude-standard` under
-  `dirs`, for `vx lock`; a run reads its own enumeration instead.
+  `dirs`, for `vx lock`; a run reads its own enumeration instead. A directory in
+  a nested repository is listed by that repository.
 - `skipWorktreeSync`: `git ls-files -t --full-name` of one path: its
   repository path when the index flags it skip-worktree (a sparse
   checkout left it out), else null. Asked when a locked project's

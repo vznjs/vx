@@ -30,6 +30,18 @@ const config = `export default { tasks: {
   },
 } }`
 
+/** Its deep output is asked of git, and read by a task that does not name it. */
+const OLD = `export default { tasks: {
+  build: {
+    exec: { command: 'true' }, inputs: { files: ['src/**'] },
+    outputs: { files: ['**/dist/**'] }, cache: true,
+  },
+  check: {
+    dependsOn: ['build'], exec: { command: 'true' },
+    inputs: { files: ['**/*'], tasks: [] }, outputs: { files: [] }, cache: true,
+  },
+} }`
+
 /** The workspace with `app`, `ignore` written as `{ rel: lines }` from the root. */
 async function fixture(ignore: Record<string, string>): Promise<{ root: string; app: string }> {
   const root = await makeWorkspace({ prefix: 'vx-ignored-out-' })
@@ -70,6 +82,59 @@ async function keyedTheSameAcrossTheBuild(root: string): Promise<void> {
 
 const refusal =
   /app#test reads "\*\*\/\*" in inputs\.files, which matches app#build's output "\*\*\/dist\/\*\*"/
+
+// Only the outer repository was asked, whose rules say nothing of a submodule.
+describe('a project in a repository of its own', () => {
+  const nested = async (lines: string, tracked: readonly string[] = []) => {
+    const { root, app } = await fixture({ 'packages/app/.gitignore': lines })
+    gitInit(app)
+    for (const f of tracked) {
+      await mkdir(path.dirname(path.join(app, f)), { recursive: true })
+      await writeFile(path.join(app, f), 'k')
+      gitIn(app)('add', '-f', f)
+    }
+    return root
+  }
+
+  it('is held to its own .gitignore', async () => {
+    const root = await nested('dist\n')
+    try {
+      expect((await run({ cwd: root, tasks: ['test'], log: silent })).ok).toBe(true)
+      const again = await run({ cwd: root, tasks: ['test'], log: silent })
+      expect(again.outcomes.map((o) => o.status)).toEqual(['cache-hit', 'cache-hit'])
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }, 30_000)
+
+  // A worktree whose repository is gone, or a submodule copied without its git folder.
+  it('one git cannot read leaves the others as they are', async () => {
+    const { root } = await fixture({ '.gitignore': 'dist\n' })
+    try {
+      const old = await addProject(root, 'old', { config: OLD })
+      await writeFile(path.join(old, '.git'), 'gitdir: /nowhere\n')
+      expect((await run({ cwd: root, tasks: ['app#test'], log: silent })).ok).toBe(true)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }, 30_000)
+
+  it.each([
+    ['nothing ignored', '', []],
+    ['a file it tracks in an ignored folder', 'dist\n', ['lib/dist/keep.txt']],
+  ])(
+    'CONTROL: %s is still an overlap',
+    async (_, lines, tracked) => {
+      const root = await nested(lines, tracked)
+      try {
+        await expect(run({ cwd: root, tasks: ['test'], log: silent })).rejects.toThrow(refusal)
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+    30_000,
+  )
+})
 
 it('an unread output git refuses to answer for leaves the others keyed up front', async () => {
   const { root, app } = await fixture({ '.gitignore': 'dist\n' })
