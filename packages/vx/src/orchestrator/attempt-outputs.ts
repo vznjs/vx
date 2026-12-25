@@ -1559,10 +1559,12 @@ export class OutputGuard {
     let alone: ReadonlySet<string> | undefined
     const undone = [...this.found.undone()]
     for (const { file, copy, written } of undone) {
-      // The command writes it, so a save there is not told from its work.
-      if (written) keepOverwritten(root, file, undone.length, copy)
+      const above = written ? undefined : this.madeAbove(file)
+      // The command writes it, or a task before this one, so a save there is not told from their work.
+      if (written || above === true) keepOverwritten(root, file, undone.length, copy)
       else if (
         !elsewhere &&
+        above === false &&
         (alone ??= leftAlone(root, node.id) ?? new Set()).has(relPosix(root, file))
       ) {
         copyFileSync(copy, file)
@@ -1613,10 +1615,9 @@ export class OutputGuard {
 
   /** Before a retry: each found file the failed attempt changed or removed, as it was. */
   private putBackFound(): void {
-    // A task before this one laid it: nobody types there.
-    const laid = this.policy.additive ? this.laidAbove() : undefined
+    // One a task before this one laid too: a cache hit lays pages nobody but a user writes (`madeAbove`).
     const theirs = (abs: string): boolean =>
-      laid?.(abs) !== true && (this.cleanArgs.committed(abs) || this.wsCleanArgs.committed(abs))
+      this.cleanArgs.committed(abs) || this.wsCleanArgs.committed(abs)
     const back = (
       m: ReadonlyMap<string, OutputStamp> | undefined,
     ): ReadonlyMap<string, OutputStamp> | undefined =>
@@ -1708,6 +1709,21 @@ export class OutputGuard {
       this.committedBefore,
       this.wsCommittedBefore,
     ].every((m) => this.found.moved(m).length === 0)
+  }
+
+  /**
+   * Whether a task this one adds to wrote the committed `abs` in its last pass
+   * here, a cache hit now or not. Undefined where one laid it and none ran here
+   * yet: an entry does not say which of its files the command left alone.
+   */
+  private madeAbove(abs: string): boolean | undefined {
+    const { run, node } = this.args
+    if (upstreamLaid(this.args)?.(abs) !== true) return false
+    const rel = relPosix(run.workspaceRoot, abs)
+    const left = (node.addsToOutputsOf ?? []).map((id) =>
+      leftAlone(run.workspaceRoot, id)?.has(rel),
+    )
+    return left.includes(false) ? true : left.includes(undefined) ? undefined : false
   }
 
   /**

@@ -60,6 +60,8 @@ export interface StoreMemo {
     projectDir: string,
     workspaceRoot: string,
   ): Promise<void> | undefined
+  // Before `recordOutputStamps`: it takes none of `paths`, a user saved over them.
+  leaveUnstamped(hash: string, paths: Iterable<string>, workspaceRoot: string): void
   // Another checkout re-saved the key since this one's save: this one's files
   // are stamped once the entry proves to hold their bytes. Undefined otherwise.
   settleResaved(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined
