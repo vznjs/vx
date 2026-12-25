@@ -1511,6 +1511,9 @@ export async function extractArtifactStream(
   } catch (err) {
     await x.abort()
     throw err
+  } finally {
+    // After the abort: a temp beside its target goes only from an open folder.
+    x.closeReopened()
   }
   return provided
 }
@@ -1734,13 +1737,20 @@ class Extractor {
    * the containment walk passed it. A live link inside the base is written
    * through, so a dangling one is too: the directory it names is made and the
    * link stays the user's (never replaced, nx#37061). One leading out of the
-   * base is refused. Only a failure pays for this walk.
+   * base is refused. Nor does it write in a read-only folder of this user's,
+   * which is opened (`renameInto`). Only a failure pays for this walk.
    */
   private async mkdirThroughLink(
     base: string,
     dir: string,
     err: NodeJS.ErrnoException,
   ): Promise<string | undefined> {
+    if (err.code === 'EACCES') {
+      let near = path.dirname(dir)
+      while (absent(near) && path.dirname(near) !== near) near = path.dirname(near)
+      if (!this.reopen(near)) throw err
+      return mkdir(dir, { recursive: true })
+    }
     if (err.code !== 'EEXIST' && err.code !== 'ENOENT' && err.code !== 'ELOOP') throw err
     const real = await resolveThrough(dir)
     const realBase = await this.realBaseOf(base)
@@ -1989,17 +1999,6 @@ class Extractor {
     metaFor: (name: string) => [mode: number, mtimeMs: number | undefined],
     dated?: Dated,
   ): Promise<void> {
-    try {
-      await this.commitAll(metaFor, dated)
-    } finally {
-      this.closeReopened()
-    }
-  }
-
-  private async commitAll(
-    metaFor: (name: string) => [mode: number, mtimeMs: number | undefined],
-    dated: Dated | undefined,
-  ): Promise<void> {
     await this.drain()
     // A restore dates each file it writes itself, never by its saved mtime: a
     // make-style dependant would take a changed upstream as older than its own
@@ -2105,11 +2104,7 @@ class Extractor {
   ): Promise<void> {
     await this.assertStillContained(t.base, path.dirname(top), checked)
     try {
-      await renameNew(t.at, top).catch((err: unknown) => {
-        if ((err as NodeJS.ErrnoException).code !== 'EACCES' || !this.reopen(path.dirname(top)))
-          throw err
-        return renameNew(t.at, top)
-      })
+      await this.opening(top, () => renameNew(t.at, top))
       if (dated?.laid !== undefined)
         for (const s of this.staged) if (s.tree === top) dated.laid(s.target)
       return
@@ -2146,15 +2141,18 @@ class Extractor {
         rmdirSync(to)
         return rename(from, to)
       })
-    try {
-      await land()
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EACCES' || !this.reopen(path.dirname(to)))
-        throw destinationGone(err, from, to)
-      await land().catch((again: unknown) => {
-        throw destinationGone(again, from, to)
-      })
-    }
+    await this.opening(to, land).catch((err: unknown) => {
+      throw destinationGone(err, from, to)
+    })
+  }
+
+  /** `act` makes `at`; refused, once more with its folder opened. */
+  private async opening(at: string, act: () => Promise<void>): Promise<void> {
+    await act().catch((err: unknown) => {
+      if ((err as NodeJS.ErrnoException).code !== 'EACCES' || !this.reopen(path.dirname(at)))
+        throw err
+      return act()
+    })
   }
 
   private reopen(dir: string): boolean {
@@ -2168,7 +2166,7 @@ class Extractor {
     return true
   }
 
-  private closeReopened(): void {
+  closeReopened(): void {
     for (const [dir, mode] of this.reopened) {
       try {
         chmodSync(dir, mode)
@@ -2207,9 +2205,9 @@ class Extractor {
         cross.slice(i, i + RENAME_BATCH).map(async (s) => {
           const side = siblingTemp(s.target)
           try {
-            if (s.link !== undefined) await symlink(s.link, side)
+            if (s.link !== undefined) await this.opening(side, () => symlink(s.link!, side))
             else {
-              await copyFile(s.tmp, side)
+              await this.opening(side, () => copyFile(s.tmp, side))
               await assertWritten(side)
             }
           } catch (err) {
@@ -2245,9 +2243,9 @@ class Extractor {
       if (!s.staged || (err as NodeJS.ErrnoException).code !== 'EXDEV') throw err
       const side = siblingTemp(s.target)
       try {
-        if (s.link !== undefined) await symlink(s.link, side)
+        if (s.link !== undefined) await this.opening(side, () => symlink(s.link!, side))
         else {
-          await copyFile(s.tmp, side)
+          await this.opening(side, () => copyFile(s.tmp, side))
           await assertWritten(side)
           chmodSync(side, restoredMode(mode))
           if (t !== undefined) utimesSync(side, t, t)
