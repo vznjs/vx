@@ -85,6 +85,132 @@ it('a hit that must run lets go the server held for its answer', async () => {
   expect(ran).toEqual(['web#build', 'api#dev', 'web#build', 'web#test'])
 })
 
+// The report needs the server only through the test, which is held with it.
+it('a hit that must run lets go a server a task below it is held for', async () => {
+  const back = Promise.withResolvers<string[]>()
+  const restoreTier = new Set<string>(['web#lint'])
+  const ran: string[] = []
+  const out = await within(
+    2_000,
+    runGraph({
+      nodes: new Map([
+        node('api#dev', [], true),
+        node('web#lint', []),
+        node('web#test', ['api#dev']),
+        node('docs#report', ['web#test']),
+        node('web#e2e', ['docs#report', 'api#dev']),
+      ]),
+      concurrency: 2,
+      restoreTier,
+      heldServers: new Map([['api#dev', back.promise]]),
+      promoted: [
+        (async () => {
+          await Bun.sleep(1)
+          restoreTier.add('docs#report')
+          return ['docs#report']
+        })(),
+      ],
+      onFinish: (o) => {
+        if (o.node.id === 'docs#report') back.resolve([])
+      },
+      execute: async (n) => {
+        ran.push(n.id)
+        if (n.id === 'docs#report' && !ran.includes('web#test')) throw new RestoreDemoted(n.id)
+        return { node: n, status: 'success', exitCode: 0, durationMs: 0 }
+      },
+    }),
+  )
+  expect(out).not.toBe(HUNG)
+  expect(ran.slice(1)).toEqual(['docs#report', 'api#dev', 'web#test', 'docs#report', 'web#e2e'])
+})
+
+// The ask for a held server lends the slot of the build it asks for.
+it('a task whose slot an ask lent waits for it, and gives it back once', async () => {
+  let lend: ((id: string, download: Promise<unknown>) => Promise<void>) | undefined
+  const download = Promise.withResolvers<boolean>()
+  let running = 0
+  let most = 0
+  const command = async (): Promise<void> => {
+    most = Math.max(most, ++running)
+    await Bun.sleep(20)
+    running--
+  }
+  const out = await within(
+    2_000,
+    runGraph({
+      nodes: new Map(['a#build', 'b#build', 'c#build', 'd#build'].map((id) => node(id, []))),
+      concurrency: 1,
+      lends: (l) => (lend = l),
+      execute: async (n) => {
+        if (n.id === 'a#build') {
+          void lend!('a#build', download.promise)
+          setTimeout(() => download.resolve(false), 10)
+          await lend!('a#build', download.promise)
+        }
+        await command()
+        return { node: n, status: 'success', exitCode: 0, durationMs: 0 }
+      },
+    }),
+  )
+  expect(out).not.toBe(HUNG)
+  expect(most).toBe(1)
+})
+
+// A clean that may delete what a hit of the remote restored before it ran.
+it('files a remote hit laid before an uncached clean are there after it', async () => {
+  const fixture = await makeWorkspace('vx-held-remote-clean-')
+  const abort = new AbortController()
+  try {
+    const store = new Map<string, Uint8Array>()
+    const remoteCache: RemoteCacheLayer = {
+      has: async (h) => (store.has(h) ? {} : null),
+      async get(h) {
+        const b = store.get(h)
+        return b === undefined ? null : { body: new Blob([b]), durationMs: undefined }
+      },
+      async put(h, body) {
+        store.set(h, new Uint8Array(await body.arrayBuffer()))
+      },
+    }
+    await addProject(
+      fixture.root,
+      'api',
+      `export default { tasks: { dev: { exec: { command: 'echo READY; exec sleep 30', persistent: { readyWhen: 'READY' } }, inputs: { files: ['a'] } } } }`,
+    )
+    await addProject(
+      fixture.root,
+      'tools',
+      `export default { tasks: { clean: { exec: { command: 'sleep 0.5; rm -rf ../*/dist' }, inputs: { files: ['a'] } } } }`,
+    )
+    const web = await addProject(fixture.root, 'web', {
+      files: { 'src/a': '1' },
+      config: `export default { tasks: { bundle: { dependsOn: ['tools#clean', 'api#dev'],
+        exec: { command: 'mkdir -p dist; cp src/a dist/a' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true } } }`,
+    })
+    const go = async (): Promise<string[]> => {
+      const r = await run({
+        cwd: fixture.root,
+        tasks: ['bundle'],
+        log: silentLogger(fixture),
+        signal: abort.signal,
+        remoteCache,
+        handoff: { remoteReadOnlyByDefault: false },
+      })
+      expect(r.ok).toBe(true)
+      return r.outcomes.map((o) => o.node.id).sort()
+    }
+    expect(await go()).toContain('api#dev')
+    await rm(path.join(fixture.root, '.vx', 'cache'), { recursive: true, force: true })
+    await rm(path.join(web, 'dist'), { recursive: true })
+    expect(await go()).toEqual(['tools#clean', 'web#bundle'])
+    expect(existsSync(path.join(web, 'dist', 'a'))).toBe(true)
+  } finally {
+    abort.abort()
+    await rm(fixture.root, { recursive: true, force: true })
+  }
+}, 30_000)
+
 it('every task a hit, one of them only on the remote', async () => {
   const store = new Map<string, Uint8Array>()
   const remote: RemoteCacheLayer = {

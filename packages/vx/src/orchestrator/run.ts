@@ -1977,7 +1977,11 @@ async function runOnBus(
       (id) => closure.outcomeOf(id),
       probesMoved,
     )
-    const unheld = shortCircuit.restoreTier.size > 0 ? aboveUnheld(nodes) : new Set<string>()
+    // What a remote answers for a held server joins the tier later.
+    const unheld =
+      shortCircuit.restoreTier.size > 0 || askForServers || late !== undefined
+        ? aboveUnheld(nodes)
+        : new Set<string>()
     const outcomes = await runGraph({
       nodes,
       concurrency,

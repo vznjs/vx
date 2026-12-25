@@ -423,9 +423,23 @@ class GraphRun {
   /** How long a task that lent its slot then waited for a free one. */
   private readonly requeuedMs = new Map<string, number>()
 
-  private async lend(id: string, download: Promise<unknown>): Promise<void> {
+  /**
+   * Tasks whose slot is lent, until each has one again. A held server's ask for
+   * a task's entry lends it as the task's own does: the task waits for it too.
+   */
+  private readonly lending = new Map<string, Promise<void>>()
+
+  private lend(id: string, download: Promise<unknown>): Promise<void> {
+    const lent = this.lending.get(id)
+    if (lent !== undefined) return lent
     const leave = this.slots.get(id)
-    if (leave === undefined || this.lent >= LENT_AT_ONCE) return
+    if (leave === undefined || this.lent >= LENT_AT_ONCE) return Promise.resolve()
+    const again = this.lendSlot(id, leave, download).finally(() => this.lending.delete(id))
+    this.lending.set(id, again)
+    return again
+  }
+
+  private async lendSlot(id: string, leave: () => void, download: Promise<unknown>): Promise<void> {
     this.slots.delete(id)
     this.lent++
     leave()
@@ -439,6 +453,8 @@ class GraphRun {
     await new Promise<void>((resolve) => {
       const back = (): void => {
         this.requeuedMs.set(id, Math.round(performance.now() - since))
+        // One that ended without it needs none, and would never give it back.
+        if (this.outcomes.has(id)) return resolve()
         this.slots.set(id, this.lanes.take(id, false, false))
         if (!hit) this.track(id)
         resolve()
@@ -1016,9 +1032,9 @@ class GraphRun {
           this.execReady.push(d)
           this.readyAt.set(d, performance.now())
         }
-        const n = this.nodes.get(d)
-        if (n !== undefined && (isGroupTask(n) || n.config.exec?.persistent !== undefined))
-          for (const m of n.deps) below.add(m)
+        // Through every task it still waits for: one of them may need the server.
+        if (!this.outcomes.has(d) && !this.inRestoreTier(d))
+          for (const m of this.nodes.get(d)?.deps ?? []) below.add(m)
       }
     }
     this.idleBelow(id, (p) => {
