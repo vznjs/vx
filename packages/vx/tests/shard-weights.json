@@ -958,6 +958,7 @@
   "watch-unignored-deletion.test.ts": 1012,
   "watch-workspace-file-gone.test.ts": 2017,
   "watch-ws-import-in-project.test.ts": 679,
+  "whole-second-page.test.ts": 1300,
   "whole-second-stamps.test.ts": 147,
   "why-causes.test.ts": 14563,
   "why-config-hint.test.ts": 1272,

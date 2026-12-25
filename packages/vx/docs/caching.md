@@ -1469,7 +1469,9 @@ looks at these files once more as the command is about to start, since
 building its sandbox takes up to half a second.
 Whose bytes they are, a run or a restore notes for each such file it
 wrote (`.vx/cache/committed/`: inode, ctime and a hash of the bytes, so
-`git stash pop`, a `touch` or a copied checkout changes nothing). An
+`git stash pop`, a `touch` or a copied checkout changes nothing). On a
+disk that keeps whole seconds the bytes decide each time: a save later in
+that second keeps the ctime. An
 output stamp under an entry whose inputs name git's version proves it
 too. The notes describe the checkout, so `vx cache clean` leaves them.
 One an input glob names (`src/**` over its `routeTree.gen.ts`) keys by
@@ -1670,7 +1672,7 @@ With the rule off, an edge fixes the order, and the dependant is
   after `test`), what the dependant's entries left goes, also when the
   dependant is not in the run: `test` sees what `build` made. An uncached
   dependant, or one under `--no-cache`, notes what it added on this machine,
-  and that goes where it lies as noted. A page the next commit is to hold stays;
+  and that goes where it lies as noted, before its own next run or hit too. A page the next commit is to hold stays;
 - before a **restore** it cleans by recorded rows, never by glob
   (its rows only, pruning emptied directories only
   inside its declared trees, so a sibling's fresh directory stays); a

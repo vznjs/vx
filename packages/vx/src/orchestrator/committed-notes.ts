@@ -32,6 +32,7 @@ import {
 } from 'node:fs'
 import path from 'node:path'
 import { type GitFilesCache, indexOids, storedOids, writeBlobsTo } from '../cache/index.js'
+import { stampGrainMs } from '../memo/index.js'
 import { warnOf } from '../report/index.js'
 import { firstThree, LAID_DATE_S, lstatOrAbsent, relPosix, xxh3hex } from '../util/index.js'
 import type { ExecuteArgs } from './execute-task.js'
@@ -114,6 +115,15 @@ const bytesOf = (abs: string): string =>
   lstatSync(abs).isSymbolicLink()
     ? `link ${xxh3hex(readlinkSync(abs))}`
     : xxh3hex(readFileSync(abs))
+
+/** The bytes of a file, or where a link leads; undefined when it cannot be read. */
+export function digestOf(abs: string): string | undefined {
+  try {
+    return bytesOf(abs)
+  } catch {
+    return undefined
+  }
+}
 
 /** The bytes of the user's edit kept for `rel`; undefined where none is. */
 function keptBytes(root: string, rel: string): string | undefined {
@@ -249,6 +259,20 @@ export function gitLeftAlone(root: string, taskId: string): void {
   rmSync(`${noteOf(root, taskId)}.git`, { force: true })
 }
 
+/**
+ * Whether the file at `abs` is still the one noted. A whole-second ctime is
+ * the same for a save made later in that second: the bytes tell.
+ */
+function isAsNoted(note: Note, abs: string, st: Parameters<typeof identityOf>[0]): boolean {
+  if (note.at !== identityOf(st)) return false
+  if (stampGrainMs(st.ctimeMs) === 0) return true
+  try {
+    return note.bytes === bytesOf(abs)
+  } catch {
+    return false
+  }
+}
+
 /** The note on `abs`, unmoved since. */
 export function noteAt(
   root: string,
@@ -257,7 +281,9 @@ export function noteAt(
 ): Note | undefined {
   const rel = relPosix(root, abs)
   const note = read(root, rel)
-  return note?.at === identityOf(st) && startHeld(root, rel, note) ? note : undefined
+  return note !== undefined && isAsNoted(note, abs, st) && startHeld(root, rel, note)
+    ? note
+    : undefined
 }
 
 /** vx dated `abs` anew, which lay as `was`: a note on it holds still, or the next run took it for a user's edit. */
@@ -279,7 +305,7 @@ export function followNote(root: string, abs: string, was: Parameters<typeof ide
 function redate(root: string, rel: string, note: Note): void {
   const abs = path.join(root, rel)
   const st = lstatOrAbsent(abs)
-  if (st === undefined || note.at === identityOf(st)) return
+  if (st === undefined || isAsNoted(note, abs, st)) return
   try {
     if (note.bytes !== bytesOf(abs)) return
     writeFileSync(noteOf(root, rel), JSON.stringify({ ...note, at: identityOf(st) }))
@@ -480,7 +506,7 @@ function heldNote(
 ): Pick<Note, 'start' | 'git'> | undefined {
   const note = read(root, f.rel)
   try {
-    if (note?.at === identityOf(f)) return note
+    if (note !== undefined && isAsNoted(note, path.join(root, f.rel), f)) return note
     if (note !== undefined && note.bytes === bytesOf(path.join(root, f.rel))) return note
     if (note === undefined && lostNote(root, f)) return lostStart(root, f)
   } catch {
@@ -720,7 +746,8 @@ export function layStart(root: string, abs: string): void {
 export function cleanStill(git: GitFilesCache, abs: string, st: Stats): boolean {
   if (git.cleanAtListing(abs) === undefined) return false
   // A file's time is of the kernel's last tick, up to 10 ms behind the clock.
-  return st.ctimeMs < (git.enumeratedAtMs ?? 0) - 10
+  // A whole-second one is of any moment of its second.
+  return st.ctimeMs + stampGrainMs(st.ctimeMs) < (git.enumeratedAtMs ?? 0) - 10
 }
 
 export interface Unsure {
@@ -746,7 +773,7 @@ export function keepUnsure(
     if (st === undefined) continue
     const rel = relPosix(root, abs)
     const note = read(root, rel)
-    const known = note !== undefined && (note.at === identityOf(st) || note.bytes === bytesOf(abs))
+    const known = note !== undefined && (isAsNoted(note, abs, st) || note.bytes === bytesOf(abs))
     const why = !known && killed.has(rel) ? 'killed' : note?.unsure
     if (why !== undefined) out.push({ abs, kept: keepReplaced(root, abs), why })
     // A save beside the command's own write is in no other place, but where
@@ -770,7 +797,7 @@ export function savedSince(root: string, abs: string): boolean {
   const note = read(root, rel)
   return (
     note !== undefined &&
-    note.at !== identityOf(st) &&
+    !isAsNoted(note, abs, st) &&
     note.bytes !== bytesOf(abs) &&
     !killedRuns(root).has(rel)
   )
@@ -1045,7 +1072,7 @@ export function noteLeftAlone(
     if (note.unsure !== undefined && others.has(rel)) continue
     const abs = path.join(root, rel)
     const st = lstatOrAbsent(abs)
-    const same = st !== undefined && note.at === identityOf(st)
+    const same = st !== undefined && isAsNoted(note, abs, st)
     // Committed since and left so: once that commit is undone, the version it
     // was made from is no start for a task that keeps its outputs.
     const clean = git?.cleanAtListing(abs)

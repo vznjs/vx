@@ -15,6 +15,7 @@ import {
   type GitFilesCache,
   cleanOutputPaths,
   type OutputStamp,
+  rewrittenYoung,
   ArtifactVanishedError,
   committedFiles,
   storedOids,
@@ -28,6 +29,7 @@ import {
   OUTPUT_DIRS_OVER_CAP,
   type OutputFileRow,
   WORKSPACE_OUTPUT_PREFIX,
+  stampGrainMs,
   FS_CLOCK_TICK_MS,
 } from '../memo/index.js'
 import {
@@ -70,11 +72,19 @@ import {
   noteWiped,
   noteGone,
 } from './committed-notes.js'
+import { addedAs, lastAdded } from './added-notes.js'
 import { noteKept, noteOwnFiles, tookFiles } from './kept-notes.js'
 import { laidRows } from './laid-rows.js'
 import { entryHolds, isAddersMark, markAdders } from './miss-save.js'
 import { decodeOutputLog } from './output-log.js'
-import { goneOutputs, goneSources, heldStarts, heldStat, keepsOutputs } from './task-hash.js'
+import {
+  goneOutputs,
+  goneSources,
+  heldStarts,
+  heldStat,
+  keepsOutputs,
+  asFirstSeen,
+} from './task-hash.js'
 import { taskPolicy } from './task-policy.js'
 import { expandGroupUpstream } from './upstream.js'
 
@@ -890,6 +900,17 @@ export function upstreamUnsure(args: ExecuteArgs): ((abs: string) => boolean) | 
   return heldFor(args)?.unsure
 }
 
+/** Whether this task's last run, one that saved no entry, added the file, and nobody wrote it since. */
+export function addedLast(args: ExecuteArgs): (abs: string) => boolean {
+  let last: ReadonlyMap<string, string> | undefined
+  return (abs) => {
+    last ??= lastAdded(args.run.workspaceRoot, args.node.id)
+    const was = last.get(abs)
+    const st = was === undefined ? undefined : heldStat(abs)
+    return st !== undefined && addedAs(abs, st) === was
+  }
+}
+
 /**
  * Whether an upstream this task adds to holds a file, a later task's
  * additions left out: before a run, those are an earlier run's.
@@ -1012,13 +1033,18 @@ export function ranBefore(args: ExecuteArgs): RanBefore[] {
  * declares no outputs: a generator's work. One that declares them, or none
  * (`files: []`), did not write it, so a person did.
  */
-export function wroteBefore(args: ExecuteArgs): (st: { ctimeMs: number }) => boolean {
+export function wroteBefore(
+  args: ExecuteArgs,
+  /** Also where a whole-second time leaves it open: for what puts no text of a person's at stake. */
+  maybe = false,
+): (st: { ctimeMs: number }) => boolean {
   let windows: readonly (readonly [number, number])[] | undefined
   return ({ ctimeMs }) => {
     windows ??= ranBefore(args)
       .filter((w) => w.undeclared)
       .map((w) => w.window)
-    return windows.some(([from, to]) => ctimeMs >= from - FS_CLOCK_TICK_MS && ctimeMs <= to)
+    const late = maybe ? stampGrainMs(ctimeMs) : 0
+    return windows.some(([from, to]) => ctimeMs + late >= from - FS_CLOCK_TICK_MS && ctimeMs <= to)
   }
 }
 
@@ -1032,13 +1058,18 @@ function changedSince(args: ExecuteArgs, files: readonly string[]): string | und
   const { gitFilesCache: git, workspaceRoot } = args.run
   if (git === undefined) return undefined
   const theirs = wroteBefore(args)
+  const maybeTheirs = wroteBefore(args, true)
   // Edited before the run and saved once more since: the key names the first edit.
   const again = files.find((abs) => {
     if (git.cleanAtListing(abs) !== undefined) return false
     const st = heldStat(abs)
     return (
       st !== undefined &&
-      st.ctimeMs >= args.run.runStartedAtMs &&
+      (st.ctimeMs >= args.run.runStartedAtMs ||
+        // Of the run's first second: saved before it, or since.
+        (st.ctimeMs + stampGrainMs(st.ctimeMs) >= args.run.runStartedAtMs &&
+          !asFirstSeen(git, workspaceRoot, abs) &&
+          !maybeTheirs(st))) &&
       !theirs(st) &&
       savedSince(workspaceRoot, abs)
     )
@@ -1460,6 +1491,7 @@ function leftAloneBy(args: ExecuteArgs, d: TaskOutcome): (abs: string) => boolea
       st.mtimeMs === was.mtimeMs &&
       st.ino === was.ino &&
       st.ctimeMs === was.ctimeMs &&
+      !rewrittenYoung(abs, was) &&
       !own(abs)
     )
   }
@@ -1646,6 +1678,8 @@ function strays(
   const upstream = heldFor(args)?.kept
   if (upstream === undefined) return none
   const once = lays ? entriesHold(args, args.node, false) : () => false
+  const unsure = upstreamUnsure(args)
+  const added = addedLast(args)
   const above = notUpstreams(args)
   const gone = (abs: string): boolean => once(abs) && above?.(abs) === true
   const pick = (rels: readonly string[], heldRels: readonly string[], root: string): string[] => {
@@ -1653,7 +1687,7 @@ function strays(
     return rels.filter((r) => {
       const abs = path.join(root, r)
       if (own.has(r)) return false
-      if (!upstream(abs)) return true
+      if (!upstream(abs) || (unsure?.(abs) === true && added(abs))) return true
       if (!gone(abs)) return false
       // The dependant's too, where both write one path: its tool starts anew.
       tookFiles(args)

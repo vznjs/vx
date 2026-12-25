@@ -18,6 +18,7 @@ import { lock, prepareRun, run } from './helpers/orchestrator.js'
 import { workspaceWith, writeLocalWorkspace } from './helpers/local-workspace.js'
 import { pluginSource } from './helpers/plugin.js'
 import { startLocalShortCircuit } from '../src/orchestrator/local-shortcircuit.js'
+import { lastAdded } from '../src/orchestrator/added-notes.js'
 import { indexDb, Cache } from '../src/cache/index.js'
 import { OUTPUT_DIRS_RACY_MS } from '../src/memo/output-index.js'
 
@@ -2116,10 +2117,7 @@ it(
       // What the tasks it adds to made stays, built again or not.
       expect(readdirSync(path.join(app, 'dist')).sort()).toEqual(['docs', 'index', 'version'])
       // One it wrote into is the other task's.
-      const [note] = new Bun.Glob('.vx/cache/kept/*.added').scanSync({ cwd: root, dot: true })
-      expect(JSON.parse(readFileSync(path.join(root, note!), 'utf8'))).toEqual([
-        [path.relative(root, path.join(app, 'dist/version')), expect.any(String)],
-      ])
+      expect([...lastAdded(root, 'app#stamp').keys()]).toEqual([path.join(app, 'dist/version')])
       await bundled(['app#stamp'], { excludeDependencies: 'all' })
       await writeFile(path.join(app, 't'), '2b')
       expect(await bundled(['app#bundle'])).toEqual(['index'])
@@ -2256,6 +2254,69 @@ it(
       await built()
       expect(await built()).toEqual(['cache-hit', 'cache-hit'])
       expect(readdirSync(path.join(app, 'dist/by'))).toEqual(['page'])
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+  TIMEOUT,
+)
+
+// The step before keeps files and has no list of them, so all its globs name
+// counted as its own: the page of a run that saved nothing stayed for good.
+it.each([
+  ['saved nothing once', true, ['5', '6 no', '7', '8', '9 no', '5']],
+  ['is never saved', false, ['1', '2', '3']],
+])(
+  'overlapping outputs: no old page stays of a task that %s behind an uncached one that keeps',
+  async (_, cache, steps) => {
+    const root = await additive({ prefix: 'vx-overlap-unsaved-' })
+    const app = await addProject(root, 'app', {
+      files: { src: '0' },
+      config: `export default { tasks: {
+        copy: { exec: { command: 'mkdir -p dist; echo a > dist/logo' }, inputs: { files: [] },
+          outputs: { files: ['dist/**'], clean: false } },
+        build: { dependsOn: ['copy'], cache: ${cache}, exec: { command: 'cp src dist/p$(cat src)' },
+          inputs: { files: ['src'] }, outputs: { files: ['dist/**'] } } } }`,
+    })
+    try {
+      let last: string | undefined
+      for (const step of steps) {
+        const [src, no] = step.split(' ')
+        await writeFile(path.join(app, 'src'), src!)
+        const flags = no === undefined ? {} : { cacheFlags: { noCache: true } }
+        const r = await run({ cwd: root, tasks: ['app#build'], log: silent, ...flags })
+        expect(readdirSync(path.join(app, 'dist')).sort(), step).toEqual(['logo', `p${src}`])
+        last = r.outcomes.find((o) => o.node.id === 'app#build')?.status
+      }
+      expect(last).toBe(cache ? 'cache-hit' : 'success')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+  TIMEOUT,
+)
+
+// The last step dates every file under its globs anew: the note of what the
+// middle one added follows, or its old page read as another task's.
+it(
+  'overlapping outputs: no old page stays of an uncached task between two that keep',
+  async () => {
+    const root = await additive({ prefix: 'vx-overlap-middle-' })
+    const app = await addProject(root, 'app', {
+      files: { src: '0' },
+      config: `const task = (command, files, dependsOn, clean) => ({ dependsOn, exec: { command },
+          inputs: { files }, outputs: { files: ['dist/**'], clean } })
+        export default { tasks: {
+          copy: task('mkdir -p dist; echo a > dist/logo', [], [], false),
+          build: task('cp src dist/p$(cat src)', ['src'], ['copy'], true),
+          stamp: task('echo s > dist/stamp', [], ['build'], false) } }`,
+    })
+    try {
+      for (const src of ['1', '2', '3']) {
+        await writeFile(path.join(app, 'src'), src)
+        await run({ cwd: root, tasks: ['app#stamp'], log: silent })
+        expect(readdirSync(path.join(app, 'dist')).sort()).toEqual(['logo', `p${src}`, 'stamp'])
+      }
     } finally {
       await rm(root, { recursive: true, force: true })
     }

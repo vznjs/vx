@@ -1724,7 +1724,10 @@ export interface OutputStamp {
   mtimeMs: number
   ino: number
   ctimeMs: number
+  young?: number | bigint // a hash of what it held, on a disk of whole seconds: a later write in that second keeps the rest
 }
+// Whether a file that stands as `was` stamped it was written since, within that second.
+export function rewrittenYoung(file: string, was: OutputStamp): boolean
 export async function stampOutputs(
   args: {
     projectDir: string
@@ -1765,6 +1768,7 @@ export function stampCommitted(
   committed: (abs: string) => boolean,
 ): Map<string, OutputStamp>
 export function stampOf(file: string): OutputStamp | undefined // undefined when it is not there
+export function stampFound(file: string): OutputStamp | undefined // with `young`, for a later look to compare with
 export function workspaceReadsAt(
   root: string,
   declared: Iterable<readonly string[]>, // each task's workspaceFiles

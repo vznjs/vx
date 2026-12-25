@@ -3,6 +3,7 @@
 // "Read-only file system". vx says nothing of the tool's words: the grant
 // is documented as a mount the task empties.
 
+import * as fs from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import {
   appendFileSync,
@@ -23,7 +24,7 @@ import {
 } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { atOrUnder } from '../src/sandbox/index.js'
 import { initSandbox, resetSandbox } from '@vzn/vx-sandbox/testing'
 import { resolveSandboxConfig } from '@vzn/vx-sandbox/testing'
@@ -99,7 +100,7 @@ describe.skipIf(process.platform !== 'linux')('staging an output directory', () 
   })
   afterEach(() => rm(dir, { recursive: true, force: true }))
   const dist = () => path.join(dir, 'app', 'dist')
-  const stage = (extra: string, committed?: ReadonlyMap<string, undefined>) =>
+  const stage = (extra: string, committed?: ReadonlyMap<string, undefined>, shared = false) =>
     stagedOutputs(`bwrap --tmpfs ${dir} --bind ${dist()} ${dist()}${extra} -- sh`, {
       cwd: path.join(dir, 'app'),
       allowRead: [],
@@ -107,8 +108,37 @@ describe.skipIf(process.platform !== 'linux')('staging an output directory', () 
       granted: [dist()],
       owned: [dist()],
       committed,
+      shared,
       tag: '0123456789abcdef',
     })
+
+  // A disk that keeps whole seconds dates the task's write as it dated the copy laid for it.
+  it('brings back what a task wrote in the second its copy was laid', () => {
+    for (const f of ['page', 'run.sh', 'left']) writeFileSync(path.join(dist(), f), 'before')
+    const real = fs.lstatSync
+    const second = Math.floor(Date.now() / 1000) * 1000
+    const lstat = spyOn(fs, 'lstatSync').mockImplementation(((
+      p: fs.PathLike,
+      o?: fs.StatOptions,
+    ) => {
+      const st = real(p, o as never) as fs.Stats | undefined
+      return st === undefined ? st : Object.assign(st, { ctimeMs: second, mtimeMs: second })
+    }) as typeof fs.lstatSync)
+    try {
+      const s = stage('', undefined, true)!
+      const staged = path.join(/ --bind (\S+) /.exec(s.wrapped)![1]!, 'dist')
+      writeFileSync(path.join(staged, 'page'), 'by the task')
+      chmodSync(path.join(staged, 'run.sh'), 0o755)
+      // A save beside the task, in a file it left alone.
+      writeFileSync(path.join(dist(), 'left'), 'by hand')
+      s.restore()
+    } finally {
+      lstat.mockRestore()
+    }
+    expect(readFileSync(path.join(dist(), 'page'), 'utf8')).toBe('by the task')
+    expect(statSync(path.join(dist(), 'run.sh')).mode & 0o777).toBe(0o755)
+    expect(readFileSync(path.join(dist(), 'left'), 'utf8')).toBe('by hand')
+  })
 
   // A leftover this user cannot remove (another user's, from a killed
   // `sudo vx run`) failed every run before it began.

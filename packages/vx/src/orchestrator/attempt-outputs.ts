@@ -46,8 +46,8 @@ import {
   writtenByGit,
 } from '../cache/index.js'
 import {
-  fileDigest,
   fsClockNow,
+  stampGrainMs,
   LINK_MODE,
   type OutputFileRow,
   timesMayMove,
@@ -109,8 +109,10 @@ import {
   gitWroteAgain,
   keepOverwritten,
   keptIsGits,
+  digestOf,
 } from './committed-notes.js'
 import type { ExecuteArgs } from './execute-task.js'
+import { addedAs, lastAdded, noteAddedFiles } from './added-notes.js'
 import { FoundOutputs, renamed } from './found-outputs.js'
 import {
   entriesHold,
@@ -133,6 +135,7 @@ import {
   folderAbove,
   foldersNamed,
   upstreamFolders,
+  addedLast,
   upstreamOwns,
   upstreamRows,
   upstreamUnsure,
@@ -140,9 +143,7 @@ import {
 import {
   additionsTaken,
   lastEnded,
-  lastAdded,
   lastOwnFiles,
-  noteAddedFiles,
   lastGlobs,
   leftHalfWay,
   noteGlobs,
@@ -163,6 +164,7 @@ import {
   goneSources,
   inputGone,
   wipedFolders,
+  asFirstSeen,
 } from './task-hash.js'
 import type { TaskPolicy } from './task-policy.js'
 
@@ -216,8 +218,14 @@ function foundCommitted(
 const leftAsIs = new WeakMap<object, Set<string>>()
 
 /** What a save moves of a file; not its change time, which a sandbox's own hard links move. */
-const contentOf = (st: Pick<Stats, 'ino' | 'size' | 'mtimeMs'> | undefined): string =>
-  st === undefined ? '' : `${st.ino}:${st.size}:${st.mtimeMs}`
+const contentOf = (
+  abs: string,
+  st: Pick<Stats, 'ino' | 'size' | 'mtimeMs' | 'ctimeMs'> | undefined,
+  was?: { bytes?: string | undefined },
+): string =>
+  st === undefined
+    ? ''
+    : `${st.ino}:${st.size}:${st.mtimeMs}:${(was ?? youngBytes(abs, st)).bytes ?? ''}`
 
 /** vx's own work on the outputs, around a command that exited `exitCode`. */
 export async function outputsStep<T>(
@@ -235,6 +243,14 @@ export async function outputsStep<T>(
 
 const unmoved = (was: OutputStamp, now: OutputStamp): boolean =>
   renamed(was, now) && was.ctimeMs === now.ctimeMs
+
+/** Its bytes where a write later in the same second would keep its stamp. */
+const youngBytes = (abs: string, st: { ctimeMs: number }): { bytes?: string | undefined } =>
+  stampGrainMs(st.ctimeMs) === 0 ? {} : { bytes: digestOf(abs) }
+
+/** Whether `abs`, now `st`, holds what it did when `was` noted its `youngBytes`. */
+const sameBytes = (abs: string, st: Stats, was: { bytes?: string | undefined }): boolean =>
+  was.bytes === undefined || stampGrainMs(st.ctimeMs) === 0 || was.bytes === digestOf(abs)
 
 export class OutputGuard {
   readonly cleanArgs
@@ -255,7 +271,7 @@ export class OutputGuard {
   /** A found file only an upstream with no entry may also own (`upstreamUnsure`). */
   private unsure: string | undefined
   /** Committed files a task before this one laid, with no note, as the command found them. */
-  private readonly passedBy = new Map<string, string>()
+  private readonly passedBy = new Map<string, { at: string; bytes?: string | undefined }>()
   /** Those of `passedBy` that held git's version: what the command started from. */
   private readonly passedAsGits = new Set<string>()
   /** Those with a note, of the task that laid them: its doubt stands. */
@@ -277,6 +293,7 @@ export class OutputGuard {
         {
           at: string | undefined
           was?: OutputStamp
+          bytes?: string | undefined
           own: OwnStart | undefined
           /** What git's index held for it, and when the file on disk was made. */
           git?: string | undefined
@@ -660,9 +677,9 @@ export class OutputGuard {
     }
     if (attempt > 1) this.late = this.found.savedSince() ?? this.late
     const lay = new Map<string, string>()
-    for (const abs of this.passedBy.keys()) lay.set(abs, contentOf(heldStat(abs)))
-    for (const [abs, { was }] of this.starts ?? [])
-      lay.set(abs, contentOf(attempt > 1 ? heldStat(abs) : was))
+    for (const abs of this.passedBy.keys()) lay.set(abs, contentOf(abs, heldStat(abs)))
+    for (const [abs, start] of this.starts ?? [])
+      lay.set(abs, attempt > 1 ? contentOf(abs, heldStat(abs)) : contentOf(abs, start.was, start))
     this.again = lay.size > 0 ? () => this.lookAtChanged(lay, held) : undefined
     // What a dependant adds here survives the clean: stamped once it is
     // done, a file this run then leaves as it was is told from one it wrote
@@ -703,7 +720,7 @@ export class OutputGuard {
   ): Promise<void> {
     const changed = [...lay].flatMap(([abs, at]) => {
       const st = heldStat(abs)
-      return st === undefined || contentOf(st) === at ? [] : [abs]
+      return st === undefined || contentOf(abs, st) === at ? [] : [abs]
     })
     if (changed.length === 0) return
     for (const [abs, start] of await this.committedStarts(false, held, undefined, changed)) {
@@ -975,7 +992,7 @@ export class OutputGuard {
         ]),
       )
     const wrote = (f: string): boolean => foundAt.get(f) !== lstatOrAbsent(f)?.ctimeMs
-    if (this.policy.additive && !this.policy.keepOutputs && !this.policy.save)
+    if (this.policy.additive && !this.policy.keepOutputs)
       return this.noteAdded(wrote, (f) => foundAt.has(f))
     if (!this.policy.keepOutputs || args.node.config.cache !== true) return
     const before = lastOwnFiles(args)
@@ -1002,9 +1019,9 @@ export class OutputGuard {
   }
 
   /**
-   * After the command of a task that adds to another's outputs and saves no
-   * entry: which files there it left, for the next run's tasks before it
-   * (`clearLaterWriters`).
+   * After the command of a task that adds to another's outputs: which files
+   * there it left, for the next run's tasks before it (`clearLaterWriters`) and
+   * its own next clear (`addedLast`), as it may save no entry that says so.
    */
   private async noteAdded(
     wrote: (f: string) => boolean,
@@ -1030,7 +1047,7 @@ export class OutputGuard {
     for (const f of now) {
       const st = heldStat(f)
       if (st === undefined || !shared.some((names) => names(f))) continue
-      const id = identityOf(st)
+      const id = addedAs(f, st)
       // One it found and wrote again is the other task's, which may lay it anew.
       const own = before.has(f) || !found(f)
       if ((own && wrote(f)) || before.get(f) === id) added.set(f, id)
@@ -1257,6 +1274,7 @@ export class OutputGuard {
    * another edit) while the task waited. Not asked by its change time: a
    * sandbox's links move that. Exact, though a write up to a tick later reads
    * as before the key: with a margin, what the task before wrote last counted.
+   * A whole-second stamp says neither: the bytes the run first saw do.
    */
   private editMoved(abs: string, st: Stats): boolean {
     const { node, run } = this.args
@@ -1265,9 +1283,16 @@ export class OutputGuard {
     const keyedMs =
       (node.config.cache === true ? keyedTasks?.keyedMs(node.id) : keyedTasks?.keysFromMs) ??
       Infinity
+    const since =
+      Math.max(st.mtimeMs, st.birthtimeMs) >= keyedMs ||
+      // Both whole: a copy that keeps its date has a whole one anywhere.
+      (stampGrainMs(st.ctimeMs) !== 0 &&
+        st.mtimeMs + stampGrainMs(st.mtimeMs) >= keyedMs &&
+        !asFirstSeen(git!, workspaceRoot, abs) &&
+        !wroteBefore(this.args, true)(st))
     return (
+      since &&
       git!.cleanAtListing(abs) === undefined &&
-      Math.max(st.mtimeMs, st.birthtimeMs) >= keyedMs &&
       noteAt(workspaceRoot, abs, st) === undefined
     )
   }
@@ -1310,7 +1335,7 @@ export class OutputGuard {
       const generated = theirs(st) && noteAt(run.workspaceRoot, abs, st) === undefined
       // Laid by a task before this one: its start stays what that task's was.
       if (laid?.(abs) === true && noteAt(run.workspaceRoot, abs, st) === undefined) {
-        this.passedBy.set(abs, identityOf(st))
+        this.passedBy.set(abs, { at: identityOf(st), ...youngBytes(abs, st) })
         // Of the same bytes and a new date (`git stash pop`), its doubt is that task's still.
         const oid = git.cleanAtListing(abs) ?? git.stagedOid(abs) ?? now.get(abs)
         if (noteOfBytes(run.workspaceRoot, abs, oid) !== undefined)
@@ -1332,7 +1357,7 @@ export class OutputGuard {
       const back =
         keyed === undefined &&
         laid?.(abs) !== true &&
-        st.ctimeMs >= run.runStartedAtMs &&
+        st.ctimeMs + stampGrainMs(st.ctimeMs) >= run.runStartedAtMs &&
         noteAt(run.workspaceRoot, abs, st) === undefined
           ? noteOfBytes(
               run.workspaceRoot,
@@ -1362,6 +1387,7 @@ export class OutputGuard {
       starts.set(abs, {
         at: identityOf(st),
         was: st,
+        ...youngBytes(abs, st),
         own,
         // Restored by a hit since git last looked, it is in neither listing.
         git: git.stagedOid(abs) ?? git.cleanAtListing(abs) ?? now.get(abs),
@@ -1427,14 +1453,16 @@ export class OutputGuard {
     const judged = new Map<string, { id: string; bytes?: string | undefined }>()
     this.judged = judged
     const drifts = timesMayMove(root)
-    for (const [abs, { at, was, own, git, now: asked, base }] of starts) {
+    const byBytes = (st: Stats): boolean => drifts || stampGrainMs(st.ctimeMs) !== 0
+    for (const [abs, start] of starts) {
+      const { at, was, own, git, now: asked, base } = start
       const st = heldStat(abs)
       if (st === undefined) {
         const again = at !== undefined || removedLast(root, this.args.node.id, abs)
         if (again) removed.push(relPosix(root, abs))
         continue
       }
-      const bytes = drifts ? { bytes: fileDigest(abs) } : {}
+      const bytes = byBytes(st) ? { bytes: digestOf(abs) } : {}
       judged.set(abs, { id: identityOf(st), ...bytes })
       let seen = drifts ? {} : { seen: identityOf(st) }
       // Put back before a retry, it is as the task found it.
@@ -1446,8 +1474,9 @@ export class OutputGuard {
       ].find((m) => m?.has(abs) === true)
       if (
         // A quick command writes in the same millisecond vx laid the start in.
-        (was === undefined ? at === identityOf(st) : unmoved(was, st)) ||
-        (back !== undefined && unmoved(back.get(abs)!, st)) ||
+        (((was === undefined ? at === identityOf(st) : unmoved(was, st)) ||
+          (back !== undefined && unmoved(back.get(abs)!, st))) &&
+          sameBytes(abs, st, start)) ||
         ([was, back?.get(abs)].some((s) => s !== undefined && renamed(s, st)) &&
           (await memo.hashFile(abs).catch(() => null)) === (own?.id ?? git))
       ) {
@@ -1486,7 +1515,7 @@ export class OutputGuard {
         })
     }
     // Theirs, or a user's save beside this command: one its last pass left alone.
-    for (const [abs, at] of this.passedBy) {
+    for (const [abs, found] of this.passedBy) {
       const st = heldStat(abs)
       const rel = relPosix(root, abs)
       if (st === undefined) {
@@ -1494,8 +1523,8 @@ export class OutputGuard {
         removed.push(rel)
         continue
       }
-      judged.set(abs, { id: identityOf(st), ...(drifts ? { bytes: fileDigest(abs) } : {}) })
-      if (at === identityOf(st)) left.push(rel)
+      judged.set(abs, { id: identityOf(st), ...(byBytes(st) ? { bytes: digestOf(abs) } : {}) })
+      if (found.at === identityOf(st) && sameBytes(abs, st, found)) left.push(rel)
       else if (before?.has(rel) === true || this.passedAsGits.has(abs))
         wrote.push({
           abs,
@@ -1521,6 +1550,9 @@ export class OutputGuard {
       root,
       // With no note its bytes are the next command's start: no text goes.
       wrote.map((w) => {
+        const { bytes } = judged.get(w.abs) ?? {}
+        // Saved over since, which neither a whole-second stamp nor one that moves by itself says.
+        if (bytes !== undefined && digestOf(w.abs) !== bytes) return { ...w, seen: '' }
         if (this.thrownAway.has(w.abs)) return { ...w, seen: '' }
         if (!moved.has(w.abs)) return w
         // One the last pass left alone may be a user's save.
@@ -1818,7 +1850,7 @@ export class OutputGuard {
       })
       for (const [abs, was] of lastAdded(run.workspaceRoot, w.id)) {
         const st = heldStat(abs)
-        if (st === undefined || identityOf(st) !== was) continue
+        if (st === undefined || addedAs(abs, st) !== was) continue
         if (inProject(abs)) mine.add(relPosix(w.projectDir, abs))
         else wsMine.add(relPosix(run.workspaceRoot, abs))
       }
@@ -1878,8 +1910,11 @@ export class OutputGuard {
     // Also one a dependant wrote again since: its row there lies no longer.
     const named = entriesHold(args, node, false)
     const above = notUpstreams(args)
+    const added = addedLast(args)
     const owned = (f: string): boolean =>
-      upstreams(f) && !(unsure?.(f) === true && mine(f)) && !(named(f) && above?.(f) === true)
+      upstreams(f) &&
+      !(unsure?.(f) === true && mine(f)) &&
+      !((named(f) || added(f)) && above?.(f) === true)
     // Cleared in part, a tool's state file stays and tells of files that went.
     if (keepOutputs) {
       if (await this.strayRecord(held)) return
@@ -2334,8 +2369,10 @@ export class OutputGuard {
   writtenOver(): string | undefined {
     for (const [abs, { id, bytes }] of this.judged) {
       const st = heldStat(abs)
-      if (st === undefined || identityOf(st) === id) continue
-      if (bytes === undefined || fileDigest(abs) !== bytes) return abs
+      if (st === undefined) continue
+      // In a whole-second stamp's own second a save keeps it.
+      if (identityOf(st) === id && (bytes === undefined || stampGrainMs(st.ctimeMs) === 0)) continue
+      if (bytes === undefined || digestOf(abs) !== bytes) return abs
     }
     return undefined
   }
