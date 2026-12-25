@@ -1407,6 +1407,10 @@ export function namedIgnoredReach(
   listed: ReadonlySet<string>,
 ): string[]
 
+/** Whether a key whose input starts at `entry`, a folder of `dir`, reads that
+ *  folder from disk, the files git ignores there with it. */
+export function readsFromDisk(dir: string, entry: string, cache: GitFilesCache): boolean
+
 /** What a probe answers here: an `inputs.runtime` command run in
  *  `projectDir`, or with `workspace` a `workspaceRuntime` one run in
  *  `workspaceRoot`. For an executor that checks a task's probes where it

@@ -3071,6 +3071,17 @@ function ignoredReach(
   return left
 }
 
+/**
+ * Whether a key whose input starts at `entry`, a folder of `dir`, reads that
+ * folder from disk ({@link ignoredReach}): the files git ignores there are
+ * then in it, whatever rule ignores them. So it is where nothing was listed.
+ */
+export function readsFromDisk(dir: string, entry: string, cache: GitFilesCache): boolean {
+  const listed = cache.get(dir)
+  if (listed === undefined) return true
+  return ignoredReach({ prefixes: [entry], literals: [] }, listed, { dir, cache }).length > 0
+}
+
 const reachMemo = new WeakMap<
   readonly string[],
   Map<string, { writes: boolean; left: readonly string[] }>

@@ -587,12 +587,24 @@ export class OutputGuard {
       const watch = upstreamWrites(args, attempt, args.run.workspaceRoot)
       const cleanedWsRels = await cleanWorkspaceOutputs({
         ...wsCleanArgs,
+        ...(spared === undefined
+          ? {}
+          : { committed: (f: string) => wsCleanArgs.committed(f) || spared.page(f) }),
         beforeRun: true,
         kept: this.committedKept,
         written: watch.written,
       })
       watch.say()
+      if (spared !== undefined) {
+        this.committedKept = this.committedKept.filter(
+          (f) => cleanArgs.committed(f) || wsCleanArgs.committed(f),
+        )
+        for (const f of await this.wsOutputsNow())
+          if (!cleanArgs.committed(f) && !wsCleanArgs.committed(f) && spared.page(f))
+            this.spared.set(f, heldStat(f)?.ctimeMs)
+      }
       args.run.gitFilesCache?.markWorkspaceOutputsChanged(args.run.workspaceRoot, cleanedWsRels)
+      if (cleanedWsRels.length > 0 && spared === undefined) tookFiles(args)
       this.wsCommittedBefore = this.checkCommitted(
         args.run.workspaceRoot,
         cleanedWsRels,
@@ -1885,8 +1897,16 @@ export class OutputGuard {
     if (this.spared.size > 0) {
       const spared = (f: string): boolean =>
         this.spared.has(f) && this.spared.get(f) === heldStat(f)?.ctimeMs
-      mine.ownOutputFiles = (await this.outputsNow()).filter((f) => !spared(f))
-      mine.ownOutputDirs = (await resolveOutputTree(this.cleanArgs)).emptyDirs
+      // Set for the side that holds one alone: the save checks the other as a whole.
+      const [files, wsFiles] = [await this.outputsNow(), await this.wsOutputsNow()]
+      if (files.some(spared)) {
+        mine.ownOutputFiles = files.filter((f) => !spared(f))
+        mine.ownOutputDirs = (await resolveOutputTree(this.cleanArgs)).emptyDirs
+      }
+      if (wsFiles.some(spared)) {
+        mine.ownWsOutputFiles = wsFiles.filter((f) => !spared(f))
+        mine.ownWsOutputDirs = (await resolveWorkspaceOutputTree(this.wsCleanArgs)).emptyDirs
+      }
       return mine
     }
     const left = this.leftByOwnEntries()

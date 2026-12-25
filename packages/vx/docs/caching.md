@@ -468,7 +468,7 @@ add` under a clean filter (`core.autocrlf=true`, a `text` rule)
     elsewhere in the workspace or outside it, but an `inputs.files` link
     is never followed into another project. When a task its key folds
     (`dependsOn`, as `inputs.tasks` selects) declares the target there in
-    its `inputs.files` or `outputs`,
+    its `inputs.files` or `outputs` (a generator elsewhere, in `outputs.workspaceFiles`),
     the link keys its target string alone and a linked
     directory's walk skips that project: what the task reads there
     reaches its key as that task's input keys. Otherwise the run
@@ -487,7 +487,8 @@ add` under a clean filter (`core.autocrlf=true`, a `text` rule)
     `outputs: ['dist/**']`): followed, each build re-keyed its own task,
     which was saved only once its output stood (2026-12-12).
     A directory those outputs fill only in part keys its other files, and
-    keys as unbuilt while it holds none. An `inputs.workspaceFiles` link has no boundary and
+    keys as unbuilt while it holds none. Outputs at the root
+    (`workspaceFiles`) count the same. An `inputs.workspaceFiles` link has no boundary and
     is followed anywhere, a root task's included (a root `README.md` linked
     into a member). Retargeting a link
     changes the key, to equal bytes too; an edit behind it changes the
@@ -696,7 +697,9 @@ dependency read or a pair the check cannot decide. An output git ignores whole i
 a key reads only what git lists, so a `**/*` reader beside a gitignored
 `**/dist/**` producer keys up front, the same key before and after the
 build. The same holds for a `workspaceFiles` reader over another
-project's ignored output. The run asks git once, beside its walk and only when a reader
+project's ignored output. A folder an entry names where git lists nothing
+is read from disk, so its key waits: `src/gen/**` over a lone
+`src/gen/o.gen.js` git ignores as `*.gen.js`. The run asks git once, beside its walk and only when a reader
 reaches an output: one `git check-ignore` over each such
 output's directory (`dist/`, and a fresh `__vx_probe__/dist/` for a
 glob that starts with `**`), and the walk's listing must hold no file

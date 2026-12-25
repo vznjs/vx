@@ -15,6 +15,7 @@ import { FILE_HASH_RACY_MS } from '../src/memo/index.js'
 import { behindLink, readLinksOnce, setLinkBounds } from '../src/cache/index.js'
 import { declaresInput } from '../src/cache/inputs.js'
 import type { TaskConfig } from '../src/config.js'
+import { noteOutputsHeld, outputWritesBegin, outputWritesEnded } from '../src/util/index.js'
 import type { RunSummary } from '../src/orchestrator/index.js'
 import type { Logger } from '../src/report/index.js'
 import { planRun, run } from './helpers/orchestrator.js'
@@ -580,6 +581,80 @@ describe("a link to the task's own outputs keys as the link", () => {
     TIMEOUT,
   )
 
+  // The link was asked for its place alone, not each file behind it.
+  for (const outs of [`'dist/a/o'`, `'dist/a/**', '!dist/a/**/*.map'`])
+    it(
+      `a link to its own folder at the root is no input where the outputs are ${outs}`,
+      async () => {
+        app = await addProject(root, 'a', {
+          config: `export default { tasks: { build: { exec: { command: 'mkdir -p ../../dist/a && cat src/x.txt > ../../dist/a/o' }, inputs: { files: ['**'] }, outputs: { files: [], workspaceFiles: [${outs}] }, cache: true } } }`,
+        })
+        await mkdir(path.join(app, 'src'), { recursive: true })
+        await writeFile(path.join(app, 'src', 'x.txt'), 'V1\n')
+        await symlink('../../dist/a', path.join(app, 'dist'))
+        commit('fixture')
+        expect(statusOf(await build()), said.join('')).toBe('success')
+        expect(statusOf(await build()), said.join('')).toBe('cache-hit')
+        await writeFile(path.join(app, 'src', 'x.txt'), 'V2\n')
+        expect(statusOf(await build()), said.join('')).toBe('success')
+        expect(statusOf(await build()), said.join('')).toBe('cache-hit')
+      },
+      TIMEOUT,
+    )
+
+  for (const at of ['root', 'project'] as const)
+    it(
+      `another repository's file an output's \`**\` wanders into is an input (${at})`,
+      async () => {
+        const wide =
+          at === 'root' ? "['out.txt'], workspaceFiles: ['**/gen/**']" : "['out.txt', '**/gen/**']"
+        app = await addProject(root, 'a', {
+          config: `export default { tasks: { build: { exec: { command: 'cat lnk/c/gen/h.txt > out.txt' }, inputs: { files: ['src/**', 'lnk/**'] }, outputs: { files: ${wide} }, cache: true } } }`,
+        })
+        const clone = path.join(at === 'root' ? root : app, 'sh', 'c')
+        await mkdir(path.join(clone, 'gen'), { recursive: true })
+        await writeFile(path.join(clone, 'gen', 'h.txt'), 'H1\n')
+        for (const args of [
+          ['init', '-q'],
+          ['add', '-A'],
+          ['commit', '-q', '-m', 'c'],
+        ])
+          gitIn(clone)(...args)
+        await writeFile(path.join(root, '.gitignore'), '.vx/\nout.txt\nsh/\n**/sh/c\n')
+        await symlink(at === 'root' ? '../../sh' : 'sh', path.join(app, 'lnk'))
+        commit('fixture')
+        await build()
+        await writeFile(path.join(clone, 'gen', 'h.txt'), 'H2\n')
+        expect(statusOf(await build()), said.join('')).toBe('success')
+        expect(await out()).toBe('H2\n')
+      },
+      TIMEOUT,
+    )
+
+  it(
+    'a file the task makes in another repository, behind its own link, is no input',
+    async () => {
+      app = await addProject(root, 'a', {
+        config: `export default { tasks: { build: { exec: { command: 'mkdir -p ../../sh/c/gen && cp src/x ../../sh/c/gen/o.txt && cp src/x out.txt' }, inputs: { files: ['src/**', 'lnk'] }, outputs: { files: ['out.txt'], workspaceFiles: ['**/gen/**'] }, cache: true } } }`,
+      })
+      await mkdir(path.join(app, 'src'), { recursive: true })
+      await writeFile(path.join(app, 'src', 'x'), 'v1\n')
+      const clone = path.join(root, 'sh', 'c')
+      await mkdir(clone, { recursive: true })
+      gitIn(clone)('init', '-q')
+      await writeFile(path.join(root, '.gitignore'), '.vx/\nout.txt\nsh/c\n')
+      await symlink('../../sh/c/gen/o.txt', path.join(app, 'lnk'))
+      commit('fixture')
+      await build()
+      // As a new process, which has seen no task write there.
+      noteOutputsHeld(root, ['**/gen/**'], () => [])
+      outputWritesBegin(root, ['**/gen/**'], () => Date.now() + 1000)
+      outputWritesEnded(root, ['**/gen/**'], () => Date.now() + 1000)
+      expect(statusOf(await build()), said.join('')).toBe('cache-hit')
+    },
+    TIMEOUT,
+  )
+
   // `dist` keyed '' before the first build and an empty `dir` after it, so
   // that build was never saved: "changed after its key was taken".
   it(
@@ -626,6 +701,82 @@ describe("a link to the task's own outputs keys as the link", () => {
     },
     TIMEOUT,
   )
+
+  it(
+    "a link to a folder of a library another project's generator fills is saved, then hit",
+    async () => {
+      const gen = (tasks: string): string => `export default { tasks: { ${tasks} } }`
+      await addProject(root, 'tools', {
+        config: gen(
+          `gen: { exec: { command: 'mkdir -p ../lib/gen && cat seed.txt > ../lib/gen/g.txt' }, inputs: { files: ['seed.txt'] }, outputs: { files: [], workspaceFiles: ['packages/lib/gen/**'] }, cache: true }`,
+        ),
+        files: { 'seed.txt': 'S1\n' },
+      })
+      await addProject(root, 'lib', {
+        config: gen(
+          `build: { exec: { command: 'true' }, inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true }`,
+        ),
+        files: { '.gitignore': 'gen\n' },
+      })
+      const at = async (deps: string): Promise<void> => {
+        app = await addProject(root, 'a', {
+          config: gen(
+            `build: { ${deps} exec: { command: 'cat src/www/g.txt > out.txt' }, inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true }`,
+          ),
+        })
+      }
+      await at("dependsOn: ['tools#gen'],")
+      await mkdir(path.join(app, 'src'), { recursive: true })
+      await symlink('../../lib/gen', path.join(app, 'src', 'www'))
+      commit('fixture')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      expect(statusOf(await build()), said.join('')).toBe('cache-hit')
+      await writeFile(path.join(root, 'packages', 'tools', 'seed.txt'), 'S2\n')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      expect(await out()).toBe('S2\n')
+      // No task its key folds writes there: an edit would move no key.
+      await at('')
+      await build()
+      expect(said.join('')).toContain('a link into the project lib')
+    },
+    TIMEOUT,
+  )
+
+  // No key holds an installed file: taken for one, an edit to it replayed the old output.
+  for (const [what, glob, target, read] of [
+    ['a file', "'packages/lib/**/*.js'", 'node_modules/dep/index.js', 'src/dep'],
+    [
+      'a folder',
+      "'packages/lib/**', '!packages/lib/vx.config.mjs', '!packages/lib/package.json'",
+      'node_modules/dep',
+      'src/dep/index.js',
+    ],
+  ] as const)
+    it(
+      `a link to ${what} a library installed is no output of a generator elsewhere`,
+      async () => {
+        await addProject(root, 'tools', {
+          config: `export default { tasks: { gen: { exec: { command: 'mkdir -p ../lib/gen && echo 1 > ../lib/gen/g.js' }, inputs: { files: ['*.txt'] }, outputs: { files: [], workspaceFiles: [${glob}], clean: false }, cache: true } } }`,
+        })
+        const lib = await addProject(root, 'lib', {
+          config: `export default { tasks: {} }`,
+          files: { 'node_modules/dep/index.js': 'V1\n' },
+        })
+        await project(
+          read,
+          `dependsOn: ['tools#gen'], inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true,`,
+        )
+        await symlink(
+          path.relative(path.join(app, 'src'), path.join(lib, target)),
+          path.join(app, 'src', 'dep'),
+        )
+        await writeFile(path.join(root, '.gitignore'), '.vx/cache/\nout.txt\nnode_modules\ngen\n')
+        commit('fixture')
+        await build()
+        expect(said.join('')).toContain('a link into the project lib')
+      },
+      TIMEOUT,
+    )
 
   // Its key does not fold a#gen's, so the bytes behind the link key instead.
   it(

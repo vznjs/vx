@@ -397,6 +397,122 @@ describe('an ignored output in a project folder named with glob characters', () 
 
 // `*.json` starts at no folder, which read as "anywhere": a chain of packages
 // naming the root's files so was keyed late, and each hit fetched after the last.
+// git lists nothing in `src/gen`, so a key naming the folder reads it from
+// disk: taken before `gen` wrote there, it never described what the task read,
+// and each fresh clone built the task again.
+for (const [what, app, reader] of [
+  ['files', "build: { dependsOn: ['gen'], inputs: { files: ['src/in', 'src/gen/**'] }, EXEC }", ''],
+  [
+    'workspaceFiles',
+    '',
+    "build: { dependsOn: ['app#gen'], inputs: { files: [], workspaceFiles: ['packages/app/src/gen/**'] }, EXEC }",
+  ],
+  [
+    'a task with no command between them',
+    '',
+    "mid: { dependsOn: ['app#gen'], inputs: { files: [], workspaceFiles: ['packages/app/src/gen/**'] } }, build: { dependsOn: ['mid'], inputs: { files: [] }, EXEC }",
+  ],
+] as const)
+  it(`a key waits for the file git ignores by name that alone fills a folder it reads (${what})`, async () => {
+    const root = await makeWorkspace({ prefix: 'vx-ignored-out-' })
+    const of = (tasks: string): string =>
+      `export default { tasks: { ${tasks.replace('EXEC', "exec: { command: 'true' }, outputs: { files: [] }, cache: true")} } }`
+    const dir = await addProject(root, 'app', {
+      files: { s: '1', 'src/in': 'i' },
+      config: of(
+        `gen: { exec: { command: 'mkdir -p src/gen && cat s > src/gen/o.gen.js' }, inputs: { files: ['s'] }, outputs: { files: ['src/gen/o.gen.js'] }, cache: true }, ${app}`,
+      ),
+    })
+    if (reader !== '') await addProject(root, 'reader', { config: of(reader) })
+    await writeFile(path.join(root, '.gitignore'), '*.gen.js\n')
+    const said: string[] = []
+    const log: Logger = {
+      ...silent,
+      status: (l) => said.push(l),
+      taskStdout() {},
+      taskStderr() {},
+      taskComplete() {},
+    }
+    const statuses = async (): Promise<Record<string, string>> => {
+      const { outcomes } = await run({ cwd: root, tasks: ['build'], log })
+      return Object.fromEntries([...outcomes.values()].map((o) => [o.node.taskName, o.status]))
+    }
+    // Remembered as keyed up front, while git listed a file beside it.
+    await mkdir(path.join(dir, 'src/gen'))
+    await writeFile(path.join(dir, 'src/gen/keep.ts'), 'k')
+    await statuses()
+    await statuses()
+    await rm(path.join(dir, 'src/gen'), { recursive: true })
+    expect((await statuses()).build).toBe('success')
+    // As a fresh clone, then with the generator's source edited.
+    await rm(path.join(dir, 'src/gen'), { recursive: true })
+    expect((await statuses()).build).toBe('cache-hit')
+    await writeFile(path.join(dir, 's'), '2')
+    expect((await statuses()).build).toBe('success')
+    expect(await statuses()).toMatchObject({ gen: 'cache-hit', build: 'cache-hit' })
+    expect(said.join('')).not.toContain('not saved')
+  }, 60_000)
+
+// A rule `dist/` ignores folders alone, and git cannot know that a `dist` not
+// there is one: `vx lock` passed on the laptop and was refused on CI.
+it('an output named outright is ignored by a folder rule before it is built, as after', async () => {
+  const { root, app } = await fixture({ '.gitignore': 'dist/\nout/\nlinked/\n' })
+  const outputs = async (list: string): Promise<void> =>
+    writeFile(path.join(app, 'vx.config.mjs'), config.replace("['**/dist/**']", list))
+  await outputs("['dist']")
+  const locks = async (): Promise<string> =>
+    prepareRun({ cwd: root, tasks: ['test'], log: silent }, silent).then(
+      (p) => (p.cache.close(), 'accepted'),
+      String,
+    )
+  expect(await locks()).toBe('accepted')
+  await mkdir(path.join(app, 'dist'))
+  expect(await locks()).toBe('accepted')
+  // A file or a link there is no folder. Past a link git answers nothing at
+  // all, so asked as a folder `linked` undid `dist` too.
+  await mkdir(path.join(app, 'src', 'real'))
+  await symlink('src/real', path.join(app, 'linked'))
+  await writeFile(path.join(app, 'out'), 'a file')
+  for (const name of ['linked', 'out']) {
+    await outputs(`['dist', '${name}']`)
+    const said = await locks()
+    expect(said).toContain(`output "${name}"`)
+    expect(said).not.toContain('output "dist"')
+  }
+  // Below a file there is nothing yet: `out` may become a folder.
+  await outputs("['dist', 'out/x']")
+  expect(await locks()).toBe('accepted')
+}, 60_000)
+
+for (const rules of ['packages/app/dist/*\n!packages/app/dist/keep.js\n', 'packages/app/dist/*/\n'])
+  it(`a rule for what lies in a folder may leave a file of the output that names it: ${rules}`, async () => {
+    const { root, app } = await fixture({ '.gitignore': rules })
+    await writeFile(path.join(app, 'vx.config.mjs'), config.replace("['**/dist/**']", "['dist']"))
+    for (const built of [false, true]) {
+      if (built) await mkdir(path.join(app, 'dist'))
+      await expect(prepareRun({ cwd: root, tasks: ['test'], log: silent }, silent)).rejects.toThrow(
+        'app#test reads',
+      )
+    }
+  }, 60_000)
+
+it("another reader's own path does not make a file output a folder", async () => {
+  const { root, app } = await fixture({ '.gitignore': 'out/\n' })
+  await writeFile(
+    path.join(app, 'vx.config.mjs'),
+    config
+      .replace("['**/dist/**']", "['out']")
+      .replace(
+        'test: {',
+        `other: { dependsOn: ['build'], exec: { command: 'true' }, inputs: { tasks: [], files: ['out'] }, outputs: { files: [] }, cache: true }, test: {`,
+      ),
+  )
+  await writeFile(path.join(app, 'out'), 'a file')
+  await expect(prepareRun({ cwd: root, tasks: ['test'], log: silent }, silent)).rejects.toThrow(
+    'app#test reads',
+  )
+}, 60_000)
+
 it('a wildcard for root files keys up front beside an ignored dist', async () => {
   const reader = config.replace(
     "inputs: { files: ['**/*'] }",

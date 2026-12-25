@@ -7,6 +7,7 @@ import {
   braceAlternatives,
   checkIgnoreSync,
   ignoreProbes,
+  probePaths,
   isLiteralPattern,
   literalPath,
   listedSync,
@@ -2481,12 +2482,19 @@ function refuseOverlaps(
     // The output's own folders: `packages/*/dist/**` spells an ignored one too.
     if (wild) for (const d of literalFolders(g)) prefixes.add(d).add(`${d}/`)
   }
-  const ignored = checkIgnoreSync(workspaceRoot, [...asks.flatMap((a) => a.paths), ...prefixes])
+  const ignored = checkIgnoreSync(workspaceRoot, [...probePaths(asks, workspaceRoot), ...prefixes])
   let listed: string[] | null | undefined
-  const pass = wholeIgnored(new Set(found.keys()), ignored, (g) => {
-    listed ??= listedSync(workspaceRoot, [...new Set(asks.flatMap((a) => (a.deep ? [a.dir] : [])))])
-    return listed === null || listed.some((f) => taskGlob(g).match(f))
-  })
+  const pass = wholeIgnored(
+    new Set(found.keys()),
+    ignored,
+    (g) => {
+      listed ??= listedSync(workspaceRoot, [
+        ...new Set(asks.flatMap((a) => (a.deep ? [a.dir] : []))),
+      ])
+      return listed === null || listed.some((f) => taskGlob(g).match(f))
+    },
+    workspaceRoot,
+  )
   const named = (p: string): boolean =>
     p !== '' && ignored !== null && (ignored.has(p) || ignored.has(`${p}/`))
   // The glob of a reader that leaves the writer out of its key, yet keys
