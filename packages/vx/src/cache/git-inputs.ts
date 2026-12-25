@@ -24,8 +24,10 @@ import {
   realpathSync,
   lutimesSync,
   renameSync,
+  rmdirSync,
   rmSync,
   symlinkSync,
+  unlinkSync,
   utimesSync,
   writeFileSync,
   type Stats,
@@ -41,6 +43,7 @@ import {
   gitFailure,
   gitSpawnRefusal,
   ignoreCaseLies,
+  beforeExit,
   ignoreProbes,
   gitignoreRuleOf,
   isInstalledPath,
@@ -4239,6 +4242,20 @@ async function refreshedIndex(
   return copy
 }
 
+/** The disk drops an open file's name a moment after its close: git's answer does not wait. */
+async function removeOnceClosed(dir: string): Promise<void> {
+  for (let ms = 5; ms < 2_000 && !removedDir(dir); ms *= 2) await Bun.sleep(ms)
+}
+
+function removedDir(dir: string): boolean {
+  try {
+    rmdirSync(dir)
+    return true
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT'
+  }
+}
+
 /**
  * The spawn half of `populateGitFilesCache`, separated so an UNSCOPED run
  * can start it before the configs are evaluated — the enumeration needs
@@ -4294,12 +4311,16 @@ export async function startGitEnumeration(
     // runs no `finally`, and each left a `vx-git-*` behind. A temp
     // directory that takes none falls back to the pipe.
     let fd: number | undefined
+    let held: string | undefined
     try {
       const dir = mkdtempSync(path.join(os.tmpdir(), 'vx-git-'))
       try {
         fd = openSync(path.join(dir, 'out'), 'w+', 0o600)
+        unlinkSync(path.join(dir, 'out'))
       } finally {
-        rmSync(dir, { recursive: true, force: true })
+        // Never a recursive remove: a libfuse disk (sshfs) keeps the open file
+        // under another name, and Bun's never ends there.
+        if (!removedDir(dir)) held = dir
       }
     } catch {
       fd = undefined
@@ -4335,6 +4356,10 @@ export async function startGitEnumeration(
       return null
     } finally {
       if (fd !== undefined) closeSync(fd)
+      if (held !== undefined) {
+        const gone = removeOnceClosed(held)
+        beforeExit(() => gone)
+      }
     }
   }
   const startedAtMs = Date.now()

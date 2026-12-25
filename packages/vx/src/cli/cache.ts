@@ -6,7 +6,7 @@ import {
   readdirSync,
   rmdirSync,
   renameSync,
-  rmSync,
+  unlinkSync,
 } from 'node:fs'
 import path from 'node:path'
 import {
@@ -15,6 +15,7 @@ import {
   historyRetentionMs,
   holdCacheDir,
   holdStore,
+  keptOpen,
   vxCacheEntries,
 } from '../cache/index.js'
 import { flagHint, formatValue, refuse, refusedWord, seeHelp } from './help.js'
@@ -22,6 +23,7 @@ import {
   errorCode,
   formatBytes,
   storesHome,
+  lstatOrAbsent,
   isUserError,
   UserError,
   nearest,
@@ -638,7 +640,7 @@ const LEFTOVER = /^[0-9a-f]{16}\.removing$/
 function moveAside(dir: string): string | undefined {
   const aside = dir + REMOVING
   try {
-    rmSync(aside, { recursive: true, force: true })
+    removeWhatCan(aside)
     renameSync(dir, aside)
     return aside
   } catch {
@@ -650,31 +652,40 @@ function moveAside(dir: string): string | undefined {
  * Removes `p` and what is under it, leaving only what this user may not
  * remove: another user's tree inside (a root run's `trash/`) failed the whole
  * delete midway, the rest of the clean untouched. Returns the paths left.
+ *
+ * Each name once, not a recursive `rmSync`: that never ends on a disk that
+ * keeps an open file under a new name (`keptOpen`). The disk drops such a one
+ * itself, so it is not among the paths left.
  */
 function removeWhatCan(p: string): string[] {
-  try {
-    rmSync(p, { recursive: true, force: true })
-    return []
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code
-    if (code !== 'EACCES' && code !== 'EPERM' && code !== 'ENOTEMPTY' && code !== 'EBUSY') throw err
-  }
+  if (lstatOrAbsent(p)?.isDirectory() !== true)
+    return refusal(() => unlinkSync(p)) === undefined || keptOpen(p) ? [] : [p]
   let left: string[] = []
   try {
-    if (!lstatSync(p).isDirectory()) return [p]
     // Not this user's to empty: named whole, not file by file.
     accessSync(p, constants.W_OK | constants.X_OK)
     for (const n of readdirSync(p)) left = left.concat(removeWhatCan(path.join(p, n)))
-  } catch {
-    return [p]
+  } catch (err) {
+    if (!/^(?:EACCES|EPERM|ENOENT)$/.test((err as NodeJS.ErrnoException).code ?? '')) throw err
+    return refusal(() => rmdirSync(p)) === undefined ? [] : [p]
   }
   if (left.length > 0) return left
+  const code = refusal(() => rmdirSync(p))
+  // A mount point (a container's cache volume) stays, and is empty: clean. So
+  // is one that holds only what the disk keeps, or what a run made since.
+  return code === 'EACCES' || code === 'EPERM' ? [p] : []
+}
+
+/** Why `remove` was refused, undefined where the path is gone. */
+function refusal(remove: () => void): string | undefined {
   try {
-    rmSync(p, { recursive: true, force: true })
-    return []
+    remove()
+    return undefined
   } catch (err) {
-    // A mount point (a container's cache volume) stays, and is empty: clean.
-    return (err as NodeJS.ErrnoException).code === 'EBUSY' ? [] : [p]
+    const code = (err as NodeJS.ErrnoException).code
+    if (code === 'ENOENT') return undefined
+    if (code !== 'EACCES' && code !== 'EPERM' && code !== 'ENOTEMPTY' && code !== 'EBUSY') throw err
+    return code
   }
 }
 

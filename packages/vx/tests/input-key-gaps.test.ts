@@ -237,14 +237,15 @@ it(
 )
 
 // NFS keeps a removed file a program holds open under this name; no one can
-// remove it, and every build failed until the program ended.
-it(
-  'what NFS keeps of an open output is not cleared or saved',
-  async () => {
+// remove it, and every build failed until the program ended. A libfuse disk
+// (sshfs) does the same under its own.
+it.each(['.nfs000000000000012100000009', '.fuse_hidden0000001200000009'])(
+  'what the disk keeps of an open output (%s) is not cleared or saved',
+  async (name) => {
     await workspace(task(CONCAT))
     gitInitCommit(root)
     vx('run', 'build')
-    const kept = 'packages/app/dist/.nfs000000000000012100000009'
+    const kept = `packages/app/dist/${name}`
     await put(kept, 'held')
     await put('packages/app/src/a.txt', 'two\n')
     vx('run', 'build')
@@ -253,6 +254,14 @@ it(
     await rm(path.join(root, 'packages/app/dist'), { recursive: true })
     vx('run', 'build')
     expect(await readdir(path.join(root, 'packages/app/dist'))).toEqual(['out.txt'])
+    // Nor is it what a build that wrote nothing made.
+    await put(kept, 'held')
+    await put(
+      'packages/app/vx.config.mjs',
+      task('true').replace('export default {', "export default { name: 'app',"),
+    )
+    vx('lock')
+    expect(() => vx('run', 'build')).toThrow('dist/**')
   },
   TIMEOUT,
 )
