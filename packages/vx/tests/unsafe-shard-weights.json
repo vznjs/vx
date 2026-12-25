@@ -192,6 +192,7 @@
   "unread-terminal.unsafe.test.ts": 16440,
   "unscoped-vx.unsafe.test.ts": 456,
   "upstream-ledger.unsafe.test.ts": 98,
+  "upstream-output-added.unsafe.test.ts": 9000,
   "user-journey.unsafe.test.ts": 19060,
   "workflow-runner.unsafe.test.ts": 330
 }

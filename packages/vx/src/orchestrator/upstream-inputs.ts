@@ -70,6 +70,7 @@ import {
   outputPath,
   ownOutputHint,
   serversOf,
+  writesAnywhere,
   writtenBy,
 } from './input-recheck.js'
 import {
@@ -1204,35 +1205,43 @@ export class KeyedTasks {
   }
 
   /**
-   * The files something added to the outputs of `id` since it ended, the first
-   * by each set of tasks that may have (`writersOf`): a stray is not taken for
-   * the file a step adds on every run.
+   * Whether a task of the run may have added `file`, there since `at`, to the
+   * outputs of `id`: one that writes there, or one above `id` with no sandbox,
+   * which may do so on every run (a type check that writes the types of the
+   * projects it references).
    */
-  private addedOutputs(
+  mayHaveAdded(run: RunContext, id: string, file: string, at: number): boolean {
+    let above: ReadonlySet<string> | undefined
+    const free = (w: string): boolean => {
+      const node = this.nodes.get(w)
+      return node !== undefined && writesAnywhere(node) && (above ??= this.above(id)).has(w)
+    }
+    const from = at - racyWindowMs(at, 0)
+    const by = run.commandWindows?.writersDuring(file, from, at + FS_CLOCK_TICK_MS, free) ?? []
+    return by.some((w) => this.nodes.get(w)?.config.exec?.persistent === undefined)
+  }
+
+  /** The first file something outside the run added to the outputs of `id` since it ended. */
+  private addedOutput(
     run: RunContext,
     id: string,
     rows: readonly OutputFileRow[],
     outcomeOf: (id: string) => TaskOutcome | undefined,
-  ): MovedOutputOf[] {
+  ): { file: string; at: number } | undefined {
     const node = this.nodes.get(id)
     const endNs = outcomeOf(id)?.timing?.endNs
-    if (node === undefined || endNs === undefined) return []
-    const wallOf = (ns: bigint): number => run.runStartedAtMs + Number(ns) / 1e6
-    const found = new Map<string, MovedOutputOf>()
+    if (node === undefined || endNs === undefined) return undefined
     const since = {
       root: run.workspaceRoot,
       clean: run.cleanOutputs,
-      from: wallOf(endNs),
+      from: run.runStartedAtMs + Number(endNs) / 1e6,
       wall: true,
       nested: () => run.outputDirsWalledIn?.(node.projectDir) ?? [],
       servers: () => this.servers,
     }
-    for (const { file, at } of outputsAdded(rows, node, since)) {
-      const by = this.writersOf(run, id, file, at).join('\0')
-      const was = found.get(by)
-      if (was === undefined || at < was.at) found.set(by, { id, file, at, added: true })
-    }
-    return [...found.values()]
+    for (const added of outputsAdded(rows, node, since))
+      if (!this.mayHaveAdded(run, id, added.file, added.at)) return added
+    return undefined
   }
 
   /**
@@ -1281,7 +1290,9 @@ export class KeyedTasks {
           moved.push({ id, file: abs, at: st?.ctimeMs ?? goneAt(abs) })
           break
         }
-        if (moved.length === before) moved.push(...this.addedOutputs(run, id, rows, outcomeOf))
+        if (moved.length > before) continue
+        const added = this.addedOutput(run, id, rows, outcomeOf)
+        if (added !== undefined) moved.push({ id, ...added })
       }
     }
     return moved
@@ -1378,11 +1389,7 @@ export class KeyedTasks {
     const over = left.size === 0 ? undefined : this.builtOver(left)
     const above = new Set<string>()
     const unread = (id: string): void => this.above(id).forEach((up) => above.add(up))
-    for (const { id, file, at, added } of this.movedOutputs(run, saves, outcomeOf, unread)) {
-      const steps = added === true ? this.writersOf(run, id, file, at) : []
-      const spared = new Set(steps.flatMap((w) => [...this.above(w)]))
-      for (const up of this.above(id)) if (!spared.has(up)) above.add(up)
-    }
+    for (const { id } of this.movedOutputs(run, saves, outcomeOf, unread)) unread(id)
     return saves.flatMap(({ args: { node }, hash }) =>
       left.has(node.id) || over?.has(node.id) === true || above.has(node.id) ? [] : [hash],
     )
@@ -1886,8 +1893,6 @@ interface MovedOutputOf {
   readonly id: string
   readonly file: string
   readonly at: number
-  /** Not one of its own: a step after `id` may be there to add it. */
-  readonly added?: boolean
 }
 
 /** `lstatSync`, or undefined where it cannot be asked. */

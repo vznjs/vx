@@ -43,7 +43,13 @@ export interface CommandWindows {
     asker?: string,
   ): string | undefined
   /** Every task whose command, restore or fetch may write `file` and ran at some point in [from, to]. */
-  writersDuring(file: string, from: number, to: number): string[]
+  writersDuring(
+    file: string,
+    from: number,
+    to: number,
+    /** Tasks that may write anywhere, whatever their reach says. */
+    anywhere?: (id: string) => boolean,
+  ): string[]
   /**
    * Whether any command, restore or fetch whose reach covers `dir` (one in
    * `dir` or a directory above it, or one reaching the workspace) was
@@ -183,9 +189,12 @@ export function commandWindows(): CommandWindows {
     onlyCachedDuring(file, from, to) {
       return reaching(file).every((w) => w.cached || !mayHaveWritten(w, file, from, to))
     },
-    writersDuring(file, from, to) {
+    writersDuring(file, from, to, anywhere) {
       const ids = new Set<string>()
       for (const w of reaching(file)) if (mayHaveWritten(w, file, from, to)) ids.add(w.id)
+      if (anywhere !== undefined)
+        for (const windows of byRoot.values())
+          for (const w of windows) if (w.from <= to && w.to >= from && anywhere(w.id)) ids.add(w.id)
       return [...ids]
     },
     reachedSince(dir, from, _to, anyRoots = false) {

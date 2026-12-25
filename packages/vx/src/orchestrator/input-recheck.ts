@@ -704,7 +704,8 @@ export function movedUpstreamOutput(
     if (keyedTasks !== undefined)
       outputLooks.set(keyedTasks, (outputLooks.get(keyedTasks) ?? 0) + rows.length)
     let moved = outputMoved(rows, by.node.projectDir, root, node, rewritten)
-    if (moved === undefined && from !== undefined) {
+    // Its own command may be there to add the file, and no sandbox tells.
+    if (moved === undefined && from !== undefined && !writesAnywhere(node)) {
       const claims = claimsOf(node, root)
       const nested = () => args.run.outputDirsWalledIn?.(by.node.projectDir) ?? []
       if (keyedTasks !== undefined)
@@ -719,8 +720,11 @@ export function movedUpstreamOutput(
         nested,
         servers: () => keyedTasks?.servers ?? [],
       }
-      for (const { file } of outputsAdded(rows, by.node, since))
-        if (claims?.(file) !== true) {
+      for (const { file, at } of outputsAdded(rows, by.node, since))
+        if (
+          claims?.(file) !== true &&
+          keyedTasks?.mayHaveAdded(args.run, by.node.id, file, at) !== true
+        ) {
           moved = { file, ctimeOnly: false }
           break
         }
@@ -934,6 +938,9 @@ function entriesOf(dir: string) {
     return []
   }
 }
+
+/** Whether nothing keeps the command of `node` from writing in another task's folder. */
+export const writesAnywhere = (node: TaskNode): boolean => node.config.exec?.sandbox === undefined
 
 /** The persistent tasks of `nodes`. */
 export const serversOf = (nodes: ReadonlyMap<string, TaskNode>): readonly TaskNode[] =>
