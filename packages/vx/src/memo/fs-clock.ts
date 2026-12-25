@@ -139,15 +139,25 @@ export function measureFsClockLag(dir: string, workspaceDir?: string): void {
     // unmeasured below: no lag, as before
   }
   const at = stampIn(dir)
-  if (at !== undefined) ms = Date.now() - at - stampGrainMs(at)
+  if (at !== undefined) ms = behind(at)
   // A cache dir on another file system (`cache.dir`, `VX_CACHE_DIR`) says
   // nothing of the clock that stamps the sources: ask theirs too.
   if (workspaceDir !== undefined && otherDevice(dir, workspaceDir)) {
     const there = stampIn(workspaceDir)
-    if (there !== undefined) ms = Math.max(ms, Date.now() - there - stampGrainMs(there))
+    if (there !== undefined) ms = Math.max(ms, behind(there))
   }
   setFsClockLag(ms)
   base = { wall: Date.now(), mono: performance.now() }
+}
+
+/**
+ * How far behind this process's clock a stamp just made says its disk is. A
+ * whole-second stamp hides up to its grain, so a difference within it says
+ * nothing; past it the lag may be all of it, and less let a window end early.
+ */
+function behind(at: number): number {
+  const ms = Date.now() - at
+  return ms - stampGrainMs(at) > FS_CLOCK_TICK_MS ? ms : 0
 }
 
 function otherDevice(a: string, b: string): boolean {

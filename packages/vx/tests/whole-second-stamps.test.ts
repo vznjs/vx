@@ -20,7 +20,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, setSystemTime, spyOn } from 'bun:test'
 import { Cache } from '../src/cache/index.js'
 import { lockfileClaim } from '../src/index.js'
-import { measureFsClockLag, setFsClockLag } from '../src/memo/fs-clock.js'
+import { measureFsClockLag, racyWindowMs, setFsClockLag } from '../src/memo/fs-clock.js'
 import { movedInput } from '../src/orchestrator/task-hash.js'
 import { FingerprintWatch } from '../src/orchestrator/fingerprint-watch.js'
 import { readClaimedFiles } from '../src/workspace/index.js'
@@ -321,4 +321,25 @@ describe("the lockfile claim's whole-second stamp", () => {
     stamp = SECOND + 7
     expect(await digestAfterRewrite()).toBe('AAAA')
   })
+})
+
+// The stamp's whole grain was taken off the measured lag, so a disk 3 s
+// behind counted as 1 s behind: a page changed in the second its build wrote
+// it was taken for the task's own.
+it.each([
+  ['3 s behind, an odd second', SECOND + 1000, 3000, 3000],
+  ['3 s behind, an even second', SECOND, 3000, 3000],
+  ['on time, late in the second', SECOND + 1000, 990, 0],
+])('a disk of whole seconds %s lags by what its stamp may hide', (_, at, ago, lag) => {
+  const real = fs.fstatSync
+  const stat = spyOn(fs, 'fstatSync').mockImplementation(((fd: number, o?: fs.StatOptions) =>
+    Object.assign(real(fd, o as never), { mtimeMs: at })) as typeof fs.fstatSync)
+  try {
+    setSystemTime(new Date(at + ago))
+    measureFsClockLag(root)
+    expect(racyWindowMs(at + 0.5, 50)).toBe(50 + lag)
+  } finally {
+    stat.mockRestore()
+    setFsClockLag(0)
+  }
 })
