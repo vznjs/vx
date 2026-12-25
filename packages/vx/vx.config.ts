@@ -20,8 +20,8 @@ const GITHUB_API = ['api.github.com', '127.0.0.2:443']
 // two main runs' own times, 20 runs each, the Linux work ended at 114
 // and 122 s for 133 and 145 s (2026-11-18).
 // 36 big ones, not 24: on crowded runners eight of 24 took 149 to 181 s of the
-// 180 s they may (2026-12-24).
-// The heaviest file (50 s) caps the biggest: a shard cannot hold less than one file.
+// 180 s they then had (2026-12-24).
+// The heaviest file (55 s) caps the biggest: a shard cannot hold less than one file.
 export const SHARD_SHAPE = '36x4,24x2,36x1'
 export const SHARD_COUNT = SHARD_SHAPE.split(',').reduce(
   (n, part) => n + Number(part.split('x')[0]),
@@ -126,8 +126,9 @@ const shardTask = (i: number, n = SHARD_COUNT, flags = '') => ({
     // worker beside two others, and 120 s there about every second run
     // (shard 4 and shard 6, 2026-12-14). The run's 2 minutes is a hang guard
     // these pass by nature.
-    // Three share a Mac's three cores: one took 168 to 178 s, and two passed 180 s (2026-12-24).
-    timeout: flags.includes('--platform') ? '5m' : '3m',
+    // Three share a Mac's three cores: one took 168 to 178 s, and two passed 180 s (2026-12-24),
+    // as two on a slow hosted Linux machine did.
+    timeout: '5m',
     ...(flags.includes('--platform') ? { platforms: MAC } : {}),
     env: {
       passThrough: [
