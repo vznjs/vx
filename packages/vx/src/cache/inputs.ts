@@ -243,8 +243,14 @@ export function filesToken(
   const unlisted = ignoredReach(plan, snapshot, { dir: args.projectDir, cache })
   const beside = unlisted.length === 0 ? '' : cache.unlistedRecords(args.projectDir, unlisted)
   if (beside === undefined) return undefined
-  return `${args.workspaceRoot}\0${filesMemoKey(args.projectDir, plan, args.ownOutputs, args.ownWorkspaceOutputs ?? [], args.nestedProjectDirs)}\0${digest}${beside === '' ? '' : `\0beside${beside}`}${ws}`
+  return `${args.workspaceRoot}\0${filesMemoKey(args.projectDir, plan, args.ownOutputs, args.ownWorkspaceOutputs ?? [], args.nestedProjectDirs)}\0${digest}${beside === '' ? '' : `${BESIDE}${beside}`}${ws}`
 }
+
+/** Opens the paths of a {@link filesToken} that git lists nothing for, each read from disk now. */
+const BESIDE = '\0beside\0'
+
+/** Whether `token` names such a path: every other part is the run's memory of git's answer. */
+export const readsDisk = (token: string): boolean => token.includes(BESIDE)
 
 /**
  * The `workspaceFiles` half of {@link filesToken}: '' for none, undefined when
@@ -265,7 +271,9 @@ function workspaceFilesToken(
   const beside = unlisted.length === 0 ? '' : cache.unlistedRecords(workspaceRoot, unlisted)
   if (beside === undefined) return undefined
   const digest = cache.declarationDigest(workspaceRoot, snapshot, key, plan.takes, plan.scan)
-  return digest === undefined ? undefined : `\0ws\0${key}\0${digest}${beside}`
+  return digest === undefined
+    ? undefined
+    : `\0ws\0${key}\0${digest}${beside === '' ? '' : `${BESIDE}${beside}`}`
 }
 
 interface WsPlan {

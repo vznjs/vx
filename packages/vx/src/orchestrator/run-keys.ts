@@ -11,7 +11,7 @@
 
 import { readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
-import type { GitFilesCache } from '../cache/index.js'
+import { type GitFilesCache, readsDisk } from '../cache/index.js'
 import type { TaskNode } from '../graph/index.js'
 import {
   expandEnvNames,
@@ -117,6 +117,8 @@ export interface RunKeysAt {
   token: string | undefined
   /** The tasks no token names: their keys are derived every run. */
   unvouched: readonly string[]
+  /** Whether a files token read the disk (`readsDisk`), so asked again may differ. */
+  live: boolean
   /**
    * The token less each node's files, and each node's files token, when a
    * remembered graph fixes every edge and config (`graph`): an edit then
@@ -164,6 +166,7 @@ export function runKeysToken(args: RunKeysArgs): RunKeysAt | undefined {
   }
   const filesAt: number[] = []
   const unvouched: string[] = []
+  let live = false
   for (const node of args.nodes.values()) {
     const cfg = node.config
     const inputs = cfg.inputs
@@ -200,6 +203,7 @@ export function runKeysToken(args: RunKeysArgs): RunKeysAt | undefined {
             gitFilesCache: args.gitFilesCache,
           })
           token = full === undefined ? '' : xxh3hex(full)
+          live ||= full !== undefined && readsDisk(full)
           byDeclared.set(declared, token)
         }
         files = token
@@ -225,6 +229,7 @@ export function runKeysToken(args: RunKeysArgs): RunKeysAt | undefined {
     id: `\0run\0${selection}`,
     token: unvouched.length > 0 ? undefined : xxh3hex(parts.join('\0')),
     unvouched,
+    live,
   }
   if (graph !== undefined) {
     let delta: { global: string; files: Map<string, string> } | undefined
@@ -361,9 +366,11 @@ export function readRunDelta(
 
 /**
  * Whether the tokens still name what they did: a file that came while the keys
- * were derived is in them, and deleted again it would name them.
+ * were derived is in them, and deleted again it would name them. Only a `live`
+ * token can have moved: the check is a second walk of every task.
  */
 export function stillNamed(args: RunKeysArgs, at: RunKeysAt): boolean {
+  if (!at.live) return true
   const now = runKeysToken(args)
   if (now === undefined || now.token !== at.token) return false
   const files = now.delta?.().files

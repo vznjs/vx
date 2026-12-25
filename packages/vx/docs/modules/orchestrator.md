@@ -4510,6 +4510,7 @@ export interface RunKeysAt {
   id: string
   token: string | undefined // undefined where a task is unvouched
   unvouched: readonly string[] // tasks no token names, derived every run
+  live: boolean // a files token read the disk (`readsDisk`), so asked again may differ
   delta?: () => { global: string; files: Map<string, string> }
 }
 export interface RunDerivation {
@@ -4598,7 +4599,8 @@ export function codeIdentity(): string
 
 - `stillNamed` — asked before either row is written: whether the tokens,
   taken again, are the same. A file that came while the keys were derived is
-  in them, and deleted again it would name them.
+  in them, and deleted again it would name them. True unasked unless a token
+  is `live`: a second walk of every task took two hashes more per project.
 
 Group keys are not stored: execute-task derives them on demand.
 

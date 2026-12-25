@@ -1552,6 +1552,9 @@ export function filesToken(
     | 'gitFilesCache'
   >,
 ): string | undefined
+// Whether that token names a path git lists nothing for, read from disk when asked;
+// the rest is the run's memory of git's answer, the same asked twice.
+export const readsDisk: (token: string) => boolean
 
 // `inputs`, the task's own `inputs` (`files` under `projectDir`,
 // `workspaceFiles` under `workspaceRoot`): an output directory linked into
