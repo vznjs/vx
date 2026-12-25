@@ -2870,6 +2870,19 @@ const lsFilesCmd = (cwd: string, paths: readonly string[]): string[] => [
   ...paths,
 ]
 
+/**
+ * Whether `cwd` lies below a folder whose `.git` git passes by, no repository
+ * (a fixture's lone `HEAD`). The one above answers there: `./` in that folder
+ * itself, untracked, and nothing further down.
+ */
+function belowPassedBy(cwd: string): boolean {
+  const from = realpathSync(cwd)
+  const facts = repoFacts(from)
+  if (facts === null) return false
+  const top = path.resolve(from, facts.prefix.replace(/[^/]+/g, '..'))
+  return nestedRepoOf(from, top) !== undefined
+}
+
 function lsFilesResult(
   cwd: string,
   exitCode: number,
@@ -2884,6 +2897,15 @@ function lsFilesResult(
   refuseUnopenedDirs(cwd, new TextDecoder().decode(stderr))
   const { text, undecodable } = decodeGitZ(stdout)
   const parsed = parseLsFilesOutput(text, undecodable)
+  if (
+    parsed.files.length === 0
+      ? belowPassedBy(cwd)
+      : parsed.files.includes('./') && !parsed.oids.has('./')
+  ) {
+    const found = walkFiles(cwd)
+    const ignored = checkIgnoreSync(cwd, found, true)
+    parsed.files = ignored === null ? found : found.filter((f) => !ignored.has(f))
+  }
   const nested = expandNestedRepos(cwd, parsed.files, parsed.gitlinks)
   parsed.files = nested.files
   parsed.undecodable.push(...nested.undecodable)

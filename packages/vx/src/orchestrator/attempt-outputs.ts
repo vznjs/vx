@@ -7,7 +7,15 @@
 
 import path from 'node:path'
 import { isLocalExecutor } from './local-executor.js'
-import { copyFileSync, lstatSync, lutimesSync, readdirSync, rmSync, type Stats } from 'node:fs'
+import {
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  lutimesSync,
+  readdirSync,
+  rmSync,
+  type Stats,
+} from 'node:fs'
 import {
   changedUnder,
   cleanOutputPaths,
@@ -2173,14 +2181,16 @@ export class OutputGuard {
   private async mayHaveMade(files: ReadonlyMap<string, Stats>): Promise<Map<string, boolean>> {
     const { workspaceRoot, gitFilesCache } = this.args.run
     const out = new Map<string, boolean>()
-    for (const [repo, index] of this.indexes) {
-      const held = [...files].filter(
-        ([abs]) => (gitFilesCache?.nestedRepo(path.dirname(abs)) ?? workspaceRoot) === repo,
-      )
-      if (held.length === 0) continue
-      for (const [abs, sure] of await index.mayHaveMade(workspaceRoot, new Map(held)))
-        out.set(abs, sure)
+    const held = new Map<string, Map<string, Stats>>()
+    for (const [abs, st] of files) {
+      const nested = gitFilesCache?.nestedRepo(path.dirname(abs))
+      const repo = nested !== undefined && this.indexes.has(nested) ? nested : workspaceRoot
+      held.set(repo, (held.get(repo) ?? new Map<string, Stats>()).set(abs, st))
     }
+    for (const [repo, of] of held)
+      for (const [abs, sure] of (await this.indexes.get(repo)?.mayHaveMade(workspaceRoot, of)) ??
+        [])
+        out.set(abs, sure)
     return out
   }
 
@@ -2210,7 +2220,8 @@ export class OutputGuard {
     this.indexes.set(run.workspaceRoot, new IndexWatch(git))
     for (const dir of dirs) {
       const nested = git.watchNested(dir, run.workspaceRoot)
-      if (nested !== undefined && !this.indexes.has(nested.repo))
+      // A `.git` with no index is no repository of theirs: the one above holds the files.
+      if (nested !== undefined && !this.indexes.has(nested.repo) && existsSync(nested.file))
         this.indexes.set(nested.repo, new IndexWatch(git, nested.file))
     }
     for (const index of this.indexes.values()) index.start()
