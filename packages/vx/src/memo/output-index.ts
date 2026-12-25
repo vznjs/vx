@@ -144,16 +144,17 @@ interface StampedRow extends OutputFileRow {
 const inItsSecond = (s: Stats, now: number): boolean =>
   stampGrainMs(s.ctimeMs) !== 0 && s.ctimeMs >= now - racyWindowMs(s.ctimeMs, 0)
 
-/** `r` stamped as `s` in its own second, with the bytes' hash; unstamped where there is none. */
-function racyRow(r: OutputFileRow, abs: string, s: Stats): StampedRow {
+/** `r` stamped as `s` in its own second, with the bytes' hash; undefined where there is none. */
+function racyRow(r: OutputFileRow, abs: string, s: Stats, bytes?: string): StampedRow | undefined {
   const racyDigest = digestOrAbsent(abs, s.size)
-  if (racyDigest === undefined) return r
+  if (racyDigest === undefined) return undefined
   return {
     ...r,
     ino: s.ino,
     ctimeMs: Math.floor(s.ctimeMs),
     stampMtimeMs: s.mtimeMs,
     racyDigest,
+    ...(bytes !== undefined ? { bytes } : {}),
   }
 }
 
@@ -228,6 +229,7 @@ export class OutputIndex {
    * outputs with no statement (`stampedRowsOf`). Dropped with the rows.
    */
   private readonly stamped = new Map<string, readonly OutputFileRow[]>()
+  private readonly racy = new Map<string, ReadonlyMap<string, StampedRow>>()
   /**
    * The rows a save just committed, by hash, until its stamps take them: the
    * read back cost ~50 µs a save on a cold run's main thread (0.4 s at
@@ -753,9 +755,9 @@ export class OutputIndex {
    * restore left the tree equal to the entry. `dated` holds the mtime a restore
    * left each file with. A file whose size, mode or mtime differs, or whose
    * whole-second ctime is still racy, stays unstamped, so a later write is
-   * never vouched for; a racy one's bytes' hash answers this run's own checks,
-   * or no dependant of a task just built was saved there. Written with the snapshots in one transaction. `seen`:
-   * on a share whose times move by themselves, `seenOutputs`' answer.
+   * never vouched for; `takeRacy` answers those, by their bytes' hash, for this
+   * run's own checks: no dependant of a task just built was saved there. Written with the
+   * snapshots in one transaction. `seen`: on a share whose times move by themselves, `seenOutputs`' answer.
    */
   recordOutputStamps(
     hash: string,
@@ -774,7 +776,7 @@ export class OutputIndex {
     }
     const rows = current ?? this.rowsOf(hash)
     const stamps = new Map<string, [number, number, number]>()
-    // Young on a whole-second file system: this run's own checks only.
+    // Young on a whole-second file system: this run's own checks only (`vouch`).
     const racy = new Map<string, StampedRow>()
     const now = Date.now()
     for (const e of rows) {
@@ -795,18 +797,22 @@ export class OutputIndex {
           // gets no stamp; a sub-second ctime is trusted.
           if (!inItsSecond(s, now))
             stamps.set(e.path, [s.ino, Math.floor(s.ctimeMs), Math.floor(s.mtimeMs)])
-          else racy.set(e.path, racyRow(e, abs, s))
+          else {
+            const row = racyRow(e, abs, s, seen?.get(abs)?.digest)
+            if (row !== undefined) racy.set(e.path, row)
+          }
         }
       } catch {
         // gone: left unstamped
       }
     }
     if (stamps.size > 0) this.pendingStamps.set(hash, stamps)
+    if (racy.size > 0) this.racy.set(hash, racy)
     this.stamped.set(
       hash,
       rows.map((r): StampedRow => {
         const t = stamps.get(r.path)
-        if (t === undefined) return racy.get(r.path) ?? r
+        if (t === undefined) return r
         const bytes = seen?.get(rowPath(r.path, projectDir, workspaceRoot))?.digest
         return {
           ...r,
@@ -834,6 +840,23 @@ export class OutputIndex {
     return alike ? saved.rows : undefined
   }
 
+  /** The rows `recordOutputStamps` found in their own second, by path, once: `vouch` them when the entry holds their bytes. */
+  takeRacy(hash: string): ReadonlyMap<string, StampedRow> | undefined {
+    const racy = this.racy.get(hash)
+    this.racy.delete(hash)
+    return racy
+  }
+
+  /** Hold `hash`'s `rows` as this run's checks ask them. */
+  vouch(hash: string, rows: ReadonlyMap<string, StampedRow>): void {
+    const now = this.stamped.get(hash)
+    if (now !== undefined)
+      this.stamped.set(
+        hash,
+        now.map((r) => rows.get(r.path) ?? r),
+      )
+  }
+
   /** `hash`'s files as they are on a share: what `recordOutputStamps` stamps there. */
   async seenOutputs(
     hash: string,
@@ -851,37 +874,36 @@ export class OutputIndex {
   /**
    * Stamp `hash`'s files by the rows this process saved, for the run's own
    * re-checks only: the store's rows are another checkout's save of the same
-   * bytes (`recordOutputStamps` answered them, the caller compared).
+   * bytes (`recordOutputStamps` answered them). Taken before the caller
+   * compares the bytes; the function answered holds them once they are alike.
    */
   stampOwnRows(
     hash: string,
     own: readonly OutputFileRow[],
     projectDir: string,
     workspaceRoot: string,
-  ): void {
+  ): () => void {
     const now = Date.now()
-    this.stamped.set(
-      hash,
-      own.map((r): StampedRow => {
-        if (r.path.endsWith('/') || r.mode === LINK_MODE) return r
-        const abs = rowPath(r.path, projectDir, workspaceRoot)
-        const s = lstatOrAbsent(abs)
-        if (
-          s === undefined ||
-          s.size !== r.size ||
-          !modeMatches(s.mode, r.mode) ||
-          !datedAt(s, r.mtimeMs)
-        )
-          return r
-        if (inItsSecond(s, now)) return racyRow(r, abs, s)
-        return {
-          ...r,
-          ino: s.ino,
-          ctimeMs: Math.floor(s.ctimeMs),
-          stampMtimeMs: Math.floor(s.mtimeMs),
-        }
-      }),
-    )
+    const rows = own.map((r): StampedRow => {
+      if (r.path.endsWith('/') || r.mode === LINK_MODE) return r
+      const abs = rowPath(r.path, projectDir, workspaceRoot)
+      const s = lstatOrAbsent(abs)
+      if (
+        s === undefined ||
+        s.size !== r.size ||
+        !modeMatches(s.mode, r.mode) ||
+        !datedAt(s, r.mtimeMs)
+      )
+        return r
+      if (inItsSecond(s, now)) return racyRow(r, abs, s) ?? r
+      return {
+        ...r,
+        ino: s.ino,
+        ctimeMs: Math.floor(s.ctimeMs),
+        stampMtimeMs: Math.floor(s.mtimeMs),
+      }
+    })
+    return () => void this.stamped.set(hash, rows)
   }
 
   /**

@@ -317,7 +317,8 @@ export class LocalMemo implements StoreMemo {
 
   /**
    * Whether the stored entry's files hold the bytes these rows' files have
-   * here; the store sets it. Asked only where another checkout re-saved a key.
+   * here; the store sets it. Asked where another checkout re-saved a key, and
+   * of files still in the second they were written on a whole-second disk.
    */
   storedHere:
     | ((
@@ -335,11 +336,19 @@ export class LocalMemo implements StoreMemo {
   ): Promise<void> | undefined {
     const dated = this.datedMtimes.get(hash)
     this.datedMtimes.delete(hash)
-    const stamp = (seen?: ReadonlyMap<string, SeenBytes>): void => {
+    const stamp = (seen?: ReadonlyMap<string, SeenBytes>): Promise<void> | undefined => {
       const own = this.outputs.recordOutputStamps(hash, projectDir, workspaceRoot, dated, seen)
       if (own !== undefined) this.resaved.set(hash, own)
+      const racy = this.outputs.takeRacy(hash)
+      if (racy === undefined || own !== undefined) return undefined
+      // Hashed before this look: a rewrite since the entry took the bytes is in neither.
+      return this.storedHere?.(hash, [...racy.values()], (rel) =>
+        rowPath(rel, projectDir, workspaceRoot),
+      ).then((same) => {
+        if (same) this.outputs.vouch(hash, racy)
+      })
     }
-    if (!timesMayMove(workspaceRoot)) return void stamp()
+    if (!timesMayMove(workspaceRoot)) return stamp()
     return this.outputs.seenOutputs(hash, projectDir, workspaceRoot, dated).then(stamp)
   }
 
@@ -371,8 +380,9 @@ export class LocalMemo implements StoreMemo {
     if (own === undefined) return undefined
     this.resaved.delete(hash)
     const fileOf = (rel: string): string => rowPath(rel, projectDir, workspaceRoot)
+    const hold = this.outputs.stampOwnRows(hash, own, projectDir, workspaceRoot)
     return this.storedHere?.(hash, own, fileOf).then((same) => {
-      if (same) this.outputs.stampOwnRows(hash, own, projectDir, workspaceRoot)
+      if (same) hold()
     })
   }
 

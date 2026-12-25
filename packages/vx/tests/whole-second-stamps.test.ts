@@ -240,7 +240,7 @@ describe('a whole-second stamp', () => {
       const rows = memo.stampedRowsOf('c1')!
       return outputHeld(rows[0]!, out, fs.lstatSync(out), rows)
     }
-    void memo.recordOutputStamps('c1', proj, root)
+    await memo.recordOutputStamps('c1', proj, root)
     expect(held()).toBe(true)
     // A same-size rewrite later in the second keeps every stat field.
     writeFileSync(out, 'BBBB')
@@ -249,9 +249,12 @@ describe('a whole-second stamp', () => {
     expect(memo.loadOutputFilesBatch(['c1']).get('c1')![0]!.ino).toBeUndefined()
     // The same where another checkout saved the key meanwhile.
     const { outputs } = memo as unknown as { outputs: OutputIndex }
-    outputs.stampOwnRows('c1', memo.loadOutputFilesBatch(['c1']).get('c1')!, proj, root)
+    outputs.stampOwnRows('c1', memo.loadOutputFilesBatch(['c1']).get('c1')!, proj, root)()
     expect(held()).toBe(true)
     writeFileSync(out, 'CCCC')
+    expect(held()).toBe(false)
+    // Written over after the save packed it, before the stamp: not the entry's.
+    await memo.recordOutputStamps('c1', proj, root)
     expect(held()).toBe(false)
   })
 

@@ -1205,8 +1205,14 @@ export class KeyedTasks {
 
   /** The tasks whose command may have written `file`, an output of `id`, at `at`. */
   private writersOf(run: RunContext, id: string, file: string, at: number): string[] {
-    return (run.commandWindows?.writersDuring(file, at, at + FS_CLOCK_TICK_MS) ?? []).filter(
+    // A whole-second stamp stands for any moment of its second; `id` itself
+    // ended before its files were stamped.
+    const grainMs = stampGrainMs(at)
+    return (
+      run.commandWindows?.writersDuring(file, at, at + FS_CLOCK_TICK_MS + grainMs) ?? []
+    ).filter(
       (w) =>
+        !(w === id && grainMs > 0) &&
         this.nodes.get(w)?.config.exec?.persistent === undefined &&
         // Its own save found the change: not its command's, however close behind it.
         !(w === id && this.lostOutputs.has(id)),
