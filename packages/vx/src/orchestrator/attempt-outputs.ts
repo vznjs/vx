@@ -282,8 +282,8 @@ export class OutputGuard {
   private moved: string | undefined
   /** Ones git laid its own version of over a user's edit, while the command ran. */
   private readonly thrownAway = new Set<string>()
-  /** Tells what git wrote from what the command did, while it runs. */
-  private index: IndexWatch | undefined
+  /** Tell what git wrote from what the command did, while it runs: one for each repository that may hold its outputs, by its root. */
+  private readonly indexes = new Map<string, IndexWatch>()
   /** A committed file changed after the key was taken and before the command. */
   private late: string | undefined
   /** The committed files `noteLeft` judged, as it found them; `bytes` where times move by themselves (`timesMayMove`). */
@@ -2058,9 +2058,8 @@ export class OutputGuard {
       asked.set(abs, was)
       made.set(abs, st)
     }
-    if (made.size > 0 && this.index !== undefined) {
-      for (const abs of made.keys()) if (this.nestedDir(path.dirname(abs))) made.delete(abs)
-      const may = await this.index.mayHaveMade(run.workspaceRoot, made)
+    if (made.size > 0 && this.indexes.size > 0) {
+      const may = await this.mayHaveMade(made)
       for (const abs of made.keys()) if (!may.has(abs)) asked.delete(abs)
       // Of any version: `git checkout branch -- file` lays another than it held.
       for (const abs of await this.laidByGit(may)) asked.set(abs, undefined)
@@ -2122,9 +2121,8 @@ export class OutputGuard {
       if (is.oid !== had) added.set(abs, is.oid)
     }
     // Another version than the command wrote: the next one starts from it.
-    if (laid.size > 0 && this.index !== undefined)
-      for (const abs of await this.laidByGit(await this.index.mayHaveMade(run.workspaceRoot, laid)))
-        this.thrownAway.add(abs)
+    if (laid.size > 0 && this.indexes.size > 0)
+      for (const abs of await this.laidByGit(await this.mayHaveMade(laid))) this.thrownAway.add(abs)
     // Staged by the command, which wrote on after it, not taken from another
     // branch (`git checkout branch -- file`) nor merged by a pull.
     if (added.size > 0) {
@@ -2140,9 +2138,19 @@ export class OutputGuard {
     return out
   }
 
-  /** Whether `dir` lies in a submodule, whose index `IndexWatch` does not watch. */
-  private nestedDir(dir: string): boolean {
-    return this.args.run.gitFilesCache?.nestedRepo(dir) !== undefined
+  /** `IndexWatch.mayHaveMade`, each file asked of the repository that holds it (a submodule's own). */
+  private async mayHaveMade(files: ReadonlyMap<string, Stats>): Promise<Map<string, boolean>> {
+    const { workspaceRoot, gitFilesCache } = this.args.run
+    const out = new Map<string, boolean>()
+    for (const [repo, index] of this.indexes) {
+      const held = [...files].filter(
+        ([abs]) => (gitFilesCache?.nestedRepo(path.dirname(abs)) ?? workspaceRoot) === repo,
+      )
+      if (held.length === 0) continue
+      for (const [abs, sure] of await index.mayHaveMade(workspaceRoot, new Map(held)))
+        out.set(abs, sure)
+    }
+    return out
   }
 
   /**
@@ -2165,17 +2173,21 @@ export class OutputGuard {
     if (git === undefined || (this.starts?.size ?? 0) === 0) return
     const { node, run } = this.args
     const dirs = new Set([node.projectDir])
-    // Root outputs may lie in a repository of their own (`docs`).
-    for (const abs of this.starts!.keys())
-      if (!abs.startsWith(node.projectDir + path.sep)) dirs.add(path.dirname(abs))
-    for (const dir of dirs) git.watchNested(dir, run.workspaceRoot)
-    this.index = new IndexWatch(git)
-    this.index.start()
+    // Outputs may lie in a repository of their own (`docs`), inside the project too.
+    for (const abs of this.starts!.keys()) dirs.add(path.dirname(abs))
+    this.indexes.clear()
+    this.indexes.set(run.workspaceRoot, new IndexWatch(git))
+    for (const dir of dirs) {
+      const nested = git.watchNested(dir, run.workspaceRoot)
+      if (nested !== undefined && !this.indexes.has(nested.repo))
+        this.indexes.set(nested.repo, new IndexWatch(git, nested.file))
+    }
+    for (const index of this.indexes.values()) index.start()
   }
 
   /** Whether its outputs are its own is judged: git's index is watched no longer. */
   unwatch(): void {
-    this.index?.stop()
+    for (const index of this.indexes.values()) index.stop()
   }
 
   /** Whether the command itself runs `git add`: git came after the file, the second time in a row for one key. */

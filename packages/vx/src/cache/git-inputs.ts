@@ -2309,12 +2309,13 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     return this.top === null ? undefined : nestedRepoOf(dir, this.top)
   }
 
-  /** `indexMoved` looks at the index of `dir`'s own repository too, where it has one. */
-  watchNested(dir: string, workspaceRoot: string): void {
+  /** `indexMoved` looks at the index of `dir`'s own repository too, where it has one: that repository and its index. */
+  watchNested(dir: string, workspaceRoot: string): { repo: string; file: string } | undefined {
     const repo = nestedRepoOf(dir, workspaceRoot)
-    if (repo === undefined) return
+    if (repo === undefined) return undefined
     const file = path.join(gitFolderOf(repo), 'index')
     if (!this.nestedIndexes.has(file)) this.nestedIndexes.set(file, indexStampOf(file))
+    return { repo, file }
   }
 
   /**
@@ -2352,8 +2353,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    * The index as it lies: which one it is, and when (ms) git began it (0
    * where the disk keeps no such time) and put it there.
    */
-  indexNow(): { id: string; from: number; to: number } | undefined {
-    const st = this.listedIndex === undefined ? undefined : lstatOrAbsent(this.listedIndex.file)
+  indexNow(file = this.listedIndex?.file): { id: string; from: number; to: number } | undefined {
+    const st = file === undefined ? undefined : lstatOrAbsent(file)
     if (st === undefined) return undefined
     const { ino, birthtimeMs: from, ctimeMs: to } = st
     return { id: `${ino}:${from}:${to}`, from, to }

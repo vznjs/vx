@@ -33,11 +33,15 @@ export class IndexWatch {
   private watcher: FSWatcher | undefined
   private timer: ReturnType<typeof setInterval> | undefined
 
-  constructor(private readonly git: GitFilesCache) {}
+  /** `file`: the index of the repository to watch, the workspace's unless told. */
+  constructor(
+    private readonly git: GitFilesCache,
+    private readonly file = git.indexFile(),
+  ) {}
 
   start(): void {
     this.stop()
-    const file = this.git.indexFile()
+    const { file } = this
     if (file === undefined) return
     // Only Linux tells each rename; elsewhere, and with no watch to be had, a look now and then.
     if (process.platform === 'linux')
@@ -77,7 +81,7 @@ export class IndexWatch {
 
   look(told = false): void {
     const at = Date.now()
-    const index = this.git.indexNow()
+    const index = this.git.indexNow(this.file)
     if (index === undefined) return
     let last = this.seen.at(-1)
     if (last?.id !== index.id) {
@@ -105,11 +109,11 @@ export class IndexWatch {
     if (this.watcher === undefined) return undefined
     let fd: number
     try {
-      fd = openSync(this.git.indexFile()!, 'r')
+      fd = openSync(this.file!, 'r')
     } catch {
       return undefined
     }
-    if (this.git.indexNow()?.id === id) return fd
+    if (this.git.indexNow(this.file)?.id === id) return fd
     closeSync(fd)
     return undefined
   }

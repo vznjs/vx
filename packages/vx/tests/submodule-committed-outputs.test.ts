@@ -192,6 +192,41 @@ it(
   TIMEOUT,
 )
 
+for (const [what, repo, page] of [
+  ['a package', 'packages/a', 'dist/x'],
+  ['a root output', 'docs', 'api.md'],
+  ["a package's own folder", 'packages/a/docs', 'api.md'],
+] as const)
+  it(
+    `another branch's page, taken over the build's in a submodule under ${what}, is not saved`,
+    async () => {
+      const command = `cp src/x ../../${repo}/${page}; if [ ! -e ../../tried ]; then touch ../../tried; git -C ../../${repo} checkout -q other -- ${page}; fi`
+      const outputs = {
+        'packages/a': `{ files: ['dist/**'] }`,
+        'packages/a/docs': `{ files: ['docs/**'] }`,
+        docs: `{ files: [], workspaceFiles: ['docs/**'] }`,
+      }[repo]
+      const a = { ...pkg, 'vx.config.mjs': task(command, outputs) }
+      if (repo === 'packages/a') await repoAt(repo, { ...a, [page]: 'other\n' })
+      else {
+        await repoAt(repo, { [page]: 'other\n' })
+        for (const [f, text] of Object.entries(a)) await Bun.write(at(`packages/a/${f}`), text)
+      }
+      git(at(repo), 'branch', 'other')
+      await Bun.write(at(`${repo}/${page}`), 'x\n')
+      git(at(repo), 'commit', '-q', '-am', 'mine')
+      await commitAll()
+      await Bun.write(at('packages/a/src/x'), 'y\n')
+      expect(run('a#build')).toMatch(/1 not saved/)
+      expect(await read(`${repo}/${page}`)).toBe('other\n')
+      // The same work again: nothing of that build may answer it.
+      git(at(repo), 'checkout', '-q', 'HEAD', '--', page)
+      run('a#build')
+      expect(await read(`${repo}/${page}`)).toBe('y\n')
+    },
+    TIMEOUT,
+  )
+
 it(
   "git's old page, laid over the build's under a root output in a submodule, is not saved",
   async () => {
