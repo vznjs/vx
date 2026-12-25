@@ -1746,9 +1746,12 @@ class Extractor {
     err: NodeJS.ErrnoException,
   ): Promise<string | undefined> {
     if (err.code === 'EACCES') {
-      let near = path.dirname(dir)
-      while (absent(near) && path.dirname(near) !== near) near = path.dirname(near)
-      if (!this.reopen(near)) throw err
+      // The nearest standing folder, never one above the base: a cache store its
+      // owner made read-only stays so.
+      const top = path.resolve(base)
+      let near = path.dirname(path.resolve(dir))
+      while (near.startsWith(top + path.sep) && absent(near)) near = path.dirname(near)
+      if ((near !== top && !near.startsWith(top + path.sep)) || !this.reopen(near)) throw err
       return mkdir(dir, { recursive: true })
     }
     if (err.code !== 'EEXIST' && err.code !== 'ENOENT' && err.code !== 'ELOOP') throw err

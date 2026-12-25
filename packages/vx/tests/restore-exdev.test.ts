@@ -166,4 +166,17 @@ describe.skipIf(!otherFs || process.getuid?.() === 0)('a read-only folder on ano
     expect(readFileSync(path.join(out, 'a.txt'), 'utf8')).toBe('OLD-a.txt\n')
     expect(lstatSync(out).mode & 0o777).toBe(0o555)
   })
+  it('stays shut above the folder an artifact is unpacked into', async () => {
+    const at = path.join(out, 'tree')
+    const err = await extractArtifactStream(
+      streamOf(await artifact({ x: 'x' })),
+      at,
+      undefined,
+    ).then(
+      () => null,
+      (e: unknown) => e,
+    )
+    expect(String(err)).toContain('EACCES')
+    expect(existsSync(at)).toBe(false)
+  })
 })
