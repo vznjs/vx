@@ -219,6 +219,7 @@ import {
   detectCi,
 } from './run-context.js'
 import { startRemotePrefetch } from './remote-prefetch.js'
+import { type UpfrontKeys, upfrontKeys } from './upfront-keys.js'
 import {
   aboveUnheld,
   restoreTierExclusions,
@@ -1336,6 +1337,41 @@ async function runOnBus(
         gitFilesCache,
       ),
     )
+    // An empty local cache misses every probe: each task derives its key as it
+    // starts instead (~100 ms before a cold 1,090-package run's first spawn).
+    const remote = cache.hasRemote === true
+    const coldLocal =
+      shouldShortCircuit(nodes, policy) && (remote || cache === prepared.localCache)
+        ? prepared.localCache.holdsNothing()
+        : false
+    // Behind a remote, a server's dependants need their keys up front even
+    // on an empty store: the remote may hold them all, and then the server
+    // never starts (`held-servers.ts`).
+    const askForServers =
+      remote &&
+      policy.remoteRead &&
+      [...nodes.values()].some(
+        (n) => n.config.exec?.persistent !== undefined && !n.requested && n.surfaced !== true,
+      )
+    const placedElsewhere = [...placements.executors.values()].some(
+      (e) => e.capabilities?.remote === true,
+    )
+    // A task on another machine is done before its files are here only where
+    // its dependants' keys are taken: cold, each waited for a download.
+    const probesLocal =
+      (!coldLocal || askForServers || placedElsewhere) && shouldShortCircuit(nodes, policy)
+    let taken: Promise<UpfrontKeys> | undefined
+    const upfront = (): Promise<UpfrontKeys> =>
+      (taken ??= upfrontKeys({
+        nodes,
+        cache,
+        workspaceRoot,
+        claimedFiles: fingerprintWatch.names,
+        forwardArgs: options.forwardArgs,
+        nestedDirsByProject,
+        gitFilesCache,
+        hashCache,
+      }))
     // Remote only: background prefetches overlap remote-GET latency with
     // execution. The layer ingests hits locally and dedups, so execute-task's
     // `cache.get` awaits the in-flight promise (one GET per key).
@@ -1372,6 +1408,7 @@ async function runOnBus(
           nestedDirsByProject,
           gitFilesCache,
           hashCache,
+          ...(probesLocal ? { upfront } : {}),
           concurrency: options.downloadConcurrency ?? networkConcurrency(),
           remoteRead: policy.remoteRead,
           remoteWrite: policy.remoteWrite,
@@ -1386,35 +1423,11 @@ async function runOnBus(
       )
     } else earlyHeld.resolve(new Map())
 
-    // An empty local cache misses every probe: each task derives its key as it
-    // starts instead (~100 ms before a cold 1,090-package run's first spawn).
-    const remote = cache.hasRemote === true
-    const coldLocal =
-      shouldShortCircuit(nodes, policy) && (remote || cache === prepared.localCache)
-        ? prepared.localCache.holdsNothing()
-        : false
-    // Behind a remote, a server's dependants need their keys up front even
-    // on an empty store: the remote may hold them all, and then the server
-    // never starts (`held-servers.ts`).
-    let late: LateServers | undefined
-    const askForServers =
-      remote &&
-      policy.remoteRead &&
-      [...nodes.values()].some(
-        (n) => n.config.exec?.persistent !== undefined && !n.requested && n.surfaced !== true,
-      )
-    const placedElsewhere = [...placements.executors.values()].some(
-      (e) => e.capabilities?.remote === true,
-    )
     // A remote may still hold what an empty local store does not: the
     // prefetch asks it, and no confirmed miss warms the sandbox early.
+    let late: LateServers | undefined
     if (coldLocal && !remote && sandboxed.length > 0) prewarm()
-    else if (
-      // A task on another machine is done before its files are here only where
-      // its dependants' keys are taken: cold, each waited for a download.
-      (!coldLocal || askForServers || placedElsewhere) &&
-      shouldShortCircuit(nodes, policy)
-    ) {
+    else if (probesLocal) {
       shortCircuit = await step('vx:keys', () =>
         startLocalShortCircuit({
           nodes,
@@ -1430,6 +1443,7 @@ async function runOnBus(
           gitFilesCache,
           hashCache,
           concurrency,
+          upfront,
           settle: (keys) =>
             settleUnswept({
               localCache: prepared.localCache,
