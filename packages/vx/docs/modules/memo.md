@@ -369,7 +369,13 @@ its own ctime (`folderMovedMs`), and writes the folder above: a `chmod` does not
 ```ts
 export function writtenMs(file: string, st: Stats): number
 export function nameMoved(st: Stats): boolean
-export function folderMovedMs(dir: string, seen: Map<string, number>): number // a folder's last rename
+export function linkRelaid(file: string): void // a save made an absolute link relative
+export function linkRelaidMs(file: string): number | undefined // the ctime that left
+export function folderMovedMs(
+  dir: string,
+  seen: Map<string, number>,
+  look?: (dir: string) => Stats | undefined,
+): number // a folder's last rename
 // Looks at files and the folders they lie in, each once.
 export class FileLooks {
   constructor(root: string | undefined) // no folder from `root` up is looked at

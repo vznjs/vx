@@ -146,14 +146,15 @@ describe.skipIf(!available)('a file added to a dependency output', () => {
   }, 30_000)
 
   // A step after the build that says nothing of the file it adds: the dependant
-  // runs after it on every run, and reads the same each time.
+  // runs after it on every run, and reads the same each time. The link it lays
+  // again hides no stray.
   it('a file a step adds before the dependant starts costs no save, a stray beside it does', async () => {
     const stamp = `stamp: { dependsOn: ['lib#build'],
-      exec: { command: 'sleep 0.1; echo S > ../lib/dist/s; sleep 0.1' },
+      exec: { command: 'sleep 0.1; echo S > ../lib/dist/s; ln -sfn a ../lib/dist/cur; sleep 0.1' },
       inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: false }`
     const lib = await addProject(root, 'lib', {
       config: `export default { tasks: {
-        build: { exec: { command: 'mkdir -p dist && echo A > dist/a' },
+        build: { exec: { command: 'mkdir -p dist && echo A > dist/a && ln -sfn a dist/cur' },
           inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true },
         ${stamp}
       } }`,
@@ -198,7 +199,7 @@ describe.skipIf(!available)('a file added to a dependency output', () => {
     expect(status.filter((l) => l.includes('`packages/lib/dist/z`')).length).toBe(1)
     await writeFile(path.join(marks, 'go'), '')
     expect((await go(false))('app#build')).toBe('success')
-    expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('a\ns\n')
+    expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('a\ncur\ns\n')
   }, 30_000)
 
   // It is not looked at itself, as it may be there to add the file: what is

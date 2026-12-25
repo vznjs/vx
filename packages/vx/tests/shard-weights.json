@@ -102,7 +102,7 @@
   "carried-server-failed.test.ts": 3329,
   "cgroup.test.ts": 17,
   "changed-names.test.ts": 50,
-  "changed-while-it-ran.test.ts": 8496,
+  "changed-while-it-ran.test.ts": 12500,
   "check-binary-path.test.ts": 6,
   "ci-env-readers.test.ts": 2,
   "ci-output.test.ts": 5315,
