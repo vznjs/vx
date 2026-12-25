@@ -9,6 +9,8 @@ import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/pr
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
+import { localWorkspaceSource } from './helpers/local-workspace.js'
+import { pluginSource } from './helpers/plugin.js'
 import { gitIn, makeWorkspace } from './helpers/workspace.js'
 
 const BIN = path.resolve(import.meta.dir, 'helpers', 'vx-locked.ts')
@@ -111,6 +113,19 @@ it('an upstream edit, an env value, a config edit and a dirty edit each run what
   expect(await readFile(path.join(root, 'packages', 'b', 'out.txt'), 'utf8')).toBe('b3\n')
 }, 120_000)
 
+/** The keys a run derives, `edit`ed first. */
+async function derived(edit?: string, text = '', env: Record<string, string> = {}) {
+  if (edit !== undefined) await writeFile(path.join(root, 'packages', edit), text)
+  const p = Bun.spawnSync({
+    cmd: [process.execPath, BIN, 'run', 'build', '--all'],
+    cwd: root,
+    env: { ...process.env, NO_COLOR: '1', VX_DEBUG_TIMING: '1', ...env },
+  })
+  if (p.exitCode !== 0) throw new Error(p.stdout.toString() + p.stderr.toString())
+  const m = /^\s*task hash\s+\S+\s+(\d+)$/m.exec(p.stderr.toString())
+  return m === null ? 0 : Number(m[1])
+}
+
 // One edited file moved every key's token, so the whole graph was keyed
 // again: 22 ms of a 120 ms run at 200 tasks, where Turbo took 109
 // (2026-10-28). Only the edited task and the tasks folding its key derive.
@@ -124,20 +139,9 @@ it('an edit derives again only the keys it reaches', async () => {
   git('commit', '-qm', 'c')
   build()
   build()
-  const derived = async (edit: string, text: string): Promise<number> => {
-    await writeFile(path.join(root, 'packages', edit, 'src', 'x.txt'), text)
-    const p = Bun.spawnSync({
-      cmd: [process.execPath, BIN, 'run', 'build', '--all'],
-      cwd: root,
-      env: { ...process.env, NO_COLOR: '1', VX_DEBUG_TIMING: '1' },
-    })
-    if (p.exitCode !== 0) throw new Error(p.stdout.toString() + p.stderr.toString())
-    const m = /^\s*task hash\s+\S+\s+(\d+)$/m.exec(p.stderr.toString())
-    return m === null ? 0 : Number(m[1])
-  }
-  expect(await derived('b', 'b2\n')).toBe(1)
-  expect(await derived('c', 'c2\n')).toBe(1)
-  expect(await derived('a', 'a2\n')).toBe(2)
+  expect(await derived('b/src/x.txt', 'b2\n')).toBe(1)
+  expect(await derived('c/src/x.txt', 'c2\n')).toBe(1)
+  expect(await derived('a/src/x.txt', 'a2\n')).toBe(2)
   expect((await runs()).slice(3)).toEqual(['b', 'c', 'a', 'b'])
   // The keys an edit derived are the keys a full derivation makes: with the
   // memo gone, nothing runs.
@@ -148,15 +152,133 @@ it('an edit derives again only the keys it reaches', async () => {
   expect((await runs()).length).toBe(7)
 }, 120_000)
 
-it('a run with a keyless task remembers no keys', async () => {
+// One such task had every key of the run derived again, each run: 1,000
+// packages 0.53 s instead of 0.45 s over one `runtime: ['node -v']`.
+it.each([
+  ['a runtime input', "inputs: { files: ['src/**'], runtime: ['cat ../../probe'] },", 2, []],
+  ['no inputs', '', 1, ['a', 'b']],
+  ['a folder git ignores', "inputs: { files: ['src/**', 'pub/**'] },", 2, []],
+])(
+  'a task with %s is derived each run with what folds it alone',
+  async (_, inputs, own, again) => {
+    await writeFile(
+      path.join(root, 'packages/a/vx.config.mjs'),
+      `export default { tasks: { build: { ${inputs} exec: { command: 'cat pub/* > out.txt; echo a >> ../../runs.log' }, ${inputs === '' ? '' : "outputs: { files: ['out.txt'] }, cache: true"} } } }\n`,
+    )
+    await mkdir(path.join(root, 'packages/a/pub'))
+    await writeFile(path.join(root, 'packages/a/pub/p'), '1')
+    await writeFile(path.join(root, '.gitignore'), 'runs.log\nout.txt\nprobe\npub\n')
+    await writeFile(path.join(root, 'probe'), '1')
+    for (const name of ['c', 'd']) {
+      await mkdir(path.join(root, 'packages', name, 'src'), { recursive: true })
+      await writeFile(path.join(root, 'packages', name, 'package.json'), JSON.stringify({ name }))
+      await writeFile(path.join(root, 'packages', name, 'vx.config.mjs'), config(name))
+      await writeFile(path.join(root, 'packages', name, 'src/x.txt'), name)
+    }
+    git('add', '-A')
+    git('commit', '-qm', 'more')
+    build()
+    build()
+    const before = (await runs()).length
+    // a, which no memo names (with no inputs it has no key), and b over it.
+    expect(await derived()).toBe(own)
+    expect((await runs()).slice(before)).toEqual(again)
+    expect(await derived('c/src/x.txt', 'c2')).toBe(own + 1)
+    expect((await runs()).slice(before + again.length).toSorted()).toEqual([...again, 'c'])
+    // What the memo cannot name still moves the key.
+    await writeFile(path.join(root, 'probe'), '2')
+    const last = (await runs()).length
+    expect(await derived('a/pub/p', '2')).toBe(own)
+    expect((await runs()).slice(last)).toEqual(['a', 'b'])
+  },
+  120_000,
+)
+
+// Every lockfile plugin has a `key` hook: with one declared an edit had every
+// key derived again, 1,000 packages 1.0 s instead of 0.83 s.
+it('beside a key hook an edit derives again only what it reaches, and a new answer moves the keys', async () => {
   await writeFile(
-    path.join(root, 'packages', 'a', 'vx.config.mjs'),
-    `export default { tasks: { build: { exec: { command: 'echo a >> ../../runs.log' } } } }\n`,
+    path.join(root, '.vx/workspace.mjs'),
+    localWorkspaceSource(
+      [
+        pluginSource(
+          'answers',
+          "{ key: (task) => (task.projectName === 'a' ? { said: readFileSync('answer', 'utf8') } : undefined) }",
+        ),
+      ],
+      "import { readFileSync } from 'node:fs'\n",
+    ),
   )
-  git('commit', '-qam', 'keyless')
+  await writeFile(path.join(root, 'answer'), '1')
+  git('add', '-A')
+  git('commit', '-qm', 'plugin')
   build()
   build()
-  expect(runRows()).toEqual([])
+  expect(await derived('b/src/x.txt', 'b2')).toBe(1)
+  expect(await runs()).toEqual(['a', 'b', 'b'])
+  await writeFile(path.join(root, 'answer'), '2')
+  build()
+  expect((await runs()).slice(3)).toEqual(['a', 'b'])
+  // Beside an edit too, which takes the other keys as remembered.
+  await writeFile(path.join(root, 'answer'), '3')
+  await derived('b/src/x.txt', 'b3')
+  expect((await runs()).slice(5)).toEqual(['a', 'b'])
+}, 120_000)
+
+// An optional folder or file one package lacks (`public/**`, `.env.local`) had
+// every key of the run derived again: 1,000 packages 0.52 s instead of 0.45 s.
+it('a folder or file a package lacks is remembered as absent, and seen once it is there', async () => {
+  await writeFile(
+    path.join(root, 'packages/a/vx.config.mjs'),
+    config('a').replace("['src/**']", "['src/**', 'pub/**', '.env.local']"),
+  )
+  git('commit', '-qam', 'optional')
+  build()
+  build()
+  expect(await derived()).toBe(0)
+  await mkdir(path.join(root, 'packages/a/pub'))
+  expect(await derived('a/pub/p', '1')).toBe(2)
+  expect(await derived('a/.env.local', 'K=1')).toBe(2)
+  await rm(path.join(root, 'packages/a/.env.local'))
+  build()
+  expect(await runs()).toEqual(['a', 'b', 'a', 'b', 'a', 'b'])
+}, 120_000)
+
+// `a`'s probe puts the file there after the token called it absent: the keys
+// taken with it were remembered as those without it, and a run after it went
+// restored the build made with it.
+it('a file that comes while the keys are taken is not remembered as absent', async () => {
+  const pkg = path.join(root, 'packages/c')
+  await mkdir(path.join(pkg, 'src'), { recursive: true })
+  await writeFile(path.join(pkg, 'package.json'), JSON.stringify({ name: 'c' }))
+  await writeFile(
+    path.join(pkg, 'vx.config.mjs'),
+    config('c')
+      .replace("['src/**']", "['src/**', '.env.local']")
+      .replace('cat src/x.txt', 'cat src/x.txt $(ls .env.local 2>/dev/null)'),
+  )
+  await writeFile(path.join(pkg, 'src/x.txt'), 'c1\n')
+  await writeFile(
+    path.join(root, 'packages/a/vx.config.mjs'),
+    config('a').replace(
+      'inputs: {',
+      "inputs: { runtime: ['if [ -f ../../flag ]; then echo K > ../c/.env.local; fi; echo 1'],",
+    ),
+  )
+  await writeFile(path.join(root, '.gitignore'), 'runs.log\nout.txt\nflag\n.env.local\n')
+  git('add', '-A')
+  git('commit', '-qm', 'more')
+  const out = (): Promise<string> => readFile(path.join(pkg, 'out.txt'), 'utf8')
+  build()
+  build()
+  await writeFile(path.join(root, 'flag'), '')
+  await writeFile(path.join(pkg, 'src/x.txt'), 'c2\n')
+  build()
+  expect(await out()).toBe('c2\nK\n')
+  await rm(path.join(root, 'flag'))
+  await rm(path.join(pkg, '.env.local'))
+  build()
+  expect(await out()).toBe('c2\n')
 }, 60_000)
 
 it('an edit to the code that keeps its size and mtime moves the code identity', async () => {

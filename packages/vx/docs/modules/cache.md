@@ -1556,6 +1556,9 @@ export function filesToken(
     | 'gitFilesCache'
   >,
 ): string | undefined
+// Whether that token names a path git lists nothing for, read from disk when asked;
+// the rest is the run's memory of git's answer, the same asked twice.
+export const readsDisk: (token: string) => boolean
 
 // `inputs`, the task's own `inputs` (`files` under `projectDir`,
 // `workspaceFiles` under `workspaceRoot`): an output directory linked into
@@ -1809,9 +1812,10 @@ fold for a task's files without resolving them: the project's
 `filesDigest` (git-inputs.md), the workspace root and the declaration
 `resolveFiles` keys its own memo on, and for `workspaceFiles` the
 declaration and `declarationDigest` of the workspace paths its globs may
-take in (git-inputs.md). It is undefined for a declaration that names a
-gitignored path outright,
-and a partition holding anything the enumeration did not vouch for (a
+take in (git-inputs.md). A file or folder a declaration names outright
+that git lists nothing for is named by its own state: absent, or a
+file's stat. It is undefined where such a folder is there (what it holds
+has to be read), and for a partition holding anything the enumeration did not vouch for (a
 linked or undecodable file, a loose one within the racy window, or a
 path a run already marked changed that the partition lists or the
 declaration's globs take). `computeTaskHash` keys the fold memo on it

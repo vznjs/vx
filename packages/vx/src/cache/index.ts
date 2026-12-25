@@ -84,6 +84,7 @@ export {
   namedOutright,
   workspaceFilesReachInto,
   filesToken,
+  readsDisk,
   resolveInputs,
   type ResolveInputsArgs,
   resolveOutputTree,

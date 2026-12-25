@@ -401,13 +401,17 @@ describe('local cache short-circuit', () => {
 
   // A folder no task's inputs lie in is in no key, so the reader of its
   // producer keeps its place; through a link the folder is another.
-  for (const [out, link, early] of [
+  for (const [out, link, early, globs = `'${out}/**'`] of [
     ['packages/wapp/gen', undefined, false],
     ['shared/gen', 'packages/wapp', false],
     ['shared/gen', undefined, true],
+    // A `!` writes nothing, and each brace alternative has its own place.
+    ['shared/gen', undefined, true, "'shared/gen/**', '!**/*.map'"],
+    ['shared/gen', undefined, true, "'{shared,dist}/gen/**'"],
+    ['packages/wapp/gen', undefined, false, "'{dist,packages/wapp}/gen/**'"],
   ] as const)
     it(
-      `a producer of ${out}${link === undefined ? '' : ` (shared a link to ${link})`} ${early ? 'leaves its dependents in' : 'takes its dependents out of'} BOTH tiers`,
+      `a producer of ${globs}${link === undefined ? '' : ` (shared a link to ${link})`} ${early ? 'leaves its dependents in' : 'takes its dependents out of'} BOTH tiers`,
       async () => {
         // lib declares a WORKSPACE output (root-anchored, boundary-ignoring).
         //
@@ -426,7 +430,7 @@ describe('local cache short-circuit', () => {
               tasks: {
                 build: {
                   exec: { command: "mkdir -p ../../${out} && echo x > ../../${out}/g.txt" },
-                  inputs: { files: ['src/**'] }, outputs: { files: [], workspaceFiles: ['${out}/**'] }, cache: true,
+                  inputs: { files: ['src/**'] }, outputs: { files: [], workspaceFiles: [${globs}] }, cache: true,
                 },
               },
             }

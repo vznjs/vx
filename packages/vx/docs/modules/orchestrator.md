@@ -4508,7 +4508,9 @@ export interface RunKeys {
 }
 export interface RunKeysAt {
   id: string
-  token: string
+  token: string | undefined // undefined where a task is unvouched
+  unvouched: readonly string[] // tasks no token names, derived every run
+  live: boolean // a files token read the disk (`readsDisk`), so asked again may differ
   delta?: () => { global: string; files: Map<string, string> }
 }
 export interface RunDerivation {
@@ -4519,16 +4521,17 @@ export interface RunDerivation {
 export function runKeysToken(args: RunKeysArgs): RunKeysAt | undefined
 export function readRunKeys(
   args: RunKeysArgs,
-  at: { id: string; token: string },
+  at: Pick<RunKeysAt, 'id' | 'token'>,
 ): RunKeys | undefined
 export function readRunDelta(
   args: RunKeysArgs,
   at: RunKeysAt,
-): { derivation: RunDerivation; dirty: Set<string> } | undefined
+): { derivation: RunDerivation; dirty: Set<string>; edited: boolean } | undefined
+export function stillNamed(args: RunKeysArgs, at: RunKeysAt): boolean
 export function writeRunDelta(args: RunKeysArgs, at: RunKeysAt, derivation: RunDerivation): void
 export function writeRunKeys(
   args: RunKeysArgs,
-  at: { id: string; token: string },
+  at: Pick<RunKeysAt, 'id' | 'token'>,
   keys: RunKeys,
 ): void
 // The code that derives keys, as a stamp (orchestrator.md shares it).
@@ -4547,14 +4550,21 @@ export function codeIdentity(): string
   variables), then per task its id,
   project, edges, `requested`, resolved config hash, plugin key parts,
   output adders and files token's hash (`cache.md`, the fold memo's), and the
-  declared env values. When the nodes are a remembered graph no plugin
+  declared env values. When the nodes are a remembered graph no `graph` plugin
   or flag edited (`hashCache.graph`, graph-memo.md), that graph's token
   stands for each task's project, edges, config and adders, and a task
-  adds only its id, `requested` and files token hash. It answers undefined, and the run derives as
-  before, when there is no fold memo, or any task is keyless, has an
-  excluded upstream, declares `runtime` or `workspaceRuntime` inputs,
-  or has no files token (an untrusted input, an ignored path a
-  declaration reaches). A `workspaceFiles` declaration is in the files
+  adds only its id, `requested`, plugin key parts and files token hash. A
+  `key` hook edits no node but for those parts; while one unset the graph,
+  each edit beside a lockfile plugin derived every key again (1,000
+  packages: 1.0 s instead of 0.83 s, 2026-12-24). A task that is
+  keyless, declares `runtime` or `workspaceRuntime` inputs, or has no files
+  token (an untrusted input, a folder git ignores that a declaration names) is
+  `unvouched`: under a remembered graph it and what folds it are derived each
+  run, over the delta row, and the rest are read back. One `runtime` probe
+  had every key derived again (1,000 packages: 0.53 s instead of 0.45 s,
+  2026-12-24). It answers undefined, and the run derives as
+  before, when there is no fold memo, a task has an excluded upstream, or one
+  is unvouched and no graph is remembered. A `workspaceFiles` declaration is in the files
   token (`cache.md`): refused, every key of a repo whose tasks read a
   root `tsconfig.json` derived again on every no-op (vueuse: 107 of
   230 ms, 2026-11-10). So is a task with no input glob but an output
@@ -4576,24 +4586,29 @@ export function codeIdentity(): string
 
 - `readRunDelta` / `writeRunDelta` — a second row (`\0rund\0` + the
   selection hash), written beside the run row, read only when the run
-  row misses. It holds every key the last derivation made, in walk
+  row misses, and written again only when a files token moved (`edited`). It holds every key the last derivation made, in walk
   order, which became stable or uncached keys, and each task's files
   token hash, under the GLOBAL token: the token with each task's files
   token left out. It exists only under a remembered graph
   (`hashCache.graph`), where the global token names every edge and
   config. The stable and uncached verdicts read only what it names (the
   graph, configs, ignored outputs, claimed files), so they stand; the
-  dirty tasks are those whose files token moved and every task folding
+  dirty tasks are those whose files token moved, the unvouched, and every task folding
   one of theirs, and `rederiveKeys` (stable-keys.ts) derives just those,
   over their deps' keys, in the walk's order.
+
+- `stillNamed` — asked before either row is written: whether the tokens,
+  taken again, are the same. A file that came while the keys were derived is
+  in them, and deleted again it would name them. True unasked unless a token
+  is `live`: a second walk of every task took two hashes more per project.
 
 Group keys are not stored: execute-task derives them on demand.
 
 Tests: `tests/run-keys.test.ts` (a stored row is what the run uses; an
 upstream edit, env value, config edit outside the project's files, and a
 dirty edit each run what they reach; an edit derives only the keys it
-reaches, and they equal a full derivation's; a keyless task stores
-nothing); `tests/run-keys-token.test.ts` (a shared declaration taken
+reaches, and they equal a full derivation's; an unvouched task is derived
+with what folds it alone; an absent optional folder is remembered); `tests/run-keys-token.test.ts` (a shared declaration taken
 once; each distinct files token hashed once; each ingredient of a files
 token moves the token and the delta's files but not the global token; a
 row read back by place, and another node order is another row).
