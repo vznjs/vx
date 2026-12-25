@@ -266,7 +266,7 @@ async function popInBuild(): Promise<void> {
 /** `.gen` has the command add a line of its own to the page, `.t` stands in for the user, who types there. */
 const setUpPage = () =>
   setUp(
-    `{ exec: { command: 'cat src/a > out/list; [ ! -e .gen ] || echo gen >> out/page; [ ! -e .t ] || { rm .t; echo typed >> out/page; }' },
+    `{ exec: { command: '[ ! -e .tpop ] || { rm .tpop; git stash pop -q; }; cat src/a > out/list; [ ! -e .gen ] || echo gen >> out/page; [ ! -e .t ] || { rm .t; echo typed >> out/page; }' },
        inputs: { files: ['src/**'] }, outputs: { files: ['out/**'] }, cache: true }`,
     { 'src/a': 'a\n', 'out/list': 'a\n', 'out/page': 'page\n' },
   )
@@ -300,6 +300,31 @@ it(
   TIMEOUT,
 )
 
+it.each([
+  ['starts', popInBuild],
+  [
+    'runs its command',
+    async () => {
+      await Bun.write(at('.tpop'), '')
+      build()
+    },
+  ],
+])(
+  'text saved in a page during a first build is named after a stash popped as the next one %s',
+  async (_, pop) => {
+    await setUpPage()
+    await appendFile(at('out/page'), 'mine\n')
+    await Bun.write(at('.t'), '')
+    await buildOf('b')
+    stashPage()
+    await pop()
+    expect(await text('out/page')).toBe('page\nmine\ntyped\n')
+    expect(await buildOf('c')).toContain('.vx/cache/committed/replaced/out/page')
+    expect(await text('.vx/cache/committed/replaced/out/page')).toBe('page\nmine\ntyped\n')
+  },
+  TIMEOUT,
+)
+
 it(
   "text saved after a stash popped over the command's own lines is named",
   async () => {
@@ -329,7 +354,7 @@ it(
     stashPage()
     await popInBuild()
     await Bun.write(at('.gen'), '')
-    await buildOf('c')
+    expect(await buildOf('c')).not.toContain('is kept')
     expect(await text('out/page')).toBe('page\nmine\ngen\n')
   },
   TIMEOUT,
