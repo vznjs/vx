@@ -21,6 +21,7 @@ import { run } from './helpers/orchestrator.js'
 import { executeTask } from '../src/orchestrator/execute-task.js'
 import { startLocalShortCircuit } from '../src/orchestrator/local-shortcircuit.js'
 import { undeclaredWriteReach } from '../src/sandbox/index.js'
+import { relPosix } from '../src/util/index.js'
 import { createHashCache } from '../src/orchestrator/task-hash.js'
 import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
 
@@ -248,7 +249,7 @@ describe('the workspace listing after an uncached command in one project', () =>
     await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n*.log\n')
     gitIn(root)('add', '-A')
     gitIn(root)('commit', '-q', '-m', 'init')
-    await Bun.sleep(80)
+    await Bun.sleep(150)
     const cache = new GitFilesCache()
     await populateGitFilesCache(root, projects.map(at), cache, true)
     const spawns = spyOn(Bun, 'spawnSync')
@@ -265,8 +266,8 @@ describe('the workspace listing after an uncached command in one project', () =>
       })
       const by = (spawns.mock.calls as unknown as [{ cmd: string[]; cwd: string }][])
         .filter(([o]) => o.cmd.includes('ls-files'))
-        .map(([o]) => path.relative(root, o.cwd))
-      return { files: files.map((f) => path.relative(root, f)).sort(), by }
+        .map(([o]) => relPosix(root, o.cwd))
+      return { files: files.map((f) => relPosix(root, f)).sort(), by }
     }
     const ran = (p: string): void => {
       cache.delete(at(p))
@@ -283,6 +284,8 @@ describe('the workspace listing after an uncached command in one project', () =>
       await writeFile(at('lib/new.conf'), 'n')
       await writeFile(at('lib/nested/new.conf'), 'n')
       await rm(at('app/a.conf'))
+      // Its folder's change is older than the listing, not of one moment with it.
+      await Bun.sleep(150)
       ran('lib')
       ran('app')
       const now = [...all, 'packages/lib/new.conf', 'packages/lib/nested/new.conf']
@@ -314,7 +317,7 @@ describe('the workspace listing after an uncached command in one project', () =>
         files: ['shared/b.conf', 'shared/c.conf'],
         by: [''],
       })
-      await Bun.sleep(80)
+      await Bun.sleep(150)
       await writeFile(path.join(root, 'top.conf'), 't')
       ran('app')
       expect(await listed()).toEqual({
@@ -324,10 +327,10 @@ describe('the workspace listing after an uncached command in one project', () =>
       now.push('shared/c.conf', 'top.conf')
       // Into a folder git knew nothing of.
       await mkdir(path.join(root, 'shared', 'empty'))
-      await Bun.sleep(80)
+      await Bun.sleep(150)
       ran('app')
       expect(await listed()).toEqual({ files: now.sort(), by: [''] })
-      await Bun.sleep(80)
+      await Bun.sleep(150)
       ran('app')
       expect(await listed()).toEqual({ files: now, by: [] })
       await writeFile(path.join(root, 'shared', 'empty', 'd.conf'), 'd')
@@ -335,13 +338,13 @@ describe('the workspace listing after an uncached command in one project', () =>
       now.push('shared/empty/d.conf')
       expect(await listed()).toEqual({ files: now.sort(), by: [''] })
       // Rules edited in place move no folder.
-      await Bun.sleep(80)
+      await Bun.sleep(150)
       await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n*.log\ntop.conf\n')
       ran('app')
       now.splice(now.indexOf('top.conf'), 1)
       expect(await listed()).toEqual({ files: now, by: [''] })
       // Git cannot run in a project that is gone.
-      await Bun.sleep(80)
+      await Bun.sleep(150)
       await rm(at('app'), { recursive: true })
       ran('app')
       expect(await listed()).toEqual({ files: now, by: [''] })
