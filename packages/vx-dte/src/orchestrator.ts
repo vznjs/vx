@@ -1228,7 +1228,9 @@ export class Orchestrator extends RunReport<Worker> {
       const reads = (job.reads ?? []).map((d) => this.kept.get(d)!)
       // A copy it needs is made on no worker more: none to come can take it.
       const dead = reads.some((k) => k.dead !== undefined)
-      const own = dead || reads.some((k) => k.failed.size > 0) ? job.req.taskId : ''
+      const avoid = avoids.get(job.req.taskId)
+      const own =
+        dead || avoid !== undefined || reads.some((k) => k.failed.size > 0) ? job.req.taskId : ''
       const key = `${own}\0${need.platform}\0${need.above!.cores}\0${need.above!.memory}\0${need.above!.least}`
       let b = biggers.get(key)
       if (b !== undefined) return b
@@ -1250,6 +1252,8 @@ export class Orchestrator extends RunReport<Worker> {
         [...this.workers.values()].some(
           (a) =>
             !a.faulty &&
+            // The one a retry leaves takes it no more: waited for, no worker did (2026-12-25).
+            a.id !== avoid &&
             this.copyMs(job, a) < Infinity &&
             mine(a.platform) &&
             roomier(need, a.cores, a.memory),
