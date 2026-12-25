@@ -784,9 +784,11 @@ describe.skipIf(strace === null)('what vx asks the kernel once', () => {
       // Ten of them, clear of the nearest three (15 looks each).
       const looks = names.slice(0, 10).map((n) => path.join(root, 'packages', n, 'dist'))
       const most = Math.max(...looks.map((p) => on(calls, p).length))
-      // 8. Each reader of the request resolving every path for itself: 17.
+      // 8, and one before the save and one at the run's end: whether a file came
+      // beside its own meanwhile (`outputsAdded`). Each reader of the request
+      // resolving every path for itself: 17 and those.
       expect(most).toBeGreaterThan(0)
-      expect(most).toBeLessThanOrEqual(10)
+      expect(most).toBeLessThanOrEqual(12)
       expect(
         looks.flatMap((p) => on(calls, path.join(p, 'in'))).filter((c) => c === 'openat'),
       ).toEqual([])
