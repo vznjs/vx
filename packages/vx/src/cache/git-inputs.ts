@@ -739,6 +739,49 @@ function ancestorDirs(
 
 const namesOf = new WeakMap<readonly string[], readonly string[]>()
 
+interface Taken {
+  taken: readonly string[]
+  /** Those `names` says no of. */
+  unnamed: ReadonlySet<string>
+}
+const takenFrom = new WeakMap<
+  readonly string[],
+  { by: Map<(rel: string) => boolean, Taken>; held: number }
+>()
+
+/** The lists kept for one set of names hold at most this many times its length. */
+const TAKEN_HELD = 8
+
+/**
+ * The paths of `snapshot` a declaration takes, once per `takes` and names:
+ * each uncached command drops the ids and leaves the names, and its next key
+ * had run the globs over all of them again. `takes` and `names` read names
+ * alone, and are one pair for each list of entries.
+ */
+export function takenOf(
+  snapshot: readonly string[],
+  takes: (rel: string) => boolean,
+  scan: readonly string[] | null,
+  names: ((rel: string) => boolean) | undefined,
+): Taken {
+  const same = sameNames(snapshot)
+  let kept = takenFrom.get(same)
+  if (kept === undefined) takenFrom.set(same, (kept = { by: new Map(), held: 0 }))
+  let known = kept.by.get(takes)
+  if (known === undefined) {
+    const taken = (scan === null ? snapshot : startingWith(snapshot, scan)).filter(takes)
+    const unnamed = new Set(names === undefined ? [] : taken.filter((rel) => !names(rel)))
+    known = { taken, unnamed }
+    // `**/x` takes every path: one such list per package would hold the repository for each.
+    const size = taken.length + unnamed.size
+    if (kept.held + size <= TAKEN_HELD * snapshot.length) {
+      kept.held += size
+      kept.by.set(takes, known)
+    }
+  }
+  return known
+}
+
 /** The first folder above `rel`, from the root, that is in `folders`. */
 function folderIn(rel: string, folders: { has(dir: string): boolean }): string | undefined {
   for (let i = rel.indexOf('/'); i !== -1; i = rel.indexOf('/', i + 1)) {
@@ -2009,9 +2052,9 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     const now = Date.now()
     let joined = ''
     let refused = false
-    for (const rel of scan === null ? snapshot : startingWith(snapshot, scan)) {
-      if (!takes(rel)) continue
-      if (names?.(rel) === false) {
+    const { taken, unnamed } = takenOf(snapshot, takes, scan, names)
+    for (const rel of taken) {
+      if (unnamed.has(rel)) {
         // A plain file holds nothing: with `**/x`, any file edited anywhere moved the digest.
         const oid = oids?.get(base + rel)
         if (oid !== undefined ? !oid.startsWith('120000:') : this.isPlain(base + rel)) continue

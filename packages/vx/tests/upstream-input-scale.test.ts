@@ -423,6 +423,46 @@ it('a folder every task lists is asked for the run, not by each task again for i
   }
 })
 
+it('a save asks once whether a file its dependencies share is a link, not once for each', async () => {
+  root = await makeWorkspace({ prefix: 'vx-scale-' })
+  const N = 16
+  const names = Array.from({ length: N }, (_, i) => `p${i}`)
+  const lib = `exec: { command: 'true' }, inputs: { files: ['src/**'], workspaceFiles: ['shared/*'] },
+    outputs: { files: [] }`
+  for (const name of names)
+    await addProject(root, name, {
+      config: `export default { tasks: { build: { cache: true, ${lib} },
+        step: { dependsOn: ['build'], ${lib} } } }`,
+      files: { 'src/a': name },
+    })
+  // After uncached commands git's ids of the shared file are gone, and each build is asked about.
+  await addProject(root, 'app', {
+    config: `export default { tasks: { build: { cache: true,
+      dependsOn: ${JSON.stringify(names.flatMap((n) => [`${n}#build`, `${n}#step`]))}, ${lib} } } }`,
+    files: { 'src/a': 'app' },
+  })
+  await mkdir(path.join(root, 'shared'))
+  const shared = path.join(root, 'shared', 'a')
+  writeFileSync(shared, 'a')
+  gitInitCommit(root)
+  const go = async (): Promise<void> => {
+    const { ok } = await run({ cwd: root, tasks: ['app#build'] } as Parameters<typeof run>[0])
+    expect(ok).toBe(true)
+  }
+  await go()
+  writeFileSync(path.join(root, 'packages/app/src/a'), 'edited')
+  const stats = spyOn(fs, 'lstatSync')
+  try {
+    await go()
+    const asked = stats.mock.calls.filter(([p]) => p === shared).length
+    expect(asked).toBeGreaterThan(0)
+    // 29 here; with a look for a link at each task under the save: 61.
+    expect(asked).toBeLessThan(3 * N)
+  } finally {
+    stats.mockRestore()
+  }
+})
+
 it("a dependency's folder is left to an earlier look only where the run's end looks again", async () => {
   root = await makeWorkspace({ prefix: 'vx-scale-' })
   for (const p of ['lib', 'app', 'docs']) await addProject(root, p, { files: { 'src/a': p } })

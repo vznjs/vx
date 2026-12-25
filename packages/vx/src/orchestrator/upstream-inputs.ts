@@ -32,6 +32,7 @@ import {
   type DirReads,
   dirReads,
   type InputListing,
+  sameNames,
   SharedLooks,
   throughLooks,
   listAhead,
@@ -154,15 +155,20 @@ interface Keyed {
  * `lstatSync(file).ctimeMs`, or undefined when there is no file. A link
  * answers for what lies behind it too: the key folds the content it reaches.
  */
-type CtimeOf = (file: string) => number | undefined
+interface CtimeOf {
+  (file: string): number | undefined
+  /** Whether that look found a link; left out: look now. */
+  isLink?: (file: string) => boolean
+}
 
-const ctimeNow = (file: string): number | undefined => {
+const ctimeNow = (file: string, links?: Set<string>): number | undefined => {
   let st
   try {
     st = lstatSync(file)
   } catch {
     return undefined
   }
+  if (st.isSymbolicLink()) links?.add(file)
   if (!st.isSymbolicLink()) return writtenMs(file, st)
   try {
     return Math.max(st.ctimeMs, writtenMs(file, statSync(file)))
@@ -175,14 +181,17 @@ const ctimeNow = (file: string): number | undefined => {
 function ctimesOnce(root: string | undefined): CtimeOf {
   const ctimes = new Map<string, number | undefined>()
   const folders = root === undefined ? new Map<string, number>() : new Map([[root, 0]])
-  return (file) => {
+  const links = new Set<string>()
+  const ctimeOf: CtimeOf = (file) => {
     const had = ctimes.get(file)
     if (had !== undefined || ctimes.has(file)) return had
-    const own = ctimeNow(file)
+    const own = ctimeNow(file, links)
     const c = own && Math.max(own, folderMovedMs(path.dirname(file), folders))
     ctimes.set(file, c)
     return c
   }
+  ctimeOf.isLink = (file) => ctimeOf(file) !== undefined && links.has(file)
+  return ctimeOf
 }
 
 /** An entry this run saved here, for the look at what lies under it. */
@@ -1678,7 +1687,7 @@ async function movedFile(
       continue
     }
     // Git's list says what is a link: only a file it has no id for is asked.
-    if (oidOf(f)?.startsWith('120000:') ?? isLink(f)) {
+    if (oidOf(f)?.startsWith('120000:') ?? (ctimeOf.isLink ?? isLink)(f)) {
       const { id } = k.args.node
       const laid = (dir: string, ms: number): boolean =>
         k.args.run.commandWindows?.writerDuring(
@@ -1732,12 +1741,15 @@ function goneSinceKey(
     // stats only the paths it found.
     let seen = (k.gone ??= new WeakMap()).get(l)
     if (seen === undefined || seen.was !== was) {
-      const now = new Set(l.listed)
+      const now = nameSet(l.listed)
+      const base = l.root.endsWith(path.sep) ? l.root : l.root + path.sep
       const here = new Set(listed.files)
       const paths: string[] = []
       for (const rel of was) {
+        const abs = base + rel
+        // Before the globs: nearly every one, for each task a save asks about.
+        if (now.has(rel) && here.has(abs)) continue
         if (l.nested(rel) || !l.isInput(rel)) continue
-        const abs = path.resolve(l.root, rel)
         if (listed.output?.(abs) === true) continue
         // Git lists a tracked file that is gone from disk: gone since the key
         // only if its folder changed since (as `movedFile` asks), and not when it
@@ -1755,6 +1767,16 @@ function goneSinceKey(
     for (const abs of seen.paths) if (ctimeOf(abs) === undefined) return abs
   }
   return undefined
+}
+
+const nameSets = new WeakMap<readonly string[], ReadonlySet<string>>()
+
+/** The names of a listing as a set, once for the listings of the same names. */
+function nameSet(listed: readonly string[]): ReadonlySet<string> {
+  const names = sameNames(listed)
+  let set = nameSets.get(names)
+  if (set === undefined) nameSets.set(names, (set = new Set(names)))
+  return set
 }
 
 /** `look` for `k`'s added file, through what `reads` shares. */

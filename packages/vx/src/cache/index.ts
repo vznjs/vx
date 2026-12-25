@@ -139,6 +139,7 @@ export {
   writeBlobsTo,
   liesAsRecorded,
   recordedByGit,
+  sameNames,
   stagedOnly,
   writtenByGit,
   writeIndexBlobs,
