@@ -1,13 +1,18 @@
 // A committed output, or one a tool keeps, while something else happens to it:
 // text unstaged under the command, a retry, a folder deleted between two runs.
 
-import { mkdir, readFile, rm } from 'node:fs/promises'
+import { appendFile, mkdir, readFile, rm } from 'node:fs/promises'
 import { existsSync, readdirSync } from 'node:fs'
-import { expect, it } from 'bun:test'
+import { expect, it, spyOn } from 'bun:test'
+import { OutputGuard } from '../src/orchestrator/attempt-outputs.js'
+import type { Logger } from '../src/report/index.js'
 import { at, freshEach, HIT, root, TIMEOUT } from './helpers/committed-adder.js'
 import { workspaceWith, writeLocalWorkspace } from './helpers/local-workspace.js'
+import { run } from './helpers/orchestrator.js'
 import { vxSync } from './helpers/vx.js'
 import { git } from './helpers/workspace.js'
+
+const nullLogger: Logger = { status() {}, taskStdout() {}, taskStderr() {}, taskComplete() {} }
 
 freshEach()
 
@@ -236,6 +241,96 @@ it(
     build()
     await Bun.write(at('src/a'), 'b\n')
     expect(build()).not.toContain('not saved')
+  },
+  TIMEOUT,
+)
+
+/** A build during which, once its key is taken, a stash is popped. */
+async function popInBuild(): Promise<void> {
+  const { prepare } = OutputGuard.prototype
+  const spy = spyOn(OutputGuard.prototype, 'prepare').mockImplementation(function (
+    this: OutputGuard,
+    ...args
+  ) {
+    git(root, 'stash', 'pop', '-q')
+    return prepare.apply(this, args)
+  })
+  try {
+    await run({ cwd: root, tasks: ['build'], log: nullLogger })
+    expect(spy).toHaveBeenCalledTimes(1)
+  } finally {
+    spy.mockRestore()
+  }
+}
+
+/** `.gen` has the command add a line of its own to the page, `.t` stands in for the user, who types there. */
+const setUpPage = () =>
+  setUp(
+    `{ exec: { command: 'cat src/a > out/list; [ ! -e .gen ] || echo gen >> out/page; [ ! -e .t ] || { rm .t; echo typed >> out/page; }' },
+       inputs: { files: ['src/**'] }, outputs: { files: ['out/**'] }, cache: true }`,
+    { 'src/a': 'a\n', 'out/list': 'a\n', 'out/page': 'page\n' },
+  )
+const buildOf = async (src: string): Promise<string> => {
+  await Bun.write(at('src/a'), `${src}\n`)
+  return build()
+}
+/** Only the page is stashed: the source is committed, so the next build is no hit. */
+const stashPage = (): void => {
+  git(root, 'commit', '-q', '-m', 'source', 'src')
+  git(root, 'stash', '-q')
+}
+
+it(
+  'text saved in a page while a build ran stays after a stash popped as the next one starts',
+  async () => {
+    await setUpPage()
+    build()
+    await appendFile(at('out/page'), 'mine\n')
+    build()
+    await Bun.write(at('.t'), '')
+    await buildOf('b')
+    stashPage()
+    await popInBuild()
+    for (const src of ['c', 'd']) {
+      expect(await text('out/page')).toBe('page\nmine\ntyped\n')
+      await buildOf(src)
+    }
+    expect(await text('out/page')).toBe('page\nmine\ntyped\n')
+  },
+  TIMEOUT,
+)
+
+it(
+  "text saved after a stash popped over the command's own lines is named",
+  async () => {
+    await setUpPage()
+    await appendFile(at('out/page'), 'mine\n')
+    await Bun.write(at('.gen'), '')
+    for (const src of ['b', 'c', 'd']) await buildOf(src)
+    await rm(at('.gen'))
+    stashPage()
+    await popInBuild()
+    await Bun.write(at('.t'), '')
+    await buildOf('e')
+    expect(await buildOf('f')).toContain('.vx/cache/committed/replaced/out/page')
+    expect(await text('.vx/cache/committed/replaced/out/page')).toContain('typed')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a command adds its line to a page once after a stash popped as a build starts',
+  async () => {
+    await setUpPage()
+    await appendFile(at('out/page'), 'mine\n')
+    await Bun.write(at('.gen'), '')
+    await buildOf('b')
+    await rm(at('.gen'))
+    stashPage()
+    await popInBuild()
+    await Bun.write(at('.gen'), '')
+    await buildOf('c')
+    expect(await text('out/page')).toBe('page\nmine\ngen\n')
   },
   TIMEOUT,
 )
