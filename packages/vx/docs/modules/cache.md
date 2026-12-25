@@ -1505,8 +1505,9 @@ export interface DirReads {
   readonly stats: Map<string, Stats | undefined>
   readonly entries: Map<string, Dirent[]>
   readonly behind: Map<string, Promise<number>> // what a link leads to → the newest write behind it
+  readonly looks: SharedLooks | undefined // the looks these leave to earlier ones; undefined: none
 }
-export function dirReads(): DirReads
+export function dirReads(looks?: SharedLooks): DirReads
 export function listAhead(reads: DirReads): void // lists the folders a look stat'd: the next look at one unmoved lists none
 export function withDirReads<T>(reads: DirReads | undefined, fn: () => T): T
 

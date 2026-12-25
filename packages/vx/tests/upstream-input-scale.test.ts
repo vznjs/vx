@@ -10,13 +10,13 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, spyOn } from 'bun:test'
-import { addedInput, type InputListing } from '../src/cache/index.js'
+import { addedInput, GitFilesCache, type InputListing, resolveInputs } from '../src/cache/index.js'
 import type { TaskNode } from '../src/graph/index.js'
 import { commandWindows } from '../src/orchestrator/command-windows.js'
 import type { ExecuteArgs, RunContext } from '../src/orchestrator/execute-task.js'
 import { KeyedTasks } from '../src/orchestrator/upstream-inputs.js'
 import { run } from './helpers/orchestrator.js'
-import { addProject, makeWorkspace } from './helpers/workspace.js'
+import { addProject, gitInitCommit, makeWorkspace } from './helpers/workspace.js'
 import type { Logger } from '../src/report/index.js'
 
 let root: string | undefined
@@ -394,4 +394,108 @@ it('a run that saves nothing looks at no upstream inputs; one that may save stil
     starting.mockRestore()
     await rm(root, { recursive: true, force: true })
   }
+})
+
+it('a folder every task lists is asked for the run, not by each task again for its dependencies', async () => {
+  root = await makeWorkspace({ prefix: 'vx-scale-' })
+  const N = 16
+  const names = Array.from({ length: N }, (_, i) => `p${String(i).padStart(2, '0')}`)
+  for (const [i, name] of names.entries())
+    await addProject(root, name, {
+      config: `export default { tasks: { build: { cache: true, exec: { command: 'true' },
+        dependsOn: ${JSON.stringify(names.slice(0, i).map((n) => `${n}#build`))},
+        inputs: { files: ['src/**'], workspaceFiles: ['**/*.conf'] }, outputs: { files: [] } } } }`,
+      files: { 'src/a': name },
+    })
+  const docs = path.join(root, 'docs')
+  await mkdir(docs)
+  writeFileSync(path.join(docs, 'a.md'), 'a')
+  gitInitCommit(root)
+  const stats = spyOn(fs, 'lstatSync')
+  try {
+    expect((await run({ cwd: root, tasks: ['build'] } as Parameters<typeof run>[0])).ok).toBe(true)
+    const asked = stats.mock.calls.filter(([p]) => p === docs).length
+    expect(asked).toBeGreaterThan(0)
+    // Before the fix: 33 times.
+    expect(asked).toBeLessThan(N)
+  } finally {
+    stats.mockRestore()
+  }
+})
+
+it("a dependency's folder is left to an earlier look only where the run's end looks again", async () => {
+  root = await makeWorkspace({ prefix: 'vx-scale-' })
+  for (const p of ['lib', 'app', 'docs']) await addProject(root, p, { files: { 'src/a': p } })
+  gitInitCommit(root)
+  await Bun.sleep(50)
+  const at = (p: string): string => path.join(root!, 'packages', p)
+  const node = (p: string, deps: string[]): TaskNode =>
+    ({
+      id: `${p}#t`,
+      projectName: p,
+      projectDir: at(p),
+      taskName: 't',
+      config: {
+        exec: { command: 'true' },
+        inputs: { files: ['src/**'], workspaceFiles: ['**/*.conf'] },
+        outputs: { files: [] },
+      },
+      deps,
+      requested: false,
+    }) as unknown as TaskNode
+  const nodes = new Map(
+    [node('lib', []), node('app', ['lib#t'])].map((n): [string, TaskNode] => [n.id, n]),
+  )
+  const added = path.join(at('docs'), 'new.conf')
+  const looked = async (discard: boolean, remote: boolean) => {
+    const listedAt = Date.now()
+    const { files, listings } = await resolveInputs({
+      projectDir: at('lib'),
+      workspaceRoot: root!,
+      envSource: {},
+      inputs: { files: ['src/**'], workspaceFiles: ['**/*.conf'] },
+      ownOutputs: [],
+      nestedProjectDirs: [],
+      gitFilesCache: new GitFilesCache(),
+      workspaceFilesCache: new Map(),
+    })
+    const keyFiles = new Set(files)
+    const dropped: string[] = []
+    const run = {
+      workspaceRoot: root,
+      cacheDir: root,
+      cache: {
+        memo: { hashFile: async () => 'A' },
+        ...(discard ? { discard: async (hash: string) => void dropped.push(hash) } : {}),
+      },
+    }
+    const args = (id: string, executor = {}) =>
+      ({ node: nodes.get(id)!, run, executor }) as unknown as ExecuteArgs
+    // `lib` is dirty again at each ask: a command runs in it.
+    const windows = commandWindows()
+    const keyed = new KeyedTasks(nodes, 0, 0, windows)
+    keyed.dispatched(args('lib#t'))
+    keyed.ran(
+      args('lib#t'),
+      { facts: [], added: (quick) => addedInput(listings, keyFiles, listedAt, quick) },
+      listedAt,
+    )
+    windows.open('lib#t', at('lib'), 'project')
+    const app = args('app#t', remote ? { capabilities: { remote: true } } : {})
+    expect(await keyed.moved(app)).toBeUndefined()
+    // No command did: a person.
+    writeFileSync(added, 'x')
+    const found = (await keyed.moved(app))?.file
+    if (found === undefined) {
+      keyed.saved(app, 'h')
+      const log = { warn: () => {}, info: () => {}, status: () => {} } as unknown as Logger
+      await keyed.sweep(run as unknown as RunContext, log)
+    }
+    await rm(added)
+    await Bun.sleep(50)
+    return { found, dropped }
+  }
+  expect(await looked(true, false)).toEqual({ found: undefined, dropped: ['h'] })
+  expect(await looked(false, false)).toEqual({ found: added, dropped: [] })
+  expect(await looked(true, true)).toEqual({ found: added, dropped: [] })
 })

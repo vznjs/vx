@@ -4675,9 +4675,12 @@ export interface DirReads {
   readonly entries: Map<string, Dirent[]>
   /** What a link leads to → the newest write behind it (`behindSince`). */
   readonly behind: Map<string, Promise<number>>
+  /** The looks these leave to earlier ones; left out: none. */
+  readonly looks: SharedLooks | undefined
 }
 
-export const dirReads = (): DirReads => ({
+export const dirReads = (looks?: SharedLooks): DirReads => ({
+  looks,
   at: Date.now(),
   stats: new Map(),
   entries: new Map(),
