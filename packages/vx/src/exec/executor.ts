@@ -530,6 +530,12 @@ export interface ExecuteRequest {
    * so telemetry can sample its tree. Absent when nobody samples.
    */
   readonly onSpawn?: (pid: number) => void
+  /**
+   * For an executor that runs the command in this checkout: awaited once all
+   * is ready, right before the command starts. vx looks once more at the
+   * files a user may have saved meanwhile.
+   */
+  readonly beforeSpawn?: () => Promise<void>
   readonly sandbox?: ExecuteSandbox
   /**
    * The task holds vx's terminal (`exec.interactive` on a TTY): its stdio is

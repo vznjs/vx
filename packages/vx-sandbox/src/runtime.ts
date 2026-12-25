@@ -1725,6 +1725,7 @@ async function runSandboxedOnce(args: SandboxedRunArgs): Promise<AttemptResult> 
       observerSocket(wrapped),
       wrapped,
     )
+    await args.beforeSpawn?.()
     started = spawnAttempt(args, prepared.wrap, takeRecords, SandboxManager, start)
     if (!('result' in started)) ended = await awaitAttempt(args, started.spawned, tag)
   } catch (err) {

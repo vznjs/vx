@@ -144,6 +144,7 @@
   "sandbox-reports-it.unsafe.test.ts": 2941,
   "sandbox-run-direct.unsafe.test.ts": 23920,
   "sandbox-runtime.unsafe.test.ts": 16918,
+  "sandbox-save-before-start.unsafe.test.ts": 9000,
   "sandbox-scratch-probe.unsafe.test.ts": 597,
   "sandbox-session-guard.unsafe.test.ts": 3013,
   "sandbox-signal-notice.unsafe.test.ts": 544,
