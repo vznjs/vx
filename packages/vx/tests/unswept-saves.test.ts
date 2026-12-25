@@ -1,7 +1,7 @@
 // An entry is looked at once more when its run ends (an input under it may
 // have moved after its save). Until then no other checkout takes it, and one a
 // killed run left is judged by the next run of the same checkout.
-import { existsSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
 import { readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { Database } from 'bun:sqlite'
@@ -132,7 +132,9 @@ it('what a killed run saved is not asked of a remote', async () => {
   // Killed before its look, however fast that came.
   const [file] = [...new Bun.Glob('vx/stores/*/store.db').scanSync({ cwd: `${root}-home` })]
   const db = new Database(`${root}-home/${file!}`)
-  db.query('UPDATE entries SET unswept = ?').run(JSON.stringify({ root, sinceMs }))
+  db.query('UPDATE entries SET unswept = ?').run(
+    JSON.stringify({ root: realpathSync(root), sinceMs }),
+  )
   db.close()
   await writeFile(
     at('.vx/workspace.mjs'),
