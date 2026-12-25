@@ -214,6 +214,10 @@ function foundCommitted(
 /** By run: the tasks whose command went on from what lay there, git's versions not laid. */
 const leftAsIs = new WeakMap<object, Set<string>>()
 
+/** What a save moves of a file; not its change time, which a sandbox's own hard links move. */
+const contentOf = (st: Pick<Stats, 'ino' | 'size' | 'mtimeMs'> | undefined): string =>
+  st === undefined ? '' : `${st.ino}:${st.size}:${st.mtimeMs}`
+
 /** vx's own work on the outputs, around a command that exited `exitCode`. */
 export async function outputsStep<T>(
   step: 'clean' | 'save',
@@ -654,11 +658,10 @@ export class OutputGuard {
       this.watchIndex()
     }
     if (attempt > 1) this.late = this.found.savedSince() ?? this.late
-    const lay = new Map(this.passedBy)
-    for (const [abs, { at }] of this.starts ?? []) {
-      const st = attempt > 1 ? heldStat(abs) : undefined
-      lay.set(abs, attempt > 1 ? (st === undefined ? '' : identityOf(st)) : (at ?? ''))
-    }
+    const lay = new Map<string, string>()
+    for (const abs of this.passedBy.keys()) lay.set(abs, contentOf(heldStat(abs)))
+    for (const [abs, { was }] of this.starts ?? [])
+      lay.set(abs, contentOf(attempt > 1 ? heldStat(abs) : was))
     this.again = lay.size > 0 ? () => this.lookAtChanged(lay, held) : undefined
     // What a dependant adds here survives the clean: stamped once it is
     // done, a file this run then leaves as it was is told from one it wrote
@@ -699,7 +702,7 @@ export class OutputGuard {
   ): Promise<void> {
     const changed = [...lay].flatMap(([abs, at]) => {
       const st = heldStat(abs)
-      return st === undefined || identityOf(st) === at ? [] : [abs]
+      return st === undefined || contentOf(st) === at ? [] : [abs]
     })
     if (changed.length === 0) return
     for (const [abs, start] of await this.committedStarts(false, held, undefined, changed)) {
