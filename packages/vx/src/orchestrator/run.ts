@@ -2156,6 +2156,7 @@ async function runOnBus(
                   )
                 : []),
             ]),
+            ...(late === undefined ? {} : { promoted: late.promoted }),
           }
         : {}),
     })

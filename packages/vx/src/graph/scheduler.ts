@@ -152,6 +152,11 @@ export interface ScheduleOptions {
    */
   heldServers?: ReadonlyMap<string, Promise<readonly string[]>>
   /**
+   * Tasks found to be hits while a held server still waits: each is in the
+   * caller's `restoreTier` by then, and is restored without the server.
+   */
+  promoted?: readonly Promise<readonly string[]>[]
+  /**
    * Asked of a hit restored before its deps ended, once they all have and
    * before its dependants start: a dep may have written over what it restored.
    */
@@ -385,6 +390,15 @@ class GraphRun {
             () => this.answer(id, []),
           )
       }
+      for (const found of this.options.promoted ?? [])
+        void found.then(
+          (ids) => {
+            if (this.resolved || ids.length === 0) return
+            this.promote(ids)
+            this.tick()
+          },
+          () => {},
+        )
       // A stop reaches the scheduler through a completion, and a held server
       // waiting on the remote has none: the run waited out the remote's answer.
       this.options.watchServers?.(() => {
@@ -1053,6 +1067,13 @@ class GraphRun {
   // already queued, running or done: pushed again, it ran twice.
   private answer(id: string, found: readonly string[]): void {
     if (this.resolved || !this.unanswered.delete(id)) return
+    this.promote(found)
+    if (found.length > 0) this.idleWith(id)
+    if (this.heldReady.delete(id)) this.execReady.push(id)
+    this.tick()
+  }
+
+  private promote(found: readonly string[]): void {
     for (const d of found) {
       if (this.options.restoreTier?.has(d) !== true) continue
       this.restoreTier!.add(d)
@@ -1070,9 +1091,6 @@ class GraphRun {
       this.restoreReady.push(d)
       this.readyAt.set(d, performance.now())
     }
-    if (found.length > 0) this.idleWith(id)
-    if (this.heldReady.delete(id)) this.execReady.push(id)
-    this.tick()
   }
 
   // Idle as `idleServers` finds it, through the unrequested groups and servers
