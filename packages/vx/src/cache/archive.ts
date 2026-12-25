@@ -2158,7 +2158,8 @@ class Extractor {
   }
 
   private reopen(dir: string): boolean {
-    if (this.reopened.has(dir)) return false
+    // Open already: a rename that ran beside the one that opened it goes again.
+    if (this.reopened.has(dir)) return true
     const st = lstatOrAbsent(dir)
     if (st?.isDirectory() !== true || st.uid !== process.getuid?.()) return false
     if ((st.mode & 0o300) === 0o300) return false

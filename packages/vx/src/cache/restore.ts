@@ -779,19 +779,20 @@ async function copyTree(
     await assertWritten(to)
     return n
   }
-  const copy = async (to: string, rel: string): Promise<number> => {
-    try {
-      return await write(to, rel)
-    } catch (err) {
+  // Again, once the folder it was refused by is open.
+  const opened =
+    <T>(to: string, act: () => Promise<T>) =>
+    (err: unknown): Promise<T> => {
       if (
         (err as NodeJS.ErrnoException).code !== 'EACCES' ||
         !src.reopens ||
         !reopen(path.dirname(to))
       )
         throw err
-      return await write(to, rel)
+      return act()
     }
-  }
+  const copy = (to: string, rel: string): Promise<number> =>
+    write(to, rel).catch(opened(to, () => write(to, rel)))
   // A file left in place that already holds the entry's bytes stays, its
   // mtime with it, as the extractor keeps one: rewritten, a hit over an
   // unchanged tree dated every output now (a noop's restore rewrote dist/).
@@ -891,9 +892,12 @@ async function copyTree(
     const laid = links.filter(
       ([rel]) => !keptLinks.has(rel) && (replaced.has(rel) || !goneSince(rel)),
     )
-    await settleEach(laid, ([rel, to]) =>
-      symlink(to, target(rel)).then(() => inPlace(rel), written(rel)),
-    )
+    await settleEach(laid, ([rel, to]) => {
+      const at = target(rel)
+      return symlink(to, at)
+        .catch(opened(at, () => symlink(to, at)))
+        .then(() => inPlace(rel), written(rel))
+    })
     if (src.swapped()) throw new ArtifactVanishedError(hash)
     // The caller asks of each file whether it was saved since it was laid.
     const filesOf = dated.laid === undefined ? undefined : new Map<string, string[]>()
@@ -910,16 +914,7 @@ async function copyTree(
       const place = placeOf(rel)
       const temp = temps.get(rel)!
       await renameNew(temp, place)
-        .catch((err: unknown) => {
-          // A folder built read-only (`chmod -R a-w dist`), as a write opens one.
-          if (
-            (err as NodeJS.ErrnoException).code !== 'EACCES' ||
-            !src.reopens ||
-            !reopen(path.dirname(place))
-          )
-            throw err
-          return renameNew(temp, place)
-        })
+        .catch(opened(place, () => renameNew(temp, place)))
         .catch(renamedIn(temp, rel))
       landed.push(rel)
       for (const file of filesOf?.get(rel) ?? []) dated.laid!(placeOf(file))
