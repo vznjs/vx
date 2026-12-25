@@ -39,6 +39,7 @@ export function localExecutor(): TaskExecutor {
         // Below the floor (1.4.5) a Bun may lack it; vx only warns there.
         if (typeof Bun.unsafe.setJITPolicy === 'function') Bun.unsafe.setJITPolicy(1)
       }
+      if (req.sandbox === undefined && req.beforeSpawn !== undefined) await req.beforeSpawn()
       // A stop that landed before the spawn (during the output clean, the
       // request's build) leaves nothing to kill yet: a command spawned now
       // runs after the teardown swept the run's children, and held the run
@@ -67,6 +68,7 @@ export function localExecutor(): TaskExecutor {
       }
       return runSandboxed({
         ...common,
+        ...(req.beforeSpawn !== undefined ? { beforeSpawn: req.beforeSpawn } : {}),
         envDefine: req.envDefine,
         baseAllowRead: req.sandbox.baseAllowRead,
         baseDenyRead: req.sandbox.baseDenyRead,

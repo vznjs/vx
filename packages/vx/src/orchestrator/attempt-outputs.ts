@@ -295,6 +295,8 @@ export class OutputGuard {
   private readonly indexes = new Map<string, IndexWatch>()
   /** A committed file changed after the key was taken and before the command. */
   private late: string | undefined
+  /** Looks at the committed files once more, as `prepare` left them (`lookAgain`). */
+  private again: (() => Promise<void>) | undefined
   /** The committed files `noteLeft` judged, as it found them; `bytes` where times move by themselves (`timesMayMove`). */
   private judged: Map<string, { id: string; bytes?: string | undefined }> = new Map()
   /** What someone wrote here while the command ran elsewhere (`keptEdit`): theirs, never noted as the task's. */
@@ -652,6 +654,12 @@ export class OutputGuard {
       this.watchIndex()
     }
     if (attempt > 1) this.late = this.found.savedSince() ?? this.late
+    const lay = new Map(this.passedBy)
+    for (const [abs, { at }] of this.starts ?? []) {
+      const st = attempt > 1 ? heldStat(abs) : undefined
+      lay.set(abs, attempt > 1 ? (st === undefined ? '' : identityOf(st)) : (at ?? ''))
+    }
+    this.again = lay.size > 0 ? () => this.lookAtChanged(lay, held) : undefined
     // What a dependant adds here survives the clean: stamped once it is
     // done, a file this run then leaves as it was is told from one it wrote
     // (`upstreamUnsure`).
@@ -664,6 +672,43 @@ export class OutputGuard {
           : (this.wsStampedBefore ?? (await stampWorkspaceOutputs(wsCleanArgs)))
       notePreRun(args, new Map([...(proj ?? []), ...(ws ?? [])]))
     }
+  }
+
+  /**
+   * For the executor, as the command is about to start: building its sandbox
+   * takes up to half a second, and a user's save in it, taken for the
+   * command's own write, was thrown away by the next run. Undefined where
+   * there is nothing to look at. Once: a sandbox may start the command twice.
+   */
+  get lookAgain(): (() => Promise<void>) | undefined {
+    if (this.again === undefined) return undefined
+    return async () => {
+      const look = this.again
+      this.again = undefined
+      await look?.()
+    }
+  }
+
+  /**
+   * The committed files that no longer are as they `lay`: saved by a user,
+   * over a page an earlier task laid too.
+   */
+  private async lookAtChanged(
+    lay: ReadonlyMap<string, string>,
+    held: ReadonlyMap<string, string> | undefined,
+  ): Promise<void> {
+    const changed = [...lay].flatMap(([abs, at]) => {
+      const st = heldStat(abs)
+      return st === undefined || identityOf(st) === at ? [] : [abs]
+    })
+    if (changed.length === 0) return
+    for (const [abs, start] of await this.committedStarts(false, held, undefined, changed)) {
+      this.starts!.set(abs, start)
+      this.passedBy.delete(abs)
+      this.passedAsGits.delete(abs)
+    }
+    if (this.policy.maxAttempts > 1) this.late = this.found.savedSince() ?? this.late
+    noteRunning(this.args.run.workspaceRoot, this.args.node.id, this.starts!)
   }
 
   /** The command starts, or is over: what it writes in another repository is its output too. */
@@ -1213,27 +1258,31 @@ export class OutputGuard {
   /**
    * The committed files under the outputs as the command is about to find
    * them. One a task before this one laid (`laid`) is theirs while a note says so.
+   * `only`: just these.
    */
   private async committedStarts(
     cleaned: boolean,
     held: ReadonlyMap<string, string> | undefined,
     laid: ((abs: string) => boolean) | undefined,
+    only?: readonly string[],
   ): Promise<NonNullable<OutputGuard['starts']>> {
     const { node, run } = this.args
     const starts: NonNullable<OutputGuard['starts']> = new Map()
     const git = run.gitFilesCache
     if (git === undefined) return starts
     const { outputs, wsOutputs } = this.policy
-    const found = cleaned
-      ? this.committedKept
-      : [
-          ...(outputs.length > 0 ? await resolveOutputs(this.cleanArgs) : []).filter(
-            this.cleanArgs.committed,
-          ),
-          ...(wsOutputs.length > 0 ? await resolveWorkspaceOutputs(this.wsCleanArgs) : []).filter(
-            this.wsCleanArgs.committed,
-          ),
-        ]
+    const found =
+      only ??
+      (cleaned
+        ? this.committedKept
+        : [
+            ...(outputs.length > 0 ? await resolveOutputs(this.cleanArgs) : []).filter(
+              this.cleanArgs.committed,
+            ),
+            ...(wsOutputs.length > 0 ? await resolveWorkspaceOutputs(this.wsCleanArgs) : []).filter(
+              this.wsCleanArgs.committed,
+            ),
+          ])
     const now = unvouched(this.args, found)
     const theirs = wroteBefore(this.args)
     for (const abs of found) {
@@ -1303,10 +1352,12 @@ export class OutputGuard {
         born: st.birthtimeMs,
       })
     }
-    for (const [base, globs] of [
-      [node.projectDir, outputs],
-      [run.workspaceRoot, wsOutputs],
-    ] as const) {
+    for (const [base, globs] of only !== undefined
+      ? []
+      : ([
+          [node.projectDir, outputs],
+          [run.workspaceRoot, wsOutputs],
+        ] as const)) {
       const { positive, negative } = splitNegations(globs)
       if (positive.length === 0) continue
       const mine = anyTaskGlob(asTrees(positive))
