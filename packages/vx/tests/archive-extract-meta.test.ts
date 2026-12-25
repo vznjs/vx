@@ -23,6 +23,7 @@ import path from 'node:path'
 import { afterAll, describe, expect, it } from 'bun:test'
 import {
   ArchiveSecurityError,
+  Dated,
   extractArtifactStream,
   packArtifact,
   scanArtifact,
@@ -255,4 +256,25 @@ describe('a sidecar that lies about its stat', () => {
     ])
     await expect(scanArtifact(streamOf(tar))).rejects.toBeInstanceOf(ArchiveSecurityError)
   })
+})
+
+it('each file a folder laid whole brings is told to the caller', async () => {
+  const root = fresh()
+  const tar = await bareTar([
+    { name: 'outputs/dist/a', size: 1, body: 'a' },
+    { name: 'outputs/dist/sub/b', size: 1, body: 'b' },
+  ])
+  const laid: string[] = []
+  const dated = new Dated(undefined, undefined, (abs) => laid.push(path.relative(root, abs)))
+  await extractArtifactStream(
+    streamOf(tar),
+    root,
+    root,
+    undefined,
+    undefined,
+    root,
+    undefined,
+    dated,
+  )
+  expect(laid.sort()).toEqual(['dist/a', 'dist/sub/b'])
 })

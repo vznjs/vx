@@ -2087,7 +2087,7 @@ class Extractor {
       throw err
     }
     await settle(renames)
-    for (const [top, t] of this.trees) await this.placeTree(top, t, checked)
+    for (const [top, t] of this.trees) await this.placeTree(top, t, checked, dated)
     await this.assertLandedInside()
     this.trees.clear()
     this.staged.length = 0
@@ -2097,7 +2097,12 @@ class Extractor {
    * Rename a staged tree to the directory it stands for. Something made there
    * since staging takes the entries one by one instead.
    */
-  private async placeTree(top: string, t: Tree, checked: Set<string>): Promise<void> {
+  private async placeTree(
+    top: string,
+    t: Tree,
+    checked: Set<string>,
+    dated: Dated | undefined,
+  ): Promise<void> {
     await this.assertStillContained(t.base, path.dirname(top), checked)
     try {
       await renameNew(t.at, top).catch((err: unknown) => {
@@ -2105,6 +2110,8 @@ class Extractor {
           throw err
         return renameNew(t.at, top)
       })
+      if (dated?.laid !== undefined)
+        for (const s of this.staged) if (s.tree === top) dated.laid(s.target)
       return
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code
@@ -2118,7 +2125,9 @@ class Extractor {
       const dir = path.dirname(s.target)
       await this.makeDirIn(t.base, dir)
       await this.assertStillContained(t.base, dir, checked)
+      if (dated?.savedOver?.(s.target) === true) continue
       await this.renameInto(s.tmp, s.target)
+      dated?.laid?.(s.target)
     }
     await rm(t.at, { recursive: true, force: true })
   }

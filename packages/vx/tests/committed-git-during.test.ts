@@ -822,11 +822,21 @@ it(
   TIMEOUT,
 )
 
-it(
-  'a page saved while a hit is laid beside it stays, also in the next run',
-  async () => {
-    await adder('', 'cat src/a.txt > out/list')
+it.each([
+  ['beside it', false],
+  ['with its deleted folder', true],
+])(
+  'a page saved while a hit is laid %s stays, also in the next run',
+  async (_, gone) => {
+    await adder()
+    await Bun.write(
+      at('vx.config.mjs'),
+      `export default { tasks: { build: { exec: { command: 'mkdir -p made; cat src/a.txt > made/x; cat src/a.txt > out/list' },
+         inputs: { files: ['src/**'] }, outputs: { files: ['made/**', 'out/**'] }, cache: true } } }`,
+    )
+    await Bun.write(at('.gitignore'), '.vx/cache/\nmade/\n')
     await Bun.write(at('out/guide'), 'guide\n')
+    vxSync(root, ['lock'])
     git(root, 'add', '-A')
     git(root, 'commit', '-q', '-m', 'guide')
     const a = await Bun.file(at('src/a.txt')).text()
@@ -835,6 +845,7 @@ it(
     await Bun.write(at('src/a.txt'), a)
     build()
     await Bun.write(at('src/a.txt'), 'bb\n')
+    if (gone) await rm(at('out'), { recursive: true })
     const { restoreOutputs } = Cache.prototype
     const spy = spyOn(Cache.prototype, 'restoreOutputs').mockImplementation(async function (
       this: Cache,

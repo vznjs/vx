@@ -694,16 +694,17 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         ...(absent !== undefined ? { absent } : {}),
         ...dated,
         savedOver,
-        laid: (abs) => seen.has(abs) && seen.set(abs, idOf(abs)),
+        ...(seen.size > 0
+          ? { laid: (abs: string) => void (seen.has(abs) && seen.set(abs, idOf(abs))) }
+          : {}),
       })
       noteCommitted(
         args.run.workspaceRoot,
         committedAt.flatMap(({ abs, at, start }) => {
           const st = lstatOrAbsent(abs)
           if (st === undefined || kept.has(abs)) return []
-          // One of the entry's bytes is not written: saved since, it is asked of here
-          // alone. One that was not there the restore laid.
-          if (seen.get(abs) !== undefined && savedOver(abs)) return []
+          // One of the entry's bytes is not written: saved since, it is asked of here alone.
+          if (savedOver(abs)) return []
           if (identityOf(st) !== at) return [{ abs, start, left: 'laid' as const }]
           noteUndone(args.run.workspaceRoot, abs)
           return []
