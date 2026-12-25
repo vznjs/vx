@@ -420,9 +420,10 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
     ]
     // First: it dates a killed run's files back, which would read as a save below.
     await noteKept(args, hash)
+    // Finer than `identityOf`: a save in the millisecond a file was laid shares its whole-ms ctime.
     const idOf = (abs: string): string | undefined => {
       const st = lstatOrAbsent(abs)
-      return st === undefined ? undefined : identityOf(st)
+      return st === undefined ? undefined : `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`
     }
     const seen = new Map(mayHold.map((abs) => [abs, idOf(abs)]))
     // Saved while the restore ran, which takes a second over 4,000 files: the user's, as one saved right after it.
@@ -712,6 +713,13 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         args.run.gitFilesCache,
         taskPolicy(args).clearsAlone,
       )
+      if (kept.size > 0)
+        args.run.cache.memo.leaveUnstamped?.(hash, [
+          ...heldRels.filter((r) => kept.has(path.join(node.projectDir, r))),
+          ...heldWsRels
+            .filter((r) => kept.has(path.join(args.run.workspaceRoot, r)))
+            .map((r) => WORKSPACE_OUTPUT_PREFIX + r),
+        ])
       const git = args.run.gitFilesCache
       const out = goneOutputs({ node, ...args.run })
       if (committedAt.length + out.length > 0 && git !== undefined)
