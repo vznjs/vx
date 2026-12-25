@@ -132,7 +132,7 @@
   "colors.test.ts": 4,
   "command-windows-scale.test.ts": 337,
   "committed-case.test.ts": 21,
-  "committed-during-run.test.ts": 14000,
+  "committed-during-run.test.ts": 18000,
   "committed-git-during.test.ts": 38000,
   "committed-git-laid.test.ts": 34000,
   "committed-git.test.ts": 55000,
