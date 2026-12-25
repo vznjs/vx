@@ -1257,6 +1257,8 @@ export class KeyedTasks {
     rows: readonly OutputFileRow[],
     outcomeOf: (id: string) => TaskOutcome | undefined,
     folders: FolderOnce,
+    /** How far the disk's clock is ahead of this process's. */
+    aheadMs: number,
   ): { file: string; at: number } | undefined {
     const node = this.nodes.get(id)
     const endNs = outcomeOf(id)?.timing?.endNs
@@ -1272,9 +1274,16 @@ export class KeyedTasks {
     // One a task of the run may have written spares what is above that task: a
     // stranger's file beside it is said first.
     let back: { file: string; at: number } | undefined
-    for (const b of swappedSince(rows, node, since.root, doneAt(rows, since.from), folders)) {
-      if (this.writersOf(run, id, b.file, b.at).length === 0) return b
-      back ??= b
+    for (const b of swappedSince(
+      rows,
+      node,
+      since.root,
+      doneAt(rows, since.from + aheadMs),
+      folders,
+    )) {
+      const swap = { file: b.file, at: b.at - aheadMs }
+      if (this.writersOf(run, id, swap.file, swap.at).length === 0) return swap
+      back ??= swap
     }
     let own: ((file: string, at: number) => boolean) | undefined
     for (const added of outputsAdded(rows, node, since)) {
@@ -1304,6 +1313,7 @@ export class KeyedTasks {
     }
     const { memo } = run.cache
     const folders = new FolderOnce(run.workspaceRoot)
+    const aheadMs = asked.length > 0 ? diskAheadMs(run) : 0
     for (let i = 0; i < asked.length; i += OUTPUT_SWEEP_BATCH) {
       const batch = asked.slice(i, i + OUTPUT_SWEEP_BATCH)
       const stamped = new Map(batch.map((a) => [a.hash, memo.stampedRowsOf?.(a.hash)]))
@@ -1330,7 +1340,7 @@ export class KeyedTasks {
           moved.push({ id, file: abs, at: st?.ctimeMs ?? goneAt(abs) })
           break
         }
-        const added = this.addedOutput(run, id, rows, outcomeOf, folders)
+        const added = this.addedOutput(run, id, rows, outcomeOf, folders, aheadMs)
         if (added !== undefined) moved.push({ id, ...added })
       }
     }
@@ -1592,6 +1602,12 @@ function goneAt(file: string): number {
 }
 
 const clockDirOf = (run: RunContext): string => run.cacheDir ?? path.join(run.workspaceRoot, '.vx')
+
+/** How far the disk's clock is ahead of this process's (behind: negative), past a tick and what a coarse stamp hides. */
+function diskAheadMs(run: RunContext): number {
+  const { at, atMs } = bothClocksNow(clockDirOf(run))
+  return Math.abs(at - atMs) > FS_CLOCK_TICK_MS + stampGrainMs(at) ? at - atMs : 0
+}
 
 async function movedInputOf(
   k: Keyed,
