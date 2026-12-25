@@ -1613,10 +1613,9 @@ export class OutputGuard {
 
   /** Before a retry: each found file the failed attempt changed or removed, as it was. */
   private putBackFound(): void {
-    // A task before this one laid it: nobody types there.
-    const laid = this.policy.additive ? this.laidAbove() : undefined
+    // One a task before this one laid too: a cache hit lays pages nobody but a user writes.
     const theirs = (abs: string): boolean =>
-      laid?.(abs) !== true && (this.cleanArgs.committed(abs) || this.wsCleanArgs.committed(abs))
+      this.cleanArgs.committed(abs) || this.wsCleanArgs.committed(abs)
     const back = (
       m: ReadonlyMap<string, OutputStamp> | undefined,
     ): ReadonlyMap<string, OutputStamp> | undefined =>
