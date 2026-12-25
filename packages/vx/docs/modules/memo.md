@@ -368,6 +368,14 @@ its own ctime (`folderMovedMs`), and writes the folder above: a `chmod` does not
 export function writtenMs(file: string, st: Stats): number
 export function nameMoved(st: Stats): boolean
 export function folderMovedMs(dir: string, seen: Map<string, number>): number // a folder's last rename
+// Looks at files and the folders they lie in, each once.
+export class FileLooks {
+  constructor(root: string | undefined) // no folder from `root` up is looked at
+  readonly from: number // no look is older (ms epoch)
+  at(file: string): { ctimeMs: number; writtenMs: number; link: boolean } | undefined // undefined: no file
+  writtenThrough(file: string): number | undefined // of a link, what lies behind it too
+  folderMovedMs(file: string): number
+}
 export function removalStarted(): Removal // `going(file)` before each goes, `ended()` once they are gone
 ```
 

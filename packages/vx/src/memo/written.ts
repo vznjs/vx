@@ -1,4 +1,4 @@
-import { type Stats, statSync } from 'node:fs'
+import { lstatSync, type Stats, statSync } from 'node:fs'
 import path from 'node:path'
 import { lstatOrAbsent } from '../util/index.js'
 import { FS_CLOCK_TICK_MS } from './fs-clock.js'
@@ -41,6 +41,62 @@ export function folderMovedMs(dir: string, seen: Map<string, number>): number {
     at = Math.max(at, st.ctimeMs)
   seen.set(dir, at)
   return at
+}
+
+/** What one look at a file found. */
+export interface FileLook {
+  readonly ctimeMs: number
+  /** `writtenMs` of the name itself. */
+  readonly writtenMs: number
+  readonly link: boolean
+  /** Of a link: the later of its own times and those of the file behind it. */
+  behindMs?: number
+}
+
+/** Looks at files and the folders they lie in, below `root`: each once, from `from` on. */
+export class FileLooks {
+  readonly from = Date.now()
+  private readonly files = new Map<string, FileLook | undefined>()
+  private readonly folders: Map<string, number>
+
+  constructor(root: string | undefined) {
+    // The workspace itself is not looked at: a chmod above it is no move of a file in it.
+    this.folders = root === undefined ? new Map() : new Map([[root, 0]])
+  }
+
+  /** Undefined when there is no such file. */
+  at(file: string): FileLook | undefined {
+    const had = this.files.get(file)
+    if (had !== undefined || this.files.has(file)) return had
+    let look: FileLook | undefined
+    try {
+      const st = lstatSync(file)
+      look = { ctimeMs: st.ctimeMs, writtenMs: writtenMs(file, st), link: st.isSymbolicLink() }
+    } catch {
+      // Gone, or not reachable.
+    }
+    this.files.set(file, look)
+    return look
+  }
+
+  /** `at`'s `writtenMs`, of a link what lies behind it too. */
+  writtenThrough(file: string): number | undefined {
+    const look = this.at(file)
+    if (look?.link !== true) return look?.writtenMs
+    if (look.behindMs !== undefined) return look.behindMs
+    look.behindMs = look.ctimeMs
+    try {
+      look.behindMs = Math.max(look.ctimeMs, writtenMs(file, statSync(file)))
+    } catch {
+      // It points nowhere: its own time stands.
+    }
+    return look.behindMs
+  }
+
+  /** `folderMovedMs` of the folder `file` lies in. */
+  folderMovedMs(file: string): number {
+    return folderMovedMs(path.dirname(file), this.folders)
+  }
 }
 
 /** Whether a name of the file, made or cleared elsewhere, explains its ctime: an edit put back with its mtime is none. */

@@ -1882,6 +1882,7 @@ export async function movedInput(
   byBytes?: (file: string, ctimeMs: number) => boolean, // `'mutable'`: true judges that write by bytes
   alone?: (file: string, ctimeMs: number) => boolean, // no other command may have written it: a time an SMB share moved is judged by bytes
   root?: string, // the workspace: no folder from it up is asked whether it moved
+  looks = new FileLooks(root), // looks made since the command ended (`KeyedTasks.saveLooks`)
 ): Promise<string | undefined>
 // command-windows.ts: when each command of the run ran, and each restore or deferred fetch, and where it may write.
 export interface CommandWindows {
@@ -1952,7 +1953,10 @@ export interface UpfrontGroupKey {
   user's write during a cycle from the run's own, `RunHandoff.commandWindows`) such a write is hashed and compared instead. So is one an SMB
   share may have dated by itself (`maySettle`, memo.md), where `alone`
   answers that no other command may have written it. Returns the
-  first moved path; execute-task then withholds the save.
+  first moved path; execute-task then withholds the save. The looks are
+  those of `KeyedTasks.saveLooks`: saves that ask at the same time share
+  one look at each file, and the check of the inputs under a save
+  (`KeyedTasks.moved`) reads the same ones.
 - `keyOf` — wraps a key derivation for `executeTask` and `plan()`: a
   throw (a runtime probe that exits non-zero, a refused `inputs.env`
   value) becomes `KeyFailed` (scheduler.md), so the run and `--dry` say
