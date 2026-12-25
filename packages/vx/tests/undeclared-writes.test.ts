@@ -7,10 +7,10 @@
 // under a green run (turborepo#13788, item 743). Every row here failed on
 // the tree before the fix.
 
-import { readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { Cache, GitFilesCache } from '../src/cache/index.js'
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
+import { Cache, GitFilesCache, resolveInputs } from '../src/cache/index.js'
 import { populateGitFilesCache } from '../src/cache/git-inputs.js'
 import { localExecutor } from '../src/orchestrator/local-executor.js'
 import type { TaskExecutor } from '../src/exec/index.js'
@@ -235,6 +235,119 @@ describe('the workspace listing after an uncached command in one project', () =>
     for (const head of ['absent.json', 'shared', 'shared/deep'])
       expect(said(cache, head), head).toBeUndefined()
     expect(said(cache, 'base.json')).toBeDefined()
+  })
+
+  it('takes again only the projects written in, for a declaration that reaches them', async () => {
+    const projects = ['app', 'lib', 'lib/nested', 'web']
+    const at = (rel: string): string => path.join(root, 'packages', rel)
+    for (const p of projects) {
+      await Bun.write(at(`${p}/package.json`), JSON.stringify({ name: p }))
+      await Bun.write(at(`${p}/a.conf`), p)
+    }
+    await Bun.write(path.join(root, 'shared', 'b.conf'), 'b')
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n*.log\n')
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'init')
+    await Bun.sleep(80)
+    const cache = new GitFilesCache()
+    await populateGitFilesCache(root, projects.map(at), cache, true)
+    const spawns = spyOn(Bun, 'spawnSync')
+    const listed = async (glob = '**/*.conf'): Promise<{ files: string[]; by: string[] }> => {
+      spawns.mockClear()
+      const { files } = await resolveInputs({
+        projectDir: at('web'),
+        workspaceRoot: root,
+        envSource: {},
+        inputs: { files: [], workspaceFiles: [glob] },
+        ownOutputs: [],
+        nestedProjectDirs: [],
+        gitFilesCache: cache,
+      })
+      const by = (spawns.mock.calls as unknown as [{ cmd: string[]; cwd: string }][])
+        .filter(([o]) => o.cmd.includes('ls-files'))
+        .map(([o]) => path.relative(root, o.cwd))
+      return { files: files.map((f) => path.relative(root, f)).sort(), by }
+    }
+    const ran = (p: string): void => {
+      cache.delete(at(p))
+      cache.invalidateWorkspacePartition(at(p))
+    }
+    const all = [...projects.map((p) => `packages/${p}/a.conf`), 'shared/b.conf'].sort()
+    try {
+      expect(await listed()).toEqual({ files: all, by: [] })
+      // Nothing came or went there: no git at all.
+      ran('app')
+      ran('lib')
+      expect(await listed()).toEqual({ files: all, by: [] })
+      // One written, one gone, and one in a project below.
+      await writeFile(at('lib/new.conf'), 'n')
+      await writeFile(at('lib/nested/new.conf'), 'n')
+      await rm(at('app/a.conf'))
+      ran('lib')
+      ran('app')
+      const now = [...all, 'packages/lib/new.conf', 'packages/lib/nested/new.conf']
+        .filter((f) => f !== 'packages/app/a.conf')
+        .sort()
+      expect(await listed()).toEqual({ files: now, by: ['packages/lib', 'packages/app'] })
+      expect(await listed('packages/*/*.conf')).toEqual({
+        files: now.filter((f) => /^packages\/[^/]*\/[^/]*$/.test(f)),
+        by: [],
+      })
+      // A cached task below `lib` wrote after `lib` was listed again.
+      ran('lib')
+      await writeFile(at('lib/nested/saved.conf'), 's')
+      cache.markOutputsChanged(at('lib/nested'), ['saved.conf'])
+      now.push('packages/lib/nested/saved.conf')
+      expect(await listed()).toEqual({ files: now.sort(), by: ['packages/lib'] })
+      // Within the project itself, just written in.
+      await writeFile(at('lib/nested/last.conf'), 'l')
+      ran('lib')
+      now.push('packages/lib/nested/last.conf')
+      expect(await listed('packages/lib/nested/*.conf')).toEqual({
+        files: now.filter((f) => f.startsWith('packages/lib/nested/')).sort(),
+        by: ['packages/lib'],
+      })
+      // Outside every project, a folder that took a name: listed whole, whoever wrote it.
+      await writeFile(path.join(root, 'shared', 'c.conf'), 'c')
+      ran('app')
+      expect(await listed('shared/*.conf')).toEqual({
+        files: ['shared/b.conf', 'shared/c.conf'],
+        by: [''],
+      })
+      await Bun.sleep(80)
+      await writeFile(path.join(root, 'top.conf'), 't')
+      ran('app')
+      expect(await listed()).toEqual({
+        files: [...now, 'shared/c.conf', 'top.conf'].sort(),
+        by: [''],
+      })
+      now.push('shared/c.conf', 'top.conf')
+      // Into a folder git knew nothing of.
+      await mkdir(path.join(root, 'shared', 'empty'))
+      await Bun.sleep(80)
+      ran('app')
+      expect(await listed()).toEqual({ files: now.sort(), by: [''] })
+      await Bun.sleep(80)
+      ran('app')
+      expect(await listed()).toEqual({ files: now, by: [] })
+      await writeFile(path.join(root, 'shared', 'empty', 'd.conf'), 'd')
+      ran('app')
+      now.push('shared/empty/d.conf')
+      expect(await listed()).toEqual({ files: now.sort(), by: [''] })
+      // Rules edited in place move no folder.
+      await Bun.sleep(80)
+      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n*.log\ntop.conf\n')
+      ran('app')
+      now.splice(now.indexOf('top.conf'), 1)
+      expect(await listed()).toEqual({ files: now, by: [''] })
+      // Git cannot run in a project that is gone.
+      await Bun.sleep(80)
+      await rm(at('app'), { recursive: true })
+      ran('app')
+      expect(await listed()).toEqual({ files: now, by: [''] })
+    } finally {
+      spawns.mockRestore()
+    }
   })
 })
 

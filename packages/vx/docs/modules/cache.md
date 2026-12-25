@@ -2199,6 +2199,12 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   markWorkspaceOutputsChanged(workspaceRoot: string, relPaths: readonly string[]): void
   invalidateWorkspacePartition(dir?: string): void // after an uncached command in `dir`: the root's names stand for declarations reaching no such folder
   noteRootListed(atMs: number | undefined): void // when the root's listing began
+  setProjects(root: string, dirs: readonly string[]): void // the folders a command answers for
+  rootUnsure(
+    globs: readonly Bun.Glob[],
+    heads: readonly string[] | undefined,
+  ): readonly string[] | undefined // the projects to list again before the root's names stand; undefined: list it whole
+  spliceRoot(listed: ReadonlyMap<string, readonly string[]>, globs: readonly Bun.Glob[]): void // the root's names take these projects', for a declaration of globs
   forgetListingsOf(file: string, changedMs: number): void // drop each listing over a changed file; the root's stays when it began after the change
   droppedAtMs(dir: string): number // when the project's listing was last dropped, or 0: a key taken since read its files anew
   deleteReached(globs: readonly string[]): void // the partition of each project root outputs may lie in; all of them behind a link
@@ -2424,6 +2430,10 @@ still drops its OIDs (`forgetUndeclaredWrites`). Its names stand for a
 declaration whose folders lie apart from that command's project and took no
 name since the listing (each folder's ctime): listed whole again after each,
 800 packages with an uncached test ran git 400 times (2026-12-23).
+For one that reaches such projects (`**/.env.local`) only those are looked at
+again (`listWritten`: `standingListing`, else git in that project) and their
+names replaced, while no folder beside the projects took a name and no
+`.gitignore` nor the index moved.
 A project's own partition is listed again the same way
 (`projectListing`) once a path its globs take was marked changed (a
 sibling task's output under `**/*`): the token reads that listing, the
