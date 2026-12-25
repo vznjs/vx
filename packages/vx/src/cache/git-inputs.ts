@@ -24,8 +24,10 @@ import {
   realpathSync,
   lutimesSync,
   renameSync,
+  rmdirSync,
   rmSync,
   symlinkSync,
+  unlinkSync,
   utimesSync,
   writeFileSync,
   type Stats,
@@ -4239,6 +4241,15 @@ async function refreshedIndex(
   return copy
 }
 
+function removedDir(dir: string): boolean {
+  try {
+    rmdirSync(dir)
+    return true
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT'
+  }
+}
+
 /**
  * The spawn half of `populateGitFilesCache`, separated so an UNSCOPED run
  * can start it before the configs are evaluated — the enumeration needs
@@ -4294,12 +4305,16 @@ export async function startGitEnumeration(
     // runs no `finally`, and each left a `vx-git-*` behind. A temp
     // directory that takes none falls back to the pipe.
     let fd: number | undefined
+    let held: string | undefined
     try {
       const dir = mkdtempSync(path.join(os.tmpdir(), 'vx-git-'))
       try {
         fd = openSync(path.join(dir, 'out'), 'w+', 0o600)
+        unlinkSync(path.join(dir, 'out'))
       } finally {
-        rmSync(dir, { recursive: true, force: true })
+        // Never a recursive remove: a libfuse disk (sshfs) keeps the open file
+        // under another name, and Bun's never ends there.
+        if (!removedDir(dir)) held = dir
       }
     } catch {
       fd = undefined
@@ -4335,6 +4350,8 @@ export async function startGitEnumeration(
       return null
     } finally {
       if (fd !== undefined) closeSync(fd)
+      // The disk drops the name once told of the close, a moment later.
+      for (let i = 0; held !== undefined && i < 20 && !removedDir(held); i++) await Bun.sleep(5)
     }
   }
   const startedAtMs = Date.now()

@@ -20,7 +20,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { rm, rmdir, unlink } from 'node:fs/promises'
+import { readdir, rm, rmdir, unlink } from 'node:fs/promises'
 import type { InputsConfig, TaskConfig } from '../config.js'
 import {
   anyTaskGlob,
@@ -1741,9 +1741,10 @@ function treeOf(
 
 /**
  * NFS keeps a removed file that a program still has open as `.nfs…` until it
- * is closed: nobody's output, and nobody can remove it (EBUSY).
+ * is closed: nobody's output, and nobody can remove it (EBUSY). A libfuse
+ * disk (sshfs, bindfs) keeps it as `.fuse_hidden…`, there again once removed.
  */
-const NFS_KEPT = /(?:^|\/)\.nfs[0-9a-f]{16,}$/
+const KEPT_OPEN = /(?:^|\/)\.(?:nfs|fuse_hidden)[0-9a-f]{16,}$/
 
 async function scanOutputs(
   args: {
@@ -2610,13 +2611,24 @@ export function deferRemovals(dir: string): void {
   }
   trash = { dir, made: false, sweeping: true, n: 0, going: new Set() }
   const t = trash
-  const left = rm(dir, { recursive: true, force: true })
+  const left = emptyOnce(dir)
     .catch(() => {})
     .finally(() => {
       t.sweeping = false
       t.going.delete(left)
     })
   t.going.add(left)
+}
+
+/**
+ * Each file of `dir` removed once, then `dir`. Bun's recursive `rm` lists it
+ * again until it is empty, which a libfuse disk's never is while a program
+ * holds one of the files open (`KEPT_OPEN`): the run never ended.
+ */
+async function emptyOnce(dir: string): Promise<void> {
+  const names = await readdir(dir)
+  await Promise.allSettled(names.map((name) => unlink(path.join(dir, name))))
+  await rmdir(dir)
 }
 
 let settling = false
@@ -4936,7 +4948,7 @@ async function scanUnion(
   const roots = special === undefined ? undefined : new Set<string>()
   const dirs = special === undefined ? undefined : new Set<string>()
   const take = (rel: string): void => {
-    if (nested(rel) || excluded(rel) || NFS_KEPT.test(rel)) return
+    if (nested(rel) || excluded(rel) || KEPT_OPEN.test(rel)) return
     const abs = path.resolve(cwd, rel)
     const st = lstatOrAbsent(abs)
     if (st !== undefined && (st.isFile() || st.isSymbolicLink())) {

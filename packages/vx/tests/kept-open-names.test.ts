@@ -1,0 +1,104 @@
+// A disk made with libfuse (sshfs, bindfs) keeps a removed file a program holds
+// open as `.fuse_hidden…`, there again under the next number once removed. Bun's
+// recursive remove lists a folder until it is empty, so it never ended there:
+// the run printed its summary and hung on the trash it empties, and with
+// TMPDIR on such a disk it hung on the folder of git's list. The two calls are
+// wrapped to act as that disk does; `mock.module` holds for the whole file.
+import * as fs from 'node:fs'
+import * as fsPromises from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, expect, it, mock } from 'bun:test'
+import { gitInitCommit } from './helpers/workspace.js'
+
+const real = { ...fs }
+const realPromises = { ...fsPromises }
+/** Folders where a removed `held` or `out` stays under another name while it is held. */
+const disks = new Set<string>()
+const tries = new Map<string, number>()
+const endless: string[] = []
+
+const onDisk = (p: string): boolean => [...disks].some((d) => p.startsWith(d + path.sep))
+const keptAs = (file: string): string | undefined => {
+  if (!onDisk(file) || !/^(?:held|out|\.fuse_hidden.*)$/.test(path.basename(file))) return undefined
+  const dir = path.dirname(file)
+  const n = (tries.get(dir) ?? 0) + 1
+  tries.set(dir, n)
+  return path.join(dir, `.fuse_hidden00000001${n.toString(16).padStart(8, '0')}`)
+}
+await mock.module('node:fs/promises', () => ({
+  ...realPromises,
+  unlink: async (file: string) => {
+    const kept = keptAs(file)
+    return kept === undefined ? realPromises.unlink(file) : realPromises.rename(file, kept)
+  },
+  rm: async (p: string, o?: fs.RmOptions) => {
+    if (o?.recursive === true && (disks.has(p) || onDisk(p))) endless.push(p)
+    return realPromises.rm(p, o)
+  },
+}))
+await mock.module('node:fs', () => ({
+  ...real,
+  unlinkSync: (file: string) => {
+    const kept = keptAs(file)
+    if (kept === undefined) real.unlinkSync(file)
+    else real.renameSync(file, kept)
+  },
+  rmSync: (p: string, o?: fs.RmOptions) => {
+    if (o?.recursive === true && onDisk(p)) endless.push(p)
+    real.rmSync(p, o)
+  },
+  // The disk's own remove, a moment after the close.
+  closeSync: (fd: number) => {
+    real.closeSync(fd)
+    setTimeout(() => {
+      for (const d of disks)
+        for (const sub of real.readdirSync(d))
+          for (const f of sub.startsWith('vx-git-') ? real.readdirSync(path.join(d, sub)) : [])
+            real.unlinkSync(path.join(d, sub, f))
+    }, 10)
+  },
+}))
+const { deferRemovals, startGitEnumeration } = await import('../src/cache/index.js')
+
+const made: string[] = []
+const tmpdir = os.tmpdir()
+function disk(): string {
+  const d = real.mkdtempSync(path.join(tmpdir, 'vx-kept-open-'))
+  made.push(d)
+  disks.add(d)
+  return d
+}
+const TMPDIR = process.env['TMPDIR']
+afterEach(() => {
+  if (TMPDIR === undefined) delete process.env['TMPDIR']
+  else process.env['TMPDIR'] = TMPDIR
+  disks.clear()
+  tries.clear()
+  endless.length = 0
+  for (const d of made.splice(0)) real.rmSync(d, { recursive: true, force: true })
+})
+
+it('the trash is emptied once: a page held open stays, the rest goes', async () => {
+  const trash = path.join(disk(), 'trash')
+  real.mkdirSync(trash)
+  for (const f of ['held', 'a', 'b']) real.writeFileSync(path.join(trash, f), f)
+  deferRemovals(trash)
+  for (let i = 0; i < 200 && real.readdirSync(trash).length > 1; i++) await Bun.sleep(5)
+  await Bun.sleep(20)
+  expect(real.readdirSync(trash)).toEqual(['.fuse_hidden0000000100000001'])
+  expect(endless).toEqual([])
+})
+
+it("git's list is read, and its folder goes once the list is closed", async () => {
+  const ws = real.mkdtempSync(path.join(tmpdir, 'vx-kept-ws-'))
+  made.push(ws)
+  real.writeFileSync(path.join(ws, 'a.txt'), 'a')
+  gitInitCommit(ws)
+  const tmp = disk()
+  process.env['TMPDIR'] = tmp
+  expect(await startGitEnumeration(ws, ['.'])).not.toBeNull()
+  expect(tries.size).toBeGreaterThan(0)
+  expect(real.readdirSync(tmp)).toEqual([])
+  expect(endless).toEqual([])
+})

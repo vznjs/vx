@@ -380,6 +380,7 @@
   "kept-committed-record.test.ts": 44000,
   "kept-committed-steps.test.ts": 38000,
   "kept-committed-undone.test.ts": 32000,
+  "kept-open-names.test.ts": 200,
   "kept-hits.test.ts": 1384,
   "kept-notes.test.ts": 1119,
   "kept-shared-dist.test.ts": 52000,

@@ -1298,6 +1298,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'kept-committed-record',
     'kept-committed-steps',
     'kept-committed-undone',
+    'kept-open-names',
     'kept-shared-dist',
     'prefetch-behind-generators',
     'shared-list-switched',

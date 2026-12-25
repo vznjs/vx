@@ -1977,6 +1977,9 @@ host's `process.env`):
   caller deletes what this returns. A directory that will not resolve
   is refused (a broken link, or a race with the producing task).
 
+What NFS (`.nfs…`) or a libfuse disk such as sshfs (`.fuse_hidden…`)
+keeps of a removed file that a program holds open is nobody's output.
+
 Returns sorted absolute paths. `resolveWorkspaceOutputs` is the same
 pass for `outputs.workspaceFiles`, anchored at the workspace root and
 deliberately without the project-dir exclusion.
