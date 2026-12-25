@@ -7751,6 +7751,36 @@ it('gives a task that filled its worker a bigger one', async () => {
   }
 }, 30_000)
 
+// Two 4-core machines declared 3: the first, measured above 3, was the bigger
+// one its own failed task's retry waited for, and no worker took it (2026-12-25).
+it('a retry of a task that filled its worker does not wait for the worker it leaves', async () => {
+  const h = await harness(new Map([node('heavy')]), () => ({
+    cores: Infinity,
+    memory: Infinity,
+    above: { cores: 3, memory: Infinity },
+  }))
+  try {
+    h.o.spawned('s#1', { size: 's', cpu: 3, memory: 100 })
+    const a = await h.worker(4, 's#1')
+    const first = h.o.execute(h.req('heavy'))
+    expect(await a.batches()).toEqual([['heavy']])
+    for (let i = 0; i < 6; i++) {
+      const load = { cpu: 3.6, memory: 10, tasks: 3.5 }
+      await a.say({ type: 'report', running: ['heavy'], batch: 1, load })
+      await Bun.sleep(20)
+    }
+    h.o.spawned('s#2', { size: 's', cpu: 3, memory: 100 })
+    const b = await h.worker(4, 's#2')
+    await a.finish('heavy', 'k-heavy', { exitCode: 1 })
+    expect((await first).exitCode).toBe(1)
+    void h.o.execute({ ...h.req('heavy'), attempt: 2 })
+    const sent = await Promise.race([b.batches(), Bun.sleep(2_000).then(() => 'none')])
+    expect(sent).toEqual([['heavy']])
+  } finally {
+    await h.stop()
+  }
+}, 30_000)
+
 // A size that says 8 cores on a 2-core runner: the heavy task waited for a
 // bigger one and the run asked that size again and again for good
 // (2026-11-23, a docs sample on local()).
