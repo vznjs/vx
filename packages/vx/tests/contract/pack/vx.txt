@@ -126,6 +126,7 @@ src/memo/remote-hits.ts
 src/memo/share-bytes.ts
 src/memo/stat-thread.ts
 src/memo/written.ts
+src/orchestrator/added-notes.ts
 src/orchestrator/admission.ts
 src/orchestrator/affected-tasks.ts
 src/orchestrator/allowed-failure.ts

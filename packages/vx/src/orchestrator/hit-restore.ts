@@ -71,11 +71,19 @@ import {
   noteWiped,
   noteGone,
 } from './committed-notes.js'
-import { lastAdded, noteKept, noteOwnFiles, tookFiles } from './kept-notes.js'
+import { lastAdded } from './added-notes.js'
+import { noteKept, noteOwnFiles, tookFiles } from './kept-notes.js'
 import { laidRows } from './laid-rows.js'
 import { entryHolds, isAddersMark, markAdders } from './miss-save.js'
 import { decodeOutputLog } from './output-log.js'
-import { goneOutputs, goneSources, heldStarts, heldStat, keepsOutputs } from './task-hash.js'
+import {
+  goneOutputs,
+  goneSources,
+  heldStarts,
+  heldStat,
+  keepsOutputs,
+  asFirstSeen,
+} from './task-hash.js'
 import { taskPolicy } from './task-policy.js'
 import { expandGroupUpstream } from './upstream.js'
 
@@ -1050,7 +1058,10 @@ function changedSince(args: ExecuteArgs, files: readonly string[]): string | und
     const st = heldStat(abs)
     return (
       st !== undefined &&
-      st.ctimeMs + stampGrainMs(st.ctimeMs) >= args.run.runStartedAtMs &&
+      (st.ctimeMs >= args.run.runStartedAtMs ||
+        // Of the run's first second: saved before it, or since.
+        (st.ctimeMs + stampGrainMs(st.ctimeMs) >= args.run.runStartedAtMs &&
+          !asFirstSeen(git, workspaceRoot, abs, st))) &&
       !theirs(st) &&
       savedSince(workspaceRoot, abs)
     )

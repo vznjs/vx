@@ -74,6 +74,24 @@ it.each([
   expect(readFileSync(page, 'utf8')).toBe('guide\nfirst line\nsecond line\n')
 })
 
+it('a page edited in the second a build starts is no change since its key', async () => {
+  const dir = await addProject(root, 'p', {
+    config: `export default { tasks: { build: { cache: true, exec: { command: 'echo api $(cat src/a) > docs/api.md' }, inputs: { files: ['src/**'] }, outputs: { files: ['docs/**'] } } } }`,
+    files: { 'src/a': '0\n', 'docs/guide.md': 'guide\n', 'docs/api.md': 'old\n' },
+  })
+  gitIn(root)('add', '-A')
+  gitIn(root)('commit', '-q', '-m', 'fixture')
+  const build = async (): Promise<string | undefined> =>
+    (await run({ cwd: root, tasks: ['build'], log: quiet })).outcomes[0]?.status
+  // Early in a second, for the key to be taken in it too.
+  await Bun.sleep(1010 - (Date.now() % 1000))
+  second = Math.floor(Date.now() / 1000) * 1000
+  from = second
+  appendFileSync(path.join(dir, 'docs/guide.md'), 'first line\n')
+  expect(await build()).toBe('success')
+  expect(await build()).toBe('cache-hit')
+})
+
 // Saved in the very page the task wrote, once its bytes were judged the task's.
 it('a line saved between the end of a command and the save of its entry is no part of it', async () => {
   const dir = await addProject(root, 'p', {

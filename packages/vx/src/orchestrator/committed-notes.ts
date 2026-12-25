@@ -116,6 +116,15 @@ const bytesOf = (abs: string): string =>
     ? `link ${xxh3hex(readlinkSync(abs))}`
     : xxh3hex(readFileSync(abs))
 
+/** The bytes of a file, or where a link leads; undefined when it cannot be read. */
+export function digestOf(abs: string): string | undefined {
+  try {
+    return bytesOf(abs)
+  } catch {
+    return undefined
+  }
+}
+
 /** The bytes of the user's edit kept for `rel`; undefined where none is. */
 function keptBytes(root: string, rel: string): string | undefined {
   try {

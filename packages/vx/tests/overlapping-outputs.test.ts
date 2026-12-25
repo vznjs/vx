@@ -2297,3 +2297,31 @@ it.each([
   },
   TIMEOUT,
 )
+
+// The last step dates every file under its globs anew: the note of what the
+// middle one added follows, or its old page read as another task's.
+it(
+  'overlapping outputs: no old page stays of an uncached task between two that keep',
+  async () => {
+    const root = await additive({ prefix: 'vx-overlap-middle-' })
+    const app = await addProject(root, 'app', {
+      files: { src: '0' },
+      config: `const task = (command, files, dependsOn, clean) => ({ dependsOn, exec: { command },
+          inputs: { files }, outputs: { files: ['dist/**'], clean } })
+        export default { tasks: {
+          copy: task('mkdir -p dist; echo a > dist/logo', [], [], false),
+          build: task('cp src dist/p$(cat src)', ['src'], ['copy'], true),
+          stamp: task('echo s > dist/stamp', [], ['build'], false) } }`,
+    })
+    try {
+      for (const src of ['1', '2', '3']) {
+        await writeFile(path.join(app, 'src'), src)
+        await run({ cwd: root, tasks: ['app#stamp'], log: silent })
+        expect(readdirSync(path.join(app, 'dist')).sort()).toEqual(['logo', `p${src}`, 'stamp'])
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+  TIMEOUT,
+)

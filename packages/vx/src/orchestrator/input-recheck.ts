@@ -45,7 +45,8 @@ import {
   taskGlobOf,
 } from '../util/index.js'
 import { warnOf } from '../report/index.js'
-import { followNote } from './committed-notes.js'
+import { followNote, identityOf } from './committed-notes.js'
+import { followAdded } from './added-notes.js'
 import type { ExecuteArgs } from './execute-task.js'
 import type { KeyedTasks } from './upstream-inputs.js'
 import type { Described } from './miss-inputs.js'
@@ -507,6 +508,7 @@ export async function backdateOutputs(
       node.projectDir,
       wsOutputs.length > 0 ? 'workspace' : 'project',
     ) ?? (() => {})
+  const dated = new Map<string, string>()
   try {
     await Promise.all(
       files.map(async (f) => {
@@ -514,8 +516,11 @@ export async function backdateOutputs(
         if (st === undefined || st.mtimeMs <= startedMs) return
         await lutimes(f, at, at).catch(() => {})
         followNote(args.run.workspaceRoot, f, st)
+        dated.set(f, identityOf(st))
       }),
     )
+    // A page of a task this one adds to stays that one's (`addedLast`).
+    for (const id of node.addsToOutputsOf ?? []) followAdded(args.run.workspaceRoot, id, dated)
   } finally {
     closeWindow()
   }
