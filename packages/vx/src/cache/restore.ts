@@ -853,8 +853,9 @@ async function copyTree(
     const goneSince = (rel: string): boolean => dated.savedOver?.(placeOf(rel)) === true
     // Every copy settles before a failure is handled, or one would write again
     // after the cleanup. A link is undated, as the extractor lays it.
-    const copyOne = async (r: OutputFileRow): Promise<void> => {
-      if (replaced.has(r.path) ? keptAsIs(r) : goneSince(r.path)) return
+    /** Whether it wrote the file. */
+    const copyOne = async (r: OutputFileRow): Promise<boolean> => {
+      if (replaced.has(r.path) ? keptAsIs(r) : goneSince(r.path)) return false
       const to = target(r.path)
       const n = await copy(to, r.path).catch(written(r.path))
       if (n !== r.size)
@@ -864,13 +865,14 @@ async function copyTree(
         if (mode !== plain) await chmod(to, mode)
         if (src.writesNow && dated.at === undefined) {
           dated.set(nameOf(r.path), Math.floor(lstatSync(to).mtimeMs))
-          return
+          return true
         }
         // In place, a call of microseconds: a thread-pool trip per file was
         // half an inline restore's.
         if (src.writesNow) utimesSync(to, nowDate, nowDate)
         else await utimes(to, nowDate, nowDate)
         dated.set(nameOf(r.path), now)
+        return true
       } catch (err) {
         // The file this restore just wrote is gone: another process removed
         // it (a `git clean`). The artifact is whole; called corrupt, it was
@@ -882,12 +884,25 @@ async function copyTree(
         )
       }
     }
-    await settleEach(files, copyOne)
+    const inPlace = (rel: string): void => {
+      if (!replaced.has(rel) && !inRoot(rel)) dated.laid?.(placeOf(rel))
+    }
+    await settleEach(files, (r) => copyOne(r).then((wrote) => void (wrote && inPlace(r.path))))
     const laid = links.filter(
       ([rel]) => !keptLinks.has(rel) && (replaced.has(rel) || !goneSince(rel)),
     )
-    await settleEach(laid, ([rel, to]) => symlink(to, target(rel)).catch(written(rel)))
+    await settleEach(laid, ([rel, to]) =>
+      symlink(to, target(rel)).then(() => inPlace(rel), written(rel)),
+    )
     if (src.swapped()) throw new ArtifactVanishedError(hash)
+    // The caller asks of each file whether it was saved since it was laid.
+    const filesOf = dated.laid === undefined ? undefined : new Map<string, string[]>()
+    if (filesOf !== undefined)
+      for (const { path: rel } of rows) {
+        if (rel.endsWith('/') || replaced.has(rel)) continue
+        const top = topOf(rel)
+        if (top !== undefined && filesOf.get(top)?.push(rel) === undefined) filesOf.set(top, [rel])
+      }
     landing = true
     // At once, every one settled before a failure is handled, as the
     // copies; one alone is awaited, as a 1,601-restore run felt the promises.
@@ -907,6 +922,7 @@ async function copyTree(
         })
         .catch(renamedIn(temp, rel))
       landed.push(rel)
+      for (const file of filesOf?.get(rel) ?? []) dated.laid!(placeOf(file))
     }
     if (roots.length === 1) await land(roots[0]!)
     else if (roots.length > 1) {

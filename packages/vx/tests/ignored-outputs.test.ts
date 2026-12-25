@@ -6,10 +6,12 @@
 // a tracked output, or a place under the glob git does not ignore, is still
 // an overlap.
 
+import { statSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'bun:test'
+import { GitFilesCache } from '../src/cache/index.js'
 import type { Logger } from '../src/report/index.js'
 import { deriveStableKeys } from '../src/orchestrator/stable-keys.js'
 import { prepareRun, run } from './helpers/orchestrator.js'
@@ -106,6 +108,22 @@ describe('a project in a repository of its own', () => {
       await rm(root, { recursive: true, force: true })
     }
   }, 30_000)
+
+  it('made or switched just before the listing did not switch since', async () => {
+    const { root, app } = await fixture({})
+    try {
+      gitInit(root)
+      gitInit(app)
+      const cache = new GitFilesCache()
+      await cache.noteGitMarks(root)
+      const { ctimeMs } = statSync(path.join(app, '.git', 'HEAD'))
+      expect(cache.switchedSince(ctimeMs + 35, app)).toBe(false)
+      expect(cache.switchedSince(ctimeMs + 5, app)).toBe(true)
+      expect(cache.switchedSince(ctimeMs - 5, app)).toBe(true)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
 
   // A worktree whose repository is gone, or a submodule copied without its git folder.
   it('one git cannot read leaves the others as they are', async () => {

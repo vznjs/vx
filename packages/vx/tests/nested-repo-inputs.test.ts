@@ -19,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { GitFilesCache, populateGitFilesCache } from '../src/cache/git-inputs.js'
 import { addedInput, resolveInputs } from '../src/cache/inputs.js'
 import { writeLocalWorkspace } from './helpers/local-workspace.js'
+import { BIN } from './helpers/vx.js'
 import { git, gitInit } from './helpers/workspace.js'
 
 const TIMEOUT = 60_000
@@ -363,3 +364,57 @@ describe('a nested repository inside a project', () => {
     TIMEOUT,
   )
 })
+
+// Git passes by such a folder's `.git`, and the repository above answers with
+// `./` alone: `vx lock` asked there without end, and no file in it was an input.
+it.each([
+  ['only a HEAD', ['HEAD']],
+  ['no `objects`', ['HEAD', 'refs/x']],
+])(
+  'a new folder whose `.git` holds %s is locked, and an edit in it is built',
+  async (_, names) => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'vx-broken-git-'))
+    const at = (rel: string): string => path.join(root, rel)
+    const vx = (...args: string[]): string => {
+      const p = Bun.spawnSync({
+        cmd: ['bun', BIN, ...args],
+        cwd: root,
+        env: { ...process.env, VX_CACHE_DIR: at('.vx/cache') },
+        timeout: 20_000,
+      })
+      const out = `${p.stdout.toString()}${p.stderr.toString()}`
+      expect(p.exitCode, out).toBe(0)
+      return out
+    }
+    try {
+      await Bun.write(at('package.json'), '{"name":"r","private":true}')
+      await Bun.write(at('.vx/workspace.ts'), 'export default {}')
+      await Bun.write(at('.gitignore'), '.vx/cache/\ndist/\n')
+      await Bun.write(at('src/x.txt'), 'x')
+      await Bun.write(at('vx.config.mjs'), CONFIG)
+      initRepo(root)
+      git(root, 'add', '-A')
+      git(root, 'commit', '-q', '-m', 'one')
+      await Bun.write(at('src/b/y'), 'one')
+      // And one with a project below it, beside one git ignores.
+      for (const name of names)
+        for (const dir of ['src/b', 'lib'])
+          await Bun.write(at(`${dir}/.git/${name}`), 'ref: refs/heads/main\n')
+      for (const p of ['pkg', 'dist/old']) {
+        await Bun.write(at(`lib/${p}/src/x.txt`), 'x')
+        await Bun.write(at(`lib/${p}/vx.config.mjs`), CONFIG)
+      }
+      vx('lock')
+      expect(vx('run', 'build', '--all')).toMatch(/local 2↑/)
+      await Bun.write(at('lib/pkg/src/x.txt'), 'two')
+      expect(vx('run', 'lib/pkg#build')).toMatch(/local 1↑/)
+      await Bun.write(at('src/b/dist/log'), 'ignored')
+      expect(vx('run', 'build')).toMatch(/local 1✓/)
+      await Bun.write(at('src/b/y'), 'two')
+      expect(vx('run', 'build')).toMatch(/local 1↑/)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+  TIMEOUT,
+)

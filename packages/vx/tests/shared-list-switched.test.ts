@@ -7,7 +7,7 @@ import { readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
 import { BIN, vx } from './helpers/vx.js'
-import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
+import { addProject, gitIn, gitInit, makeWorkspace } from './helpers/workspace.js'
 
 let root: string
 const at = (f: string): string => path.join(root, f)
@@ -47,6 +47,23 @@ beforeEach(async () => {
 })
 afterEach(() => rm(root, { recursive: true, force: true }))
 
+async function sharedAsSubmodule(): Promise<void> {
+  gitIn(root)('rm', '-rq', '--cached', 'shared')
+  gitInit(at('shared'))
+  const git = gitIn(at('shared'))
+  git('add', '-A')
+  git('commit', '-q', '-m', 'one')
+  git('branch', '-m', 'main')
+  git('switch', '-q', '-c', 'feature')
+  await writeFile(at('shared/new'), 'feature\n')
+  git('add', '-A')
+  git('commit', '-q', '-m', 'two')
+  git('switch', '-q', 'main')
+  gitIn(root)('add', '-A')
+  gitIn(root)('commit', '-q', '-m', 'submodule')
+  await Bun.sleep(100)
+}
+
 async function until(file: string): Promise<void> {
   const deadline = Date.now() + 20_000
   while (!existsSync(at(file))) {
@@ -56,11 +73,14 @@ async function until(file: string): Promise<void> {
 }
 
 it.each([
-  ['the run ended', false],
-  ['the run was killed', true],
+  ['the run ended', false, false],
+  ['the run was killed', true, false],
+  ['the run ended, the files in a submodule', false, true],
 ])(
   'a build made beside another branch is not kept: %s',
-  async (_, killed) => {
+  async (_, killed, submodule) => {
+    if (submodule) await sharedAsSubmodule()
+    const repo = submodule ? at('shared') : root
     const env = { ...process.env, VX_CACHE_DIR: at('.vx/cache') }
     const run = Bun.spawn([process.execPath, BIN, 'run', 't', '--all'], {
       cwd: root,
@@ -74,7 +94,7 @@ it.each([
     await Bun.sleep(300)
     // By hand where the run is killed: no switch tells the next one.
     if (killed) await writeFile(at('shared/new'), 'by hand\n')
-    else gitIn(root)('switch', '-q', 'feature')
+    else gitIn(repo)('switch', '-q', 'feature')
     await writeFile(at('go-b'), '')
     await until('packages/b/dist/o')
     await Bun.sleep(300)
@@ -84,7 +104,7 @@ it.each([
       run.kill('SIGKILL')
       await run.exited
       await rm(at('shared/new'))
-    } else gitIn(root)('switch', '-q', 'main')
+    } else gitIn(repo)('switch', '-q', 'main')
     await writeFile(at('go-c'), '')
     await run.exited
     expect((await vx(root, ['run', 't', '--all'], { bin: BIN, env })).code).toBe(0)

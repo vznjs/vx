@@ -648,6 +648,13 @@ async function gitConfigs(root: string): Promise<string[]> {
     // An embedded repository is the one untracked entry git lists as `dir/`.
     gitZ(root, ['ls-files', '-z', '--others', '--exclude-standard', '--', NOT_INSTALLS, NOT_IN_VX]),
   ])
+  // Git passes by a `.git` that is no repository (a fixture's lone `HEAD`), and
+  // the one above answers with `./`: asked there again, it never ended.
+  if (untracked.includes('./')) {
+    const found = await scanConfigs(root)
+    const ignored = checkIgnoreSync(root, found, true)
+    return ignored === null ? found : found.filter((rel) => !ignored.has(rel))
+  }
   // A submodule's `.git` is a file, an embedded repository's a directory.
   const isRepo = (rel: string): Promise<boolean> =>
     stat(path.join(root, rel, '.git')).then(

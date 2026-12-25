@@ -136,6 +136,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   enumeratedAtMs: number | undefined
   noteGitMarks(root: string): Promise<void> | undefined
   switchedSince(sinceMs: number, dir: string): boolean
+  submoduleSwitchedSince(sinceMs: number): boolean
   awaySince(sinceMs: number, dir: string): { from: number; to: number } | undefined
   ignoredOutputs: ReadonlySet<string>
   outputLinks: readonly string[]
@@ -210,11 +211,13 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   isFiltered(abs: string): boolean
   indexMoved(): boolean
   nestedRepo(dir: string): string | undefined
+  nestedIndex(dir: string, workspaceRoot: string): { repo: string; file: string } | undefined
   watchNested(dir: string, workspaceRoot: string): void
   indexBegunAfter(st: Stats): boolean
   indexLocked(): { at: number; until: number } | undefined
   indexFile(): string | undefined
   indexNow(): { id: string; from: number; to: number } | undefined
+  indexAt(file: string): { id: string; from: number; to: number } | undefined
   cleanAtListing(abs: string): string | undefined
   noteClean(clean: (abs: string) => string | undefined): void
   oidsFor(projectDir: string): ReadonlyMap<string, string> | undefined

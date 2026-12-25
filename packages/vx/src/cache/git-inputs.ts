@@ -56,7 +56,7 @@ import {
   UserError,
   xxh3hex,
 } from '../util/index.js'
-import { FILE_HASH_RACY_MS, fileIdentity, racyWindowMs } from '../memo/index.js'
+import { FILE_HASH_RACY_MS, fileIdentity, FS_CLOCK_TICK_MS, racyWindowMs } from '../memo/index.js'
 
 /** A name no ignore rule names, standing for a file a task may create. */
 const FRESH_NAME = '__vx_probe__'
@@ -1257,6 +1257,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   switchedSince(sinceMs: number, dir: string): boolean {
     const { marks } = this
     if (marks === undefined) return false
+    const nested = nestedRepoOf(dir, marks.root)
+    if (nested !== undefined && headMovedIn(nested, sinceMs)) return true
     const size = marks.tables ? -1 : sizeOf(marks.log)
     let at: number | string = size
     if (marks.size < 0 || size < marks.size) {
@@ -1279,6 +1281,12 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     if (files === 'all') return true
     const rel = relPosix(marks.root, dir)
     return files.some((f) => rel === '' || f.startsWith(`${rel}/`))
+  }
+
+  /** The same of any submodule, wherever it lies. */
+  submoduleSwitchedSince(sinceMs: number): boolean {
+    for (const link of this.gitlinks) if (headMovedIn(link, sinceMs)) return true
+    return false
   }
 
   /**
@@ -2301,12 +2309,17 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     return this.top === null ? undefined : nestedRepoOf(dir, this.top)
   }
 
+  /** The repository `dir` lies in and its index, where it is one below the workspace's. */
+  nestedIndex(dir: string, workspaceRoot: string): { repo: string; file: string } | undefined {
+    const repo = nestedRepoOf(dir, workspaceRoot)
+    return repo === undefined ? undefined : { repo, file: path.join(gitFolderOf(repo), 'index') }
+  }
+
   /** `indexMoved` looks at the index of `dir`'s own repository too, where it has one. */
   watchNested(dir: string, workspaceRoot: string): void {
-    const repo = nestedRepoOf(dir, workspaceRoot)
-    if (repo === undefined) return
-    const file = path.join(gitFolderOf(repo), 'index')
-    if (!this.nestedIndexes.has(file)) this.nestedIndexes.set(file, indexStampOf(file))
+    const file = this.nestedIndex(dir, workspaceRoot)?.file
+    if (file !== undefined && !this.nestedIndexes.has(file))
+      this.nestedIndexes.set(file, indexStampOf(file))
   }
 
   /**
@@ -2345,7 +2358,12 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    * where the disk keeps no such time) and put it there.
    */
   indexNow(): { id: string; from: number; to: number } | undefined {
-    const st = this.listedIndex === undefined ? undefined : lstatOrAbsent(this.listedIndex.file)
+    return this.listedIndex === undefined ? undefined : this.indexAt(this.listedIndex.file)
+  }
+
+  /** The same of the index `file`, a nested repository's. */
+  indexAt(file: string): { id: string; from: number; to: number } | undefined {
+    const st = lstatOrAbsent(file)
     if (st === undefined) return undefined
     const { ino, birthtimeMs: from, ctimeMs: to } = st
     return { id: `${ino}:${from}:${to}`, from, to }
@@ -2861,6 +2879,19 @@ const lsFilesCmd = (cwd: string, paths: readonly string[]): string[] => [
   ...paths,
 ]
 
+/**
+ * Whether `cwd` lies below a folder whose `.git` git passes by, no repository
+ * (a fixture's lone `HEAD`). The one above answers there: `./` in that folder
+ * itself, untracked, and nothing further down.
+ */
+function belowPassedBy(cwd: string): boolean {
+  const from = realpathSync(cwd)
+  const facts = repoFacts(from)
+  if (facts === null) return false
+  const top = path.resolve(from, facts.prefix.replace(/[^/]+/g, '..'))
+  return nestedRepoOf(from, top) !== undefined
+}
+
 function lsFilesResult(
   cwd: string,
   exitCode: number,
@@ -2875,6 +2906,15 @@ function lsFilesResult(
   refuseUnopenedDirs(cwd, new TextDecoder().decode(stderr))
   const { text, undecodable } = decodeGitZ(stdout)
   const parsed = parseLsFilesOutput(text, undecodable)
+  if (
+    parsed.files.length === 0
+      ? belowPassedBy(cwd)
+      : parsed.files.includes('./') && !parsed.oids.has('./')
+  ) {
+    const found = walkFiles(cwd)
+    const ignored = checkIgnoreSync(cwd, found, true)
+    parsed.files = ignored === null ? found : found.filter((f) => !ignored.has(f))
+  }
   const nested = expandNestedRepos(cwd, parsed.files, parsed.gitlinks)
   parsed.files = nested.files
   parsed.undecodable.push(...nested.undecodable)
@@ -3004,6 +3044,20 @@ function nestedRepoOf(dir: string, workspaceRoot: string): string | undefined {
   for (let at = dir; at.startsWith(workspaceRoot + path.sep); at = path.dirname(at))
     if (existsSync(path.join(at, '.git'))) return at
   return undefined
+}
+
+/**
+ * Whether git may have written files since in the repository at `repo`, one
+ * nested in the workspace's. Without a log of `HEAD`, a switch still writes
+ * `HEAD`, a stash its ref and a reset `ORIG_HEAD`. A commit counts too. One
+ * just before counts only where the clock cannot tell: the files listed are its own.
+ */
+function headMovedIn(repo: string, sinceMs: number): boolean {
+  const at = gitFolderOf(repo)
+  return ['logs/HEAD', 'reftable/tables.list', 'HEAD', 'refs/stash', 'ORIG_HEAD'].some((file) => {
+    const ms = lstatOrAbsent(path.join(at, file))?.ctimeMs
+    return ms !== undefined && ms >= sinceMs - racyWindowMs(ms, FS_CLOCK_TICK_MS)
+  })
 }
 
 /**
@@ -5101,13 +5155,27 @@ export function ofACommit(
         .filter(([, oid]) => fetched || born(oid) < since),
     )
     if (oidOf.size === 0) continue
-    // `:<mode> <mode> <oid> <oid> <status>\0<path>\0`
+    // One git never stored is in no commit: no walk of the history for a build's own files.
+    const known = Bun.spawnSync({
+      cmd: [executablePath('git'), 'cat-file', '--batch-check=%(objecttype)'],
+      env: { ...listingEnv(dir, workspaceRoot), GIT_NO_LAZY_FETCH: '1' },
+      cwd: dir,
+      stdin: Buffer.from([...oidOf.values()].map((oid) => `${oid}\n`).join('')),
+      stdout: 'pipe',
+      stderr: 'ignore',
+    })
+    if (known.exitCode === 0) {
+      const types = known.stdout.toString().split('\n')
+      for (const [i, abs] of [...oidOf.keys()].entries()) if (types[i] !== 'blob') oidOf.delete(abs)
+      if (oidOf.size === 0) continue
+    }
+    // `-m`: what a merge alone holds. `:<mode> <mode> <oid> <oid> <status>\0<path>\0`
     const fields = ask(
       gitOf(
         dir,
         [...oidOf.keys()],
         ...['log', '--all', '--format=', '--raw', '--no-abbrev', '--no-renames', '--relative'],
-        ...['-z', ...[...new Set(oidOf.values())].map((oid) => `--find-object=${oid}`)],
+        ...['-m', '-z', ...[...new Set(oidOf.values())].map((oid) => `--find-object=${oid}`)],
       ),
     ).split('\0')
     const held = new Set<string>()

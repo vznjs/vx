@@ -4215,6 +4215,7 @@ export interface InputListing {
         | 'knownNew'
         | 'noteNew'
         | 'switchedSince'
+        | 'submoduleSwitchedSince'
       >
     | undefined
 }
@@ -4407,7 +4408,7 @@ function addedTo(
     if (existsOnDisk(path.resolve(l.root, lit))) candidates.push(lit)
   }
   const known = listedDirs(l.listed)
-  let movedDir: string | undefined
+  const movedDirs: string[] = []
   /** With `anyMove`: a folder a file may just have gone from. */
   let goneFrom: string | undefined
   // Git is no command: once it switched, no earlier look answers for another task.
@@ -4415,7 +4416,8 @@ function addedTo(
     (l.missing?.length ?? 0) === 0 && l.git?.switchedSince(listedAt, l.workspaceRoot) !== true
       ? sharedLooks
       : undefined
-  const folders = looks?.of(l, listedAt)
+  const all = looks?.of(l, listedAt)
+  const folders = all && l.git?.submoduleSwitchedSince(listedAt) === true ? undefined : all
   const lookedAt = sweepReads?.at ?? Date.now()
   for (const asked of folders === undefined ? askedDirs(l) : looks!.toAsk(folders)) {
     const { dir, abs, reached } = asked
@@ -4428,7 +4430,7 @@ function addedTo(
       const st = dirStat(abs)
       if (st === undefined) continue
       moved = !before(st.ctimeMs, listedAt)
-      if (moved && reached) movedDir ??= abs
+      if (moved && reached) movedDirs.push(abs)
       if (quick && !moved) continue
       // Unmoved, only its folders are asked: the same ones while its ctime holds.
       entries = moved ? dirEntries(abs) : subdirsOf(abs, st.ctimeMs)
@@ -4487,10 +4489,7 @@ function addedTo(
   // A name that came and went: a tool's own temp file as a rule, but a file
   // of the other branch when git switched there and back.
   const cameAndWent = (): string | undefined =>
-    goneFrom ??
-    (movedDir !== undefined && l.git?.switchedSince(listedAt, movedDir) === true
-      ? movedDir
-      : undefined)
+    goneFrom ?? movedDirs.find((dir) => l.git?.switchedSince(listedAt, dir) === true)
   if (!candidates.some((c) => mayHoldNew(l, c, keyFiles, skip))) return cameAndWent()
   const added = (rel: string): string | undefined => {
     if (isInstalledPath(rel) || l.nested(rel)) return undefined

@@ -436,10 +436,27 @@ it('git is asked once which of many staged files some commit holds', async () =>
     expect(spawned.mock.calls.length).toBe(1)
     spawned.mockClear()
     expect([...ofACommit(root, staged, Date.now())]).toEqual([files[0]!])
-    expect(spawned.mock.calls.length).toBe(2)
+    expect(spawned.mock.calls.length).toBe(3)
   } finally {
     spawned.mockRestore()
   }
+})
+
+it("a version that only a merge holds is a commit's", async () => {
+  const f = at('page')
+  const save = async (text: string, message: string) => {
+    await Bun.write(f, text)
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', message)
+  }
+  await save('1\n2\n3\n4\n5\n', 'base')
+  git(root, 'branch', 'mate')
+  await save('mine\n2\n3\n4\n5\n', 'mine')
+  git(root, 'switch', '-q', 'mate')
+  await save('1\n2\n3\n4\ntheirs\n', 'theirs')
+  git(root, 'merge', '-q', '-m', 'merged', '-')
+  const merged = git(root, 'rev-parse', ':page').trim()
+  expect([...ofACommit(root, new Map([[f, merged]]), Date.now() + 1000)]).toEqual([f])
 })
 
 it(
@@ -805,11 +822,21 @@ it(
   TIMEOUT,
 )
 
-it(
-  'a page saved while a hit is laid beside it stays, also in the next run',
-  async () => {
-    await adder('', 'cat src/a.txt > out/list')
+it.each([
+  ['beside it', false],
+  ['with its deleted folder', true],
+])(
+  'a page saved while a hit is laid %s stays, also in the next run',
+  async (_, gone) => {
+    await adder()
+    await Bun.write(
+      at('vx.config.mjs'),
+      `export default { tasks: { build: { exec: { command: 'mkdir -p made; cat src/a.txt > made/x; cat src/a.txt > out/list' },
+         inputs: { files: ['src/**'] }, outputs: { files: ['made/**', 'out/**'] }, cache: true } } }`,
+    )
+    await Bun.write(at('.gitignore'), '.vx/cache/\nmade/\n')
     await Bun.write(at('out/guide'), 'guide\n')
+    vxSync(root, ['lock'])
     git(root, 'add', '-A')
     git(root, 'commit', '-q', '-m', 'guide')
     const a = await Bun.file(at('src/a.txt')).text()
@@ -818,6 +845,7 @@ it(
     await Bun.write(at('src/a.txt'), a)
     build()
     await Bun.write(at('src/a.txt'), 'bb\n')
+    if (gone) await rm(at('out'), { recursive: true })
     const { restoreOutputs } = Cache.prototype
     const spy = spyOn(Cache.prototype, 'restoreOutputs').mockImplementation(async function (
       this: Cache,
