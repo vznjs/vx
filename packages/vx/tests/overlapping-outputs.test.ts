@@ -2262,3 +2262,38 @@ it(
   },
   TIMEOUT,
 )
+
+// The step before keeps files and has no list of them, so all its globs name
+// counted as its own: the page of a run that saved nothing stayed for good.
+it.each([
+  ['saved nothing once', true, ['5', '6 no', '7', '8', '9 no', '5']],
+  ['is never saved', false, ['1', '2', '3']],
+])(
+  'overlapping outputs: no old page stays of a task that %s behind an uncached one that keeps',
+  async (_, cache, steps) => {
+    const root = await additive({ prefix: 'vx-overlap-unsaved-' })
+    const app = await addProject(root, 'app', {
+      files: { src: '0' },
+      config: `export default { tasks: {
+        copy: { exec: { command: 'mkdir -p dist; echo a > dist/logo' }, inputs: { files: [] },
+          outputs: { files: ['dist/**'], clean: false } },
+        build: { dependsOn: ['copy'], cache: ${cache}, exec: { command: 'cp src dist/p$(cat src)' },
+          inputs: { files: ['src'] }, outputs: { files: ['dist/**'] } } } }`,
+    })
+    try {
+      let last: string | undefined
+      for (const step of steps) {
+        const [src, no] = step.split(' ')
+        await writeFile(path.join(app, 'src'), src!)
+        const flags = no === undefined ? {} : { cacheFlags: { noCache: true } }
+        const r = await run({ cwd: root, tasks: ['app#build'], log: silent, ...flags })
+        expect(readdirSync(path.join(app, 'dist')).sort(), step).toEqual(['logo', `p${src}`])
+        last = r.outcomes.find((o) => o.node.id === 'app#build')?.status
+      }
+      expect(last).toBe(cache ? 'cache-hit' : 'success')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+  TIMEOUT,
+)

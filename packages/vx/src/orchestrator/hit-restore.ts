@@ -71,7 +71,7 @@ import {
   noteWiped,
   noteGone,
 } from './committed-notes.js'
-import { noteKept, noteOwnFiles, tookFiles } from './kept-notes.js'
+import { lastAdded, noteKept, noteOwnFiles, tookFiles } from './kept-notes.js'
 import { laidRows } from './laid-rows.js'
 import { entryHolds, isAddersMark, markAdders } from './miss-save.js'
 import { decodeOutputLog } from './output-log.js'
@@ -891,6 +891,17 @@ export function upstreamUnsure(args: ExecuteArgs): ((abs: string) => boolean) | 
   return heldFor(args)?.unsure
 }
 
+/** Whether this task's last run, one that saved no entry, added the file, and nobody wrote it since. */
+export function addedLast(args: ExecuteArgs): (abs: string) => boolean {
+  let last: ReadonlyMap<string, string> | undefined
+  return (abs) => {
+    last ??= lastAdded(args.run.workspaceRoot, args.node.id)
+    const was = last.get(abs)
+    const st = was === undefined ? undefined : heldStat(abs)
+    return st !== undefined && identityOf(st) === was
+  }
+}
+
 /**
  * Whether an upstream this task adds to holds a file, a later task's
  * additions left out: before a run, those are an earlier run's.
@@ -1647,6 +1658,8 @@ function strays(
   const upstream = heldFor(args)?.kept
   if (upstream === undefined) return none
   const once = lays ? entriesHold(args, args.node, false) : () => false
+  const unsure = upstreamUnsure(args)
+  const added = addedLast(args)
   const above = notUpstreams(args)
   const gone = (abs: string): boolean => once(abs) && above?.(abs) === true
   const pick = (rels: readonly string[], heldRels: readonly string[], root: string): string[] => {
@@ -1654,7 +1667,7 @@ function strays(
     return rels.filter((r) => {
       const abs = path.join(root, r)
       if (own.has(r)) return false
-      if (!upstream(abs)) return true
+      if (!upstream(abs) || (unsure?.(abs) === true && added(abs))) return true
       if (!gone(abs)) return false
       // The dependant's too, where both write one path: its tool starts anew.
       tookFiles(args)

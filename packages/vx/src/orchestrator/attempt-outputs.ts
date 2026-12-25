@@ -134,6 +134,7 @@ import {
   folderAbove,
   foldersNamed,
   upstreamFolders,
+  addedLast,
   upstreamOwns,
   upstreamRows,
   upstreamUnsure,
@@ -985,7 +986,7 @@ export class OutputGuard {
         ]),
       )
     const wrote = (f: string): boolean => foundAt.get(f) !== lstatOrAbsent(f)?.ctimeMs
-    if (this.policy.additive && !this.policy.keepOutputs && !this.policy.save)
+    if (this.policy.additive && !this.policy.keepOutputs)
       return this.noteAdded(wrote, (f) => foundAt.has(f))
     if (!this.policy.keepOutputs || args.node.config.cache !== true) return
     const before = lastOwnFiles(args)
@@ -1012,9 +1013,9 @@ export class OutputGuard {
   }
 
   /**
-   * After the command of a task that adds to another's outputs and saves no
-   * entry: which files there it left, for the next run's tasks before it
-   * (`clearLaterWriters`).
+   * After the command of a task that adds to another's outputs: which files
+   * there it left, for the next run's tasks before it (`clearLaterWriters`) and
+   * its own next clear (`addedLast`), as it may save no entry that says so.
    */
   private async noteAdded(
     wrote: (f: string) => boolean,
@@ -1895,8 +1896,11 @@ export class OutputGuard {
     // Also one a dependant wrote again since: its row there lies no longer.
     const named = entriesHold(args, node, false)
     const above = notUpstreams(args)
+    const added = addedLast(args)
     const owned = (f: string): boolean =>
-      upstreams(f) && !(unsure?.(f) === true && mine(f)) && !(named(f) && above?.(f) === true)
+      upstreams(f) &&
+      !(unsure?.(f) === true && (mine(f) || added(f))) &&
+      !(named(f) && above?.(f) === true)
     // Cleared in part, a tool's state file stays and tells of files that went.
     if (keepOutputs) {
       if (await this.strayRecord(held)) return
