@@ -25,6 +25,7 @@ import {
   type OutputStamp,
   removeStage,
   rewrittenYoung,
+  stampFound,
   stampOf,
 } from '../cache/index.js'
 import { lstatOrAbsent } from '../util/index.js'
@@ -147,7 +148,7 @@ export class FoundOutputs {
         chmodSync(f, copy.mode & 0o7777)
         utimesSync(f, copy.atime, copy.mtime)
       }
-      const now = stampOf(f)
+      const now = stampFound(f)
       if (now !== undefined) out.set(f, now)
       if (kept === undefined) this.replaced.delete(f)
       else this.replaced.set(f, { at: kept, left: now })
@@ -169,7 +170,7 @@ export class FoundOutputs {
   laidAgain(files: Iterable<string>): void {
     for (const f of files) {
       const was = this.replaced.get(f)
-      if (was !== undefined) this.replaced.set(f, { at: was.at, left: stampOf(f) })
+      if (was !== undefined) this.replaced.set(f, { at: was.at, left: stampFound(f) })
     }
   }
 
@@ -182,7 +183,7 @@ export class FoundOutputs {
         now !== undefined &&
         left !== undefined &&
         (now.ctimeMs === left.ctimeMs
-          ? now.ino === left.ino && now.size === left.size
+          ? now.ino === left.ino && now.size === left.size && !rewrittenYoung(f, left)
           : renamed(left, now) && sameBytes(f, this.copies.get(f)!))
       out.push({ file: f, copy: at, written: !same })
     }

@@ -12,6 +12,7 @@ import {
   type Stats,
   lstatSync,
   readFileSync,
+  readlinkSync,
   mkdirSync,
   readdirSync,
   realpathSync,
@@ -2449,7 +2450,10 @@ export function rewrittenYoung(file: string, was: OutputStamp): boolean {
 
 function bytesOf(file: string): number | bigint | undefined {
   try {
-    return Bun.hash.xxHash3(readFileSync(file))
+    // A link is what it says, not what lies behind it.
+    return Bun.hash.xxHash3(
+      lstatSync(file).isSymbolicLink() ? readlinkSync(file) : readFileSync(file),
+    )
   } catch {
     return undefined
   }
@@ -2503,18 +2507,23 @@ function stampFiles(files: readonly string[]): Map<string, OutputStamp> {
   const out = new Map<string, OutputStamp>()
   for (const f of files) {
     // Gone between the walk and the stat: not a file the task found.
-    const stamp = stampOf(f)
-    if (stamp === undefined) continue
-    if (
-      stampGrainMs(stamp.ctimeMs) !== 0 &&
-      stamp.ctimeMs >= Date.now() - racyWindowMs(stamp.ctimeMs, 0)
-    ) {
-      const young = bytesOf(f)
-      if (young !== undefined) stamp.young = young
-    }
-    out.set(f, stamp)
+    const stamp = stampFound(f)
+    if (stamp !== undefined) out.set(f, stamp)
   }
   return out
+}
+
+/** `stampOf` for a later look to compare with: `young` where a write still to come would keep the rest. */
+export function stampFound(file: string): OutputStamp | undefined {
+  const stamp = stampOf(file)
+  if (
+    stamp === undefined ||
+    stampGrainMs(stamp.ctimeMs) === 0 ||
+    stamp.ctimeMs < Date.now() - racyWindowMs(stamp.ctimeMs, 0)
+  )
+    return stamp
+  const young = bytesOf(file)
+  return young === undefined ? stamp : { ...stamp, young }
 }
 
 /** `file`'s stamp, or undefined when it is not there. */

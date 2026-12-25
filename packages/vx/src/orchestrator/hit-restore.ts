@@ -72,7 +72,7 @@ import {
   noteWiped,
   noteGone,
 } from './committed-notes.js'
-import { lastAdded } from './added-notes.js'
+import { addedAs, lastAdded } from './added-notes.js'
 import { noteKept, noteOwnFiles, tookFiles } from './kept-notes.js'
 import { laidRows } from './laid-rows.js'
 import { entryHolds, isAddersMark, markAdders } from './miss-save.js'
@@ -907,7 +907,7 @@ export function addedLast(args: ExecuteArgs): (abs: string) => boolean {
     last ??= lastAdded(args.run.workspaceRoot, args.node.id)
     const was = last.get(abs)
     const st = was === undefined ? undefined : heldStat(abs)
-    return st !== undefined && identityOf(st) === was
+    return st !== undefined && addedAs(abs, st) === was
   }
 }
 
@@ -1033,13 +1033,18 @@ export function ranBefore(args: ExecuteArgs): RanBefore[] {
  * declares no outputs: a generator's work. One that declares them, or none
  * (`files: []`), did not write it, so a person did.
  */
-export function wroteBefore(args: ExecuteArgs): (st: { ctimeMs: number }) => boolean {
+export function wroteBefore(
+  args: ExecuteArgs,
+  /** Also where a whole-second time leaves it open: for what puts no text of a person's at stake. */
+  maybe = false,
+): (st: { ctimeMs: number }) => boolean {
   let windows: readonly (readonly [number, number])[] | undefined
   return ({ ctimeMs }) => {
     windows ??= ranBefore(args)
       .filter((w) => w.undeclared)
       .map((w) => w.window)
-    return windows.some(([from, to]) => ctimeMs >= from - FS_CLOCK_TICK_MS && ctimeMs <= to)
+    const late = maybe ? stampGrainMs(ctimeMs) : 0
+    return windows.some(([from, to]) => ctimeMs + late >= from - FS_CLOCK_TICK_MS && ctimeMs <= to)
   }
 }
 
@@ -1053,6 +1058,7 @@ function changedSince(args: ExecuteArgs, files: readonly string[]): string | und
   const { gitFilesCache: git, workspaceRoot } = args.run
   if (git === undefined) return undefined
   const theirs = wroteBefore(args)
+  const maybeTheirs = wroteBefore(args, true)
   // Edited before the run and saved once more since: the key names the first edit.
   const again = files.find((abs) => {
     if (git.cleanAtListing(abs) !== undefined) return false
@@ -1062,7 +1068,8 @@ function changedSince(args: ExecuteArgs, files: readonly string[]): string | und
       (st.ctimeMs >= args.run.runStartedAtMs ||
         // Of the run's first second: saved before it, or since.
         (st.ctimeMs + stampGrainMs(st.ctimeMs) >= args.run.runStartedAtMs &&
-          !asFirstSeen(git, workspaceRoot, abs))) &&
+          !asFirstSeen(git, workspaceRoot, abs) &&
+          !maybeTheirs(st))) &&
       !theirs(st) &&
       savedSince(workspaceRoot, abs)
     )

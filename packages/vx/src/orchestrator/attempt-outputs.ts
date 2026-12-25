@@ -112,7 +112,7 @@ import {
   digestOf,
 } from './committed-notes.js'
 import type { ExecuteArgs } from './execute-task.js'
-import { lastAdded, noteAddedFiles } from './added-notes.js'
+import { addedAs, lastAdded, noteAddedFiles } from './added-notes.js'
 import { FoundOutputs, renamed } from './found-outputs.js'
 import {
   entriesHold,
@@ -218,8 +218,14 @@ function foundCommitted(
 const leftAsIs = new WeakMap<object, Set<string>>()
 
 /** What a save moves of a file; not its change time, which a sandbox's own hard links move. */
-const contentOf = (st: Pick<Stats, 'ino' | 'size' | 'mtimeMs'> | undefined): string =>
-  st === undefined ? '' : `${st.ino}:${st.size}:${st.mtimeMs}`
+const contentOf = (
+  abs: string,
+  st: Pick<Stats, 'ino' | 'size' | 'mtimeMs' | 'ctimeMs'> | undefined,
+  was?: { bytes?: string | undefined },
+): string =>
+  st === undefined
+    ? ''
+    : `${st.ino}:${st.size}:${st.mtimeMs}:${(was ?? youngBytes(abs, st)).bytes ?? ''}`
 
 /** vx's own work on the outputs, around a command that exited `exitCode`. */
 export async function outputsStep<T>(
@@ -239,7 +245,7 @@ const unmoved = (was: OutputStamp, now: OutputStamp): boolean =>
   renamed(was, now) && was.ctimeMs === now.ctimeMs
 
 /** Its bytes where a write later in the same second would keep its stamp. */
-const youngBytes = (abs: string, st: Stats): { bytes?: string | undefined } =>
+const youngBytes = (abs: string, st: { ctimeMs: number }): { bytes?: string | undefined } =>
   stampGrainMs(st.ctimeMs) === 0 ? {} : { bytes: digestOf(abs) }
 
 /** Whether `abs`, now `st`, holds what it did when `was` noted its `youngBytes`. */
@@ -671,9 +677,9 @@ export class OutputGuard {
     }
     if (attempt > 1) this.late = this.found.savedSince() ?? this.late
     const lay = new Map<string, string>()
-    for (const abs of this.passedBy.keys()) lay.set(abs, contentOf(heldStat(abs)))
-    for (const [abs, { was }] of this.starts ?? [])
-      lay.set(abs, contentOf(attempt > 1 ? heldStat(abs) : was))
+    for (const abs of this.passedBy.keys()) lay.set(abs, contentOf(abs, heldStat(abs)))
+    for (const [abs, start] of this.starts ?? [])
+      lay.set(abs, attempt > 1 ? contentOf(abs, heldStat(abs)) : contentOf(abs, start.was, start))
     this.again = lay.size > 0 ? () => this.lookAtChanged(lay, held) : undefined
     // What a dependant adds here survives the clean: stamped once it is
     // done, a file this run then leaves as it was is told from one it wrote
@@ -714,7 +720,7 @@ export class OutputGuard {
   ): Promise<void> {
     const changed = [...lay].flatMap(([abs, at]) => {
       const st = heldStat(abs)
-      return st === undefined || contentOf(st) === at ? [] : [abs]
+      return st === undefined || contentOf(abs, st) === at ? [] : [abs]
     })
     if (changed.length === 0) return
     for (const [abs, start] of await this.committedStarts(false, held, undefined, changed)) {
@@ -1041,7 +1047,7 @@ export class OutputGuard {
     for (const f of now) {
       const st = heldStat(f)
       if (st === undefined || !shared.some((names) => names(f))) continue
-      const id = identityOf(st)
+      const id = addedAs(f, st)
       // One it found and wrote again is the other task's, which may lay it anew.
       const own = before.has(f) || !found(f)
       if ((own && wrote(f)) || before.get(f) === id) added.set(f, id)
@@ -1282,7 +1288,8 @@ export class OutputGuard {
       // Both whole: a copy that keeps its date has a whole one anywhere.
       (stampGrainMs(st.ctimeMs) !== 0 &&
         st.mtimeMs + stampGrainMs(st.mtimeMs) >= keyedMs &&
-        !asFirstSeen(git!, workspaceRoot, abs))
+        !asFirstSeen(git!, workspaceRoot, abs) &&
+        !wroteBefore(this.args, true)(st))
     return (
       since &&
       git!.cleanAtListing(abs) === undefined &&
@@ -1843,7 +1850,7 @@ export class OutputGuard {
       })
       for (const [abs, was] of lastAdded(run.workspaceRoot, w.id)) {
         const st = heldStat(abs)
-        if (st === undefined || identityOf(st) !== was) continue
+        if (st === undefined || addedAs(abs, st) !== was) continue
         if (inProject(abs)) mine.add(relPosix(w.projectDir, abs))
         else wsMine.add(relPosix(run.workspaceRoot, abs))
       }

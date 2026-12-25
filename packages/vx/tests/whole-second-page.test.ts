@@ -9,6 +9,8 @@ import { appendFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it, spyOn } from 'bun:test'
 import { OutputGuard } from '../src/orchestrator/attempt-outputs.js'
+import { FoundOutputs } from '../src/orchestrator/found-outputs.js'
+import { stampCommitted } from '../src/cache/index.js'
 import type { Logger } from '../src/report/index.js'
 import { run } from './helpers/orchestrator.js'
 import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
@@ -90,6 +92,48 @@ it('a page edited in the second a build starts is no change since its key', asyn
   appendFileSync(path.join(dir, 'docs/guide.md'), 'first line\n')
   expect(await build()).toBe('success')
   expect(await build()).toBe('cache-hit')
+})
+
+it("a generator's page written in the second a build is keyed is no change since its key", async () => {
+  const dir = await addProject(root, 'p', {
+    config: `export default { tasks: {
+      pre: { cache: true, exec: { command: 'true' }, inputs: { files: ['src/**'] }, outputs: { files: ['docs/pre.md'] } },
+      gen: { dependsOn: ['pre'], exec: { command: 'echo gen $(cat src/a) > docs/api.md' }, inputs: { files: ['src/**'] } },
+      build: { cache: true, dependsOn: ['gen'], exec: { command: 'true' }, inputs: { files: ['src/**'] }, outputs: { files: ['docs/api.md'] } } } }`,
+    files: { 'src/a': '0\n', 'docs/api.md': 'old\n', 'docs/pre.md': 'old\n' },
+  })
+  gitIn(root)('add', '-A')
+  gitIn(root)('commit', '-q', '-m', 'fixture')
+  await Bun.sleep(1010 - (Date.now() % 1000))
+  second = Math.floor(Date.now() / 1000) * 1000
+  from = second
+  for (const f of ['pre.md', 'api.md']) writeFileSync(path.join(dir, 'docs', f), 'edited\n')
+  const said: string[] = []
+  await run({ cwd: root, tasks: ['build'], log: { ...quiet, warn: (m) => void said.push(m) } })
+  expect(said).toEqual([])
+})
+
+it('a file written in the second a retry put it back is a change, a link to it is none', async () => {
+  const page = path.join(docs, 'page.md')
+  const link = path.join(docs, 'latest.md')
+  fs.mkdirSync(docs, { recursive: true })
+  await sameSecond()
+  writeFileSync(page, 'one\n')
+  fs.symlinkSync('page.md', link)
+  const found = new FoundOutputs(root)
+  try {
+    const before = stampCommitted([page, link], () => true)
+    found.keep(before.keys())
+    writeFileSync(page, 'two\n')
+    expect(found.moved(before)).toEqual([page])
+    const after = found.putBack(before)
+    expect(readFileSync(page, 'utf8')).toBe('one\n')
+    expect(found.moved(after)).toEqual([])
+    writeFileSync(page, 'two\n')
+    expect(found.moved(after)).toEqual([page])
+  } finally {
+    found.drop()
+  }
 })
 
 // Saved in the very page the task wrote, once its bytes were judged the task's.

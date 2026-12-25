@@ -1768,6 +1768,7 @@ export function stampCommitted(
   committed: (abs: string) => boolean,
 ): Map<string, OutputStamp>
 export function stampOf(file: string): OutputStamp | undefined // undefined when it is not there
+export function stampFound(file: string): OutputStamp | undefined // with `young`, for a later look to compare with
 export function workspaceReadsAt(
   root: string,
   declared: Iterable<readonly string[]>, // each task's workspaceFiles
