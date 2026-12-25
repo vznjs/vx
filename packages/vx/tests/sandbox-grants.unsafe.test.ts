@@ -3483,3 +3483,51 @@ describe.skipIf(!available || process.platform !== 'linux')(
     )
   },
 )
+
+// `gen` names nothing yet, so its grant was taken for a file's, whose bind is
+// the root: the next run refused vx's own advice and never named the slash.
+describe.skipIf(!available || process.platform !== 'linux')(
+  'a package that writes a folder at the root',
+  () => {
+    it(
+      "passes once it follows vx's words",
+      async () => {
+        const root = realpathSync(await makeWorkspaceRoot({ prefix: 'vx-root-out-' }))
+        try {
+          const gen = async (output: string, write: string) => {
+            await addProject(root, 'a', {
+              config: `export default { tasks: { gen: {
+                exec: {
+                  command: 'mkdir -p ../../gen && echo x > ../../gen/o',
+                  sandbox: { allow: { write: ['${write}'] } },
+                },
+                inputs: { files: [] },
+                outputs: { files: [], workspaceFiles: ['${output}'] },
+              } } }\n`,
+            })
+            const said: string[] = []
+            const status = (line: string) => void said.push(line)
+            const taskStderr = (_: unknown, chunk: string) => void said.push(chunk)
+            const log = { status, taskStdout() {}, taskStderr, taskComplete() {} }
+            const o = (await run({ cwd: path.join(root, 'packages/a'), tasks: ['gen'], log }))
+              .outcomes[0]!
+            said.push(...(o.sandbox?.lines ?? []))
+            return [o.status, o.sandbox?.fix, said.join('\n')] as const
+          }
+          const [refused, fix, said] = await gen('gen', '.')
+          expect([refused, fix], said).toEqual(['failed', { write: ['../../gen'] }])
+          const file = await gen('gen', '../../gen')
+          expect(file[0]).toBe('failed')
+          expect(file[2]).toContain('If it is a folder, end it in a slash: "../../gen/".')
+          const slash = await gen('gen/', '.')
+          expect(slash[1], slash[2]).toEqual({ write: ['../../gen/'] })
+          const followed = await gen('gen', '../../gen/')
+          expect(followed[0], followed[2]).toBe('success')
+        } finally {
+          await rm(root, { recursive: true, force: true })
+        }
+      },
+      TIMEOUT,
+    )
+  },
+)

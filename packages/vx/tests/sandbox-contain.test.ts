@@ -47,6 +47,11 @@ describe('outputsOutsideWrites', () => {
     expect(outside(['gen/*.js'], ['dist/*.js'])).toEqual(['dist/*.js'])
   })
 
+  it("a folder's slash is kept, and the project itself is never the root of the disk", () => {
+    const grants = (files: string[]) => named(['x/'], [], files).map((o) => o.grant)
+    expect(grants(['gen/', 'gen', 'p/', 'p'])).toEqual(['../gen/', '../gen', './', '.'])
+  })
+
   it('the grant for outputs in braces is never half a pattern', () => {
     const grants = (write: string[], files: string[]) => named(write, files).map((o) => o.grant)
     expect(grants([], ['{dist/**,types/**}'])).toEqual(['dist/', 'types/'])

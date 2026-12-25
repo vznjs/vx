@@ -425,7 +425,7 @@ export async function sandboxRequestFor(
   // yet (`dist/`, `dist/**`) was judged as a file, its bind its parent, and
   // a root project's was refused for `.git`.
   const made = await prepareOutputsForBind(node.projectDir, writes)
-  let config = wallOff(resolved, workspaceRoot, walls, sealed, writeRoot, ofRoot)
+  let config = wallOff(resolved, workspaceRoot, walls, sealed, home, writeRoot)
   const named = node.outputs ?? []
   const granted = new Set(
     writes.map((w) => path.resolve(node.projectDir, namedPath(w) ?? grantPrefix(w))),
@@ -1254,9 +1254,9 @@ function wallOff(
   workspaceRoot: string,
   walls: readonly string[],
   sealed: readonly string[],
+  /** The task's project, by real path. */
+  project: string,
   writeRoot = false,
-  /** The task is of the workspace root's own project. */
-  ofRoot = false,
 ): ResolvedSandboxConfig {
   const home = toRealPath(workspaceRoot)
   // A bind outside the workspace is the user's own path (`/tmp/x`,
@@ -1270,6 +1270,15 @@ function wallOff(
     if (writeRoot && bind === home) continue
     const wall = wallOf(bind)
     if (wall === undefined) continue
+    // Nothing there yet, a folder's grant with no slash was taken for a file's.
+    const folders = config.allowWrite.includes(bind)
+      ? []
+      : config.allowWrite
+          .filter(
+            (p) =>
+              path.dirname(p) === bind && lstatOrAbsent(p) === undefined && wallOf(p) === undefined,
+          )
+          .map((p) => `"${relPosix(project, p)}/"`)
     throw new UserError(
       `exec.sandbox.allow.write: the grant binding ${bind} would make ${wall} writable — another ` +
         `project's directory, .git or vx's own. A file grant binds its directory; ` +
@@ -1277,9 +1286,12 @@ function wallOff(
         // The root holds the wall itself, so a pattern there binds as little.
         (bind !== home
           ? ', or a pattern, such as "*.log".'
-          : ofRoot
+          : project === home
             ? ', or let the task write the root: `sandbox: { allow: { writeRoot: true } }`.'
-            : '.'),
+            : '.') +
+        (folders.length === 0
+          ? ''
+          : ` If it is a folder, end it in a slash: ${folders.join(', ')}.`),
     )
   }
   const reads: string[] = []
