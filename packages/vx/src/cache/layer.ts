@@ -358,7 +358,7 @@ export interface TaskMemo {
    * restore laid them. Of the same length and millisecond, one was stamped as
    * the entry's, and the next build laid git's version over it.
    */
-  leaveUnstamped?(hash: string, paths: Iterable<string>): void
+  leaveUnstamped?(hash: string, paths: Iterable<string>, workspaceRoot: string): void
   /** After it, where another checkout re-saved `hash` since this one's save (optional: its files read as moved). */
   settleResaved?(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined
   /** A save the local store did not take (writes off): stamp its files in memory only. */

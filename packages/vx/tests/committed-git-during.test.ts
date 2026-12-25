@@ -518,17 +518,35 @@ it.each(['', ', clean: false'])(
   TIMEOUT,
 )
 
-it(
-  'text saved in a page while a second step fails stays when the first came from the cache',
-  async () => {
-    // The first try stands in for the user, who writes in a page no step makes, then fails.
+it.each([
+  [
+    'a page no step makes stays',
+    'out/hand',
+    false,
+    'a\ntyped\n',
+    'changed while an attempt that failed ran',
+  ],
+  // Half written by the failed try, or typed: nothing tells, and the step's page is right.
+  ["the first step's page is left aside", 'out/a.md', false, 'a\n', undefined],
+  // The entry does not say which of its pages the first step made.
+  [
+    'a page of a step that never ran here is left aside',
+    'out/hand',
+    true,
+    'a\n',
+    'if you saved there',
+  ],
+])(
+  'text saved while a second step fails, the first from the cache: %s',
+  async (_, page, fresh, left, said) => {
+    // The first try stands in for the user, who writes in a page, then fails.
     await Bun.write(
       at('vx.config.mjs'),
       `export default { tasks: {
          gen: { exec: { command: 'cat src/a > out/a.md' }, inputs: { files: ['src/**'] },
            outputs: { files: ['out/**'] }, cache: true },
          build: { dependsOn: ['gen'], outputs: { files: ['out/**'] }, cache: true, inputs: { files: ['b'] },
-           exec: { retries: 1, command: 'cat b > out/b.md; [ ! -e .t ] || { rm .t; echo typed >> out/hand; exit 1; }' } } } }`,
+           exec: { retries: 1, command: 'cat b > out/b.md; [ ! -e .t ] || { rm .t; echo typed >> ${page}; exit 1; }' } } } }`,
     )
     for (const f of ['src/a', 'b', 'out/a.md', 'out/b.md', 'out/hand'])
       await Bun.write(at(f), 'a\n')
@@ -540,11 +558,22 @@ it(
     git(root, 'add', '-A')
     git(root, 'commit', '-q', '-m', 'two steps')
     build()
+    if (fresh) await rm(at('.vx/cache/committed'), { recursive: true })
     await Bun.write(at('b'), 'b\n')
     await Bun.write(at('.t'), '')
-    expect(build()).toContain('out/hand was changed while an attempt that failed ran')
-    expect(await readFile(at('out/hand'), 'utf8')).toBe('a\ntyped\n')
+    const text = build()
+    expect(text).toMatch(/cache +local 1↓/)
+    if (said === undefined) expect(text).not.toContain('not saved')
+    else expect(text).toContain(said)
+    expect(await readFile(at(page), 'utf8')).toBe(left)
     expect(await readFile(at('out/b.md'), 'utf8')).toBe('b\n')
+    const kept = at('.vx/cache/committed')
+    const copies = (await readdir(kept, { recursive: true }))
+      .filter((n) => /^(overwritten|replaced)\/.*\d$/.test(n))
+      .map((n) => Bun.file(path.join(kept, n)).text())
+    expect(
+      page === 'out/hand' && !fresh ? 'typed' : (await Promise.all(copies)).join(''),
+    ).toContain('typed')
   },
   TIMEOUT,
 )

@@ -343,8 +343,12 @@ export class LocalMemo implements StoreMemo {
     return this.outputs.seenOutputs(hash, projectDir, workspaceRoot, dated).then(stamp)
   }
 
-  /** The next `recordOutputStamps` of `hash` takes none of `paths`: a user saved over them. */
-  leaveUnstamped(hash: string, paths: Iterable<string>): void {
+  /**
+   * The next `recordOutputStamps` of `hash` takes none of `paths`: a user saved
+   * over them. Not on a share, whose times move with no save.
+   */
+  leaveUnstamped(hash: string, paths: Iterable<string>, workspaceRoot: string): void {
+    if (timesMayMove(workspaceRoot)) return
     const dated = this.datedMtimes.get(hash) ?? new Map<string, number>()
     for (const p of paths) dated.set(p, Number.NaN)
     this.datedMtimes.set(hash, dated)

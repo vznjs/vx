@@ -160,7 +160,7 @@ export interface TaskMemo {
     workspaceRoot: string,
   ): Promise<void> | undefined
   // Before `recordOutputStamps`: it takes none of `paths`, a user saved over them.
-  leaveUnstamped?(hash: string, paths: Iterable<string>): void
+  leaveUnstamped?(hash: string, paths: Iterable<string>, workspaceRoot: string): void
   settleResaved?(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined // memo.md
   stampUnstored?(
     hash: string,

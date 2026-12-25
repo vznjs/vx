@@ -3203,7 +3203,7 @@ export interface TaskMemo {
     projectDir: string,
     workspaceRoot: string,
   ): Promise<void> | undefined
-  leaveUnstamped?(hash: string, paths: Iterable<string>): void
+  leaveUnstamped?(hash: string, paths: Iterable<string>, workspaceRoot: string): void
   settleResaved?(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined
   stampUnstored?(
     hash: string,

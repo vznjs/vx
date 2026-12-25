@@ -714,12 +714,16 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         taskPolicy(args).clearsAlone,
       )
       if (kept.size > 0)
-        args.run.cache.memo.leaveUnstamped?.(hash, [
-          ...heldRels.filter((r) => kept.has(path.join(node.projectDir, r))),
-          ...heldWsRels
-            .filter((r) => kept.has(path.join(args.run.workspaceRoot, r)))
-            .map((r) => WORKSPACE_OUTPUT_PREFIX + r),
-        ])
+        args.run.cache.memo.leaveUnstamped?.(
+          hash,
+          [
+            ...heldRels.filter((r) => kept.has(path.join(node.projectDir, r))),
+            ...heldWsRels
+              .filter((r) => kept.has(path.join(args.run.workspaceRoot, r)))
+              .map((r) => WORKSPACE_OUTPUT_PREFIX + r),
+          ],
+          args.run.workspaceRoot,
+        )
       const git = args.run.gitFilesCache
       const out = goneOutputs({ node, ...args.run })
       if (committedAt.length + out.length > 0 && git !== undefined)
