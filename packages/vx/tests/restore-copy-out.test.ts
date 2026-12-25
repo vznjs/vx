@@ -1,7 +1,8 @@
 // A hit copies its stored files out. One output at the workspace root, or one
 // link where the last build's stood, sent the whole entry through a tar packed
 // and unpacked again, 3 to 5 times slower; and a new folder under one built
-// read-only failed the hit, which a changed file in it did not.
+// read-only failed the hit, which a changed file in it did not; nor could a
+// link go there, or several files at once out of an archive.
 
 import { spyOn, afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import {
@@ -127,12 +128,12 @@ it('a big file on disk is compared to its last byte', async () => {
 })
 
 // Root writes into any folder.
-describe.skipIf(process.getuid?.() === 0)('a new folder under one built read-only', () => {
+describe.skipIf(process.getuid?.() === 0)('under a folder built read-only', () => {
   for (const [form, store] of [
     ['files', undefined],
     ['an archive', TAR_STORE],
   ] as const) {
-    it(`is restored from ${form}, and the folder is read-only after`, async () => {
+    it(`a new folder is restored from ${form}, and the folder is read-only after`, async () => {
       cache.close()
       cache = new Cache(
         path.join(root, '.vx', 'cache'),
@@ -159,6 +160,40 @@ describe.skipIf(process.getuid?.() === 0)('a new folder under one built read-onl
       await restore('k')
       expect(Bun.hash(readFileSync(path.join(dist, 'sub', 'x')))).toBe(Bun.hash(big(9)))
       expect(statSync(dist).mode & 0o777).toBe(0o555)
+    })
+
+    it(`a link and several files are restored from ${form}`, async () => {
+      cache.close()
+      cache = new Cache(
+        path.join(root, '.vx', 'cache'),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        store,
+      )
+      const dist = path.join(project, 'dist')
+      const files = ['a/dist/f1', 'a/dist/f2', 'a/dist/f3', 'a/dist/f4']
+      for (const f of files) put(f, f)
+      symlinkSync('f1', path.join(dist, 'gone'))
+      symlinkSync('f1', path.join(dist, 'page'))
+      chmodSync(dist, 0o555)
+      await save('k', [...files, 'a/dist/gone', 'a/dist/page'])
+      for (const page of [false, true]) {
+        chmodSync(dist, 0o755)
+        for (const f of files) put(f, 'next')
+        rmSync(path.join(dist, 'gone'))
+        if (page) {
+          rmSync(path.join(dist, 'page'))
+          put('a/dist/page', 'a file now')
+        }
+        chmodSync(dist, 0o555)
+        await restore('k')
+        expect(files.map(text)).toEqual(files)
+        expect(['gone', 'page'].map((l) => readlinkSync(path.join(dist, l)))).toEqual(['f1', 'f1'])
+        expect(statSync(dist).mode & 0o777).toBe(0o555)
+      }
     })
   }
 })
