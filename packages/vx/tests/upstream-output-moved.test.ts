@@ -862,3 +862,36 @@ it('a file added while an uncached task reads it is in no entry above that task'
   expect((await run({ cwd: root, tasks: ['build'], log: logger })).ok).toBe(true)
   expect(await readFile(path.join(pack, 'dist/o'), 'utf8')).toBe('a\n')
 }, 30_000)
+
+// A server declares no outputs, so its user had no way to say so.
+it.each(['app', 'e2e'])(
+  'a page a server adds to a dist while a test in %s runs costs no save',
+  async (where) => {
+    const e2e = `e2e: { dependsOn: ['app#build', 'app#serve'],
+      exec: { command: 'while [ ! -f ../app/dist/slug ]; do sleep 0.01; done; mkdir -p out && echo ok > out/r' },
+      inputs: { files: ['src/**'] }, outputs: { files: ['out/**'] }, cache: true }`
+    await addProject(root, 'app', {
+      config: `export default { tasks: {
+        build: { exec: { command: 'mkdir -p dist && cp src/a dist/index' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true },
+        serve: { dependsOn: ['build'], inputs: { files: ['src/**'] },
+          exec: { command: 'echo ready; sleep 0.3; echo S > dist/slug; exec sleep 100', persistent: { readyWhen: 'ready' } } },
+        ${where === 'app' ? e2e : ''}
+      } }`,
+      files: { 'src/a': 'A\n' },
+    })
+    await addProject(root, 'e2e', {
+      config: `export default { tasks: { ${where === 'e2e' ? e2e : ''} } }`,
+      files: { 'src/a': 'x\n' },
+    })
+    const go = async () => {
+      const r = await run({ cwd: root, tasks: ['e2e'], log: logger })
+      expect(r.ok).toBe(true)
+      return r.outcomes.find((o) => o.node.id.endsWith('#e2e'))!.status
+    }
+    expect(await go()).toBe('success')
+    expect(await go()).toBe('cache-hit')
+    expect(status.filter((l) => l.includes('changed'))).toEqual([])
+  },
+  30_000,
+)

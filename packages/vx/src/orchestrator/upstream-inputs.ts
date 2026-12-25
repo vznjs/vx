@@ -64,7 +64,14 @@ import { type Logger, warnOf } from '../report/index.js'
 import { hashArgsOf } from './execute-args.js'
 import type { ExecuteArgs, RunContext } from './execute-task.js'
 import type { CommandWindows } from './command-windows.js'
-import { outputsAdded, outputHeld, outputPath, ownOutputHint, writtenBy } from './input-recheck.js'
+import {
+  outputsAdded,
+  outputHeld,
+  outputPath,
+  ownOutputHint,
+  serversOf,
+  writtenBy,
+} from './input-recheck.js'
 import {
   type InputFact,
   inputListingOf,
@@ -1180,6 +1187,12 @@ export class KeyedTasks {
       )
   }
 
+  private persistent: readonly TaskNode[] | undefined
+  /** The run's persistent tasks. */
+  get servers(): readonly TaskNode[] {
+    return (this.persistent ??= serversOf(this.nodes))
+  }
+
   /** The tasks whose command may have written `file`, an output of `id`, at `at`. */
   private writersOf(run: RunContext, id: string, file: string, at: number): string[] {
     return (run.commandWindows?.writersDuring(file, at, at + FS_CLOCK_TICK_MS) ?? []).filter(
@@ -1212,6 +1225,7 @@ export class KeyedTasks {
       from: wallOf(endNs),
       wall: true,
       nested: () => run.outputDirsWalledIn?.(node.projectDir) ?? [],
+      servers: () => this.servers,
     }
     for (const { file, at } of outputsAdded(rows, node, since)) {
       const by = this.writersOf(run, id, file, at).join('\0')

@@ -1118,7 +1118,9 @@ task itself, a checkout, a stash, another process): `packages/lib/dist/a.js`
 A file added beside them counts too, when the dependency declares it: a
 dependant that reads all of `dist` read it (a build run by hand, a
 bundler left open). One added before the dependant started by an uncached step of the
-dependency's own project is that step's.
+dependency's own project is that step's, and one a persistent task may
+have written is that task's (a server that writes a page on its first
+visit).
 Every task
 whose key folds the withheld one's saves nothing either (`ran over
 app#build's outputs, …`), and an uncached task with dependants is held
