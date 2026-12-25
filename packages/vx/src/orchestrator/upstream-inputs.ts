@@ -326,18 +326,22 @@ export class KeyedTasks {
    * there: what any other writer adds is found at the run's end (`addedLate`).
    */
   addedTo(args: ExecuteArgs, added: LookForAdded, quick = false): string | undefined {
-    if (
-      this.looks === undefined ||
-      args.run.cache.discard === undefined ||
-      // `saved` keeps none of these for the end.
-      args.executor.capabilities?.remote === true
-    )
-      return added(quick)
-    const { found, skipped } = throughLooks(this.looks, args.node.projectDir, () => added(quick))
+    const looks = this.looksOf(args)
+    if (looks === undefined) return added(quick)
+    const { found, skipped } = throughLooks(looks, args.node.projectDir, () => added(quick))
     if (skipped) this.leftToEnd.set(args.node.id, added)
     return found
   }
   private readonly looks: SharedLooks | undefined
+
+  /** The looks `args` may leave to other tasks: none when no look at the run's end can drop its entry. */
+  private looksOf(args: ExecuteArgs): SharedLooks | undefined {
+    // `saved` keeps none that ran on another machine for the end.
+    const swept =
+      args.run.cache.discard !== undefined && args.executor.capabilities?.remote !== true
+    return swept ? this.looks : undefined
+  }
+
   private readonly leftToEnd = new Map<string, LookForAdded>()
 
   /**
@@ -518,8 +522,10 @@ export class KeyedTasks {
     // Another machine runs from the key's inputs.
     const here = args.executor.capabilities?.remote !== true
     let seen: { task: string; file: string; sinceMs: number } | undefined
-    // Shared only by the looks taken now; a listing that settles later reads its own.
-    const reads = dirReads()
+    // Shared only by the looks taken now: a listing that settles later reads afresh.
+    const looks = this.looksOf(args)
+    const reads = dirReads(looks)
+    let late: DirReads | undefined
     const found = (k: Keyed, file: string | undefined): void => {
       if (file !== undefined) seen ??= { task: k.args.node.id, file, sinceMs: k.atMs }
     }
@@ -541,13 +547,16 @@ export class KeyedTasks {
         (k.files ??= ownInputs(k.args, k.atMs)).then((own) => {
           if (!here) return
           let file: string | undefined
-          const at = dirReads()
+          // Those that settle in one turn share theirs.
+          if (late === undefined) {
+            this.ahead.push((late = dirReads(looks)))
+            setImmediate(() => (late = undefined))
+          }
           try {
-            file = withDirReads(at, () => own.added(true))
+            file = lookFor(k, late, () => own.added(true))
           } catch {
             file = k.args.node.projectDir
           }
-          this.ahead.push(at)
           found(k, file)
         }),
       )
@@ -669,7 +678,8 @@ export class KeyedTasks {
     // Its folders likewise: every task of a one-project chain lists the same
     // `src/`. Both are read afresh once a window opens: its command may add
     // a file the next task's look must see.
-    let reads = dirReads()
+    const looks = this.looksOf(args)
+    let reads = dirReads(looks)
     let readsAt = this.opens
     // Per project for the sweep: from a fixed `from`, a window only ever
     // adds to the answer, and only by opening, which `opens` counts.
@@ -699,7 +709,7 @@ export class KeyedTasks {
         asked.add(id)
         if (readsAt !== this.opens) {
           ctimeOf = ctimesOnce(this.root())
-          reads = dirReads()
+          reads = dirReads(looks)
           readsAt = this.opens
         }
         const found = await this.movedOne(id, args, ctimeOf, reads, reached)
@@ -1059,7 +1069,7 @@ export class KeyedTasks {
     // Each file once, on this thread: the thread pool took as long for three
     // times the CPU (32,000 files: 39 ms here, 45 there).
     const ctimeOf = ctimesOnce(this.root())
-    const reads = dirReads()
+    const reads = dirReads(new SharedLooks(() => false))
     const moved = new Map<string, { file: string; sinceMs: number }>()
     const held: Keyed[] = []
     for (const k of swept) {
@@ -1294,7 +1304,7 @@ export class KeyedTasks {
       for (const id of (await probesMoved?.(askers))?.keys() ?? askers) left.add(id)
     for (const id of this.askedWhileAway(run, saves)) left.add(id)
     const ctimeOf = ctimesOnce(this.root())
-    const reads = dirReads()
+    const reads = dirReads(new SharedLooks(() => false))
     let from = performance.now()
     for (const id of under) {
       const k = this.keyed.get(id)
@@ -1308,6 +1318,7 @@ export class KeyedTasks {
         from = performance.now()
       }
     }
+    // Its own: these ask of a folder that just moved too, which no look above did.
     const looks = new SharedLooks(() => false)
     // A file may have come and gone, and git, which took it, says so only once
     // it is done: the end look asks then.
@@ -1746,6 +1757,17 @@ function goneSinceKey(
   return undefined
 }
 
+/** `look` for `k`'s added file, through what `reads` shares. */
+function lookFor(
+  k: Keyed,
+  reads: DirReads | undefined,
+  look: () => string | undefined,
+): string | undefined {
+  if (reads?.looks === undefined) return withDirReads(reads, look)
+  const { projectDir } = k.args.node
+  return throughLooks(reads.looks, projectDir, () => withDirReads(reads, look)).found
+}
+
 /**
  * A file new to the task's globs since its listing, remembered as `k.addedFile`.
  * A listing that fails (git cannot answer) counts as moved: the save is withheld.
@@ -1762,7 +1784,7 @@ function addedOf(k: Keyed, added = k.added, reads?: DirReads): string | undefine
     return k.addedFile
   let f: string | undefined
   try {
-    f = withDirReads(reads, () => added())
+    f = lookFor(k, reads, () => added())
   } catch {
     f = k.args.node.projectDir
   }

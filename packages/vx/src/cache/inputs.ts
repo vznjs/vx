@@ -74,6 +74,7 @@ import {
   inOrder,
   listGitFiles,
   runGitLsFiles,
+  listedDirs,
   sameNames,
   startingWith,
   underHeads,
@@ -744,6 +745,14 @@ export function listInputsAhead(
 ): Promise<unknown> | undefined {
   const { projectDir, workspaceRoot, gitFilesCache: cache } = args
   if (cache === undefined) return undefined
+  const list = (dir: string): Promise<void> => {
+    const atMs = Date.now()
+    return cache.relisted(
+      dir,
+      () => listGitFiles(dir, listingEnv(dir, workspaceRoot)),
+      (ls) => void keepListing(dir, cache, ls, atMs),
+    )
+  }
   let ahead: Promise<void> | undefined
   const plan = filesPlan(args.inputs?.files, args.ownOutputs)
   if (
@@ -753,12 +762,7 @@ export function listInputsAhead(
     const atMs = Date.now()
     const standing = standingListing(projectDir, cache)
     if (standing !== undefined) keepListing(projectDir, cache, standing, atMs)
-    else
-      ahead = cache.relisted(
-        projectDir,
-        () => listGitFiles(projectDir, listingEnv(projectDir, workspaceRoot)),
-        (ls) => void keepListing(projectDir, cache, ls, atMs),
-      )
+    else ahead = list(projectDir)
   }
   const ws = wsPlanOf(args.inputs?.workspaceFiles)
   if (
@@ -767,6 +771,13 @@ export function listInputsAhead(
     cache.snapshotFor(workspaceRoot, ws.globs, undefined, ws.heads) !== undefined
   )
     return ahead
+  const written = writtenProjects(workspaceRoot, ws.globs, ws.heads, cache)
+  if (written !== undefined) {
+    // Then no name moves under the key's own look, which asks git no more.
+    const dirs = written.ask.map((rel) => path.join(workspaceRoot, rel))
+    const asked = dirs.filter((dir) => dir !== projectDir || ahead === undefined).map(list)
+    return asked.length === 0 ? ahead : Promise.all([ahead, ...asked])
+  }
   const atMs = Date.now()
   const root = cache.relisted(
     workspaceRoot,
@@ -805,6 +816,52 @@ function relist(
   return oids
 }
 
+/** Projects git lists one by one before one listing of all costs less. */
+const MAX_LISTED_PROJECTS = 4
+
+/**
+ * What the projects hold that a command may have written in since the workspace
+ * partition was listed, by root-relative path, and those only git can tell;
+ * undefined: list it whole. With `**\/.env.local` in every package, git listed
+ * the whole repository after each uncached test.
+ */
+function writtenProjects(
+  root: string,
+  globs: readonly Bun.Glob[],
+  heads: readonly string[] | undefined,
+  cache: GitFilesCache,
+): { listed: Map<string, readonly string[]>; ask: string[] } | undefined {
+  const atMs = Date.now()
+  const unsure = cache.rootUnsure(globs, heads)
+  if (unsure === undefined) return undefined
+  const listed = new Map<string, readonly string[]>()
+  const ask: string[] = []
+  for (const rel of unsure) {
+    const dir = path.join(root, rel)
+    const standing = standingListing(dir, cache)
+    if (standing !== undefined) listed.set(rel, keepListing(dir, cache, standing, atMs).files)
+    // Git cannot run in a folder that is gone.
+    else if (!existsOnDisk(dir) || ask.push(rel) > MAX_LISTED_PROJECTS) return undefined
+  }
+  return { listed, ask }
+}
+
+/** The workspace partition once only those projects were looked at again; undefined: list it whole. */
+function listWritten(
+  root: string,
+  globs: readonly Bun.Glob[],
+  heads: readonly string[] | undefined,
+  cache: GitFilesCache,
+): readonly string[] | undefined {
+  const written = writtenProjects(root, globs, heads, cache)
+  if (written === undefined) return undefined
+  const { listed, ask } = written
+  for (const rel of ask) listed.set(rel, projectListing(path.join(root, rel), root, cache).files)
+  if (cache.undecodableNames.size > 0) return undefined
+  cache.spliceRoot(listed, globs)
+  return cache.snapshotFor(root, globs, undefined, heads)
+}
+
 /**
  * The workspace partition `globs` may read: the run's snapshot, or one
  * `git ls-files` at the root once a write dropped it or moved a path the
@@ -818,7 +875,9 @@ function workspaceSnapshot(
   heads: readonly string[] | undefined,
   cache: GitFilesCache | undefined,
 ): { files: readonly string[]; undecodable: ReadonlySet<string> | undefined } {
-  const files = cache?.snapshotFor(root, globs, undefined, heads)
+  const files =
+    cache?.snapshotFor(root, globs, undefined, heads) ??
+    (cache && listWritten(root, globs, heads, cache))
   if (files !== undefined) return { files, undecodable: cache!.undecodableNames }
   const atMs = Date.now()
   const ls = runGitLsFiles(root)
@@ -4169,24 +4228,6 @@ function reachOf(entries: readonly string[]): {
   }
 }
 
-/** Every directory holding a listed path, `''` for the root, once per listing. */
-const listedDirsMemo = new WeakMap<readonly string[], Set<string>>()
-function listedDirs(of: readonly string[]): Set<string> {
-  const listed = sameNames(of)
-  let dirs = listedDirsMemo.get(listed)
-  if (dirs !== undefined) return dirs
-  dirs = new Set([''])
-  for (const rel of listed) {
-    for (let i = rel.lastIndexOf('/'); i > 0; i = rel.lastIndexOf('/', i - 1)) {
-      const dir = rel.slice(0, i)
-      if (dirs.has(dir)) break
-      dirs.add(dir)
-    }
-  }
-  listedDirsMemo.set(listed, dirs)
-  return dirs
-}
-
 /** What each directory of a listing held of it: its files and folders, once per listing. */
 const listedNamesMemo = new WeakMap<readonly string[], Map<string, Set<string>>>()
 function listedNames(of: readonly string[], dir: string): ReadonlySet<string> {
@@ -4675,9 +4716,12 @@ export interface DirReads {
   readonly entries: Map<string, Dirent[]>
   /** What a link leads to → the newest write behind it (`behindSince`). */
   readonly behind: Map<string, Promise<number>>
+  /** The looks these leave to earlier ones; left out: none. */
+  readonly looks: SharedLooks | undefined
 }
 
-export const dirReads = (): DirReads => ({
+export const dirReads = (looks?: SharedLooks): DirReads => ({
+  looks,
   at: Date.now(),
   stats: new Map(),
   entries: new Map(),

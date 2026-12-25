@@ -739,9 +739,37 @@ function ancestorDirs(
 
 const namesOf = new WeakMap<readonly string[], readonly string[]>()
 
+/** Whether a folder above `rel` is in `folders`. */
+function inFolders(rel: string, folders: { has(dir: string): boolean }): boolean {
+  for (let i = rel.indexOf('/'); i !== -1; i = rel.indexOf('/', i + 1))
+    if (folders.has(rel.slice(0, i))) return true
+  return false
+}
+
+/** Folders beside the projects `restStands` looks at before one listing costs less. */
+const MAX_BESIDE_DIRS = 1000
+
 /** The first listing of the same names: what follows from names alone is remembered by it. */
 export function sameNames(listed: readonly string[]): readonly string[] {
   return namesOf.get(listed) ?? listed
+}
+
+/** Every directory holding a listed path, `''` for the root, once per listing. */
+const listedDirsMemo = new WeakMap<readonly string[], Set<string>>()
+export function listedDirs(of: readonly string[]): Set<string> {
+  const listed = sameNames(of)
+  let dirs = listedDirsMemo.get(listed)
+  if (dirs !== undefined) return dirs
+  dirs = new Set([''])
+  for (const rel of listed) {
+    for (let i = rel.lastIndexOf('/'); i > 0; i = rel.lastIndexOf('/', i - 1)) {
+      const dir = rel.slice(0, i)
+      if (dirs.has(dir)) break
+      dirs.add(dir)
+    }
+  }
+  listedDirsMemo.set(listed, dirs)
+  return dirs
 }
 
 /** The first index of sorted `paths` not below `key`. */
@@ -1636,6 +1664,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     const pending = this.changed.get(root)
     const atMs = this.rootListedAtMs
     const written = [...this.rootWritten, rel]
+    const relisted = [...this.rootRelisted]
     this.delete(root)
     // A list of its own: what is remembered by the old one names old bytes.
     // In order where that is known: an untracked file comes last in git's.
@@ -1647,10 +1676,13 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     if (pending !== undefined) this.changed.set(root, pending)
     this.rootListedAtMs = atMs
     for (const w of written) this.rootWritten.add(w)
+    for (const w of relisted) this.rootRelisted.add(w)
   }
 
-  /** Projects (root-relative) a command may have added files to since the workspace partition was listed. */
+  /** Projects (root-relative) a command may have added files to since the workspace partition named theirs. */
   private readonly rootWritten = new Set<string>()
+  /** Those whose names it took again since it was listed (`spliceRoot`). */
+  private readonly rootRelisted = new Set<string>()
   /** When that listing began (ms epoch); undefined: not known, so it never outlives such a command. */
   private rootListedAtMs: number | undefined
   /** `rootStands`' answer for each head, until the next such command. */
@@ -1679,24 +1711,155 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     this.rootListedAtMs = atMs
   }
 
+  /**
+   * The projects (root-relative) to list again before the workspace partition
+   * answers for `globs`, which reach `heads`; undefined: it must be listed whole.
+   */
+  rootUnsure(
+    globs: readonly Bun.Glob[],
+    heads: readonly string[] | undefined,
+  ): readonly string[] | undefined {
+    const root = this.wsRoot
+    if (root === null || this.rootWritten.size === 0 || this.rootListedAtMs === undefined) return
+    const pending = this.changed.get(root)
+    const elsewhere = (rel: string): boolean =>
+      !inFolders(rel, this.rootWritten) && globs.some((g) => g.match(rel))
+    if (!this.has(root)) return undefined
+    if (pending !== undefined && this.pendingMatch(root, pending, globs, takesNothingBack))
+      if (pending.some(elsewhere)) return undefined
+    const written = [...this.rootWritten]
+    // Git may spell a name past ASCII another way than the disk does.
+    if (written.some((dir) => !/^[ -~]*$/.test(dir))) return undefined
+    const atMs = this.rootListedAtMs
+    const stands = (head: string): boolean =>
+      this.judgesAsAt(path.join(root, head === '' ? '' : path.dirname(head)), atMs) &&
+      this.headStands(root, head, true)
+    return (heads ?? ['']).every(stands) ? written : undefined
+  }
+
+  /** The workspace partition takes the names of the projects in `listed`, by root-relative path, for `globs`. */
+  spliceRoot(listed: ReadonlyMap<string, readonly string[]>, globs: readonly Bun.Glob[]): void {
+    const root = this.wsRoot!
+    const old = this.get(root)!
+    let names = inOrder(old as string[])
+    for (const [dir, files] of listed) {
+      const from = lowerBoundOf(names, `${dir}/`)
+      // `0` follows `/`: the first name past the folder's.
+      const to = lowerBoundOf(names, `${dir}0`)
+      const now = inOrder([...files]).map((rel) => `${dir}/${rel}`)
+      if (now.length === to - from && now.every((rel, i) => rel === names[from + i])) continue
+      names = [...names.slice(0, from), ...now, ...names.slice(to)]
+    }
+    let pending = this.changed.get(root)
+    // Filtered only for a declaration that takes one: every output saved is in it.
+    if (pending !== undefined && this.pendingMatch(root, pending, globs, takesNothingBack))
+      pending = pending.filter((rel) => !inFolders(rel, listed))
+    if (names !== old) {
+      const listedAtMs = this.rootListedAtMs
+      const relisted = [...this.rootRelisted]
+      const written = [...this.rootWritten]
+      const oids = this.oidsFor(root)
+      this.set(root, names)
+      if (oids !== undefined) this.setOids(root, new Map(oids))
+      this.rootListedAtMs = listedAtMs
+      for (const dir of relisted) this.rootRelisted.add(dir)
+      for (const dir of written) this.rootWritten.add(dir)
+    }
+    if (pending === undefined || pending.length === 0) this.changed.delete(root)
+    else this.changed.set(root, pending)
+    for (const dir of listed.keys()) {
+      this.rootWritten.delete(dir)
+      this.rootRelisted.add(dir)
+    }
+    this.standingHeads.clear()
+  }
+
+  /** The projects' root-relative folders: what a command writes in one is its own to say. */
+  private projects: ReadonlySet<string> = new Set()
+  setProjects(root: string, dirs: readonly string[]): void {
+    this.projects = new Set(dirs.map((dir) => relPosix(root, dir)))
+  }
+
+  /** The folders in `abs` as of its ctime, for `restStands`. */
+  private readonly foldersIn = new Map<string, { ctimeMs: number; names: readonly string[] }>()
+
+  /** Whether no folder beside the projects, at or under `head`, took or lost a name since `atMs`. */
+  private restStands(root: string, head: string, atMs: number): boolean {
+    const moved = (st: Stats): boolean =>
+      st.ctimeMs >= atMs - racyWindowMs(st.ctimeMs, FILE_HASH_RACY_MS)
+    const listed = listedDirs(this.get(root)!)
+    const queue = [head]
+    for (let n = 0; n < queue.length; n++) {
+      if (n === MAX_BESIDE_DIRS) return false
+      const rel = queue[n]!
+      const abs = path.join(root, rel)
+      const st = lstatOrAbsent(abs)
+      if (st === undefined || moved(st)) return false
+      // Edited in place, it moves no folder.
+      const rules = lstatOrAbsent(path.join(abs, '.gitignore'))
+      if (rules !== undefined && moved(rules)) return false
+      let known = this.foldersIn.get(abs)
+      if (known?.ctimeMs !== st.ctimeMs) {
+        let entries
+        try {
+          entries = readdirSync(abs, { withFileTypes: true })
+        } catch {
+          // Gone meanwhile, or not this user's to read: git says.
+          return false
+        }
+        const names = entries
+          .filter((e) => e.isDirectory() && e.name !== '.git' && e.name !== 'node_modules')
+          .map((e) => e.name)
+        this.foldersIn.set(abs, (known = { ctimeMs: st.ctimeMs, names }))
+      }
+      for (const name of known.names) {
+        const at = rel === '' ? name : `${rel}/${name}`
+        if (this.projects.has(at)) continue
+        const own = path.join(root, at)
+        if (
+          !listed.has(at) &&
+          (this.underIgnoredOutput(relPosix(this.top ?? root, own)) ||
+            this.knownIgnored(own) ||
+            this.learnsIgnored(root, at))
+        )
+          continue
+        queue.push(at)
+      }
+    }
+    return true
+  }
+
   /** Whether the workspace partition still names every file at or under `heads` (`WsPlan.heads`). */
   private rootStands(root: string, heads: readonly string[] | undefined): boolean {
-    if (this.rootWritten.size === 0) return true
-    if (heads === undefined) return false
-    return heads.every((head) => {
+    if (this.rootWritten.size === 0 && this.rootRelisted.size === 0) return true
+    return (heads ?? ['']).every((head) => {
       let stands = this.standingHeads.get(head)
       if (stands === undefined) this.standingHeads.set(head, (stands = this.headStands(root, head)))
       return stands
     })
   }
 
-  private headStands(root: string, head: string): boolean {
-    const within = (a: string, b: string): boolean => a === b || a.startsWith(`${b}/`)
-    for (const w of this.rootWritten) if (within(head, w) || within(w, head)) return false
-    const probe = [`${head}/x`]
-    if (this.rootListedAtMs === undefined || realNames(root, probe) !== probe) return false
+  /** `relisting`: the projects written in are about to be listed again. */
+  private headStands(root: string, head: string, relisting = false): boolean {
+    const within = (a: string, b: string): boolean => b === '' || a === b || a.startsWith(`${b}/`)
+    let holds = head === ''
+    for (const w of this.rootWritten) {
+      if (relisting && within(head, w)) return true
+      if (within(head, w) || within(w, head)) {
+        if (!relisting) return false
+        holds = true
+      }
+    }
+    if (this.rootListedAtMs === undefined) return false
     // A file system's clock may lag this one by a tick.
     const before = this.rootListedAtMs - 50
+    const probe = [path.posix.join(head, 'x')]
+    if (realNames(root, probe) !== probe) return false
+    for (const dir of this.rootRelisted) {
+      if (within(head, dir)) return true
+      if (within(dir, head)) holds = true
+    }
+    if (holds) return this.restStands(root, head, this.rootListedAtMs)
     const queue = [path.join(root, head)]
     // A listing costs about as much as this many folders.
     for (let n = 0; n < queue.length; n++) {
@@ -2305,6 +2468,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
 
   private forgetRoot(): void {
     this.rootWritten.clear()
+    this.rootRelisted.clear()
     this.standingHeads.clear()
     this.rootListedAtMs = undefined
   }
@@ -5232,6 +5396,7 @@ export async function applyGitEnumeration(
       cache.set(workspaceRoot, all)
       cache.setLazyOids(workspaceRoot, rootOids)
       cache.setWorkspaceRoot(workspaceRoot)
+      cache.setProjects(workspaceRoot, projectDirs)
       cache.noteRootListed(enumeration.startedAtMs)
     }
   }
