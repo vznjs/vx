@@ -1,11 +1,13 @@
 // An entry is looked at once more when its run ends (an input under it may
 // have moved after its save). Until then no other checkout takes it, and one a
 // killed run left is judged by the next run of the same checkout.
-import { existsSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
 import { readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { Database } from 'bun:sqlite'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
+import { localWorkspaceSource } from './helpers/local-workspace.js'
+import { edgesSource, pluginSource } from './helpers/plugin.js'
 import { BIN, vx } from './helpers/vx.js'
 import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
 
@@ -120,6 +122,43 @@ it('what a killed run saved, with nothing moved, is kept', async () => {
   await rm(at('packages/app/ran'))
   await run(root)
   expect(existsSync(at('packages/app/ran'))).toBe(false)
+}, 30_000)
+
+it('what a killed run saved is not asked of a remote', async () => {
+  const sinceMs = Date.now()
+  const proc = await savedNotEnded(false)
+  await stored(false)
+  await kill(proc)
+  // Killed before its look, however fast that came.
+  const [file] = [...new Bun.Glob('vx/stores/*/store.db').scanSync({ cwd: `${root}-home` })]
+  const db = new Database(`${root}-home/${file!}`)
+  db.query('UPDATE entries SET unswept = ?').run(
+    JSON.stringify({ root: realpathSync(root), sinceMs }),
+  )
+  db.close()
+  await writeFile(
+    at('.vx/workspace.mjs'),
+    localWorkspaceSource(
+      [
+        edgesSource({ lib: [], first: ['lib'], app: ['lib'], slow: [] }),
+        pluginSource(
+          'asked',
+          `{ cache: () => ({
+            has: async () => null,
+            get: async (h) => (appendFileSync('asked', h), null),
+            put: async () => {},
+          }) }`,
+        ),
+      ],
+      "import { appendFileSync } from 'node:fs'\n",
+    ),
+  )
+  await run(root)
+  expect(existsSync(at('asked'))).toBe(false)
+  // CONTROL: one no store here holds is asked for.
+  await writeFile(at('packages/app/me'), '2\n')
+  await run(root)
+  expect(existsSync(at('asked'))).toBe(true)
 }, 30_000)
 
 it('what a killed run saved is kept whatever became of the files since', async () => {

@@ -270,7 +270,14 @@ function workspaceFilesToken(
   const unlisted = ignoredReach(plan.reach, snapshot, { dir: workspaceRoot, cache })
   const beside = unlisted.length === 0 ? '' : cache.unlistedRecords(workspaceRoot, unlisted)
   if (beside === undefined) return undefined
-  const digest = cache.declarationDigest(workspaceRoot, snapshot, key, plan.takes, plan.scan)
+  const digest = cache.declarationDigest(
+    workspaceRoot,
+    snapshot,
+    key,
+    plan.takes,
+    plan.scan,
+    plan.names,
+  )
   return digest === undefined
     ? undefined
     : `\0ws\0${key}\0${digest}${beside === '' ? '' : `${BESIDE}${beside}`}`
@@ -281,6 +288,8 @@ interface WsPlan {
   globs: Bun.Glob[]
   reach: ReturnType<typeof reachOf>
   takes: (rel: string) => boolean
+  /** Of those, the ones a glob matches itself: any other is taken only for what may be behind it, were it a link. */
+  names: (rel: string) => boolean
   heads: string[] | undefined
   /** Where a path it takes can be (`scanPrefixes`), or null: anywhere. */
   scan: string[] | null
@@ -305,6 +314,7 @@ function wsPlanOf(declared: readonly string[] | undefined): WsPlan | undefined {
       globs: asTrees(positive).map(globFor),
       reach: reachOf(positive),
       takes: (rel) => isPositive(rel) || mayHold(rel),
+      names: isPositive,
       heads: headsOf(positive),
       scan: scanPrefixes(positive, []),
     }

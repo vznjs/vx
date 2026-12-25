@@ -23,6 +23,7 @@ function lock(root: string): void {
   if (r.exitCode !== 0) throw new Error(`vx lock: ${r.stderr.toString()}`)
 }
 
+// Its callers give it 25 s: a CI machine stood still for 11 s.
 async function waitForPid(file: string, timeoutMs: number): Promise<number> {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
@@ -74,12 +75,12 @@ describe('vx watch under a signal (e2e)', () => {
       stderr: 'pipe',
       env: { ...process.env, VX_RUN_KILL_GRACE: '200ms' },
     })
-    const pid = await waitForPid(path.join(dir, 'pid.txt'), 10_000)
+    const pid = await waitForPid(path.join(dir, 'pid.txt'), 25_000)
     expect(isAlive(pid)).toBe(true)
     proc.kill('SIGTERM')
     expect(await proc.exited).toBe(0)
     expect(await waitForDead(pid, 1_000)).toBe(true)
-  }, 30_000)
+  }, 60_000)
 
   // A stopped cycle is not a run `vx last` lists, as a stopped `vx run`
   // is not (item 854): it read as FAILED with 0 tasks, and `vx last
@@ -115,12 +116,12 @@ describe('vx watch under a signal (e2e)', () => {
         stderr: 'pipe',
         env: { ...process.env, VX_RUN_KILL_GRACE: '200ms' },
       })
-      await waitForPid(path.join(dir, 'pid.txt'), 10_000)
+      await waitForPid(path.join(dir, 'pid.txt'), 25_000)
       proc.kill(signal)
       expect(await proc.exited).toBe(0)
       expect({ signal, list: list() }).toEqual({ signal, list: ['ok'] })
     }
-  }, 30_000)
+  }, 60_000)
 
   // The handler replaced nohup's SIG_IGN, so the hang-up stopped the loop.
   // Without the fix vx exits inside the 200 ms grace; the second is slack.
@@ -143,14 +144,14 @@ describe('vx watch under a signal (e2e)', () => {
         env: { ...process.env, VX_RUN_KILL_GRACE: '200ms' },
       },
     )
-    const pid = await waitForPid(path.join(dir, 'pid.txt'), 10_000)
+    const pid = await waitForPid(path.join(dir, 'pid.txt'), 25_000)
     proc.kill('SIGHUP')
     const after = await Promise.race([proc.exited, Bun.sleep(1_000).then(() => 'running')])
     expect([after, isAlive(pid)]).toEqual(['running', true])
     proc.kill('SIGTERM')
     expect(await proc.exited).toBe(0)
     expect(await waitForDead(pid, 1_000)).toBe(true)
-  }, 30_000)
+  }, 60_000)
 
   it('SIGINT while idle prints stopped and exits 0', async () => {
     await addProject(
@@ -176,7 +177,7 @@ describe('vx watch under a signal (e2e)', () => {
     expect(await proc.exited).toBe(0)
     await reader
     expect(out).toContain('vx watch: stopped')
-  }, 30_000)
+  }, 60_000)
 
   // `stopped` was written the moment the signal landed, so the aborted
   // cycle's task line and summary printed below it while its children
@@ -201,7 +202,7 @@ describe('vx watch under a signal (e2e)', () => {
     const reader = (async () => {
       for await (const chunk of proc.stdout) out += new TextDecoder().decode(chunk)
     })()
-    await waitForPid(path.join(dir, 'pid.txt'), 10_000)
+    await waitForPid(path.join(dir, 'pid.txt'), 25_000)
     proc.kill('SIGINT')
     expect(await proc.exited).toBe(0)
     await reader
@@ -210,7 +211,7 @@ describe('vx watch under a signal (e2e)', () => {
       stopped: lines.filter((l) => l === 'vx watch: stopped').length,
       last: lines.at(-1),
     }).toEqual({ stopped: 1, last: 'vx watch: stopped' })
-  }, 30_000)
+  }, 60_000)
 
   // The handler was `process.once`: a second Ctrl-C while the first tore
   // the cycle down took Bun's default, exit 130, before the grace ended.
@@ -234,7 +235,7 @@ describe('vx watch under a signal (e2e)', () => {
     const reader = (async () => {
       for await (const chunk of proc.stdout) out += new TextDecoder().decode(chunk)
     })()
-    const pid = await waitForPid(path.join(dir, 'pid.txt'), 10_000)
+    const pid = await waitForPid(path.join(dir, 'pid.txt'), 25_000)
     proc.kill('SIGINT')
     await Bun.sleep(200)
     proc.kill('SIGINT')
@@ -242,7 +243,7 @@ describe('vx watch under a signal (e2e)', () => {
     await reader
     expect(isAlive(pid), describePid(pid)).toBe(false)
     expect(out.trimEnd().split('\n').at(-1)).toBe('vx watch: stopped')
-  }, 30_000)
+  }, 60_000)
 
   // WD-22: the server's TERM trap writes got.txt, then takes 0.6 s to exit,
   // so the SIGINT lands while the cycle is still stopping it. A server is
@@ -288,7 +289,7 @@ describe('vx watch under a signal (e2e)', () => {
       .slice(1)
       .filter((l) => l.trim() !== '' && !l.startsWith('app#dev │'))
     expect(after).toEqual(['vx watch: stopped'])
-  }, 30_000)
+  }, 60_000)
 
   // A config that does not parse at start ended watch with exit 1, while
   // the same break mid-watch was a failed cycle the fix re-ran (item 1017).
@@ -326,7 +327,7 @@ describe('vx watch under a signal (e2e)', () => {
     proc.kill('SIGINT')
     expect(await proc.exited).toBe(0)
     await Promise.all(readers)
-  }, 30_000)
+  }, 60_000)
 
   // The loop forwards the signal it received, as `vx run` does: a Ctrl-C
   // reaches the cycle's task and the dev server it holds between cycles
@@ -367,7 +368,7 @@ describe('vx watch under a signal (e2e)', () => {
       for await (const chunk of proc.stdout) out += new TextDecoder().decode(chunk)
     })()
     const err = new Response(proc.stderr).text()
-    const pid = await waitForPid(path.join(dir, 'pid.txt'), 10_000)
+    const pid = await waitForPid(path.join(dir, 'pid.txt'), 25_000)
     if (persistent) await waitForText(async () => out, 'watching', 10_000)
     proc.kill('SIGINT')
     const code = await proc.exited
@@ -422,10 +423,10 @@ describe('vx watch under a signal (e2e)', () => {
         env: { ...process.env, ...NOT_CI, VX_RUN_KILL_GRACE: '200ms' },
       },
     )
-    const pid = await waitForPid(path.join(dir, 'pid.txt'), 10_000)
+    const pid = await waitForPid(path.join(dir, 'pid.txt'), 25_000)
     const exited = await Promise.race([proc.exited, Bun.sleep(10_000).then(() => 'hung' as const)])
     if (exited === 'hung') proc.kill('SIGKILL')
     expect(exited).toBe(0)
     expect(await waitForDead(pid, 5_000)).toBe(true)
-  }, 30_000)
+  }, 60_000)
 })

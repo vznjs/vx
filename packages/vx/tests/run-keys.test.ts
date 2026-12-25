@@ -225,6 +225,73 @@ it('beside a key hook an edit derives again only what it reaches, and a new answ
   expect((await runs()).slice(5)).toEqual(['a', 'b'])
 }, 120_000)
 
+// The prefetch walked the whole graph for its own keys on every run beside a
+// shared cache: 1,000 packages with nothing to do 0.58 s instead of 0.47 s.
+it('beside a shared cache a run reads the keys back too, and still fetches what the edit asks for', async () => {
+  await writeFile(
+    path.join(root, '.vx/workspace.mjs'),
+    localWorkspaceSource([
+      pluginSource(
+        'shared',
+        `{ cache: () => ({
+            has: async (h) => (await Bun.file('store/' + h).exists() ? { size: Bun.file('store/' + h).size } : null),
+            get: async (h) => (await Bun.file('store/' + h).exists() ? { body: new Response(Bun.file('store/' + h)), durationMs: 1 } : null),
+            put: async (h, body) => { await Bun.write('store/' + h, body) },
+          }) }`,
+      ),
+    ]),
+  )
+  await writeFile(path.join(root, '.gitignore'), 'runs.log\nout.txt\nstore\n')
+  git('add', '-A')
+  git('commit', '-qm', 'shared')
+  // Off CI a run only reads a remote unless told.
+  const env = { VX_CACHE_POLICY: 'local:rw,remote:rw' }
+  build(env)
+  build(env)
+  expect(await derived(undefined, '', env)).toBe(0)
+  expect(await derived('b/src/x.txt', 'b2', env)).toBe(1)
+  expect(await runs()).toEqual(['a', 'b', 'b'])
+  // On a machine that built none of it, the remote still answers.
+  await rm(path.join(root, '.vx/cache'), { recursive: true })
+  await rm(path.join(root, 'packages/a/out.txt'))
+  build(env)
+  expect(await readFile(path.join(root, 'packages/a/out.txt'), 'utf8')).toBe('a1\n')
+  expect(await runs()).toEqual(['a', 'b', 'b'])
+}, 120_000)
+
+// `**/x` may match behind any path, were it a link, so the token held every
+// file: one edit at 500 packages 1.79 s instead of 1.06 s.
+it('a root input named at any depth derives again only what an edit reaches', async () => {
+  for (const name of ['a', 'b']) {
+    const file = path.join(root, 'packages', name, 'vx.config.mjs')
+    const text = await readFile(file, 'utf8')
+    await writeFile(
+      file,
+      text.replace('inputs: {', "inputs: { workspaceFiles: ['**/.env.*local'],"),
+    )
+  }
+  git('add', '-A')
+  git('commit', '-qm', 'env')
+  build()
+  build()
+  expect(await derived('b/src/x.txt', 'b2')).toBe(1)
+  await writeFile(path.join(root, 'plain'), '1')
+  expect(await derived()).toBe(0)
+  // One that comes, by itself or behind a link where a plain file was.
+  expect(await derived('a/.env.x.local', '1')).toBe(2)
+  expect((await runs()).slice(3)).toEqual(['a', 'b'])
+  const away = await mkdtemp(path.join(tmpdir(), 'vx-run-keys-away-'))
+  try {
+    await writeFile(path.join(away, '.env.y.local'), '1')
+    await rm(path.join(root, 'plain'))
+    await symlink(away, path.join(root, 'plain'))
+    build()
+    expect((await runs()).slice(5)).toEqual(['a', 'b'])
+  } finally {
+    await rm(away, { recursive: true, force: true })
+  }
+}, 120_000)
+
 // An optional folder or file one package lacks (`public/**`, `.env.local`) had
 // every key of the run derived again: 1,000 packages 0.52 s instead of 0.45 s.
 it('a folder or file a package lacks is remembered as absent, and seen once it is there', async () => {

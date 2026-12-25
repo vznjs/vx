@@ -1735,6 +1735,39 @@ describe('Cache storage (v10)', () => {
     expect(read().every((a) => a >= before)).toBe(true)
   })
 
+  // A run beside a remote asks for every key it has: 1,000 packages 48 ms, a
+  // statement and an await for each, and the run waits for them at its end.
+  it('localHasMany answers for every key with one statement, as has does for each', async () => {
+    const hashes = ['h-a', 'h-b', 'h-unswept', 'h-none']
+    for (const hash of hashes.slice(0, 3))
+      await cache.save({
+        hash,
+        projectDir,
+        outputFiles: [],
+        entry: { taskId: 'pkg#build', command: 'tsc', durationMs: 1, stdout: '' },
+      })
+    const db = indexDb(cache)
+    db.query("UPDATE entries SET unswept = ?, run_id = 'gone' WHERE hash = 'h-unswept'").run(
+      JSON.stringify({ root: '/w', sinceMs: 0 }),
+    )
+    const { entryExists } = (
+      cache as unknown as { ix: { entryExists: { get(hash: string): unknown } } }
+    ).ix
+    const each = spyOn(entryExists, 'get')
+    try {
+      expect(await cache.localHasMany(hashes)).toEqual(new Set(['h-a', 'h-b']))
+      expect(each).toHaveBeenCalledTimes(0)
+      for (const hash of hashes)
+        expect((await cache.has(hash)) !== null).toBe(['h-a', 'h-b'].includes(hash))
+      // CONTROL: `has` is what a statement each looks like.
+      expect(each.mock.calls.length).toBeGreaterThanOrEqual(hashes.length)
+    } finally {
+      each.mockRestore()
+    }
+    db.query("DELETE FROM artifacts WHERE hash = 'h-a'").run()
+    expect(await cache.localHasMany(hashes)).toEqual(new Set(['h-b']))
+  })
+
   it('an entry used within the age limit is never pruned, its row unrenewed', async () => {
     await cache.save({
       hash: 'h-used',

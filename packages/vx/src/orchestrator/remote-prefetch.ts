@@ -30,6 +30,7 @@ import {
   topoOrder,
   type StableKey,
 } from './stable-keys.js'
+import type { UpfrontKeys } from './upfront-keys.js'
 
 export interface PrefetchArgs {
   nodes: Map<string, TaskNode>
@@ -44,6 +45,8 @@ export interface PrefetchArgs {
   hashCache: HashCache
   /** Cap on concurrent in-flight prefetches (`cache.concurrency.download`). */
   concurrency: number
+  /** The keys the local probe takes before the first task starts; absent when none does. */
+  upfront?: (() => Promise<UpfrontKeys>) | undefined
   /** When false (remote reads disabled), no prefetch fires. */
   remoteRead: boolean
   /**
@@ -126,10 +129,28 @@ interface Answer {
   readonly here?: ReadonlySet<string>
 }
 
+function cachedTasks(nodes: ReadonlyMap<string, TaskNode>): number {
+  let n = 0
+  for (const { config } of nodes.values())
+    if (config.cache === true && config.exec !== undefined) n++
+  return n
+}
+
 async function runPrefetch(args: PrefetchArgs): Promise<void> {
   const keysAt = performance.now()
   const unstable = new Set<string>()
-  const sure = await deriveStableKeys({ ...args, fetchOnly: true, unstable })
+  // `fetchOnly` adds the keys another task's output holds up, and changes none:
+  // with a key for every cached task there is nothing to add.
+  const taken = (await args.upfront?.())?.stableKeys
+  const sure =
+    taken?.length === cachedTasks(args.nodes)
+      ? taken
+      : await deriveStableKeys({
+          ...args,
+          fetchOnly: true,
+          unstable,
+          ...(taken === undefined ? {} : { known: new Map(taken.map((k) => [k.node.id, k.hash])) }),
+        })
   span(args.spans, 'stable keys', keysAt, { keys: sure.length })
   let ended = false
   void args.ended?.then(() => (ended = true))

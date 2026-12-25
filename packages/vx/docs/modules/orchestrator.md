@@ -4602,13 +4602,28 @@ export function codeIdentity(): string
   in them, and deleted again it would name them. True unasked unless a token
   is `live`: a second walk of every task took two hashes more per project.
 
+- `upfrontKeys` (`upfront-keys.ts`) — reads the rows, derives what they do not
+  hold, and writes them. `run` calls it once, settles what a killed run left
+  under those keys (`settleUnswept`), for the local probe and the
+  remote's prefetch alike, and only before its first task:
+
+```ts
+export interface UpfrontKeys {
+  readonly stableKeys: readonly StableKey[]
+  readonly uncachedKeys: ReadonlyMap<string, string>
+  readonly groupKeys: ReadonlyMap<string, UpfrontGroupKey>
+}
+export function upfrontKeys(args: DeriveStableKeysArgs): Promise<UpfrontKeys>
+```
+
 Group keys are not stored: execute-task derives them on demand.
 
 Tests: `tests/run-keys.test.ts` (a stored row is what the run uses; an
 upstream edit, env value, config edit outside the project's files, and a
 dirty edit each run what they reach; an edit derives only the keys it
 reaches, and they equal a full derivation's; an unvouched task is derived
-with what folds it alone; an absent optional folder is remembered); `tests/run-keys-token.test.ts` (a shared declaration taken
+with what folds it alone; an absent optional folder is remembered; so is every key beside a shared
+cache, and beside a root input named at any depth); `tests/run-keys-token.test.ts` (a shared declaration taken
 once; each distinct files token hashed once; each ingredient of a files
 token moves the token and the delta's files but not the global token; a
 row read back by place, and another node order is another row).
@@ -5040,7 +5055,7 @@ export interface ShortCircuitArgs {
   concurrency: number // the probe pump's width
   localOnly?: boolean | undefined // `cache` is the local store before a remote: only hits are recorded
   remoteOnly?: ReadonlySet<string> | undefined // `exec.remote: 'only'` tasks a remote took: never probed
-  settle?: ((keys: readonly StableKey[]) => Promise<void>) | undefined // told the keys before any is looked up (`settleUnswept`)
+  upfront?: (() => Promise<UpfrontKeys>) | undefined // the run's keys, where the remote's prefetch takes them too
 }
 export interface ProbedEntry {
   hash: string
@@ -5137,6 +5152,7 @@ export interface PrefetchArgs {
   gitFilesCache: GitFilesCache
   hashCache: HashCache
   concurrency: number // the GET pump's width
+  upfront?: () => Promise<UpfrontKeys> // the keys the local probe takes; absent when none is asked before the first task
   remoteRead: boolean // the policy's remote-read axis; false returns at once
   remoteWrite: boolean // with reads off: hand the keys to probeBeforeUpload
   ended?: Promise<void> | undefined // the graph is done: a run that writes no remote starts no more pulls
@@ -5158,7 +5174,9 @@ export function getContext(node: TaskNode, command: string): CacheGetContext
 
 ### Sequence
 
-1. `deriveStableKeys` — the pure-input keys of every stable task
+1. The local probe's own keys (`upfront`), when every cached task has one:
+   taken a second time they cost each run with a remote 0.1 s at 1,000
+   packages. Else `deriveStableKeys` — the pure-input keys of every stable task
    (`orchestrator.md`), one that writes inside another's outputs too
    (`fetchOnly`: a download lands in the store, not in the tree); none,
    nothing to do.

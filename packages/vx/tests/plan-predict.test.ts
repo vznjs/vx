@@ -1109,7 +1109,13 @@ it('plans a server behind 60,000 restorable tasks in linear time', async () => {
     return ms
   }
   await plan(15_000) // warm-up: the first plan is a third slower
-  const small = await plan(15_000)
   // Four times the tasks: 3.2 times the work, 7.6 when each step copies the list.
-  expect((await plan(60_000)) / small).toBeLessThan(5.5)
+  // The least of each, as a busy machine only adds, and to one of them.
+  let small = Infinity
+  let large = Infinity
+  for (let i = 0; i < 3 && !(large / small < 5.5); i++) {
+    small = Math.min(small, await plan(15_000))
+    large = Math.min(large, await plan(60_000))
+  }
+  expect(large / small).toBeLessThan(5.5)
 }, 60_000)

@@ -42,12 +42,7 @@
 //     an exec-tier probe reuse entry so there's no double work.
 
 import { relPosix, span } from '../util/index.js'
-import {
-  type CacheEntry,
-  type CacheLayer,
-  type GitFilesCache,
-  readLinksOnce,
-} from '../cache/index.js'
+import { type CacheEntry, type CacheLayer, type GitFilesCache } from '../cache/index.js'
 import type { TaskNode } from '../graph/index.js'
 import {
   deriveStableKeys,
@@ -56,18 +51,9 @@ import {
   foldersAbove,
   headsOf,
   literalPrefix,
-  rederiveKeys,
-  type StableKey,
   topoOrder,
 } from './stable-keys.js'
-import {
-  readRunDelta,
-  readRunKeys,
-  runKeysToken,
-  stillNamed,
-  writeRunDelta,
-  writeRunKeys,
-} from './run-keys.js'
+import { type UpfrontKeys, upfrontKeys } from './upfront-keys.js'
 import { earlyHashCache, type HashCache, type UpfrontGroupKey } from './task-hash.js'
 import { getContext } from './remote-prefetch.js'
 
@@ -96,8 +82,8 @@ export interface ShortCircuitArgs {
    * none started.
    */
   remoteOnly?: ReadonlySet<string> | undefined
-  /** Told the candidates' keys before any is looked up (`settleUnswept`). */
-  settle?: ((keys: readonly StableKey[]) => Promise<void>) | undefined
+  /** The run's keys, where its remote's prefetch takes them too. */
+  upfront?: (() => Promise<UpfrontKeys>) | undefined
 }
 
 /** Per-task result of the up-front probe. `hit` null = a confirmed
@@ -204,45 +190,11 @@ async function classify(args: ShortCircuitArgs): Promise<ShortCircuit> {
   let stableKeys
   const uncachedKeys = new Map<string, string>()
   const groupKeys = new Map<string, UpfrontGroupKey>()
-  const endKeys = span('stable keys')
-  // Nothing of the run has started: no task writes behind a link yet.
-  const linksRead = readLinksOnce(args.workspaceRoot)
   try {
-    const at = runKeysToken(args)
-    const remembered = at === undefined ? undefined : readRunKeys(args, at)
-    if (remembered !== undefined) {
-      stableKeys = remembered.stableKeys
-      for (const [id, key] of remembered.uncachedKeys) uncachedKeys.set(id, key)
-    } else {
-      // An edit moved some files tokens: the last derivation under the same
-      // graph keys again only the tasks the edit reaches.
-      const delta = at === undefined ? undefined : readRunDelta(args, at)
-      let derivation
-      if (delta !== undefined) {
-        derivation = delta.derivation
-        await rederiveKeys(args, derivation.keys, delta.dirty)
-        const keys = derivation.keys
-        stableKeys = derivation.stable.map((id) => ({
-          hash: keys.get(id)!,
-          node: args.nodes.get(id)!,
-        }))
-        for (const id of derivation.uncached) uncachedKeys.set(id, keys.get(id)!)
-      } else {
-        const keys = new Map<string, string>()
-        stableKeys = await deriveStableKeys({ ...args, uncachedKeys, groupKeys, keys })
-        derivation = {
-          keys,
-          stable: stableKeys.map((k) => k.node.id),
-          uncached: [...uncachedKeys.keys()],
-        }
-      }
-      // A task no token names is derived again next run whatever a row says of it.
-      const moved = at?.token !== undefined || delta?.edited !== false
-      if (at !== undefined && moved && stillNamed(args, at)) {
-        writeRunKeys(args, at, { stableKeys, uncachedKeys })
-        writeRunDelta(args, at, derivation)
-      }
-    }
+    const upfront = await (args.upfront?.() ?? upfrontKeys(args))
+    stableKeys = upfront.stableKeys
+    for (const [id, key] of upfront.uncachedKeys) uncachedKeys.set(id, key)
+    for (const [id, key] of upfront.groupKeys) groupKeys.set(id, key)
   } catch {
     return {
       preProbed: new Map(),
@@ -251,9 +203,6 @@ async function classify(args: ShortCircuitArgs): Promise<ShortCircuit> {
       groupKeys: new Map(),
       remoteAsk: new Map(),
     }
-  } finally {
-    linksRead()
-    endKeys()
   }
   // Every stable key is a cacheable task's: deriveStableKeys pushes only
   // `cacheEnabled && !unstable`.
@@ -282,11 +231,6 @@ async function classify(args: ShortCircuitArgs): Promise<ShortCircuit> {
   // graph — the probes parallelize at the run's concurrency.
   // A layer with a batched `get` answers every probe in a couple of
   // queries; the pool below is for layers without one.
-  try {
-    await args.settle?.(candidates)
-  } catch {
-    // Not looked at: they stay a miss, as any other run finds them.
-  }
   if (args.cache.getMany !== undefined) {
     try {
       const endProbe = span('probe')
