@@ -7,6 +7,7 @@
 // under a green run (turborepo#13788, item 743). Every row here failed on
 // the tree before the fix.
 
+import * as fs from 'node:fs'
 import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
@@ -350,6 +351,87 @@ describe('the workspace listing after an uncached command in one project', () =>
       expect(await listed()).toEqual({ files: now, by: [''] })
     } finally {
       spawns.mockRestore()
+    }
+  })
+
+  it('asks of a file it does not name whether it is a link only where a command may have written', async () => {
+    const at = (rel: string): string => path.join(root, 'packages', rel)
+    for (const p of ['app', 'lib']) {
+      await Bun.write(at(`${p}/package.json`), JSON.stringify({ name: p }))
+      await Bun.write(at(`${p}/src/x`), p)
+    }
+    await Bun.write(path.join(root, 'shared', 'y'), 'y')
+    await mkdir(path.join(root, 'real'))
+    await Bun.write(path.join(root, 'real', 'a.conf'), 'a')
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'init')
+    const cache = new GitFilesCache()
+    await populateGitFilesCache(root, [at('app'), at('lib')], cache, true)
+    let stats = spyOn(fs, 'lstatSync')
+    const listed = async (): Promise<{ files: string[]; asked: string[] }> => {
+      stats.mockClear()
+      const { files } = await resolveInputs({
+        projectDir: at('lib'),
+        workspaceRoot: root,
+        envSource: {},
+        inputs: { files: [], workspaceFiles: ['**/*.conf'] },
+        ownOutputs: [],
+        nestedProjectDirs: [],
+        gitFilesCache: cache,
+      })
+      const asked = new Set(stats.mock.calls.map(([p]) => relPosix(root, String(p))))
+      return {
+        files: files.map((f) => relPosix(root, f)),
+        asked: [...asked].filter((f) => /\/[xy]$/.test(f)).sort(),
+      }
+    }
+    const ran = (p: string): void => {
+      cache.delete(at(p))
+      cache.invalidateWorkspacePartition(at(p))
+    }
+    const link = async (p: string): Promise<void> => {
+      await rm(at(`${p}/src/x`))
+      await symlink(path.join(root, 'real'), at(`${p}/src/x`))
+    }
+    try {
+      const files = ['real/a.conf']
+      expect(await listed()).toEqual({ files, asked: [] })
+      ran('app')
+      expect(await listed()).toEqual({
+        files,
+        asked: ['packages/app/src/x', 'packages/lib/src/x', 'shared/y'],
+      })
+      // Before the fix: every file, after each command.
+      ran('app')
+      expect(await listed()).toEqual({ files, asked: ['packages/app/src/x', 'shared/y'] })
+      await link('app')
+      ran('app')
+      expect((await listed()).files).toEqual(['packages/app/src/x', 'real/a.conf'])
+      // A cached task's save, of a project no uncached command ran in: it does not declare the link.
+      await link('lib')
+      cache.markOutputsChanged(at('lib'), ['dist/o'])
+      ran('app')
+      expect((await listed()).files).toEqual([
+        'packages/app/src/x',
+        'packages/lib/src/x',
+        'real/a.conf',
+      ])
+      // One that cannot be looked at is no input, and stops no key.
+      ran('app')
+      stats.mockRestore()
+      const lstat = fs.lstatSync
+      stats = spyOn(fs, 'lstatSync')
+      stats.mockImplementation(((p: string, o?: fs.StatSyncOptions) => {
+        if (p.endsWith('/shared/y')) throw Object.assign(new Error('ELOOP'), { code: 'ELOOP' })
+        return lstat(p, o)
+      }) as typeof fs.lstatSync)
+      expect((await listed()).files).toEqual([
+        'packages/app/src/x',
+        'packages/lib/src/x',
+        'real/a.conf',
+      ])
+    } finally {
+      stats.mockRestore()
     }
   })
 })

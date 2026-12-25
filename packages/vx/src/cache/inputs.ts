@@ -1035,6 +1035,9 @@ async function resolveWorkspaceFilesOver(
   // A clean tracked file exists on disk.
   const oids = args.gitFilesCache?.oidsFor(args.workspaceRoot)
   const mayHold = mayHoldMatch(positive)
+  const root = args.workspaceRoot.endsWith(path.sep)
+    ? args.workspaceRoot
+    : args.workspaceRoot + path.sep
   const picks = scanIndexes(scanPrefixes(positive, []), gitFiles)
   const count = picks?.length ?? gitFiles.length
   for (let i = 0; i < count; i++) {
@@ -1042,8 +1045,11 @@ async function resolveWorkspaceFilesOver(
     if (isPositive(rel) && !excluded(rel)) {
       const abs = path.resolve(args.workspaceRoot, rel)
       if (!linkTakenBack(negative, excluded, rel, abs, oids)) candidates.push(abs)
-    } else if (mayHold(rel) && !excludedBeneath(excluded, rel)) {
-      const abs = path.resolve(args.workspaceRoot, rel)
+    } else if (mayHold(rel)) {
+      const abs = root + rel
+      // One git vouches for needs no look (`dirLinkInput`).
+      if (oids?.has(abs) !== true && args.gitFilesCache?.isPlain(abs) === true) continue
+      if (excludedBeneath(excluded, rel)) continue
       if (dirLinkInput(abs, oids)) candidates.push(abs)
     }
   }
@@ -4594,8 +4600,9 @@ export class SharedLooks {
   of(l: InputListing, listedAt: number): LookedFolders | undefined {
     // One array of files: the same declaration, over the same listing.
     if (l.declared === undefined || l.resolved === undefined) return undefined
-    let byList = this.seen.get(l.resolved)
-    if (byList === undefined) this.seen.set(l.resolved, (byList = new Map()))
+    const list = this.sameList(l.declared, l.resolved, sameNames(l.listed))
+    let byList = this.seen.get(list)
+    if (byList === undefined) this.seen.set(list, (byList = new Map()))
     let folders = byList.get(listedAt)
     if (folders === undefined) {
       const asked = askedDirs(l)
@@ -4613,6 +4620,29 @@ export class SharedLooks {
     }
     return folders
   }
+
+  /**
+   * The first list `declared` gave over a listing of these names with the same
+   * files: after each uncached command it is resolved again, mostly to the same.
+   */
+  private sameList(
+    declared: string,
+    files: readonly string[],
+    names: readonly string[],
+  ): readonly string[] {
+    const known = this.firstOf.get(files)
+    if (known !== undefined) return known
+    let lists = this.lists.get(names)
+    if (lists === undefined) this.lists.set(names, (lists = new Map()))
+    const was = lists.get(declared)
+    const same = was?.length === files.length && was.every((f, i) => f === files[i])
+    const first = same ? was : files
+    lists.set(declared, first)
+    this.firstOf.set(files, first)
+    return first
+  }
+  private readonly firstOf = new WeakMap<readonly string[], readonly string[]>()
+  private readonly lists = new WeakMap<readonly string[], Map<string, readonly string[]>>()
 
   /** The folders the asking task must look at, in the list's order; the others are answered. */
   toAsk(folders: LookedFolders): readonly AskedDir[] {

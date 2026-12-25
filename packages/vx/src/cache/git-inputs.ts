@@ -739,12 +739,16 @@ function ancestorDirs(
 
 const namesOf = new WeakMap<readonly string[], readonly string[]>()
 
-/** Whether a folder above `rel` is in `folders`. */
-function inFolders(rel: string, folders: { has(dir: string): boolean }): boolean {
-  for (let i = rel.indexOf('/'); i !== -1; i = rel.indexOf('/', i + 1))
-    if (folders.has(rel.slice(0, i))) return true
-  return false
+/** The first folder above `rel`, from the root, that is in `folders`. */
+function folderIn(rel: string, folders: { has(dir: string): boolean }): string | undefined {
+  for (let i = rel.indexOf('/'); i !== -1; i = rel.indexOf('/', i + 1)) {
+    const dir = rel.slice(0, i)
+    if (folders.has(dir)) return dir
+  }
+  return undefined
 }
+const inFolders = (rel: string, folders: { has(dir: string): boolean }): boolean =>
+  folderIn(rel, folders) !== undefined
 
 /** Folders beside the projects `restStands` looks at before one listing costs less. */
 const MAX_BESIDE_DIRS = 1000
@@ -1665,7 +1669,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     const atMs = this.rootListedAtMs
     const written = [...this.rootWritten, rel]
     const relisted = [...this.rootRelisted]
-    this.delete(root)
+    this.drop(root, dir)
     // A list of its own: what is remembered by the old one names old bytes.
     // In order where that is known: an untracked file comes last in git's.
     const ordered = sortedMemo.get(listed)
@@ -1708,6 +1712,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
 
   /** The workspace partition was listed by a git that began at `atMs`. */
   noteRootListed(atMs: number | undefined): void {
+    this.forgetPlain()
     this.rootListedAtMs = atMs
   }
 
@@ -2009,12 +2014,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
       if (names?.(rel) === false) {
         // A plain file holds nothing: with `**/x`, any file edited anywhere moved the digest.
         const oid = oids?.get(base + rel)
-        if (
-          oid !== undefined
-            ? !oid.startsWith('120000:')
-            : this.statOf(base + rel)?.isFile() === true
-        )
-          continue
+        if (oid !== undefined ? !oid.startsWith('120000:') : this.isPlain(base + rel)) continue
       }
       let record = records.get(rel)
       if (record === undefined) {
@@ -2060,6 +2060,52 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   }
 
   private readonly stats = new Map<string, Stats | undefined>()
+
+  /**
+   * Whether `abs` is a file and no link, asked again only once a command of
+   * its project ended, as the listing takes that project's names again: a
+   * declaration that reaches each folder asks it of every file, and each
+   * uncached test and each save had all asked again.
+   */
+  isPlain(abs: string): boolean {
+    if (this.plain.get(abs)?.stands === true) return true
+    try {
+      if (this.statOf(abs)?.isFile() !== true) return false
+    } catch {
+      // Not this user's to look at: no input either (`dirLinkInput`).
+      return false
+    }
+    const root = this.wsRoot
+    const project = root === null ? '' : (folderIn(relPosix(root, abs), this.projects) ?? '')
+    let part = this.plainParts.get(project)
+    if (part === undefined) this.plainParts.set(project, (part = { stands: true }))
+    this.plain.set(abs, part)
+    return true
+  }
+
+  /** Each path `isPlain` said yes of, and the project it lies in, `''` for none. */
+  private readonly plain = new Map<string, { readonly stands: boolean }>()
+  private readonly plainParts = new Map<string, { stands: boolean }>()
+
+  /** A command may have written in the project at `dir`, or anywhere: what lies in no project goes with each. */
+  private forgetPlain(dir?: string): void {
+    const project = dir === undefined ? undefined : this.projectAt(dir)
+    if (project !== undefined) for (const at of [project, '']) this.forgetPlainPart(at)
+    else for (const at of [...this.plainParts.keys()]) this.forgetPlainPart(at)
+  }
+
+  private forgetPlainPart(project: string): void {
+    const part = this.plainParts.get(project)
+    if (part !== undefined) part.stands = false
+    this.plainParts.delete(project)
+  }
+
+  /** The root-relative folder of the project that holds `dir`. */
+  private projectAt(dir: string): string | undefined {
+    return this.wsRoot === null
+      ? undefined
+      : folderIn(`${relPosix(this.wsRoot, dir)}/`, this.projects)
+  }
 
   /**
    * A file's key identity (`hashFile`'s answer), once until a write the
@@ -2115,8 +2161,12 @@ export class GitFilesCache extends Map<string, readonly string[]> {
       for (const rel of written.rels) {
         const abs = path.resolve(written.dir, rel)
         this.identities.delete(abs)
+        this.plain.delete(abs)
         this.writtenAt.set(abs, at)
       }
+      // A cached command ended there: it may have written what it does not declare.
+      const project = this.projectAt(written.dir)
+      if (project !== undefined) this.forgetPlainPart(project)
     }
     // Undefined only under `super()`: there is no fact yet to outlive.
     if (this.epoch !== undefined) this.epoch++
@@ -2485,12 +2535,18 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   }
 
   override delete(key: string): boolean {
+    return this.drop(key, key === this.wsRoot ? undefined : key)
+  }
+
+  /** `writtenIn`: the project a command may have written in; undefined: anywhere. */
+  private drop(key: string, writtenIn: string | undefined): boolean {
     const files = this.get(key)
     if (files !== undefined) this.keepLast(key, files)
     this.droppedAt.set(key, Date.now())
     this.noteMove(key)
     this.drops++
     this.forgetFacts()
+    this.forgetPlain(writtenIn)
     this.stagedChecked = false
     this.changed.delete(key)
     this.oids.delete(key)
@@ -2504,6 +2560,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     this.noteMove('')
     this.drops++
     this.forgetFacts()
+    this.forgetPlain()
     this.stagedChecked = false
     this.changed.clear()
     this.oids.clear()

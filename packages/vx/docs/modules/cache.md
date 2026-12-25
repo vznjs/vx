@@ -2224,6 +2224,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     names?: (rel: string) => boolean, // the paths a glob matches itself: of the rest `takes`, a plain file is left out
   ): string | undefined // filesDigest of the workspace paths a workspaceFiles declaration may take in
   statOf(abs: string): Stats | undefined // a path's lstat, once until a partition moves
+  isPlain(abs: string): boolean // a file and no link, asked again only once a command may have written in its project
   switchedSince(sinceMs: number, dir: string): boolean // git may have written files below `dir` since the enumeration
   awaySince(sinceMs: number, dir: string): { from: number; to: number } | undefined // when files may have lain there that neither the start nor now has: two moves of HEAD, or a stash
   setGone(absPaths: readonly string[]): void
