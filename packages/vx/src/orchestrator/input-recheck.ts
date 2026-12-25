@@ -17,6 +17,7 @@ import {
   FS_CLOCK_TICK_MS,
   type FileLooks,
   LINK_MODE,
+  linkRelaidMs,
   linkTargetBytes,
   folderMovedMs,
   nameMoved,
@@ -711,8 +712,17 @@ export function movedUpstreamOutput(
       outputLooks.set(keyedTasks, (outputLooks.get(keyedTasks) ?? 0) + rows.length)
     let moved = outputMoved(rows, by.node.projectDir, root, node, rewritten)
     if (moved === undefined && from !== undefined) {
-      const back = swappedSince(rows, by.node, root, from, folders, claimsOf(node, root))
-      if (back !== undefined) moved = { file: back.file, ctimeOnly: false }
+      for (const { file } of swappedSince(
+        rows,
+        by.node,
+        root,
+        from,
+        folders,
+        claimsOf(node, root),
+      )) {
+        moved = { file, ctimeOnly: false }
+        break
+      }
     }
     // Its own command may be there to add the file, and no sandbox tells.
     if (moved === undefined && from !== undefined && !writesAnywhere(node)) {
@@ -844,31 +854,31 @@ function outputMoved(
 }
 
 /**
- * An output that was away since `from` and is back: a folder moved out and in
+ * Each output that was away since `from` and is back: a folder moved out and in
  * again keeps every time of the files in it, a link turned and turned back its
  * target. `claims`: what the reader writes itself.
  */
-export function swappedSince(
+export function* swappedSince(
   rows: readonly OutputFileRow[],
   by: TaskNode,
   root: string,
   from: number,
   folders: FolderOnce,
   claims?: (abs: string) => boolean,
-): { file: string; at: number } | undefined {
+): Iterable<{ file: string; at: number }> {
   // Another task's hit or command may open a folder or lay a link again here.
-  if (rows.length === 0 || (by.outputsAddedToBy?.length ?? 0) > 0) return undefined
+  if (rows.length === 0 || (by.outputsAddedToBy?.length ?? 0) > 0) return
   for (const file of outputFolders(rows, by, root).keys()) {
     const at = folders.movedMs(file)
-    if (at > from && claims?.(`${file}/x`) !== true) return { file, at }
+    if (at > from && claims?.(`${file}/x`) !== true) yield { file, at }
   }
   for (const r of rows) {
     if (r.mode !== LINK_MODE) continue
     const file = outputPath(r, by.projectDir, root)
     const at = statOf(file)?.ctimeMs ?? 0
-    if (at > from && claims?.(file) !== true) return { file, at }
+    // A save under way while a dependant runs lays an absolute link again.
+    if (at > from && at !== linkRelaidMs(file) && claims?.(file) !== true) yield { file, at }
   }
-  return undefined
 }
 
 /**

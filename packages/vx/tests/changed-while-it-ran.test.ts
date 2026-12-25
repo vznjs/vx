@@ -212,6 +212,24 @@ describe('a file under a task moved while it ran', () => {
     expect(r.text).not.toContain('changed')
   }, 30_000)
 
+  // The save lays an absolute link again as the relative one, after its task ended.
+  it('a task over a link its dependency made absolute is saved', async () => {
+    const out = (command: string, more = ''): string =>
+      `{ exec: { command: '${command}' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true, ${more} }`
+    await addProject(
+      root,
+      'lib',
+      `export default { tasks: { build: ${out('mkdir -p dist; head -c 40000000 /dev/urandom > dist/a; ln -s "$PWD/dist/a" dist/cur')} } }`,
+    )
+    await project(
+      `build: ${out('mkdir -p dist; head -c 9 ../lib/dist/cur > dist/o', `dependsOn: ['lib#build']`)}`,
+    )
+    commit()
+    const r = await vx(root, ['run', 'app#build'])
+    expect(r.text).not.toContain('changed')
+    expect(r.text).toMatch(/local 2↑/)
+  }, 30_000)
+
   it("a task's outputs are done at its end, or by their own dates where the disk's clock is ahead", () => {
     const row = { path: 'dist/a', size: 1, mode: 0o644, mtimeMs: 900, ctimeMs: 900 }
     expect(doneAt([row], 1_000)).toBe(1_000 + FS_CLOCK_TICK_MS)

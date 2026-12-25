@@ -20,6 +20,17 @@ export function writtenMs(file: string, st: Stats): number {
   }
 }
 
+const relaid = new Map<string, number>()
+
+/** A save laid the link at `file` again in its relative form: its new ctime is vx's own. */
+export function linkRelaid(file: string): void {
+  const st = lstatOrAbsent(file)
+  if (st !== undefined) relaid.set(file, st.ctimeMs)
+}
+
+/** The ctime `linkRelaid` noted of `file`. */
+export const linkRelaidMs = (file: string): number | undefined => relaid.get(file)
+
 /**
  * When `dir` or a folder above it was last renamed, or 0: a rename moves a
  * folder's ctime and leaves its mtime, where a file made or removed in it

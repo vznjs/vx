@@ -1269,14 +1269,19 @@ export class KeyedTasks {
       nested: () => run.outputDirsWalledIn?.(node.projectDir) ?? [],
       folders,
     }
-    const back = swappedSince(rows, node, since.root, doneAt(rows, since.from), folders)
-    if (back !== undefined) return back
+    // One a task of the run may have written spares what is above that task: a
+    // stranger's file beside it is said first.
+    let back: { file: string; at: number } | undefined
+    for (const b of swappedSince(rows, node, since.root, doneAt(rows, since.from), folders)) {
+      if (this.writersOf(run, id, b.file, b.at).length === 0) return b
+      back ??= b
+    }
     let own: ((file: string, at: number) => boolean) | undefined
     for (const added of outputsAdded(rows, node, since)) {
       own ??= this.mayHaveAdded(run, node)
       if (!own(added.file, added.at)) return added
     }
-    return undefined
+    return back
   }
 
   /**

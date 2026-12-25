@@ -44,4 +44,12 @@ export {
   readDigest,
   timesMayMove,
 } from './share-bytes.js'
-export { FileLooks, folderMovedMs, nameMoved, removalStarted, writtenMs } from './written.js'
+export {
+  FileLooks,
+  folderMovedMs,
+  linkRelaid,
+  linkRelaidMs,
+  nameMoved,
+  removalStarted,
+  writtenMs,
+} from './written.js'
