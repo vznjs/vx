@@ -15,7 +15,7 @@
 // over one that moved. A save with nothing moved under it is looked at as the
 // run goes (`unmoved`): a run killed before its end loses none of those.
 
-import { lstatSync, readlinkSync, type Stats, statSync } from 'node:fs'
+import { lstatSync, readlinkSync, type Stats } from 'node:fs'
 import path from 'node:path'
 import {
   foldedDeps,
@@ -41,7 +41,7 @@ import {
 } from '../cache/index.js'
 import {
   FILE_HASH_RACY_MS,
-  folderMovedMs,
+  FileLooks,
   bothClocksNow,
   FS_CLOCK_TICK_MS,
   LINK_MODE,
@@ -49,7 +49,6 @@ import {
   type OutputFileRow,
   racyWindowMs,
   stampGrainMs,
-  writtenMs,
 } from '../memo/index.js'
 import {
   firstThree,
@@ -169,36 +168,13 @@ interface CtimeOf {
   isLink?: (file: string) => boolean
 }
 
-const ctimeNow = (file: string, links?: Set<string>): number | undefined => {
-  let st
-  try {
-    st = lstatSync(file)
-  } catch {
-    return undefined
-  }
-  if (st.isSymbolicLink()) links?.add(file)
-  if (!st.isSymbolicLink()) return writtenMs(file, st)
-  try {
-    return Math.max(st.ctimeMs, writtenMs(file, statSync(file)))
-  } catch {
-    return st.ctimeMs
-  }
-}
-
-/** `ctimeNow`, or when a folder above, below `root`, was renamed if that is later; each asked once. */
-function ctimesOnce(root: string | undefined): CtimeOf {
-  const ctimes = new Map<string, number | undefined>()
-  const folders = root === undefined ? new Map<string, number>() : new Map([[root, 0]])
-  const links = new Set<string>()
+/** When each file was written, or a folder above it renamed if that is later; each asked once. */
+function ctimesOnce(root: string | undefined, looks = new FileLooks(root)): CtimeOf {
   const ctimeOf: CtimeOf = (file) => {
-    const had = ctimes.get(file)
-    if (had !== undefined || ctimes.has(file)) return had
-    const own = ctimeNow(file, links)
-    const c = own && Math.max(own, folderMovedMs(path.dirname(file), folders))
-    ctimes.set(file, c)
-    return c
+    const own = looks.writtenThrough(file)
+    return own && Math.max(own, looks.folderMovedMs(file))
   }
-  ctimeOf.isLink = (file) => ctimeOf(file) !== undefined && links.has(file)
+  ctimeOf.isLink = (file) => looks.at(file)?.link === true
   return ctimeOf
 }
 
@@ -358,6 +334,27 @@ export class KeyedTasks {
       args.run.cache.discard !== undefined && args.executor.capabilities?.remote !== true
     return swept ? this.looks : undefined
   }
+
+  /**
+   * The looks a save judges its inputs by, none made before this ask. Saves
+   * that ask at the same time share them: where every task names the same
+   * files, each looked at all of them alone (800 tasks: 15 s).
+   */
+  async saveLooks(): Promise<FileLooks> {
+    const ask = ++this.saveAsks
+    await new Promise<void>((r) => setImmediate(r))
+    if (this.shared === undefined || this.shared.ask < ask) {
+      const made = { ask: this.saveAsks, looks: new FileLooks(this.root()) }
+      this.shared = made
+      // Those that asked before now are answered by then.
+      setImmediate(() => {
+        if (this.shared === made) this.shared = undefined
+      })
+    }
+    return this.shared.looks
+  }
+  private saveAsks = 0
+  private shared: { ask: number; looks: FileLooks } | undefined
 
   private readonly leftToEnd = new Map<string, LookForAdded>()
 
@@ -684,14 +681,16 @@ export class KeyedTasks {
    * it was last found unmoved (`dirty`); the end sweep answers for writes out
    * of contract.
    */
-  async moved(args: ExecuteArgs): Promise<MovedInput | undefined> {
+  async moved(args: ExecuteArgs, saveLooks?: FileLooks): Promise<MovedInput | undefined> {
     // Each file stat'd once per save, not once per task reading it: on a
     // one-project chain every task is dirty again after each command, and
     // their shared inputs were lstat'd N times a save, N² a run. A ctime
     // read now stands for the whole sweep, so a task is dropped only when
     // nothing that may write its project opened since the sweep began.
-    const from = Date.now()
-    let ctimeOf = ctimesOnce(this.root())
+    // The save's own looks, made since the command ended, answer here too: a
+    // later write is in nothing it read.
+    const from = saveLooks?.from ?? Date.now()
+    let ctimeOf = ctimesOnce(this.root(), saveLooks)
     // Its folders likewise: every task of a one-project chain lists the same
     // `src/`. Both are read afresh once a window opens: its command may add
     // a file the next task's look must see.
@@ -725,7 +724,7 @@ export class KeyedTasks {
         if (asked.has(id) || !this.isDirty(id)) continue
         asked.add(id)
         if (readsAt !== this.opens) {
-          ctimeOf = ctimesOnce(this.root())
+          if (saveLooks === undefined) ctimeOf = ctimesOnce(this.root())
           reads = dirReads(looks)
           readsAt = this.opens
         }

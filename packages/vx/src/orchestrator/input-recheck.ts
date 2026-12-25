@@ -15,6 +15,7 @@ import {
   digestOrAbsent,
   fileDigest,
   FS_CLOCK_TICK_MS,
+  type FileLooks,
   LINK_MODE,
   linkTargetBytes,
   nameMoved,
@@ -64,6 +65,8 @@ export interface KeyCheck {
   rewroteBy?: string | undefined
   /** The moved input is a file only where an executor ran the task, absent here. */
   onlyThere?: boolean
+  /** What its inputs were judged by, made since the command ended. */
+  looks?: FileLooks | undefined
 }
 
 /**
@@ -137,6 +140,7 @@ export async function movedSinceKey(
       m.policy.stability.strategy === 'mutable' ? ownRewrite : undefined,
       ownRewrite,
       args.run.workspaceRoot,
+      (check.looks = await args.run.keyedTasks?.saveLooks()),
     )) ?? addedInputOf(m, described!)
   )
 }
@@ -1067,7 +1071,7 @@ export async function upstreamInputsHeld(m: MissRun, check: KeyCheck): Promise<b
   const moved =
     args.executor.capabilities?.remote === true
       ? await args.run.closure?.moved(args, folded, true)
-      : await keyed.moved(args)
+      : await keyed.moved(args, check.looks)
   endCheck()
   if (moved === undefined) return true
   const rel = printable(relPosix(args.run.workspaceRoot, moved.file))

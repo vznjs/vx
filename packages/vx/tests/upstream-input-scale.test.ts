@@ -539,3 +539,50 @@ it("a dependency's folder is left to an earlier look only where the run's end lo
   expect(await looked(false, false)).toEqual({ found: added, dropped: [] })
   expect(await looked(true, true)).toEqual({ found: added, dropped: [] })
 })
+
+it('a run looks at a file every task shares once per save at most, not twice', async () => {
+  root = await makeWorkspace({ prefix: 'vx-scale-' })
+  const N = 12
+  const inputs = `{ files: ['src/**'], workspaceFiles: ['packages/*/package.json'] }`
+  for (let i = 0; i < N; i++) {
+    const dir = await addProject(
+      root,
+      `p${i}`,
+      `export default { tasks: {
+        build: { cache: true, exec: { command: 'mkdir -p dist && cp src/a dist/a' }, inputs: ${inputs}, outputs: { files: ['dist/**'] } },
+        test: { cache: true, dependsOn: ['build'], exec: { command: 'true' }, inputs: ${inputs}, outputs: { files: [] } },
+      } }`,
+    )
+    await mkdir(path.join(dir, 'src'), { recursive: true })
+    writeFileSync(path.join(dir, 'src/a'), `${i}\n`)
+  }
+  await gitInitCommit(root)
+  await Bun.sleep(100)
+  const shared = path.join(root, 'packages/p0/package.json')
+  const looks = spyOn(fs, 'lstatSync')
+  try {
+    const { ok } = await run({ cwd: root, tasks: ['test'], all: true } as Parameters<typeof run>[0])
+    expect(ok).toBe(true)
+    // 24 saves and the end sweep. Before the fix 37: a test's save looked for
+    // itself and again for the build under it. Saves that wait together share
+    // a look, which takes most of these away too.
+    expect(looks.mock.calls.filter(([p]) => p === shared).length).toBeLessThanOrEqual(28)
+  } finally {
+    looks.mockRestore()
+  }
+})
+
+it('saves that ask together share their looks, one that asks later sees a later write', async () => {
+  root = await mkdtemp(path.join(os.tmpdir(), 'vx-scale-'))
+  const file = path.join(root, 'a')
+  writeFileSync(file, 'A\n')
+  const keyed = new KeyedTasks(new Map(), 0, 0)
+  const [one, two] = await Promise.all([keyed.saveLooks(), keyed.saveLooks()])
+  expect(two).toBe(one)
+  const before = one.at(file)!.ctimeMs
+  const later = keyed.saveLooks()
+  await Bun.sleep(20)
+  writeFileSync(file, 'B\n')
+  expect((await later).at(file)!.ctimeMs).toBeGreaterThan(before)
+  expect((await keyed.saveLooks()).at(file)!.ctimeMs).toBeGreaterThan(before)
+})

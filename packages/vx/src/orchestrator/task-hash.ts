@@ -16,14 +16,13 @@ import type { ExecConfig, InputStability, TaskConfig } from '../config.js'
 import {
   type FoldMemo,
   FILE_HASH_RACY_MS,
-  folderMovedMs,
+  FileLooks,
   maySettle,
   noticeClockStep,
   racyWindowMs,
   type StampProbe,
   stampGrainMs,
   WORKSPACE_OUTPUT_PREFIX,
-  writtenMs,
 } from '../memo/index.js'
 import {
   type ProjectFilesCache,
@@ -764,27 +763,22 @@ export async function movedInput(
   byBytes?: (file: string, ctimeMs: number) => boolean,
   alone?: (file: string, ctimeMs: number) => boolean,
   root?: string,
+  looks = new FileLooks(root),
 ): Promise<string | undefined> {
   noticeClockStep()
   const suspects: InputFact[] = []
-  // The workspace itself is not looked at: a chmod above it is no move of a file in it.
-  const folders = root === undefined ? new Map<string, number>() : new Map([[root, 0]])
   for (const f of facts) {
-    let ctimeMs: number
-    let movedMs: number
-    try {
-      const st = lstatSync(f.path)
-      movedMs = st.ctimeMs
-      ctimeMs = writtenMs(f.path, st)
-    } catch {
+    const look = looks.at(f.path)
+    if (look === undefined) {
       // Gone, as the key folded it (`ABSENT_INPUT`): unmoved.
       if (f.digest === ABSENT_INPUT) continue
       return f.path
     }
     // Back since the key folded it gone.
     if (f.digest === ABSENT_INPUT) return f.path
+    const { ctimeMs: movedMs, writtenMs: ctimeMs } = look
     // An older file under a folder moved here, which no time of its own tells.
-    const under = folderMovedMs(path.dirname(f.path), folders)
+    const under = looks.folderMovedMs(f.path)
     if (commandFrom !== undefined && under > commandFrom) {
       if (byBytes?.(f.path, under) !== true) return f.path
       suspects.push(f)
@@ -823,7 +817,7 @@ export async function movedInput(
       return f.path
     }
     for (const [abs, st] of reached) {
-      const under = folderMovedMs(path.dirname(abs), folders)
+      const under = looks.folderMovedMs(abs)
       if (under > commandFrom! && byBytes?.(abs, under) !== true) return f.path
       if (
         !writtenDuring(st.ctimeMs, commandFrom!, f.behindCtimes?.get(abs)) ||
