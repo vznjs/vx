@@ -44,6 +44,8 @@ export interface CommandWindows {
   ): string | undefined
   /** Every task whose command, restore or fetch may write `file` and ran at some point in [from, to]. */
   writersDuring(file: string, from: number, to: number): string[]
+  /** When the commands, restores and fetches of the tasks `which` takes ran, so far. */
+  spansOf(which: (id: string) => boolean): { from: number; to: number }[]
   /**
    * Whether any command, restore or fetch whose reach covers `dir` (one in
    * `dir` or a directory above it, or one reaching the workspace) was
@@ -187,6 +189,11 @@ export function commandWindows(): CommandWindows {
       const ids = new Set<string>()
       for (const w of reaching(file)) if (mayHaveWritten(w, file, from, to)) ids.add(w.id)
       return [...ids]
+    },
+    spansOf(which) {
+      const found = new Set<Window>()
+      for (const windows of byRoot.values()) for (const w of windows) if (which(w.id)) found.add(w)
+      return [...found].map(({ from, to }) => ({ from, to }))
     },
     reachedSince(dir, from, _to, anyRoots = false) {
       if (overlaps(wide, from) || (anyRoots && overlaps(rooted, from))) return true

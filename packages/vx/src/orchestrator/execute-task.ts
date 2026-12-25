@@ -177,6 +177,8 @@ export interface RunContext {
    * Absent: none.
    */
   nestedDirsOf?: (projectDir: string) => readonly string[]
+  /** Where a project's outputs stop, by its dir (prepare.ts `outputWallsOf`). */
+  outputDirsWalledIn?: (projectDir: string) => readonly string[]
   /**
    * The paths git ignores in a keyed project that no task of it names, by
    * its dir (keyed-projects.ts `unkeyedIgnoredOf`): a read of one by a task

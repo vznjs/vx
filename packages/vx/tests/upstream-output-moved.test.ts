@@ -665,3 +665,65 @@ it('a task after two writers of one file is saved, and not when that file moves'
   expect((await use()).cache?.saved).not.toBe(true)
   expect(status.join('\n')).toContain('app#stamp changed while it ran')
 })
+
+// A server declares no outputs, so its user had no way to say so.
+it.each(['app', 'e2e'])(
+  'a page a server adds to a dist while a test in %s runs costs no save',
+  async (where) => {
+    const e2e = `e2e: { dependsOn: ['app#build', 'app#serve'],
+      exec: { command: 'while [ ! -f ../app/dist/slug ]; do sleep 0.01; done; mkdir -p out && echo ok > out/r' },
+      inputs: { files: ['src/**'] }, outputs: { files: ['out/**'] }, cache: true }`
+    await addProject(root, 'app', {
+      config: `export default { tasks: {
+        build: { exec: { command: 'mkdir -p dist && cp src/a dist/index' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true },
+        serve: { dependsOn: ['build'], inputs: { files: ['src/**'] },
+          exec: { command: 'echo ready; sleep 0.3; echo S > dist/slug; exec sleep 100', persistent: { readyWhen: 'ready' } } },
+        ${where === 'app' ? e2e : ''}
+      } }`,
+      files: { 'src/a': 'A\n' },
+    })
+    await addProject(root, 'e2e', {
+      config: `export default { tasks: { ${where === 'e2e' ? e2e : ''} } }`,
+      files: { 'src/a': 'x\n' },
+    })
+    const go = async () => {
+      const r = await run({ cwd: root, tasks: ['e2e'], log: logger })
+      expect(r.ok).toBe(true)
+      return r.outcomes.find((o) => o.node.id.endsWith('#e2e'))!.status
+    }
+    expect(await go()).toBe('success')
+    expect(await go()).toBe('cache-hit')
+    expect(status.filter((l) => l.includes('changed'))).toEqual([])
+  },
+  30_000,
+)
+
+// `tsc -b` writes the types of the projects it references into their dist: no
+// sandbox tells its file from a stranger's, and it was never saved again.
+it('a file the dependant or a task beside it adds to a dist costs no save, nor above it', async () => {
+  await addProject(root, 'lib', {
+    config: `export default { tasks: { build: {
+      exec: { command: 'mkdir -p dist && cp src/a dist/index' },
+      inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true },
+      check: { dependsOn: ['build'], exec: { command: 'sleep 0.1 && echo C > dist/checked' },
+        inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true } } }`,
+    files: { 'src/a': 'A\n' },
+  })
+  const uses = (dep: string, command: string): string => `export default { tasks: { build: {
+    dependsOn: ['${dep}#build'], exec: { command: '${command} && mkdir -p dist && echo ok > dist/o' },
+    inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true } } }`
+  await addProject(root, 'app', {
+    config: uses('lib', 'sleep 0.1 && echo T > ../lib/dist/types && sleep 0.1'),
+    files: { 'src/a': 'x\n' },
+  })
+  await addProject(root, 'pack', { config: uses('app', 'true'), files: { 'src/a': 'x\n' } })
+  const go = async () => {
+    const r = await run({ cwd: root, tasks: ['build', 'check'], log: logger })
+    expect(r.ok).toBe(true)
+    return r.outcomes.map((o) => o.status)
+  }
+  await go()
+  expect(await go()).toEqual(['cache-hit', 'cache-hit', 'cache-hit', 'cache-hit'])
+  expect(status.filter((l) => l.includes('changed'))).toEqual([])
+}, 30_000)

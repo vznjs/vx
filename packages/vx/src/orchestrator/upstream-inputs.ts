@@ -46,6 +46,7 @@ import {
   FS_CLOCK_TICK_MS,
   LINK_MODE,
   noticeClockStep,
+  type OutputFileRow,
   racyWindowMs,
   stampGrainMs,
   writtenMs,
@@ -59,12 +60,19 @@ import {
   span,
   statOrAbsent,
 } from '../util/index.js'
-import { toRealPath } from '../sandbox/index.js'
+import { atOrUnder, commandWriteReach, toRealPath } from '../sandbox/index.js'
 import { type Logger, warnOf } from '../report/index.js'
 import { hashArgsOf } from './execute-args.js'
 import type { ExecuteArgs, RunContext } from './execute-task.js'
 import type { CommandWindows } from './command-windows.js'
-import { outputHeld, outputPath, ownOutputHint, writtenBy } from './input-recheck.js'
+import {
+  outputsAdded,
+  outputHeld,
+  outputPath,
+  ownOutputHint,
+  writesAnywhere,
+  writtenBy,
+} from './input-recheck.js'
 import {
   type InputFact,
   inputListingOf,
@@ -1157,14 +1165,7 @@ export class KeyedTasks {
     end()
     const said = new Map<string, { file: string; ids: string[]; by: string | undefined }>()
     for (const { id, file, at } of moved) {
-      const writers = (
-        run.commandWindows?.writersDuring(file, at, at + FS_CLOCK_TICK_MS) ?? []
-      ).filter(
-        (w) =>
-          this.nodes.get(w)?.config.exec?.persistent === undefined &&
-          // Its own save found the change: not its command's, however close behind it.
-          !(w === id && this.lostOutputs.has(id)),
-      )
+      const writers = this.writersOf(run, id, file, at)
       const above = this.above(id)
       const spared = new Set(writers.flatMap((w) => [...this.above(w)]))
       for (const { args, hash, at: savedAt } of this.savedHere) {
@@ -1195,6 +1196,78 @@ export class KeyedTasks {
       )
   }
 
+  /** The tasks whose command may have written `file`, an output of `id`, at `at`. */
+  private writersOf(run: RunContext, id: string, file: string, at: number): string[] {
+    return (run.commandWindows?.writersDuring(file, at, at + FS_CLOCK_TICK_MS) ?? []).filter(
+      (w) =>
+        this.nodes.get(w)?.config.exec?.persistent === undefined &&
+        // Its own save found the change: not its command's, however close behind it.
+        !(w === id && this.lostOutputs.has(id)),
+    )
+  }
+
+  /**
+   * Whether a task of the run may have added a file, there since `at`, to the
+   * outputs of `node`: one that writes there, or one above it with no sandbox,
+   * which may do so on every run (a type check that writes the types of the
+   * projects it references, a server that writes a page on its first visit).
+   */
+  mayHaveAdded(run: RunContext, node: TaskNode): (file: string, at: number) => boolean {
+    const above = this.above(node.id)
+    const free = (id: string): boolean => {
+      const n = this.nodes.get(id)
+      return n !== undefined && above.has(id) && writesAnywhere(n)
+    }
+    const spans = run.commandWindows?.spansOf(free) ?? []
+    const servers = [...this.nodes.values()].flatMap((n) => {
+      if (n.config.exec?.persistent === undefined) return []
+      const nested = run.outputDirsWalledIn?.(n.projectDir) ?? []
+      const reach = commandWriteReach(n, run.workspaceRoot, nested)
+      return [{ dir: n.projectDir, nested, all: reach === 'workspace' || free(n.id), reach }]
+    })
+    return (file, at) => {
+      const to = at + racyWindowMs(at, FS_CLOCK_TICK_MS)
+      return (
+        spans.some((s) => s.from <= to && s.to >= at) ||
+        servers.some(
+          (s) =>
+            s.all ||
+            (s.reach === 'project' &&
+              atOrUnder(file, s.dir) &&
+              !s.nested.some((dir) => atOrUnder(file, dir))),
+        ) ||
+        (run.commandWindows?.writersDuring(file, at, to) ?? []).some(
+          (w) => this.nodes.get(w)?.config.exec?.persistent === undefined,
+        )
+      )
+    }
+  }
+
+  /** The first file something outside the run added to the outputs of `id` since it ended. */
+  private addedOutput(
+    run: RunContext,
+    id: string,
+    rows: readonly OutputFileRow[],
+    outcomeOf: (id: string) => TaskOutcome | undefined,
+  ): { file: string; at: number } | undefined {
+    const node = this.nodes.get(id)
+    const endNs = outcomeOf(id)?.timing?.endNs
+    if (node === undefined || endNs === undefined) return undefined
+    const since = {
+      root: run.workspaceRoot,
+      clean: run.cleanOutputs,
+      from: run.runStartedAtMs + Number(endNs) / 1e6,
+      wall: true,
+      nested: () => run.outputDirsWalledIn?.(node.projectDir) ?? [],
+    }
+    let own: ((file: string, at: number) => boolean) | undefined
+    for (const added of outputsAdded(rows, node, since)) {
+      own ??= this.mayHaveAdded(run, node)
+      if (!own(added.file, added.at)) return added
+    }
+    return undefined
+  }
+
   /**
    * The outputs under `saves` that are not as their task left them, a task's
    * first. `unread`: told each cached task whose files no row names yet.
@@ -1204,8 +1277,8 @@ export class KeyedTasks {
     saves: readonly Saved[],
     outcomeOf: (id: string) => TaskOutcome | undefined,
     unread?: (id: string) => void,
-  ): { id: string; file: string; at: number }[] {
-    const moved: { id: string; file: string; at: number }[] = []
+  ): MovedOutputOf[] {
+    const moved: MovedOutputOf[] = []
     const asked: { id: string; hash: string; projectDir: string }[] = []
     for (const id of this.closureOf(saves, (node) => node.deps)) {
       const o = outcomeOf(id)
@@ -1240,6 +1313,8 @@ export class KeyedTasks {
           moved.push({ id, file: abs, at: st?.ctimeMs ?? goneAt(abs) })
           break
         }
+        const added = this.addedOutput(run, id, rows, outcomeOf)
+        if (added !== undefined) moved.push({ id, ...added })
       }
     }
     return moved
@@ -1846,6 +1921,13 @@ async function behindSince(
   const since =
     readFrom === undefined ? undefined : (p: string, ms: number) => (ms > readFrom(p) ? ms : 0)
   return (await newestBehind(f, taskId, since, laid)) > at
+}
+
+/** An output of task `id` that is not as it left it, written `at`. */
+interface MovedOutputOf {
+  readonly id: string
+  readonly file: string
+  readonly at: number
 }
 
 /** `lstatSync`, or undefined where it cannot be asked. */
