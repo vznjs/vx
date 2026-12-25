@@ -1227,6 +1227,8 @@ interface LaidFile {
   readonly mtimeMs: number
   /** A copy's: with its mode changed, or its date put back, it is the task's. */
   ctimeMs?: number
+  /** A copy's mode and bytes, where its disk keeps whole seconds: a write in the second it was laid keeps the dates. */
+  young?: { readonly mode: number; readonly bytes: number | bigint }
   /** A copy's with more than one name: how many, and the host's. */
   names?: { count: number; readonly src: string[] }
   /** A symlink's is another inode, and any file's is on overlayfs. */
@@ -1252,7 +1254,13 @@ function asLaid(at: string, laid: Laid): boolean {
   if (was === undefined) return false
   const is = lstatSync(at)
   if (is.ino !== was.ino || is.mtimeMs !== was.mtimeMs) return false
-  if (was.ctimeMs === undefined || is.ctimeMs === was.ctimeMs) return true
+  if (was.ctimeMs === undefined || is.ctimeMs === was.ctimeMs) {
+    const { young } = was
+    return (
+      young === undefined ||
+      (is.mode === young.mode && Bun.hash.xxHash3(readFileSync(at)) === young.bytes)
+    )
+  }
   // Another of its names removed moves its change time too: its bytes tell.
   const { names } = was
   return (
@@ -1736,10 +1744,14 @@ function copyOf(src: string, dst: string, laid: Laid, copies: Copies): boolean {
     chmodSync(dst, st.mode & 0o7777)
     // Up to a microsecond late: `cp -u` and `make` take an earlier one for old.
     utimesSync(dst, st.atimeMs / 1000, st.mtimeMs / 1000 + 5e-7)
-    const { ino, mtimeMs, ctimeMs } = lstatSync(dst)
+    const { ino, mtimeMs, ctimeMs, mode } = lstatSync(dst)
+    const young =
+      ctimeMs % 1000 === 0
+        ? { young: { mode, bytes: Bun.hash.xxHash3(readFileSync(dst)) } }
+        : undefined
     const host = { ino: st.ino, birthtimeMs: st.birthtimeMs }
     const names = st.nlink > 1 ? { names: { count: 1, src: [src] } } : {}
-    const file: LaidFile = { ino, mtimeMs, ctimeMs, host, ...names }
+    const file: LaidFile = { ino, mtimeMs, ctimeMs, host, ...names, ...young }
     laid.set(dst, file)
     if (st.nlink > 1) copies.set(st.ino, { at: dst, file })
     return true
