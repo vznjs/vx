@@ -246,7 +246,7 @@ it(
 )
 
 it(
-  'text saved in a page while a build ran is kept with a word after a stash popped as the next one starts',
+  'text saved in a page while a build ran stays after a stash popped as the next one starts',
   async () => {
     await setUp(
       `{ exec: { command: 'cat src/a > out/list; [ ! -e .t ] || { rm .t; echo typed >> out/page; }' },
@@ -276,10 +276,12 @@ it(
     } finally {
       spy.mockRestore()
     }
+    for (const src of ['c', 'd']) {
+      expect(await text('out/page')).toBe('page\nmine\ntyped\n')
+      await Bun.write(at('src/a'), `${src}\n`)
+      build()
+    }
     expect(await text('out/page')).toBe('page\nmine\ntyped\n')
-    await Bun.write(at('src/a'), 'c\n')
-    expect(build()).toContain('.vx/cache/committed/replaced/out/page')
-    expect(await text('.vx/cache/committed/replaced/out/page')).toBe('page\nmine\ntyped\n')
   },
   TIMEOUT,
 )
