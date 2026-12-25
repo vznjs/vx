@@ -15,6 +15,7 @@ import {
   type GitFilesCache,
   cleanOutputPaths,
   type OutputStamp,
+  rewrittenYoung,
   ArtifactVanishedError,
   committedFiles,
   storedOids,
@@ -1061,7 +1062,7 @@ function changedSince(args: ExecuteArgs, files: readonly string[]): string | und
       (st.ctimeMs >= args.run.runStartedAtMs ||
         // Of the run's first second: saved before it, or since.
         (st.ctimeMs + stampGrainMs(st.ctimeMs) >= args.run.runStartedAtMs &&
-          !asFirstSeen(git, workspaceRoot, abs, st))) &&
+          !asFirstSeen(git, workspaceRoot, abs))) &&
       !theirs(st) &&
       savedSince(workspaceRoot, abs)
     )
@@ -1483,6 +1484,7 @@ function leftAloneBy(args: ExecuteArgs, d: TaskOutcome): (abs: string) => boolea
       st.mtimeMs === was.mtimeMs &&
       st.ino === was.ino &&
       st.ctimeMs === was.ctimeMs &&
+      !rewrittenYoung(abs, was) &&
       !own(abs)
     )
   }

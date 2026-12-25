@@ -111,6 +111,7 @@ export {
   stopRuntimeProbes,
   answerRuntime,
   type OutputStamp,
+  rewrittenYoung,
   stampOf,
   setLinkedOutputClash,
   workspaceReadsAt,

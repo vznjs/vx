@@ -1606,7 +1606,20 @@ export function heldStarts(
     if (!proven.has(id)) continue
     // A save later in the same whole second keeps the stamp, not the bytes.
     const young = youngOf.get(run)?.get(id)
-    if (young !== undefined && young !== digestOf(abs)) continue
+    const bytes = young === undefined ? undefined : digestOf(abs)
+    if (young !== bytes) {
+      const oid = run.stagedOids.get(abs)
+      if (oid === undefined) continue
+      // By a task of this run that has noted it since, or by a person.
+      const now = notedCommitted(
+        workspaceRoot,
+        [{ ino: st.ino, ctimeMs: st.ctimeMs, rel, oid }],
+        new Set(),
+      )
+      if (!now.has(rel)) continue
+      youngOf.get(run)!.set(id, bytes)
+      proven.set(id, now.get(rel))
+    }
     const own = proven.get(id)
     if (own !== undefined) held.set(abs, own)
     else if (!run.isFiltered(abs)) held.set(abs, run.stagedOids.get(abs)!)
@@ -1621,17 +1634,16 @@ function noteYoung(run: object, id: string, abs: string, st: { ctimeMs: number }
   if (stampGrainMs(st.ctimeMs) === 0) return
   let of = youngOf.get(run)
   if (of === undefined) youngOf.set(run, (of = new Map()))
-  of.set(id, digestOf(abs))
+  const bytes = digestOf(abs)
+  of.set(id, bytes)
+  // By its path too, as first seen: a sandbox's link moves the ctime of the id.
+  const rel = id.slice(0, id.lastIndexOf('\0'))
+  if (!of.has(rel)) of.set(rel, bytes)
 }
 
-/** Whether `abs`, whose stamp is a whole second, still holds the bytes the run first saw there. */
-export function asFirstSeen(
-  run: GitFilesCache,
-  workspaceRoot: string,
-  abs: string,
-  st: { ino: number; ctimeMs: number },
-): boolean {
-  const seen = youngOf.get(run)?.get(`${relPosix(workspaceRoot, abs)}\0${identityOf(st)}`)
+/** Whether `abs` still holds the bytes the run first saw there, on a disk of whole seconds: whatever its times say. */
+export function asFirstSeen(run: GitFilesCache, workspaceRoot: string, abs: string): boolean {
+  const seen = youngOf.get(run)?.get(relPosix(workspaceRoot, abs))
   return seen !== undefined && seen === digestOf(abs)
 }
 

@@ -11,6 +11,7 @@ import {
   type Dirent,
   type Stats,
   lstatSync,
+  readFileSync,
   mkdirSync,
   readdirSync,
   realpathSync,
@@ -80,7 +81,7 @@ import {
   startingWith,
   underHeads,
 } from './git-inputs.js'
-import { FILE_HASH_RACY_MS, racyWindowMs, removalStarted } from '../memo/index.js'
+import { FILE_HASH_RACY_MS, racyWindowMs, removalStarted, stampGrainMs } from '../memo/index.js'
 
 // vx's own files are never task inputs, or a re-lock would move every `**`
 // reader's key. Relative to the project, so only where vx writes them: a
@@ -2437,6 +2438,21 @@ export interface OutputStamp {
   mtimeMs: number
   ino: number
   ctimeMs: number
+  /** What it held, where its second was not over: a write after bears the same stamp. */
+  young?: number | bigint
+}
+
+/** Whether a file that stands as `was` stamped it was written since, within the second its disk keeps. */
+export function rewrittenYoung(file: string, was: OutputStamp): boolean {
+  return was.young !== undefined && bytesOf(file) !== was.young
+}
+
+function bytesOf(file: string): number | bigint | undefined {
+  try {
+    return Bun.hash.xxHash3(readFileSync(file))
+  } catch {
+    return undefined
+  }
 }
 
 /**
@@ -2488,7 +2504,15 @@ function stampFiles(files: readonly string[]): Map<string, OutputStamp> {
   for (const f of files) {
     // Gone between the walk and the stat: not a file the task found.
     const stamp = stampOf(f)
-    if (stamp !== undefined) out.set(f, stamp)
+    if (stamp === undefined) continue
+    if (
+      stampGrainMs(stamp.ctimeMs) !== 0 &&
+      stamp.ctimeMs >= Date.now() - racyWindowMs(stamp.ctimeMs, 0)
+    ) {
+      const young = bytesOf(f)
+      if (young !== undefined) stamp.young = young
+    }
+    out.set(f, stamp)
   }
   return out
 }
@@ -2571,6 +2595,7 @@ function changedSince(
         st.mtimeMs !== was.mtimeMs ||
         st.ino !== was.ino ||
         st.ctimeMs !== was.ctimeMs ||
+        rewrittenYoung(f, was) ||
         mine?.(f) === true
       )
         own.push(f)

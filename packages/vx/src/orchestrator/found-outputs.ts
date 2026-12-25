@@ -19,7 +19,14 @@ import {
   utimesSync,
 } from 'node:fs'
 import path from 'node:path'
-import { dropStage, holdStage, type OutputStamp, removeStage, stampOf } from '../cache/index.js'
+import {
+  dropStage,
+  holdStage,
+  type OutputStamp,
+  removeStage,
+  rewrittenYoung,
+  stampOf,
+} from '../cache/index.js'
 import { lstatOrAbsent } from '../util/index.js'
 
 let seq = 0
@@ -97,7 +104,8 @@ export class FoundOutputs {
         now.ino !== was.ino ||
         now.size !== was.size ||
         now.mtimeMs !== was.mtimeMs ||
-        now.ctimeMs !== was.ctimeMs
+        now.ctimeMs !== was.ctimeMs ||
+        rewrittenYoung(f, was)
       )
         out.push(f)
     }

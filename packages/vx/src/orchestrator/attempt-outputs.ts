@@ -1279,8 +1279,10 @@ export class OutputGuard {
       Infinity
     const since =
       Math.max(st.mtimeMs, st.birthtimeMs) >= keyedMs ||
-      (st.mtimeMs + stampGrainMs(st.mtimeMs) >= keyedMs &&
-        !asFirstSeen(git!, workspaceRoot, abs, st))
+      // Both whole: a copy that keeps its date has a whole one anywhere.
+      (stampGrainMs(st.ctimeMs) !== 0 &&
+        st.mtimeMs + stampGrainMs(st.mtimeMs) >= keyedMs &&
+        !asFirstSeen(git!, workspaceRoot, abs))
     return (
       since &&
       git!.cleanAtListing(abs) === undefined &&

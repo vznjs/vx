@@ -158,3 +158,29 @@ it('a line saved as the first of two tasks writes their page leaves a copy', asy
   const copies = fs.existsSync(kept) ? fs.readdirSync(kept) : []
   expect(copies.map((f) => readFileSync(path.join(kept, f), 'utf8')).join('')).toContain('by hand')
 })
+
+// In place and as long as what it replaces: only the bytes say the second task wrote it.
+it('what a second task fills in within the second its page was written is in its entry', async () => {
+  const task = (command: string, more: string): string =>
+    `{ cache: true, ${more} exec: { command: '${command}' }, inputs: { files: ['src/**'] }, outputs: { files: ['docs/app.js'] } }`
+  const dir = await addProject(root, 'p', {
+    config: `export default { tasks: {
+      bundle: ${task('mkdir -p docs; echo v=X > docs/app.js', '')},
+      stamp: ${task('echo v=1 1<> docs/app.js', "dependsOn: ['bundle'],")} } }`,
+    files: { 'src/a': '0\n', '.gitignore': 'docs\n' },
+  })
+  writeFileSync(
+    path.join(root, '.vx/workspace.ts'),
+    'export default { plugins: [], run: { rules: { exclusiveOutputs: false } } }',
+  )
+  gitIn(root)('add', '-A')
+  gitIn(root)('commit', '-q', '-m', 'fixture')
+  await sameSecond()
+  const build = async (): Promise<(string | undefined)[]> =>
+    (await run({ cwd: root, tasks: ['stamp'], log: quiet })).outcomes.map((o) => o.status)
+  await build()
+  expect(readFileSync(path.join(docs, 'app.js'), 'utf8')).toBe('v=1\n')
+  rmSync(docs, { recursive: true })
+  expect(await build()).toEqual(['cache-hit', 'cache-hit'])
+  expect(readFileSync(path.join(dir, 'docs/app.js'), 'utf8')).toBe('v=1\n')
+})

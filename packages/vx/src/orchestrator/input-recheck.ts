@@ -519,8 +519,9 @@ export async function backdateOutputs(
         dated.set(f, identityOf(st))
       }),
     )
-    // A page of a task this one adds to stays that one's (`addedLast`).
-    for (const id of node.addsToOutputsOf ?? []) followAdded(args.run.workspaceRoot, id, dated)
+    // A page of a task beside this one stays that one's (`addedLast`).
+    for (const id of [...(node.addsToOutputsOf ?? []), ...(node.outputsAddedToBy ?? [])])
+      followAdded(args.run.workspaceRoot, id, dated)
   } finally {
     closeWindow()
   }
