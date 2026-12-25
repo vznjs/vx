@@ -121,4 +121,34 @@ describe.skipIf(!available)('text saved while the sandbox is built', () => {
     },
     TIMEOUT,
   )
+
+  // The sandbox takes hard links of what a folder with links holds.
+  it(
+    'nothing saved: a folder that holds links is cached',
+    async () => {
+      const command =
+        'mkdir -p docs/v2; cat src/a > docs/v2/p; ln -sfn v2 docs/latest; ln -sfn v2/p docs/p'
+      await Bun.write(
+        at('packages/a/vx.config.mjs'),
+        `export default { tasks: { build: { cache: true,
+          exec: { command: 'cd ../..; ${command}'.replaceAll('src/a', 'packages/a/src/a'),
+            sandbox: { allow: { read: ['.'], write: ['.', '../../docs/'] } } },
+          inputs: { files: ['src/**'] }, outputs: { files: [], workspaceFiles: ['docs/**'] } } } }`,
+      )
+      await Bun.write(at('packages/a/package.json'), '{"name":"a"}')
+      await Bun.write(at('.vx/workspace.mjs'), SAVES)
+      const build = async (src: string): Promise<string> => {
+        await Bun.write(at('packages/a/src/a'), `${src}\n`)
+        const r = vxSync(root, ['run', 'build', '--all'])
+        expect(r.code, r.text).toBe(0)
+        return r.text
+      }
+      await build('a1')
+      git(root, 'add', '-A')
+      git(root, 'commit', '-q', '-m', 'built')
+      expect(await build('a2')).toContain('local 1↑')
+      expect(await build('a3')).toContain('local 1↑')
+    },
+    TIMEOUT,
+  )
 })
