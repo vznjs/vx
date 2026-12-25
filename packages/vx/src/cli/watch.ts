@@ -39,7 +39,12 @@ import {
 } from '../workspace/index.js'
 import { type CliLoadOptions, discoverCliProjects, loadCliWorkspace } from './workspace-config.js'
 import { resolveSetting } from '../settings.js'
-import { gitDirtyMeanwhile, indexStamp, lockedExtras } from './watch-filter.js'
+import {
+  gitDirtyMeanwhile,
+  gitIgnoredFilesMeanwhile,
+  indexStamp,
+  lockedExtras,
+} from './watch-filter.js'
 import { watchCycle } from './watch-cycle.js'
 import { startedIgnoring, stopForNoReader, UserError } from '../util/index.js'
 import * as ui from '../ui/index.js'
@@ -284,15 +289,17 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
   // Made here, as the run makes it: a cache dir it cannot make failed the
   // first cycle, and no edit the watch hears fixes it.
   makeIgnoredCacheDir(opts.cacheDir ?? opening.cacheDir)
+  const from = fsClockNow(
+    sourceClockDir(clockDir(opts.cacheDir ?? opening.cacheDir, workspaceRoot), workspaceRoot),
+  )
   const initialRun: InitialRun = {
-    from: fsClockNow(
-      sourceClockDir(clockDir(opts.cacheDir ?? opening.cacheDir, workspaceRoot), workspaceRoot),
-    ),
+    from,
     offset: clockOffset(),
     windows: commandWindows(),
     lock: lockStamp(workspaceRoot),
     index: indexStamp(workspaceRoot),
     dirty: gitDirtyMeanwhile(workspaceRoot),
+    ignored: gitIgnoredFilesMeanwhile(workspaceRoot, from),
   }
   const landing = new Set<Promise<void>>()
   const initial: InitialCycle = {

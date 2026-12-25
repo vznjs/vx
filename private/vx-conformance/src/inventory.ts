@@ -262,6 +262,8 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'watch-ignored-folder',
     'watch-initial-edit-done',
     'watch-initial-edit-server',
+    'watch-initial-ignored',
+    'watch-initial-submodule',
     'watch-judge-fence',
     'watch-label-live-path',
     'watch-label-workspace-wide',

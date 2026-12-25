@@ -36,8 +36,9 @@ import {
   gitFiles,
   gitIgnored,
   indexStamp,
+  indexWrittenSince,
   isLink,
-  gitIgnoredNames,
+  gitIgnoredDirs,
   makeFence,
   makeRootEventFilter,
   makeInputMatcher,
@@ -176,6 +177,11 @@ export interface InitialRun {
   readonly index: string
   /** The files git found untracked or modified as it started. */
   readonly dirty: Promise<ReadonlySet<string> | undefined>
+  /**
+   * The files git ignored as it started, outside the folders it ignores whole
+   * (`.env.local`). Listed at the arm, a log the run itself made was among them.
+   */
+  readonly ignored: Promise<ReadonlySet<string>>
 }
 
 /** The initial run, when the loop arms while it is still in flight. */
@@ -308,6 +314,17 @@ interface Streamed {
   real: string
 }
 
+/** Whether `abs`, gone now, was already gone at `t`: no folder left above it has changed since. */
+function goneBefore(abs: string, t: number): boolean {
+  let dir = path.dirname(abs)
+  let st = lstatOrAbsent(dir)
+  while (st === undefined && path.dirname(dir) !== dir) {
+    dir = path.dirname(dir)
+    st = lstatOrAbsent(dir)
+  }
+  return st !== undefined && st.ctimeMs < t
+}
+
 /** The loop's state between events, and the steps that arm, judge and run. */
 class WatchLoop {
   private readonly opts: CoreRunOptions
@@ -387,8 +404,8 @@ class WatchLoop {
   /** The folders git ignores whole, and those of them no arm entered (`gitSkips`). */
   private ignoredDirs: Set<string>
   private readonly skippedDirs = new Set<string>()
-  /** The files git ignored at the arm, outside those folders (`heardSinceRun`). */
-  private readonly ignoredFiles: readonly string[]
+  /** `InitialRun.ignored`, once read. */
+  private ignoredFiles: ReadonlySet<string> = new Set()
   /** The folders links a key reads lead to. */
   private linkedDirs: readonly string[] = []
   /** What existed and was tracked at the arm, so a file born and gone since is no deletion and a tracked one is the user's edit (watch-judge.ts). */
@@ -520,12 +537,7 @@ class WatchLoop {
     // run's output containers. Read through `isIgnoredPath`, since `rearm`
     // replaces the filter.
     const armsEachDir = process.platform !== 'darwin' || args.poll
-    const ignored =
-      armsEachDir || this.uncached.size > 0
-        ? gitIgnoredNames(workspaceRoot)
-        : { dirs: new Set<string>(), files: [] }
-    this.ignoredDirs = armsEachDir ? ignored.dirs : new Set()
-    this.ignoredFiles = ignored.files
+    this.ignoredDirs = armsEachDir ? gitIgnoredDirs(workspaceRoot, this.atArm?.repos) : new Set()
     this.pool = new WatcherPool(
       (dir, rel) => this.isIgnoredPath(dir, rel, true),
       args.poll,
@@ -554,6 +566,7 @@ class WatchLoop {
       },
       extras: () => (this.extraFiles.size === 0 ? [] : [...this.extraFiles, ...this.extraTargets]),
       fenced: (ownDir, abs) => this.fenced(ownDir, abs),
+      ignoredAtStart: () => this.ignoredFiles,
       awaited: (abs) => this.ancestorNames.get(path.dirname(abs))?.has(path.basename(abs)) === true,
       resumeIn: (abs, label, ms) => this.resumeIn(abs, label, ms),
       ...(this.atArm !== undefined
@@ -609,7 +622,10 @@ class WatchLoop {
     // so the keys judge whenever its index moved. Read before "watching": a
     // commit made on that line read as one made during the run, and a
     // committed output (an input once tracked) re-ran the task.
-    const gitMoved = indexStamp(this.workspaceRoot) !== args.initialRun.index
+    const repos = this.atArm?.repos ?? []
+    const gitMoved =
+      indexStamp(this.workspaceRoot) !== args.initialRun.index ||
+      repos.some((repo) => indexWrittenSince(repo, args.initialRun.from))
     if (args.initial !== undefined) {
       this.current = args.initial.cycle
       args.initial.onWaiting = this.interruptIfWaiting
@@ -623,6 +639,7 @@ class WatchLoop {
     // An edit made during the initial run predates the arm, so no event finds
     // it, and watch idled over stale output. One to a task the run was running
     // its re-check found; any other is heard here.
+    this.ignoredFiles = await args.initialRun.ignored
     const { heard: written, inWindow } = this.heardSinceRun(await args.initialRun.dirty)
     // Git names no file it committed or checked out meanwhile, and no key does
     // for a task with no inputs: their times say it.
@@ -1003,7 +1020,8 @@ class WatchLoop {
     ) {
       for (const p of gitFiles(workspaceRoot)?.listed ?? []) this.atArm.listed.add(p)
       this.reachOf = undefined
-      if (this.ignoredDirs.size > 0) this.ignoredDirs = gitIgnoredNames(workspaceRoot).dirs
+      if (this.ignoredDirs.size > 0)
+        this.ignoredDirs = gitIgnoredDirs(workspaceRoot, this.atArm.repos)
       this.armSkipped()
     }
     restartTimings()
@@ -1935,7 +1953,8 @@ class WatchLoop {
     const inWindow: string[] = []
     const dirty = new Set(this.atArm?.dirty)
     if (this.atArm !== undefined)
-      for (const abs of gitDirty(this.workspaceRoot) ?? []) dirty.add(abs)
+      for (const repo of [this.workspaceRoot, ...this.atArm.repos])
+        for (const abs of gitDirty(repo) ?? []) dirty.add(abs)
     for (const abs of this.namedIgnoredFiles()) dirty.add(abs)
     for (const abs of dirty) {
       let t: number
@@ -1945,7 +1964,10 @@ class WatchLoop {
         t = st.ctimeMs
       } catch {
         // Gone: a deletion has no date. The keys say whether the run saw it.
-        const before = dirtyAtStart === undefined || dirtyAtStart.has(abs)
+        // The listing at the start names nothing inside a submodule or clone:
+        // a deletion since moved its folder's ctime.
+        const before =
+          dirtyAtStart === undefined || dirtyAtStart.has(abs) || goneBefore(abs, initialRun.from)
         if (!before && this.readUnkeyed(abs) && this.hear(abs)) heard = true
         else inWindow.push(abs)
         continue
@@ -1968,7 +1990,7 @@ class WatchLoop {
       const st = lstatOrAbsent(abs)
       if (st === undefined || st.ctimeMs < initialRun.from) continue
       if (dirty.has(abs) || !this.inUncached(abs) || this.isDeclaredOutput(abs)) continue
-      if (savedBesideCached(abs, initialRun.from, initialRun.windows) && this.hear(abs))
+      if (savedBesideCached(abs, initialRun.from, initialRun.windows, true) && this.hear(abs))
         heard = true
     }
     // Modified as the run started and as committed now, it was put back

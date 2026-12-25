@@ -14,6 +14,7 @@ import {
   gitCaseArgs,
   gitEnv,
   isLiteralPattern,
+  lstatOrAbsent,
   nestedRepos,
   normalizeGlob,
   outputMatcher,
@@ -651,14 +652,22 @@ export function gitSpeller(root: string): (p: string) => string {
  * files: a key reads what each points to (cache/linked-inputs.ts), so watch
  * arms that too. With `dirty`, `dirty` is the untracked files and the
  * tracked ones git finds modified (`-m` stats each tracked file): the only
- * files an edit made before the arm can lie in. Undefined when git cannot
+ * files an edit made before the arm can lie in. `repos` is the repositories
+ * inside this one, submodules and clones: git names what changed there only
+ * when asked in each. Undefined when git cannot
  * answer: no inventory, every gone path is a deletion as before.
  */
 export function gitFiles(
   workspaceRoot: string,
   dirty = false,
 ):
-  | { listed: Set<string>; tracked: Set<string>; links: Set<string>; dirty: Set<string> }
+  | {
+      listed: Set<string>
+      tracked: Set<string>
+      links: Set<string>
+      dirty: Set<string>
+      repos: string[]
+    }
   | undefined {
   let proc: ReturnType<typeof Bun.spawnSync>
   try {
@@ -688,6 +697,7 @@ export function gitFiles(
   const tracked = new Set<string>()
   const links = new Set<string>()
   const modified = new Set<string>()
+  const repos: string[] = []
   for (const entry of new TextDecoder('utf-8', { ignoreBOM: true })
     .decode(proc.stdout)
     .split('\0')) {
@@ -704,12 +714,14 @@ export function gitFiles(
     files.add(abs)
     // A checked-out submodule is listed by its own git: as one tracked
     // gitlink, every file under it read as tracked, so a declared output
-    // there started a cycle on each write.
+    // there started a cycle on each write. So is a clone, which is one name.
     const inner =
-      !untracked && entry.startsWith('160000 ', 2) && fs.existsSync(path.join(abs, '.git'))
+      (untracked ? p.endsWith('/') : entry.startsWith('160000 ', 2)) &&
+      fs.existsSync(path.join(abs, '.git'))
         ? gitFiles(abs, dirty)
         : undefined
     if (inner !== undefined) {
+      repos.push(abs, ...inner.repos)
       for (const f of inner.listed) files.add(f)
       for (const f of inner.tracked) tracked.add(f)
       for (const f of inner.links) links.add(f)
@@ -719,7 +731,7 @@ export function gitFiles(
     for (abs = path.dirname(abs); abs !== workspaceRoot && !files.has(abs); abs = path.dirname(abs))
       files.add(abs)
   }
-  return { listed: files, tracked, links, dirty: modified }
+  return { listed: files, tracked, links, dirty: modified, repos }
 }
 
 /** A folder whose own `.gitignore` is `*`, as a tool marks its cache or virtual environment. */
@@ -738,48 +750,71 @@ function ignoresItself(dir: string): boolean {
 }
 
 /**
- * What git ignores, absolute: the folders it ignores whole (`.venv`, `target`),
- * where no key sees inside one no input names, and the files outside them
- * (`.env.local`).
+ * The folders git ignores whole (`.venv`, `target`), absolute: no key sees
+ * inside one no input names. Each of `repos`, the repositories inside the
+ * workspace, is asked too: git names nothing inside another one.
  */
-export function gitIgnoredNames(workspaceRoot: string): { dirs: Set<string>; files: string[] } {
+export function gitIgnoredDirs(workspaceRoot: string, repos: readonly string[] = []): Set<string> {
+  return new Set([workspaceRoot, ...repos].flatMap((repo) => [...ignoredDirsOf(repo)]))
+}
+
+function ignoredDirsOf(workspaceRoot: string): Set<string> {
   try {
-    const proc = Bun.spawnSync({
-      cmd: [
-        executablePath('git'),
-        ...gitCaseArgs(workspaceRoot),
-        'ls-files',
-        '-z',
-        '--others',
-        '--ignored',
-        '--exclude-standard',
-        '--directory',
-      ],
-      env: gitEnv(),
-      cwd: workspaceRoot,
-      stdout: 'pipe',
-      stderr: 'ignore',
-    })
-    if (proc.exitCode !== 0) return { dirs: new Set(), files: [] }
+    const proc = Bun.spawnSync(ignoredCommand(workspaceRoot))
+    if (proc.exitCode !== 0) return new Set()
     const names = proc.stdout.toString().split('\0')
-    const files = names
-      .filter((p) => p !== '' && !p.endsWith('/'))
-      .map((p) => path.join(workspaceRoot, p))
     // Git lists a folder whose every file is ignored too, and a new file there may not be.
     const listed = names.filter((p) => p.endsWith('/')).map((p) => p.slice(0, -1))
     const itself = checkIgnoreSync(workspaceRoot, listed, true)
-    if (itself === null) return { dirs: new Set(), files }
-    const dirs = new Set(
+    if (itself === null) return new Set()
+    return new Set(
       listed
         .map((p) => ({ p, abs: path.join(workspaceRoot, p) }))
         .filter(({ p, abs }) => itself.has(p) || ignoresItself(abs))
         .map(({ abs }) => abs),
     )
-    return { dirs, files }
   } catch {
-    return { dirs: new Set(), files: [] }
+    return new Set()
   }
 }
+
+/**
+ * The files git ignores outside those folders (`.env.local`), listed beside
+ * the first run, which waits for none of it: one made since `start`, that
+ * run's start, is left out, as a fast task's log may be listed already.
+ */
+export async function gitIgnoredFilesMeanwhile(
+  workspaceRoot: string,
+  start: number,
+): Promise<Set<string>> {
+  try {
+    const proc = Bun.spawn(ignoredCommand(workspaceRoot))
+    const listed = await new Response(proc.stdout).arrayBuffer()
+    if ((await proc.exited) !== 0) return new Set()
+    const files = filePaths(workspaceRoot, listed)
+    for (const abs of files) if ((lstatOrAbsent(abs)?.birthtimeMs ?? 0) >= start) files.delete(abs)
+    return files
+  } catch {
+    return new Set()
+  }
+}
+
+const ignoredCommand = (workspaceRoot: string) => ({
+  cmd: [
+    executablePath('git'),
+    ...gitCaseArgs(workspaceRoot),
+    'ls-files',
+    '-z',
+    '--others',
+    '--ignored',
+    '--exclude-standard',
+    '--directory',
+  ],
+  env: gitEnv(),
+  cwd: workspaceRoot,
+  stdout: 'pipe' as const,
+  stderr: 'ignore' as const,
+})
 
 /**
  * The untracked files and the tracked ones git finds modified, asked again
@@ -789,7 +824,7 @@ export function gitIgnoredNames(workspaceRoot: string): { dirs: Set<string>; fil
 export function gitDirty(workspaceRoot: string): Set<string> | undefined {
   try {
     const proc = Bun.spawnSync(dirtyCommand(workspaceRoot))
-    return proc.exitCode === 0 ? dirtyPaths(workspaceRoot, proc.stdout) : undefined
+    return proc.exitCode === 0 ? filePaths(workspaceRoot, proc.stdout) : undefined
   } catch {
     return undefined
   }
@@ -800,7 +835,7 @@ export async function gitDirtyMeanwhile(workspaceRoot: string): Promise<Set<stri
   try {
     const proc = Bun.spawn(dirtyCommand(workspaceRoot))
     const listed = await new Response(proc.stdout).arrayBuffer()
-    return (await proc.exited) === 0 ? dirtyPaths(workspaceRoot, listed) : undefined
+    return (await proc.exited) === 0 ? filePaths(workspaceRoot, listed) : undefined
   } catch {
     return undefined
   }
@@ -822,7 +857,7 @@ const dirtyCommand = (workspaceRoot: string) => ({
   stderr: 'ignore' as const,
 })
 
-function dirtyPaths(workspaceRoot: string, listed: ArrayBuffer | Uint8Array): Set<string> {
+function filePaths(workspaceRoot: string, listed: ArrayBuffer | Uint8Array): Set<string> {
   const out = new Set<string>()
   for (const p of new TextDecoder('utf-8', { ignoreBOM: true }).decode(listed).split('\0'))
     if (p.length > 0 && !p.endsWith('/')) out.add(path.join(workspaceRoot, p))
@@ -876,6 +911,14 @@ export function indexStamp(workspaceRoot: string): string {
   } catch {
     return ''
   }
+}
+
+/** Whether git wrote the index of `repo` since `start`: `indexStamp`, for a repository not known as the run began. */
+export function indexWrittenSince(repo: string, start: number): boolean {
+  const index = repoFacts(repo)?.indexFile
+  if (index === undefined) return false
+  const st = lstatOrAbsent(path.resolve(repo, index))
+  return st !== undefined && st.ctimeMs >= start
 }
 
 /** Whether a git command holds the index: one is at work, or was killed at it. */
