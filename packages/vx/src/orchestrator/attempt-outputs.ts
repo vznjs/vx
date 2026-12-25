@@ -1195,7 +1195,13 @@ export class OutputGuard {
     const seen = new Map<string, boolean>()
     const saved = new Set([...held.keys()].filter((abs) => wayBlocked(root, abs, seen)))
     if (saved.size > 0) held = new Map([...held].filter(([abs]) => !saved.has(abs)))
+    const missing = new Set<string>()
     const mayWrite = (abs: string): boolean => {
+      // There a moment ago: a person moves or removes it (`git mv`).
+      if (attempt === 1 && !missing.has(abs) && heldStat(abs) === undefined) {
+        saved.add(abs)
+        return false
+      }
       // Put back just now with its date (`putBackFound`): another one is of a save since.
       const st = attempt > 1 ? heldStat(abs) : undefined
       const user = (): boolean => savedSince(root, abs) || userSince(root, abs, held.get(abs) ?? '')
@@ -1211,6 +1217,7 @@ export class OutputGuard {
       const { inWiped, beside } = this.wipedNow()
       for (const [abs, oid] of held)
         if (heldStat(abs) === undefined) {
+          missing.add(abs)
           const before = removedLast(root, taskId, abs)
           if (before) this.removedBefore.add(abs)
           const whole =
@@ -1480,6 +1487,7 @@ export class OutputGuard {
         removed.push(rel)
         continue
       }
+      judged.set(abs, { id: identityOf(st), ...(drifts ? { bytes: fileDigest(abs) } : {}) })
       if (at === identityOf(st)) left.push(rel)
       else if (before?.has(rel) === true || this.passedAsGits.has(abs))
         wrote.push({
