@@ -22,6 +22,7 @@ import {
   cleanOutputs,
   cleanWorkspaceOutputs,
   committedFiles,
+  keptOpen,
   type OutputStamp,
   ownOutputsSince,
   ownWorkspaceOutputsSince,
@@ -2655,7 +2656,10 @@ function outputMatches(
     .map((d) => path.relative(base, d))
     .filter((r) => r !== '' && !r.startsWith('..'))
   const kept = (rel: string): boolean =>
-    !takenBack(rel) && !excluded(rel) && !nested.some((n) => rel === n || rel.startsWith(`${n}/`))
+    !takenBack(rel) &&
+    !excluded(rel) &&
+    !keptOpen(rel) &&
+    !nested.some((n) => rel === n || rel.startsWith(`${n}/`))
   for (const g of positive) {
     // `{out/,lib/}` with `out` a file and `lib/` a folder matched, and the
     // save took the file a folder was declared for: as `out/` alone, it fails.

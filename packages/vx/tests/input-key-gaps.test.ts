@@ -254,6 +254,14 @@ it.each(['.nfs000000000000012100000009', '.fuse_hidden0000001200000009'])(
     await rm(path.join(root, 'packages/app/dist'), { recursive: true })
     vx('run', 'build')
     expect(await readdir(path.join(root, 'packages/app/dist'))).toEqual(['out.txt'])
+    // Nor is it what a build that wrote nothing made.
+    await put(kept, 'held')
+    await put(
+      'packages/app/vx.config.mjs',
+      task('true').replace('export default {', "export default { name: 'app',"),
+    )
+    vx('lock')
+    expect(() => vx('run', 'build')).toThrow('dist/**')
   },
   TIMEOUT,
 )

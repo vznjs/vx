@@ -43,6 +43,7 @@ import {
   gitFailure,
   gitSpawnRefusal,
   ignoreCaseLies,
+  beforeExit,
   ignoreProbes,
   gitignoreRuleOf,
   isInstalledPath,
@@ -4355,7 +4356,10 @@ export async function startGitEnumeration(
       return null
     } finally {
       if (fd !== undefined) closeSync(fd)
-      if (held !== undefined) void removeOnceClosed(held)
+      if (held !== undefined) {
+        const gone = removeOnceClosed(held)
+        beforeExit(() => gone)
+      }
     }
   }
   const startedAtMs = Date.now()

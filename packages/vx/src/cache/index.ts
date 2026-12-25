@@ -68,6 +68,7 @@ export {
   cleanOutputs,
   clearsDir,
   deferRemovals,
+  keptOpen,
   committedFiles,
   committedPastOutputLinks,
   changedNames,

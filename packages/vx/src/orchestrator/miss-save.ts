@@ -14,6 +14,7 @@ import {
   committedFiles,
   committedPastOutputLinks,
   type GitFilesCache,
+  keptOpen,
   OutputMovedError,
   resolveOutputTree,
   outputWalkTakes,
@@ -1087,7 +1088,10 @@ export function reachedFolders(
     .map((d) => path.relative(base, d))
     .filter((r) => r !== '' && !r.startsWith('..'))
   const kept = (rel: string): boolean =>
-    !takenBack(rel) && !excluded(rel) && !nested.some((n) => rel === n || rel.startsWith(`${n}/`))
+    !takenBack(rel) &&
+    !excluded(rel) &&
+    !keptOpen(rel) &&
+    !nested.some((n) => rel === n || rel.startsWith(`${n}/`))
   const unsaved = (dir: string): string | null => {
     let entries
     try {

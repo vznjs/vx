@@ -1744,7 +1744,9 @@ function treeOf(
  * is closed: nobody's output, and nobody can remove it (EBUSY). A libfuse
  * disk (sshfs, bindfs) keeps it as `.fuse_hidden…`, there again once removed.
  */
-const KEPT_OPEN = /(?:^|\/)\.(?:nfs|fuse_hidden)[0-9a-f]{16,}$/
+export function keptOpen(file: string): boolean {
+  return /(?:^|\/)\.(?:nfs|fuse_hidden)[0-9a-f]{16,}$/.test(file)
+}
 
 async function scanOutputs(
   args: {
@@ -2623,7 +2625,7 @@ export function deferRemovals(dir: string): void {
 /**
  * Each file of `dir` removed once, then `dir`. Bun's recursive `rm` lists it
  * again until it is empty, which a libfuse disk's never is while a program
- * holds one of the files open (`KEPT_OPEN`): the run never ended.
+ * holds one of the files open (`keptOpen`): the run never ended.
  */
 async function emptyOnce(dir: string): Promise<void> {
   // A link's own name goes, never what lies behind it.
@@ -4950,7 +4952,7 @@ async function scanUnion(
   const roots = special === undefined ? undefined : new Set<string>()
   const dirs = special === undefined ? undefined : new Set<string>()
   const take = (rel: string): void => {
-    if (nested(rel) || excluded(rel) || KEPT_OPEN.test(rel)) return
+    if (nested(rel) || excluded(rel) || keptOpen(rel)) return
     const abs = path.resolve(cwd, rel)
     const st = lstatOrAbsent(abs)
     if (st !== undefined && (st.isFile() || st.isSymbolicLink())) {
