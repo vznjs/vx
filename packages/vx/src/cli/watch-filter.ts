@@ -652,14 +652,22 @@ export function gitSpeller(root: string): (p: string) => string {
  * files: a key reads what each points to (cache/linked-inputs.ts), so watch
  * arms that too. With `dirty`, `dirty` is the untracked files and the
  * tracked ones git finds modified (`-m` stats each tracked file): the only
- * files an edit made before the arm can lie in. Undefined when git cannot
+ * files an edit made before the arm can lie in. `repos` is the repositories
+ * inside this one, submodules and clones: git names what changed there only
+ * when asked in each. Undefined when git cannot
  * answer: no inventory, every gone path is a deletion as before.
  */
 export function gitFiles(
   workspaceRoot: string,
   dirty = false,
 ):
-  | { listed: Set<string>; tracked: Set<string>; links: Set<string>; dirty: Set<string> }
+  | {
+      listed: Set<string>
+      tracked: Set<string>
+      links: Set<string>
+      dirty: Set<string>
+      repos: string[]
+    }
   | undefined {
   let proc: ReturnType<typeof Bun.spawnSync>
   try {
@@ -689,6 +697,7 @@ export function gitFiles(
   const tracked = new Set<string>()
   const links = new Set<string>()
   const modified = new Set<string>()
+  const repos: string[] = []
   for (const entry of new TextDecoder('utf-8', { ignoreBOM: true })
     .decode(proc.stdout)
     .split('\0')) {
@@ -705,12 +714,14 @@ export function gitFiles(
     files.add(abs)
     // A checked-out submodule is listed by its own git: as one tracked
     // gitlink, every file under it read as tracked, so a declared output
-    // there started a cycle on each write.
+    // there started a cycle on each write. So is a clone, which is one name.
     const inner =
-      !untracked && entry.startsWith('160000 ', 2) && fs.existsSync(path.join(abs, '.git'))
+      (untracked ? p.endsWith('/') : entry.startsWith('160000 ', 2)) &&
+      fs.existsSync(path.join(abs, '.git'))
         ? gitFiles(abs, dirty)
         : undefined
     if (inner !== undefined) {
+      repos.push(abs, ...inner.repos)
       for (const f of inner.listed) files.add(f)
       for (const f of inner.tracked) tracked.add(f)
       for (const f of inner.links) links.add(f)
@@ -720,7 +731,7 @@ export function gitFiles(
     for (abs = path.dirname(abs); abs !== workspaceRoot && !files.has(abs); abs = path.dirname(abs))
       files.add(abs)
   }
-  return { listed: files, tracked, links, dirty: modified }
+  return { listed: files, tracked, links, dirty: modified, repos }
 }
 
 /** A folder whose own `.gitignore` is `*`, as a tool marks its cache or virtual environment. */
@@ -740,9 +751,14 @@ function ignoresItself(dir: string): boolean {
 
 /**
  * The folders git ignores whole (`.venv`, `target`), absolute: no key sees
- * inside one no input names.
+ * inside one no input names. Each of `repos`, the repositories inside the
+ * workspace, is asked too: git names nothing inside another one.
  */
-export function gitIgnoredDirs(workspaceRoot: string): Set<string> {
+export function gitIgnoredDirs(workspaceRoot: string, repos: readonly string[] = []): Set<string> {
+  return new Set([workspaceRoot, ...repos].flatMap((repo) => [...ignoredDirsOf(repo)]))
+}
+
+function ignoredDirsOf(workspaceRoot: string): Set<string> {
   try {
     const proc = Bun.spawnSync(ignoredCommand(workspaceRoot))
     if (proc.exitCode !== 0) return new Set()
@@ -895,6 +911,14 @@ export function indexStamp(workspaceRoot: string): string {
   } catch {
     return ''
   }
+}
+
+/** Whether git wrote the index of `repo` since `start`: `indexStamp`, for a repository not known as the run began. */
+export function indexWrittenSince(repo: string, start: number): boolean {
+  const index = repoFacts(repo)?.indexFile
+  if (index === undefined) return false
+  const st = lstatOrAbsent(path.resolve(repo, index))
+  return st !== undefined && st.ctimeMs >= start
 }
 
 /** Whether a git command holds the index: one is at work, or was killed at it. */

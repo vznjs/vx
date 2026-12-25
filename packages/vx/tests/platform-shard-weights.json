@@ -108,6 +108,7 @@
   "watch-initial-edit-server.test.ts": 3723,
   "watch-initial-edit.test.ts": 26000,
   "watch-initial-ignored.test.ts": 16000,
+  "watch-initial-submodule.test.ts": 7000,
   "watch-initial-readiness.test.ts": 1469,
   "watch-judge-extras-link.test.ts": 158,
   "watch-judge-fence.test.ts": 241,

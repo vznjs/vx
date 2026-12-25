@@ -36,6 +36,7 @@ import {
   gitFiles,
   gitIgnored,
   indexStamp,
+  indexWrittenSince,
   isLink,
   gitIgnoredDirs,
   makeFence,
@@ -313,6 +314,17 @@ interface Streamed {
   real: string
 }
 
+/** Whether `abs`, gone now, was already gone at `t`: no folder left above it has changed since. */
+function goneBefore(abs: string, t: number): boolean {
+  let dir = path.dirname(abs)
+  let st = lstatOrAbsent(dir)
+  while (st === undefined && path.dirname(dir) !== dir) {
+    dir = path.dirname(dir)
+    st = lstatOrAbsent(dir)
+  }
+  return st !== undefined && st.ctimeMs < t
+}
+
 /** The loop's state between events, and the steps that arm, judge and run. */
 class WatchLoop {
   private readonly opts: CoreRunOptions
@@ -525,7 +537,7 @@ class WatchLoop {
     // run's output containers. Read through `isIgnoredPath`, since `rearm`
     // replaces the filter.
     const armsEachDir = process.platform !== 'darwin' || args.poll
-    this.ignoredDirs = armsEachDir ? gitIgnoredDirs(workspaceRoot) : new Set()
+    this.ignoredDirs = armsEachDir ? gitIgnoredDirs(workspaceRoot, this.atArm?.repos) : new Set()
     this.pool = new WatcherPool(
       (dir, rel) => this.isIgnoredPath(dir, rel, true),
       args.poll,
@@ -610,7 +622,10 @@ class WatchLoop {
     // so the keys judge whenever its index moved. Read before "watching": a
     // commit made on that line read as one made during the run, and a
     // committed output (an input once tracked) re-ran the task.
-    const gitMoved = indexStamp(this.workspaceRoot) !== args.initialRun.index
+    const repos = this.atArm?.repos ?? []
+    const gitMoved =
+      indexStamp(this.workspaceRoot) !== args.initialRun.index ||
+      repos.some((repo) => indexWrittenSince(repo, args.initialRun.from))
     if (args.initial !== undefined) {
       this.current = args.initial.cycle
       args.initial.onWaiting = this.interruptIfWaiting
@@ -1005,7 +1020,8 @@ class WatchLoop {
     ) {
       for (const p of gitFiles(workspaceRoot)?.listed ?? []) this.atArm.listed.add(p)
       this.reachOf = undefined
-      if (this.ignoredDirs.size > 0) this.ignoredDirs = gitIgnoredDirs(workspaceRoot)
+      if (this.ignoredDirs.size > 0)
+        this.ignoredDirs = gitIgnoredDirs(workspaceRoot, this.atArm.repos)
       this.armSkipped()
     }
     restartTimings()
@@ -1937,7 +1953,8 @@ class WatchLoop {
     const inWindow: string[] = []
     const dirty = new Set(this.atArm?.dirty)
     if (this.atArm !== undefined)
-      for (const abs of gitDirty(this.workspaceRoot) ?? []) dirty.add(abs)
+      for (const repo of [this.workspaceRoot, ...this.atArm.repos])
+        for (const abs of gitDirty(repo) ?? []) dirty.add(abs)
     for (const abs of this.namedIgnoredFiles()) dirty.add(abs)
     for (const abs of dirty) {
       let t: number
@@ -1947,7 +1964,10 @@ class WatchLoop {
         t = st.ctimeMs
       } catch {
         // Gone: a deletion has no date. The keys say whether the run saw it.
-        const before = dirtyAtStart === undefined || dirtyAtStart.has(abs)
+        // The listing at the start names nothing inside a submodule or clone:
+        // a deletion since moved its folder's ctime.
+        const before =
+          dirtyAtStart === undefined || dirtyAtStart.has(abs) || goneBefore(abs, initialRun.from)
         if (!before && this.readUnkeyed(abs) && this.hear(abs)) heard = true
         else inWindow.push(abs)
         continue
