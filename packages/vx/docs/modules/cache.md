@@ -1606,6 +1606,8 @@ export async function resolveOutputTree(args: {
 
 /** From now on a clear before a command renames each file into `dir` and unlinks it off the slot; an earlier process's leftovers there go first. */
 export function deferRemovals(dir: string): void
+// Whether a disk keeps `file` for a program that has it open (`.nfs…`, `.fuse_hidden…`): nobody's output.
+export function keptOpen(file: string): boolean
 
 /**
  * Remove every file currently matching the declared output globs.
