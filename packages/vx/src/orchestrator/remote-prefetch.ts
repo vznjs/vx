@@ -145,7 +145,12 @@ async function runPrefetch(args: PrefetchArgs): Promise<void> {
   const sure =
     taken?.length === cachedTasks(args.nodes)
       ? taken
-      : await deriveStableKeys({ ...args, fetchOnly: true, unstable })
+      : await deriveStableKeys({
+          ...args,
+          fetchOnly: true,
+          unstable,
+          ...(taken === undefined ? {} : { known: new Map(taken.map((k) => [k.node.id, k.hash])) }),
+        })
   span(args.spans, 'stable keys', keysAt, { keys: sure.length })
   let ended = false
   void args.ended?.then(() => (ended = true))

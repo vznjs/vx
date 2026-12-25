@@ -1361,8 +1361,8 @@ async function runOnBus(
     const probesLocal =
       (!coldLocal || askForServers || placedElsewhere) && shouldShortCircuit(nodes, policy)
     let taken: Promise<UpfrontKeys> | undefined
-    const upfront = (): Promise<UpfrontKeys> =>
-      (taken ??= upfrontKeys({
+    const takeUpfront = async (): Promise<UpfrontKeys> => {
+      const keys = await upfrontKeys({
         nodes,
         cache,
         workspaceRoot,
@@ -1371,7 +1371,24 @@ async function runOnBus(
         nestedDirsByProject,
         gitFilesCache,
         hashCache,
-      }))
+      })
+      // Before either asks the store: an entry a killed run left would be
+      // fetched, or counted as a miss, and found here a moment later.
+      await settleUnswept({
+        localCache: prepared.localCache,
+        keys: keys.stableKeys.filter((k) => !placements.remoteOnly.has(k.node.id)),
+        nodes,
+        workspaceRoot,
+        nestedDirsByProject,
+        gitFilesCache,
+        hashCache,
+        fingerprintWatch,
+      }).catch(() => {
+        // Not looked at: they stay a miss, as any other run finds them.
+      })
+      return keys
+    }
+    const upfront = (): Promise<UpfrontKeys> => (taken ??= takeUpfront())
     // Remote only: background prefetches overlap remote-GET latency with
     // execution. The layer ingests hits locally and dedups, so execute-task's
     // `cache.get` awaits the in-flight promise (one GET per key).
@@ -1444,17 +1461,6 @@ async function runOnBus(
           hashCache,
           concurrency,
           upfront,
-          settle: (keys) =>
-            settleUnswept({
-              localCache: prepared.localCache,
-              keys,
-              nodes,
-              workspaceRoot,
-              nestedDirsByProject,
-              gitFilesCache,
-              hashCache,
-              fingerprintWatch,
-            }),
         }),
       )
       if (!coldLocal || askForServers)

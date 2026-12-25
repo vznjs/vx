@@ -4603,7 +4603,8 @@ export function codeIdentity(): string
   is `live`: a second walk of every task took two hashes more per project.
 
 - `upfrontKeys` (`upfront-keys.ts`) — reads the rows, derives what they do not
-  hold, and writes them. `run` calls it once, for the local probe and the
+  hold, and writes them. `run` calls it once, settles what a killed run left
+  under those keys (`settleUnswept`), for the local probe and the
   remote's prefetch alike, and only before its first task:
 
 ```ts
@@ -5054,7 +5055,6 @@ export interface ShortCircuitArgs {
   concurrency: number // the probe pump's width
   localOnly?: boolean | undefined // `cache` is the local store before a remote: only hits are recorded
   remoteOnly?: ReadonlySet<string> | undefined // `exec.remote: 'only'` tasks a remote took: never probed
-  settle?: ((keys: readonly StableKey[]) => Promise<void>) | undefined // told the keys before any is looked up (`settleUnswept`)
   upfront?: (() => Promise<UpfrontKeys>) | undefined // the run's keys, where the remote's prefetch takes them too
 }
 export interface ProbedEntry {

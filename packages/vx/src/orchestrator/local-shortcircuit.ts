@@ -83,8 +83,6 @@ export interface ShortCircuitArgs {
    * none started.
    */
   remoteOnly?: ReadonlySet<string> | undefined
-  /** Told the candidates' keys before any is looked up (`settleUnswept`). */
-  settle?: ((keys: readonly StableKey[]) => Promise<void>) | undefined
   /** The run's keys, where its remote's prefetch takes them too. */
   upfront?: (() => Promise<UpfrontKeys>) | undefined
 }
@@ -234,11 +232,6 @@ async function classify(args: ShortCircuitArgs): Promise<ShortCircuit> {
   // graph — the probes parallelize at the run's concurrency.
   // A layer with a batched `get` answers every probe in a couple of
   // queries; the pool below is for layers without one.
-  try {
-    await args.settle?.(candidates)
-  } catch {
-    // Not looked at: they stay a miss, as any other run finds them.
-  }
   if (args.cache.getMany !== undefined) {
     try {
       const endProbe = span('probe')
