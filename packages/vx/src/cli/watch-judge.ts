@@ -207,6 +207,8 @@ export interface JudgeContext {
   fenced?(ownDir: string, abs: string): boolean
   /** Whether a watch waits on `abs` itself: a project's directory, or one above it. */
   awaited?(abs: string): boolean
+  /** The files git ignored as the watch started, outside the folders it ignores whole. */
+  ignoredAtStart?(): ReadonlySet<string>
   /** The files git listed at the arm; absent when git could not answer. */
   existedAtArm?: ReadonlySet<string>
   /** "Now" on the mtime clock (`fsClockNow`); `Date.now()` when absent. */
@@ -237,20 +239,21 @@ const TRY_MS = 200
 /**
  * Whether `abs`, ignored and written during a run that began at `start`, may
  * be the user's edit: it stood before that run, and only tasks that declare
- * what they write ran beside it.
+ * what they write ran beside it. `stood`: its name did, though an editor that
+ * saves by renaming made it a new file.
  */
 export function savedBesideCached(
   abs: string,
   start: number,
   windows: CommandWindows | undefined,
+  stood: boolean,
 ): boolean {
   try {
     const st = fs.lstatSync(abs)
     const t = st.ctimeMs
     return (
       st.isFile() &&
-      st.birthtimeMs > 0 &&
-      st.birthtimeMs < start &&
+      (stood || (st.birthtimeMs > 0 && st.birthtimeMs < start)) &&
       windows?.onlyCachedDuring(abs, t, t + racyWindowMs(t, FILE_HASH_RACY_MS)) === true
     )
   } catch {
@@ -803,7 +806,7 @@ export class ChangeJudge {
     return this.serverMayHaveWritten(abs)
   }
 
-  /** Ignored files a cycle wrote in place: a task's own log from the second time on. */
+  /** Ignored files a cycle wrote: a task's own log from the second time on. */
   private readonly rewrittenIgnored = new Set<string>()
 
   /**
@@ -815,7 +818,8 @@ export class ChangeJudge {
     const last = this.lastCycle
     if (last === undefined || this.rewrittenIgnored.has(abs)) return false
     this.rewrittenIgnored.add(abs)
-    return savedBesideCached(abs, last.start, this.cycle?.windows)
+    const stood = this.ctx.ignoredAtStart?.().has(abs) === true
+    return savedBesideCached(abs, last.start, this.cycle?.windows, stood)
   }
 
   /** `byServer`: a server the last cycle left running counts as that cycle (`serverMayHaveWritten`). */

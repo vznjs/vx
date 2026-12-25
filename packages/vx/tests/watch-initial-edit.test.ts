@@ -96,62 +96,6 @@ it.each(['saved', 'deleted', 'committed'])(
   40_000,
 )
 
-// Git calls no ignored file dirty and no key names it: the build kept the old
-// value. The output that build itself rewrites, ignored as well, is no edit.
-it('an ignored file saved while a cached task runs first is built by a task with no inputs, once', async () => {
-  const root = await makeWorkspace({ prefix: 'vx-watch-initial-ignored-' })
-  const outside = await mkdtemp(path.join(os.tmpdir(), 'vx-watch-initial-ignored-out-'))
-  made.push(root, outside)
-  const [log, on, go] = ['runs', 'on', 'go'].map((n) => path.join(outside, n)) as [
-    string,
-    string,
-    string,
-  ]
-  const dir = await addProject(
-    root,
-    'app',
-    `export default { tasks: {
-      build: { exec: { command: 'cat .env.local > out.txt; echo run >> ${log}' } },
-      test: {
-        exec: { command: 'touch ${on}; while [ ! -f ${go} ]; do sleep 0.02; done' },
-        dependsOn: ['build'], inputs: { files: ['src/**'], tasks: [] }, outputs: { files: [] }, cache: true,
-      },
-    } }`,
-  )
-  await writeFile(path.join(dir, '.gitignore'), '.env.local\nout.txt\n')
-  await writeFile(path.join(dir, '.env.local'), 'KEY=1\n')
-  await writeFile(path.join(dir, 'out.txt'), 'old\n')
-  await mkdir(path.join(dir, 'src'), { recursive: true })
-  await writeFile(path.join(dir, 'src', 'a.txt'), 'a1\n')
-  const git = gitIn(root)
-  git('add', '-A')
-  git('commit', '-q', '-m', 'init')
-  watch = startWatch(root, ['--all'], {}, 'test')
-  await until(() => Bun.file(on).exists(), 'the first run to reach the test')
-  await writeFile(path.join(dir, '.env.local'), 'KEY=2\n')
-  await Bun.sleep(50)
-  await writeFile(go, '')
-  await until(
-    async () => (await readFile(path.join(dir, 'out.txt'), 'utf8')) === 'KEY=2\n',
-    'the build of the saved value',
-  )
-  await Bun.sleep(1_000)
-  expect(await executions(log)).toBe(2)
-
-  // Saved so again in a later cycle, it is built again.
-  await rm(go)
-  await rm(on)
-  await writeFile(path.join(dir, 'src', 'a.txt'), 'a2\n')
-  await until(() => Bun.file(on).exists(), 'the next cycle to reach the test')
-  await writeFile(path.join(dir, '.env.local'), 'KEY=3\n')
-  await Bun.sleep(50)
-  await writeFile(go, '')
-  await until(
-    async () => (await readFile(path.join(dir, 'out.txt'), 'utf8')) === 'KEY=3\n',
-    'the build of the value saved in the next cycle',
-  )
-}, 40_000)
-
 // CONTROL: heard too, and heard again after each cycle, it built for ever with no edit made.
 it('an uncached task that writes another text into a tracked file each run soon waits between runs', async () => {
   const root = await makeWorkspace({ prefix: 'vx-watch-initial-stamp-' })

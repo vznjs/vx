@@ -356,6 +356,7 @@ export interface JudgeContext {
   uncached(): ReadonlySet<string>
   namedIgnored?(): readonly string[] // paths inputs name outright that a key reads ignored files under (namedIgnoredReach): a git-ignored file at or under one is an edit
   fenced?(ownDir: string, abs: string): boolean // in a project nested under ownDir (makeFence)
+  ignoredAtStart?(): ReadonlySet<string> // the files git ignored as the watch started: one saved by renaming stood before the run
   existedAtArm?: ReadonlySet<string> // what git listed at the arm; absent when it could not answer
   trackedAtArm?: ReadonlySet<string> // what git tracked at the arm (`tracked` asks git for the rest); absent when it could not answer
   clock?(): number // now on the mtime clock (fsClockNow); Date.now() when absent
