@@ -37,7 +37,7 @@ import {
   gitIgnored,
   indexStamp,
   isLink,
-  gitIgnoredDirs,
+  gitIgnoredNames,
   makeFence,
   makeRootEventFilter,
   makeInputMatcher,
@@ -46,7 +46,7 @@ import {
 } from './watch-filter.js'
 import { firstFrom } from './watch-set.js'
 import { CLOSED, LOOK_AGAIN_MS, realDir, type WatchHandle, WatcherPool } from './watch-fs.js'
-import { ChangeJudge } from './watch-judge.js'
+import { ChangeJudge, savedBesideCached } from './watch-judge.js'
 import { deepest, type KeptResults } from './watch-kept.js'
 import { type WatchCycle, watchCycle } from './watch-cycle.js'
 import {
@@ -387,6 +387,8 @@ class WatchLoop {
   /** The folders git ignores whole, and those of them no arm entered (`gitSkips`). */
   private ignoredDirs: Set<string>
   private readonly skippedDirs = new Set<string>()
+  /** The files git ignored at the arm, outside those folders (`heardSinceRun`). */
+  private readonly ignoredFiles: readonly string[]
   /** The folders links a key reads lead to. */
   private linkedDirs: readonly string[] = []
   /** What existed and was tracked at the arm, so a file born and gone since is no deletion and a tracked one is the user's edit (watch-judge.ts). */
@@ -517,8 +519,13 @@ class WatchLoop {
     // The poller skips what the event filter drops: the fixed segments and this
     // run's output containers. Read through `isIgnoredPath`, since `rearm`
     // replaces the filter.
-    this.ignoredDirs =
-      process.platform === 'darwin' && !args.poll ? new Set() : gitIgnoredDirs(workspaceRoot)
+    const armsEachDir = process.platform !== 'darwin' || args.poll
+    const ignored =
+      armsEachDir || this.uncached.size > 0
+        ? gitIgnoredNames(workspaceRoot)
+        : { dirs: new Set<string>(), files: [] }
+    this.ignoredDirs = armsEachDir ? ignored.dirs : new Set()
+    this.ignoredFiles = ignored.files
     this.pool = new WatcherPool(
       (dir, rel) => this.isIgnoredPath(dir, rel, true),
       args.poll,
@@ -996,7 +1003,7 @@ class WatchLoop {
     ) {
       for (const p of gitFiles(workspaceRoot)?.listed ?? []) this.atArm.listed.add(p)
       this.reachOf = undefined
-      if (this.ignoredDirs.size > 0) this.ignoredDirs = gitIgnoredDirs(workspaceRoot)
+      if (this.ignoredDirs.size > 0) this.ignoredDirs = gitIgnoredNames(workspaceRoot).dirs
       this.armSkipped()
     }
     restartTimings()
@@ -1955,6 +1962,15 @@ class WatchLoop {
       }
       if (this.hear(abs)) heard = true
     }
+    // Git calls no ignored file dirty and no key names one, but a task with a
+    // command and no inputs may read it: `.env.local`.
+    for (const abs of this.ignoredFiles) {
+      const st = lstatOrAbsent(abs)
+      if (st === undefined || st.ctimeMs < initialRun.from) continue
+      if (dirty.has(abs) || !this.inUncached(abs) || this.isDeclaredOutput(abs)) continue
+      if (savedBesideCached(abs, initialRun.from, initialRun.windows) && this.hear(abs))
+        heard = true
+    }
     // Modified as the run started and as committed now, it was put back
     // during it: git names it no more, and the keys say what the run read.
     if (this.atArm !== undefined)
@@ -2036,10 +2052,13 @@ class WatchLoop {
    * task itself writes, and is left to the keys.
    */
   private readUnkeyed(abs: string): boolean {
-    return (
-      this.changes.tracked(abs) &&
-      !this.isDeclaredOutput(abs) &&
-      [...this.uncached].some((dir) => abs.startsWith(dir + path.sep) && !this.fenced(dir, abs))
+    return this.changes.tracked(abs) && !this.isDeclaredOutput(abs) && this.inUncached(abs)
+  }
+
+  /** Whether a task that may read any file there is in the project of `abs`. */
+  private inUncached(abs: string): boolean {
+    return [...this.uncached].some(
+      (dir) => abs.startsWith(dir + path.sep) && !this.fenced(dir, abs),
     )
   }
 

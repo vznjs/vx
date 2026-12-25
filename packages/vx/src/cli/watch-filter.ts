@@ -737,8 +737,12 @@ function ignoresItself(dir: string): boolean {
   }
 }
 
-/** The folders git ignores whole (`.venv`, `target`), absolute: no key sees inside one no input names. */
-export function gitIgnoredDirs(workspaceRoot: string): Set<string> {
+/**
+ * What git ignores, absolute: the folders it ignores whole (`.venv`, `target`),
+ * where no key sees inside one no input names, and the files outside them
+ * (`.env.local`).
+ */
+export function gitIgnoredNames(workspaceRoot: string): { dirs: Set<string>; files: string[] } {
   try {
     const proc = Bun.spawnSync({
       cmd: [
@@ -756,23 +760,24 @@ export function gitIgnoredDirs(workspaceRoot: string): Set<string> {
       stdout: 'pipe',
       stderr: 'ignore',
     })
-    if (proc.exitCode !== 0) return new Set()
+    if (proc.exitCode !== 0) return { dirs: new Set(), files: [] }
+    const names = proc.stdout.toString().split('\0')
+    const files = names
+      .filter((p) => p !== '' && !p.endsWith('/'))
+      .map((p) => path.join(workspaceRoot, p))
     // Git lists a folder whose every file is ignored too, and a new file there may not be.
-    const dirs = proc.stdout
-      .toString()
-      .split('\0')
-      .filter((p) => p.endsWith('/'))
-      .map((p) => p.slice(0, -1))
-    const itself = checkIgnoreSync(workspaceRoot, dirs, true)
-    if (itself === null) return new Set()
-    return new Set(
-      dirs
+    const listed = names.filter((p) => p.endsWith('/')).map((p) => p.slice(0, -1))
+    const itself = checkIgnoreSync(workspaceRoot, listed, true)
+    if (itself === null) return { dirs: new Set(), files }
+    const dirs = new Set(
+      listed
         .map((p) => ({ p, abs: path.join(workspaceRoot, p) }))
         .filter(({ p, abs }) => itself.has(p) || ignoresItself(abs))
         .map(({ abs }) => abs),
     )
+    return { dirs, files }
   } catch {
-    return new Set()
+    return { dirs: new Set(), files: [] }
   }
 }
 

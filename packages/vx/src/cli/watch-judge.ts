@@ -234,6 +234,30 @@ const GUESSED_ROWS = GUESSED_CYCLES + GUESS_WAITS_MS.length
 /** No person undoes an edit faster (ms); a tool's half-written file stands for less. */
 const TRY_MS = 200
 
+/**
+ * Whether `abs`, ignored and written during a run that began at `start`, may
+ * be the user's edit: it stood before that run, and only tasks that declare
+ * what they write ran beside it.
+ */
+export function savedBesideCached(
+  abs: string,
+  start: number,
+  windows: CommandWindows | undefined,
+): boolean {
+  try {
+    const st = fs.lstatSync(abs)
+    const t = st.ctimeMs
+    return (
+      st.isFile() &&
+      st.birthtimeMs > 0 &&
+      st.birthtimeMs < start &&
+      windows?.onlyCachedDuring(abs, t, t + racyWindowMs(t, FILE_HASH_RACY_MS)) === true
+    )
+  } catch {
+    return false
+  }
+}
+
 export class ChangeJudge {
   // Paths that fired since the last judgement, first label wins. The state
   // check runs when the timer fires, on SETTLED state: per event it is wrong on
@@ -784,27 +808,14 @@ export class ChangeJudge {
 
   /**
    * Whether `abs`, ignored and written during the last cycle, is the user's
-   * edit: it stood before that cycle, no cycle had written it, and only tasks
-   * that declare what they write ran beside it. A log such a task rewrites
-   * undeclared costs one cycle, once.
+   * edit: no cycle had written it (`savedBesideCached`). A log a task with a
+   * cache rewrites undeclared costs one cycle, once.
    */
   private firstRewrite(abs: string): boolean {
     const last = this.lastCycle
     if (last === undefined || this.rewrittenIgnored.has(abs)) return false
     this.rewrittenIgnored.add(abs)
-    try {
-      const st = fs.lstatSync(abs)
-      const t = st.ctimeMs
-      return (
-        st.isFile() &&
-        st.birthtimeMs > 0 &&
-        st.birthtimeMs < last.start &&
-        this.cycle?.windows.onlyCachedDuring(abs, t, t + racyWindowMs(t, FILE_HASH_RACY_MS)) ===
-          true
-      )
-    } catch {
-      return false
-    }
+    return savedBesideCached(abs, last.start, this.cycle?.windows)
   }
 
   /** `byServer`: a server the last cycle left running counts as that cycle (`serverMayHaveWritten`). */

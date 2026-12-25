@@ -2697,6 +2697,7 @@ Every other flag is `vx run`'s ([Flags](#flags)).
 - Saves you make during each of several builds look the same. So the next four cycles come after a wait of 1, 2, 4 and 8 seconds.
 - A save during a wait is yours and is built at once. A file written during all eight cycles is the task's: vx says so and the watch comes to rest.
 - A new file git does not track yet is not told from the task's own there: it is built with your next save.
+- An ignored file (`.env.local`) you save then is a change for such a task too, if it stood before the run and only tasks with a cache ran at that moment.
 - A loop that armed while the run waited on a server does both once the run returns. So an edit beside a dev server already up is a cycle too.
 - A tracked file deleted during the run has no date to tell it from one deleted before: the keys are taken again for it too.
 - An edit committed during the run is no longer modified, and a checkout or stash leaves clean files the run never read.
