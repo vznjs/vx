@@ -177,6 +177,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     key: string,
     takes: (rel: string) => boolean,
     scan: readonly string[] | null = null,
+    names?: (rel: string) => boolean,
   ): string | undefined
     OidSlot,
     { digests: Map<string, string | undefined>; records: Map<string, string | null> }

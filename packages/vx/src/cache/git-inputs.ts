@@ -1814,6 +1814,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     takes: (rel: string) => boolean,
     /** `WsPlan.scan`. */
     scan: readonly string[] | null = null,
+    /** `WsPlan.names`. */
+    names?: (rel: string) => boolean,
   ): string | undefined {
     if (this.get(root) !== snapshot) return
     // A marked path the declaration takes moved it, and its task lists the
@@ -1841,6 +1843,16 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     let refused = false
     for (const rel of scan === null ? snapshot : startingWith(snapshot, scan)) {
       if (!takes(rel)) continue
+      if (names?.(rel) === false) {
+        // A plain file holds nothing: with `**/x`, any file edited anywhere moved the digest.
+        const oid = oids?.get(base + rel)
+        if (
+          oid !== undefined
+            ? !oid.startsWith('120000:')
+            : this.statOf(base + rel)?.isFile() === true
+        )
+          continue
+      }
       let record = records.get(rel)
       if (record === undefined) {
         const abs = base + rel

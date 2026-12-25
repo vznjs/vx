@@ -1808,7 +1808,9 @@ fold for a task's files without resolving them: the project's
 `filesDigest` (git-inputs.md), the workspace root and the declaration
 `resolveFiles` keys its own memo on, and for `workspaceFiles` the
 declaration and `declarationDigest` of the workspace paths its globs may
-take in (git-inputs.md). A file or folder a declaration names outright
+take in (git-inputs.md). A path no glob matches is in it only for what it
+may hold, so a plain file is not: with `**/x` that was every file, and one
+edit at 500 packages took 1.79 s instead of 1.06 s. A file or folder a declaration names outright
 that git lists nothing for is named by its own state: absent, or a
 file's stat. It is undefined where such a folder is there (what it holds
 has to be read), and for a partition holding anything the enumeration did not vouch for (a
@@ -2208,6 +2210,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     key: string,
     takes: (rel: string) => boolean,
     scan?: readonly string[] | null, // where its entries start: only paths that begin so, or above one, are asked, found in a sorted copy when git listed untracked paths last; null for anywhere
+    names?: (rel: string) => boolean, // the paths a glob matches itself: of the rest `takes`, a plain file is left out
   ): string | undefined // filesDigest of the workspace paths a workspaceFiles declaration may take in
   statOf(abs: string): Stats | undefined // a path's lstat, once until a partition moves
   switchedSince(sinceMs: number, dir: string): boolean // git may have written files below `dir` since the enumeration
