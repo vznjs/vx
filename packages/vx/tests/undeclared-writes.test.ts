@@ -354,6 +354,37 @@ describe('the workspace listing after an uncached command in one project', () =>
     }
   })
 
+  it('runs a declaration over the names once, and reads each file it takes again', async () => {
+    const at = (rel: string): string => path.join(root, 'packages', rel)
+    for (const p of ['app', 'lib']) await Bun.write(at(`${p}/package.json`), p)
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'init')
+    const cache = new GitFilesCache()
+    await populateGitFilesCache(root, [at('app'), at('lib')], cache, true)
+    let asked = 0
+    const takes = (rel: string): boolean => {
+      asked++
+      return rel.endsWith('/package.json')
+    }
+    const digest = (): string | undefined => {
+      cache.invalidateWorkspacePartition(at('app'))
+      return cache.declarationDigest(root, cache.get(root)!, 'k', takes)
+    }
+    await Bun.sleep(150)
+    const before = digest()
+    expect(before).toBeDefined()
+    const once = asked
+    expect(once).toBeGreaterThan(1)
+    expect(digest()).toBe(before)
+    // Before the fix: every name again after each uncached command.
+    expect(asked).toBe(once)
+    // Written by a command of another project.
+    await Bun.write(at('lib/package.json'), 'edited')
+    await Bun.sleep(150)
+    expect(digest()).not.toBe(before)
+    expect(asked).toBe(once)
+  })
+
   it('asks of a file it does not name whether it is a link only where a command may have written', async () => {
     const at = (rel: string): string => path.join(root, 'packages', rel)
     for (const p of ['app', 'lib']) {

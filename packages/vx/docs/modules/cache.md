@@ -2320,6 +2320,7 @@ export function recordedByGit(
   index?: number,
 ): Promise<Map<string, { oid: string; written: string; ctimeMs: number }>> // the version the index holds of each, with the ctime and inode of the file as git last wrote it or found it to hold that version
 export function liesAsRecorded(abs: string, written: string): boolean // whether the file on disk is still the one `recordedByGit` names
+export function sameNames(listed: readonly string[]): readonly string[] // the first listing of the same names in the same order: what depends on names alone is remembered by it
 export function stagedOnly(workspaceRoot: string, files: Iterable<string>): Set<string> // the ones whose staged version is in no commit checked out: a `git add` put it there
 export function ofACommit(
   workspaceRoot: string,

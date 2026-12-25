@@ -76,6 +76,7 @@ import {
   runGitLsFiles,
   listedDirs,
   sameNames,
+  takenOf,
   startingWith,
   underHeads,
 } from './git-inputs.js'
@@ -297,6 +298,8 @@ interface WsPlan {
 }
 
 const wsPlans = new Map<string, WsPlan>()
+/** By the positive entries alone: lists that differ in a `!` take the same paths (`takenOf`). */
+const wsMatches = new Map<string, Pick<WsPlan, 'takes' | 'names'>>()
 const wsPlanOfList = new WeakMap<readonly string[], WsPlan>()
 
 /** A `workspaceFiles` list, compiled once; undefined for one with no positive entry, which lists nothing. */
@@ -308,14 +311,18 @@ function wsPlanOf(declared: readonly string[] | undefined): WsPlan | undefined {
   const positive = declared.filter((e) => !e.startsWith('!'))
   let plan = wsPlans.get(key)
   if (plan === undefined && positive.length > 0) {
-    const isPositive = throughLinks(positive, anyTaskGlob(asTrees(positive)))
-    const mayHold = mayHoldMatch(positive)
+    const named = JSON.stringify(positive)
+    let match = wsMatches.get(named)
+    if (match === undefined) {
+      const names = throughLinks(positive, anyTaskGlob(asTrees(positive)))
+      const mayHold = mayHoldMatch(positive)
+      wsMatches.set(named, (match = { names, takes: (rel) => names(rel) || mayHold(rel) }))
+    }
     plan = {
       key,
       globs: asTrees(positive).map(globFor),
       reach: reachOf(positive),
-      takes: (rel) => isPositive(rel) || mayHold(rel),
-      names: isPositive,
+      ...match,
       heads: headsOf(positive),
       scan: scanPrefixes(positive, []),
     }
@@ -907,7 +914,8 @@ function resolveWorkspaceFiles(args: {
     if (entry.startsWith('!')) negative.push(entry.slice(1))
     else positive.push(entry)
   }
-  if (positive.length === 0) return undefined
+  const plan = wsPlanOf(args.workspaceFiles)
+  if (plan === undefined) return undefined
 
   // A path the task's own outputs take back with `!` stays an input.
   const ownOutput = outputMatcher(args.ownWorkspaceOutputs)
@@ -922,7 +930,7 @@ function resolveWorkspaceFiles(args: {
   const { files: gitFiles, undecodable } = workspaceSnapshot(
     args.workspaceRoot,
     positiveGlobs,
-    wsPlanOf(args.workspaceFiles)?.heads,
+    plan.heads,
     args.gitFilesCache,
   )
   // Valid for one snapshot: a task that wrote workspace outputs replaces the
@@ -965,13 +973,12 @@ function resolveWorkspaceFiles(args: {
   const hit = args.memo?.get(declared)
   if (hit !== undefined && hit.snapshot === gitFiles) base = hit.result
   if (base === undefined) {
-    isPositive ??= throughLinks(positive, anyTaskGlob(asTrees(positive)))
     base = resolveWorkspaceFilesOver(
       args,
       gitFiles,
+      plan,
       positive,
       negative,
-      isPositive,
       excludedByDeclaration,
     )
     args.memo?.set(declared, { snapshot: gitFiles, result: base })
@@ -1026,9 +1033,9 @@ function resolveWorkspaceFiles(args: {
 async function resolveWorkspaceFilesOver(
   args: { workspaceRoot: string; gitFilesCache?: GitFilesCache },
   gitFiles: readonly string[],
+  plan: WsPlan,
   positive: readonly string[],
   negative: readonly string[],
-  isPositive: (rel: string) => boolean,
   excluded: (rel: string) => boolean,
 ): Promise<string[]> {
   const candidates: string[] = []
@@ -1038,14 +1045,13 @@ async function resolveWorkspaceFilesOver(
   const root = args.workspaceRoot.endsWith(path.sep)
     ? args.workspaceRoot
     : args.workspaceRoot + path.sep
-  const picks = scanIndexes(scanPrefixes(positive, []), gitFiles)
-  const count = picks?.length ?? gitFiles.length
-  for (let i = 0; i < count; i++) {
-    const rel = gitFiles[picks?.[i] ?? i]!
-    if (isPositive(rel) && !excluded(rel)) {
+  const { taken, unnamed } = takenOf(gitFiles, plan.takes, plan.scan, plan.names)
+  for (const rel of taken) {
+    const held = unnamed.has(rel)
+    if (!held && !excluded(rel)) {
       const abs = path.resolve(args.workspaceRoot, rel)
       if (!linkTakenBack(negative, excluded, rel, abs, oids)) candidates.push(abs)
-    } else if (mayHold(rel)) {
+    } else if (held || mayHold(rel)) {
       const abs = root + rel
       // One git vouches for needs no look (`dirLinkInput`).
       if (oids?.has(abs) !== true && args.gitFilesCache?.isPlain(abs) === true) continue
