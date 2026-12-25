@@ -1,11 +1,11 @@
 // What a run does over committed outputs while git changes them, or its index:
 // what is staged, switched to, laid and left alone meanwhile stays right.
 
-import { lstatSync, readdirSync } from 'node:fs'
+import { lstatSync, readdirSync, renameSync } from 'node:fs'
 import { appendFile, readdir, readFile, rm, symlink } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it, spyOn } from 'bun:test'
-import { ofACommit } from '../src/cache/git-inputs.js'
+import { GitFilesCache, ofACommit } from '../src/cache/git-inputs.js'
 import { OutputGuard } from '../src/orchestrator/attempt-outputs.js'
 import { identityOf } from '../src/orchestrator/committed-notes.js'
 import type { Logger } from '../src/report/index.js'
@@ -574,6 +574,93 @@ it.each([
     expect(
       page === 'out/hand' && !fresh ? 'typed' : (await Promise.all(copies)).join(''),
     ).toContain('typed')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a line saved as a second step ends stays, the first from the cache',
+  async () => {
+    await Bun.write(
+      at('vx.config.mjs'),
+      `export default { tasks: {
+         gen: { exec: { command: 'cat src/a > out/a.md' }, inputs: { files: ['src/**'] },
+           outputs: { files: ['out/**'] }, cache: true },
+         build: { dependsOn: ['gen'], outputs: { files: ['out/**'] }, cache: true, inputs: { files: ['b'] },
+           exec: { command: 'cat b > out/b.md' } } } }`,
+    )
+    for (const f of ['src/a', 'b', 'out/a.md', 'out/b.md', 'out/hand'])
+      await Bun.write(at(f), 'a\n')
+    await writeLocalWorkspace(root)
+    await Bun.write(
+      at('.vx/workspace.mjs'),
+      workspaceWith('run: { rules: { exclusiveOutputs: false } }'),
+    )
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'two steps')
+    build()
+    await Bun.write(at('b'), 'b\n')
+    const { noteLeft } = OutputGuard.prototype
+    const spy = spyOn(OutputGuard.prototype, 'noteLeft').mockImplementation(async function (
+      this: OutputGuard,
+      passed: boolean,
+    ) {
+      await noteLeft.call(this, passed)
+      await Bun.sleep(20)
+      await appendFile(at('out/hand'), 'typed\n')
+    })
+    try {
+      await run({ cwd: root, tasks: ['build'], log: nullLogger })
+      expect(spy).toHaveBeenCalledTimes(1)
+    } finally {
+      spy.mockRestore()
+    }
+    const hand = () => readFile(at('out/hand'), 'utf8')
+    expect(await hand()).toBe('a\ntyped\n')
+    await Bun.write(at('b'), 'c\n')
+    build()
+    expect(await hand()).toBe('a\ntyped\n')
+  },
+  TIMEOUT,
+)
+
+it.each([
+  ['with git stays moved', () => git(root, 'mv', 'out/list', 'out/moved'), 'moved'],
+  // Git does not know its new name, so the clean takes that one.
+  ['by a plain `mv` is laid back', () => renameSync(at('out/list'), at('out/moved')), 'list'],
+])(
+  'a committed output moved as vx writes what a build starts from: one moved %s',
+  async (_, move, left) => {
+    await adder('', '[ ! -e out/list ] || cat src/a.txt >> out/list')
+    build()
+    await Bun.write(at('src/a.txt'), 'b\n')
+    const guard = OutputGuard.prototype as unknown as { writeStarts(...a: unknown[]): unknown }
+    const { writeStarts } = guard
+    const { isFiltered } = GitFilesCache.prototype
+    let moved = false
+    const spy = spyOn(guard, 'writeStarts').mockImplementation(function (this: unknown, ...args) {
+      // Asked of each file right before git is asked for its bytes.
+      const asked = spyOn(GitFilesCache.prototype, 'isFiltered').mockImplementation(function (
+        this: GitFilesCache,
+        abs,
+      ) {
+        if (!moved) move()
+        moved = true
+        return isFiltered.call(this, abs)
+      })
+      try {
+        return writeStarts.apply(this, args)
+      } finally {
+        asked.mockRestore()
+      }
+    })
+    try {
+      await run({ cwd: root, tasks: ['build'], log: nullLogger })
+    } finally {
+      spy.mockRestore()
+    }
+    expect(moved).toBe(true)
+    expect((await readdir(at('out'))).sort()).toEqual([left, 'page'])
   },
   TIMEOUT,
 )
