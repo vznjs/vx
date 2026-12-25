@@ -334,8 +334,27 @@ export async function localHasMany(
   hashes: readonly string[],
 ): Promise<Set<string>> {
   const out = new Set<string>()
-  for (const hash of hashes) if ((await has(ix, hash)) === 'local') out.add(hash)
-  return out
+  if (!ix.read || hashes.length === 0) return out
+  try {
+    // One statement for them all, as `getMany`: a run beside a remote asks for
+    // every key it has.
+    const rows = (await guard(ix, async () =>
+      ix.db
+        .query(
+          'SELECT e.hash, e.run_id, e.unswept, a.at AS inline_at FROM json_each(?) h JOIN entries e ON e.hash = h.value LEFT JOIN artifacts a ON a.hash = e.hash',
+        )
+        .all(JSON.stringify(hashes)),
+    )) as (Parameters<typeof unsweptElsewhere>[1] & { hash: string; inline_at: number | null })[]
+    for (const row of rows)
+      if (
+        !unsweptElsewhere(ix, row) &&
+        (row.inline_at !== null || artifactStat(ix, row.hash) !== undefined)
+      )
+        out.add(row.hash)
+    return out
+  } catch (err) {
+    return missIfReset(err, new Set<string>())
+  }
 }
 
 export function outputBytes(ix: StoreIndex, hash: string): number | undefined {
