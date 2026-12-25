@@ -97,7 +97,7 @@ export async function lateServers(
     await rederiveKeys({ ...args, hashCache, probesAfterWrites: late, nodes: ask.under }, keys, own)
     const found = await Promise.all(
       ask.dependants.map((d) =>
-        cache.get(keys.get(d.id)!, getContext(d, d.config.exec?.command ?? '')),
+        cache.get(keys.get(d.id)!, getContext(d, d.config.exec?.command ?? '', true)),
       ),
     )
     if (found.some((hit) => hit === null)) return ask.resolve([])
