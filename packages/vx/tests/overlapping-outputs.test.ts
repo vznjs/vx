@@ -18,6 +18,7 @@ import { lock, prepareRun, run } from './helpers/orchestrator.js'
 import { workspaceWith, writeLocalWorkspace } from './helpers/local-workspace.js'
 import { pluginSource } from './helpers/plugin.js'
 import { startLocalShortCircuit } from '../src/orchestrator/local-shortcircuit.js'
+import { lastAdded } from '../src/orchestrator/added-notes.js'
 import { indexDb, Cache } from '../src/cache/index.js'
 import { OUTPUT_DIRS_RACY_MS } from '../src/memo/output-index.js'
 
@@ -2116,10 +2117,7 @@ it(
       // What the tasks it adds to made stays, built again or not.
       expect(readdirSync(path.join(app, 'dist')).sort()).toEqual(['docs', 'index', 'version'])
       // One it wrote into is the other task's.
-      const [note] = new Bun.Glob('.vx/cache/kept/*.added').scanSync({ cwd: root, dot: true })
-      expect(JSON.parse(readFileSync(path.join(root, note!), 'utf8'))).toEqual([
-        [path.relative(root, path.join(app, 'dist/version')), expect.any(String)],
-      ])
+      expect([...lastAdded(root, 'app#stamp').keys()]).toEqual([path.join(app, 'dist/version')])
       await bundled(['app#stamp'], { excludeDependencies: 'all' })
       await writeFile(path.join(app, 't'), '2b')
       expect(await bundled(['app#bundle'])).toEqual(['index'])
