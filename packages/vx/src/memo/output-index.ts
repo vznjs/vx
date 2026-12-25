@@ -837,7 +837,7 @@ export class OutputIndex {
 
   /**
    * The rows `recordOutputStamps` found in their own second, once, as stamped
-   * then and with their bytes' hash now. `vouch` them when the entry holds
+   * then and, in that second still, with their bytes' hash now. `vouch` them when the entry holds
    * those bytes: a same-size rewrite in that second keeps every stat field.
    */
   takeYoung(
@@ -847,12 +847,22 @@ export class OutputIndex {
   ): ReadonlyMap<string, StampedRow> | undefined {
     const young = this.young.get(hash)
     if (young === undefined) return undefined
-    this.young.delete(hash)
+    const now = Date.now()
     const out = new Map<string, StampedRow>()
+    const left = new Map<string, StampedRow>()
     for (const [rel, r] of young) {
+      // Its second is over: a rewrite from here on moves the ctime.
+      if (r.ctimeMs! < now - racyWindowMs(r.ctimeMs!, 0)) {
+        out.set(rel, r)
+        continue
+      }
       const racyDigest = digestOrAbsent(rowPath(rel, projectDir, workspaceRoot), r.size)
       if (racyDigest !== undefined) out.set(rel, { ...r, racyDigest })
+      // Too large to hash each time: asked again by the next dependant.
+      else left.set(rel, r)
     }
+    if (left.size > 0) this.young.set(hash, left)
+    else this.young.delete(hash)
     return out
   }
 

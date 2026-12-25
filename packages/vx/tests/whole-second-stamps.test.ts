@@ -262,6 +262,40 @@ describe('a whole-second stamp', () => {
     expect(held()).toBe(false)
   })
 
+  it('holds the young outputs that are as saved, beside one written over', async () => {
+    // A dependant may declare one of them as its own and rewrite it.
+    const proj = path.join(root, 'proj')
+    const at = (n: string): string => path.join(proj, 'dist', n)
+    mkdirSync(at(''), { recursive: true })
+    const names = ['a', 'b', 'c', 'd']
+    // Past one read of the entry, so a difference is found mid-file.
+    const big = 'x'.repeat(300_000)
+    for (const n of names) writeFileSync(at(n), n + big)
+    stamp = SECOND
+    await cache.save({
+      hash: 'c2',
+      projectDir: proj,
+      outputFiles: names.map(at),
+      entry: { taskId: 'p#build', command: 'x', durationMs: 1, stdout: '' },
+    })
+    const { memo } = cache
+    const heldAt = async (ms: number): Promise<string[]> => {
+      setSystemTime(new Date(stamp + 120))
+      void memo.recordOutputStamps('c2', proj, root)
+      setSystemTime(new Date(stamp + ms))
+      await memo.settleYoung('c2', proj, root)
+      const rows = memo.stampedRowsOf('c2')!
+      return rows
+        .filter((r) => outputHeld(r, at(r.path.slice(5)), fs.lstatSync(at(r.path.slice(5))), rows))
+        .map((r) => r.path)
+    }
+    expect(await heldAt(200)).toEqual(['dist/a', 'dist/b', 'dist/c', 'dist/d'])
+    writeFileSync(at('b'), `B${big}`)
+    expect(await heldAt(200)).toEqual(['dist/a', 'dist/c', 'dist/d'])
+    // The same once their second is over, where no hash is taken.
+    expect(await heldAt(5_000)).toEqual(['dist/a', 'dist/c', 'dist/d'])
+  })
+
   it("stamps an uncached task's output in the second it was written", () => {
     // An uncached task writes every run, so a dependant saved within the
     // second always found its rows unstamped, read them as moved, and was

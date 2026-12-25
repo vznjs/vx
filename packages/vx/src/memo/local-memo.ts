@@ -318,8 +318,7 @@ export class LocalMemo implements StoreMemo {
 
   /**
    * Whether the stored entry's files hold the bytes these rows' files have
-   * here; the store sets it. Asked where another checkout re-saved a key, and
-   * of files still in the second they were written on a whole-second disk.
+   * here; the store sets it. Asked only where another checkout re-saved a key.
    */
   storedHere:
     | ((
@@ -327,6 +326,15 @@ export class LocalMemo implements StoreMemo {
         rows: readonly OutputFileRow[],
         fileOf: (rel: string) => string,
       ) => Promise<boolean>)
+    | undefined
+
+  /** The same of each file on its own: the ones alike, by the rows' paths. */
+  storedAlike:
+    | ((
+        hash: string,
+        rows: readonly OutputFileRow[],
+        fileOf: (rel: string) => string,
+      ) => Promise<ReadonlySet<string>>)
     | undefined
 
   /** Stamp `hash`'s output rows once a save or restore left the tree equal to the entry. */
@@ -359,10 +367,10 @@ export class LocalMemo implements StoreMemo {
     const young = this.outputs.takeYoung(hash, projectDir, workspaceRoot)
     if (young === undefined || young.size === 0) return undefined
     // Hashed before this look, so a rewrite in between is held to the entry too.
-    const settled = this.storedHere?.(hash, [...young.values()], (rel) =>
+    const settled = this.storedAlike?.(hash, [...young.values()], (rel) =>
       rowPath(rel, projectDir, workspaceRoot),
-    ).then((same) => {
-      if (same) this.outputs.vouch(hash, young)
+    ).then((alike) => {
+      this.outputs.vouch(hash, new Map([...young].filter(([rel]) => alike.has(rel))))
       this.settling.delete(hash)
     })
     if (settled !== undefined) this.settling.set(hash, settled)

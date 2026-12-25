@@ -69,6 +69,7 @@ import {
   doneAt,
   FolderOnce,
   swappedSince,
+  inStampedSecond,
   outputHeld,
   outputPath,
   ownOutputHint,
@@ -1335,11 +1336,11 @@ export class KeyedTasks {
         for (const r of rows) {
           // Never stamped here: it ran elsewhere, or its stamp was no proof.
           if (r.path.endsWith('/') || (r.mode !== LINK_MODE && r.ino === undefined)) continue
-          // Written in its disk's running second: no time says who wrote it since.
-          if (cached && (r as { racyDigest?: unknown }).racyDigest !== undefined) continue
           const abs = outputPath(r, projectDir, run.workspaceRoot)
           const st = lstatNow(abs)
           if (outputHeld(r, abs, st, rows)) continue
+          // Rewritten in the very second a whole-second disk stamped it: no time says by whom.
+          if (cached && inStampedSecond(r, st)) continue
           moved.push({ id, file: abs, at: st?.ctimeMs ?? goneAt(abs) })
           break
         }

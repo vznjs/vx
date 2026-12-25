@@ -1120,6 +1120,10 @@ function linkHeld(abs: string, r: OutputFileRow): boolean {
   return to !== undefined && to.byteLength === r.size && Bun.hash.crc32(to) === r.mtimeMs
 }
 
+/** Whether `s` is dated the whole second `r` was stamped in and hashed for (`racyDigest`). */
+export const inStampedSecond = (r: StampedOutputRow, s: Stats | undefined): boolean =>
+  r.racyDigest !== undefined && s !== undefined && Math.floor(s.ctimeMs) === r.ctimeMs
+
 /** A row as `recordOutputStamps` leaves it: the mtime it stamped, beside the entry's. */
 type StampedOutputRow = OutputFileRow & {
   stampMtimeMs?: number
