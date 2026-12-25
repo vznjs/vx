@@ -1,13 +1,18 @@
 // A committed output, or one a tool keeps, while something else happens to it:
 // text unstaged under the command, a retry, a folder deleted between two runs.
 
-import { mkdir, readFile, rm } from 'node:fs/promises'
+import { appendFile, mkdir, readFile, rm } from 'node:fs/promises'
 import { existsSync, readdirSync } from 'node:fs'
-import { expect, it } from 'bun:test'
+import { expect, it, spyOn } from 'bun:test'
+import { OutputGuard } from '../src/orchestrator/attempt-outputs.js'
+import type { Logger } from '../src/report/index.js'
 import { at, freshEach, HIT, root, TIMEOUT } from './helpers/committed-adder.js'
 import { workspaceWith, writeLocalWorkspace } from './helpers/local-workspace.js'
+import { run } from './helpers/orchestrator.js'
 import { vxSync } from './helpers/vx.js'
 import { git } from './helpers/workspace.js'
+
+const nullLogger: Logger = { status() {}, taskStdout() {}, taskStderr() {}, taskComplete() {} }
 
 freshEach()
 
@@ -236,6 +241,45 @@ it(
     build()
     await Bun.write(at('src/a'), 'b\n')
     expect(build()).not.toContain('not saved')
+  },
+  TIMEOUT,
+)
+
+it(
+  'text saved in a page while a build ran is kept with a word after a stash popped as the next one starts',
+  async () => {
+    await setUp(
+      `{ exec: { command: 'cat src/a > out/list; [ ! -e .t ] || { rm .t; echo typed >> out/page; }' },
+         inputs: { files: ['src/**'] }, outputs: { files: ['out/**'] }, cache: true }`,
+      { 'src/a': 'a\n', 'out/list': 'a\n', 'out/page': 'page\n' },
+    )
+    build()
+    await appendFile(at('out/page'), 'mine\n')
+    build()
+    await Bun.write(at('src/a'), 'b\n')
+    await Bun.write(at('.t'), '')
+    build()
+    git(root, 'commit', '-q', '-m', 'source', 'src')
+    git(root, 'stash', '-q')
+    // Once the key is taken: the page has the bytes noted of it, in a new file.
+    const { prepare } = OutputGuard.prototype
+    const spy = spyOn(OutputGuard.prototype, 'prepare').mockImplementation(function (
+      this: OutputGuard,
+      ...args
+    ) {
+      git(root, 'stash', 'pop', '-q')
+      return prepare.apply(this, args)
+    })
+    try {
+      await run({ cwd: root, tasks: ['build'], log: nullLogger })
+      expect(spy).toHaveBeenCalledTimes(1)
+    } finally {
+      spy.mockRestore()
+    }
+    expect(await text('out/page')).toBe('page\nmine\ntyped\n')
+    await Bun.write(at('src/a'), 'c\n')
+    expect(build()).toContain('.vx/cache/committed/replaced/out/page')
+    expect(await text('.vx/cache/committed/replaced/out/page')).toBe('page\nmine\ntyped\n')
   },
   TIMEOUT,
 )

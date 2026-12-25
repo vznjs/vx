@@ -367,8 +367,10 @@ export function noteCommitted(
       }
       const unwritten = was === undefined || was.left === true || left === true
       // Changed twice in a row, it may be saves still: one more pass tells.
-      const doubt = unwritten ? unsure : was.unsure === true ? 'new' : undefined
       const bytes = bytesOf(abs)
+      // Left alone with the bytes the note is of (`git stash pop`): what it says of them stays.
+      const same = left === true && was !== undefined && was.bytes === bytes
+      const doubt = same ? was.unsure : unwritten ? unsure : was.unsure === true ? 'new' : undefined
       const made =
         !clears || start !== undefined
           ? undefined
@@ -382,7 +384,7 @@ export function noteCommitted(
         ...(blob === undefined ? {} : { blob }),
         ...(made === undefined ? {} : { made }),
         ...(start !== undefined ? { start } : at ? { git: at } : {}),
-        ...(left !== undefined && unwritten
+        ...(left !== undefined && unwritten && (!same || was.left === true)
           ? { left: true }
           : doubt !== undefined
             ? { unsure: doubt }
