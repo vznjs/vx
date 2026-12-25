@@ -66,6 +66,9 @@ import type { ExecuteArgs, RunContext } from './execute-task.js'
 import type { CommandWindows } from './command-windows.js'
 import {
   outputsAdded,
+  doneAt,
+  FolderOnce,
+  swappedSince,
   outputHeld,
   outputPath,
   ownOutputHint,
@@ -1247,12 +1250,13 @@ export class KeyedTasks {
     }
   }
 
-  /** The first file something outside the run added to the outputs of `id` since it ended. */
+  /** The first output of `id` swapped and put back since it ended, or file something outside the run added there. */
   private addedOutput(
     run: RunContext,
     id: string,
     rows: readonly OutputFileRow[],
     outcomeOf: (id: string) => TaskOutcome | undefined,
+    folders: FolderOnce,
   ): { file: string; at: number } | undefined {
     const node = this.nodes.get(id)
     const endNs = outcomeOf(id)?.timing?.endNs
@@ -1263,7 +1267,10 @@ export class KeyedTasks {
       from: run.runStartedAtMs + Number(endNs) / 1e6,
       wall: true,
       nested: () => run.outputDirsWalledIn?.(node.projectDir) ?? [],
+      folders,
     }
+    const back = swappedSince(rows, node, since.root, doneAt(rows, since.from), folders)
+    if (back !== undefined) return back
     let own: ((file: string, at: number) => boolean) | undefined
     for (const added of outputsAdded(rows, node, since)) {
       own ??= this.mayHaveAdded(run, node)
@@ -1291,6 +1298,7 @@ export class KeyedTasks {
       asked.push({ id, hash: o.hash, projectDir: o.node.projectDir })
     }
     const { memo } = run.cache
+    const folders = new FolderOnce(run.workspaceRoot)
     for (let i = 0; i < asked.length; i += OUTPUT_SWEEP_BATCH) {
       const batch = asked.slice(i, i + OUTPUT_SWEEP_BATCH)
       const stamped = new Map(batch.map((a) => [a.hash, memo.stampedRowsOf?.(a.hash)]))
@@ -1317,7 +1325,7 @@ export class KeyedTasks {
           moved.push({ id, file: abs, at: st?.ctimeMs ?? goneAt(abs) })
           break
         }
-        const added = this.addedOutput(run, id, rows, outcomeOf)
+        const added = this.addedOutput(run, id, rows, outcomeOf, folders)
         if (added !== undefined) moved.push({ id, ...added })
       }
     }

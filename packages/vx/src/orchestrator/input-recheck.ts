@@ -18,6 +18,7 @@ import {
   type FileLooks,
   LINK_MODE,
   linkTargetBytes,
+  folderMovedMs,
   nameMoved,
   type OutputFileRow,
   racyWindowMs,
@@ -700,6 +701,7 @@ export function movedUpstreamOutput(
   const root = args.run.workspaceRoot
   const { keyedTasks } = args.run
   const { judged, later } = lastWriters(deps, args)
+  const folders = new FolderOnce(root)
   const movedOf = (
     by: TaskOutcome,
     rows: readonly OutputFileRow[],
@@ -708,6 +710,10 @@ export function movedUpstreamOutput(
     if (keyedTasks !== undefined)
       outputLooks.set(keyedTasks, (outputLooks.get(keyedTasks) ?? 0) + rows.length)
     let moved = outputMoved(rows, by.node.projectDir, root, node, rewritten)
+    if (moved === undefined && from !== undefined) {
+      const back = swappedSince(rows, by.node, root, from, folders, claimsOf(node, root))
+      if (back !== undefined) moved = { file: back.file, ctimeOnly: false }
+    }
     // Its own command may be there to add the file, and no sandbox tells.
     if (moved === undefined && from !== undefined && !writesAnywhere(node)) {
       const claims = claimsOf(node, root)
@@ -722,6 +728,7 @@ export function movedUpstreamOutput(
         clean: args.run.cleanOutputs,
         from,
         nested,
+        folders,
       }
       let added: ((file: string, at: number) => boolean) | undefined
       for (const { file, at } of outputsAdded(rows, by.node, since)) {
@@ -836,6 +843,43 @@ function outputMoved(
   return undefined
 }
 
+/**
+ * An output that was away since `from` and is back: a folder moved out and in
+ * again keeps every time of the files in it, a link turned and turned back its
+ * target. `claims`: what the reader writes itself.
+ */
+export function swappedSince(
+  rows: readonly OutputFileRow[],
+  by: TaskNode,
+  root: string,
+  from: number,
+  folders: FolderOnce,
+  claims?: (abs: string) => boolean,
+): { file: string; at: number } | undefined {
+  // Another task's hit or command may open a folder or lay a link again here.
+  if (rows.length === 0 || (by.outputsAddedToBy?.length ?? 0) > 0) return undefined
+  for (const file of outputFolders(rows, by, root).keys()) {
+    const at = folders.movedMs(file)
+    if (at > from && claims?.(`${file}/x`) !== true) return { file, at }
+  }
+  for (const r of rows) {
+    if (r.mode !== LINK_MODE) continue
+    const file = outputPath(r, by.projectDir, root)
+    const at = statOf(file)?.ctimeMs ?? 0
+    if (at > from && claims?.(file) !== true) return { file, at }
+  }
+  return undefined
+}
+
+/**
+ * When the task that left `rows` was done with them, for `swappedSince`: its
+ * end by this process's clock, or, where that lies before a file it wrote (a
+ * disk whose clock is ahead, outputs laid after it ended), what they say.
+ */
+export function doneAt(rows: readonly OutputFileRow[], endMs: number): number {
+  return Math.max(endMs + FS_CLOCK_TICK_MS, newestOf(rows) > endMs ? leftAt(rows) : 0)
+}
+
 /** The folders an entry's files lie in, and each its globs name (true: it holds none), by its rows. */
 const outputFoldersOf = new WeakMap<readonly OutputFileRow[], ReadonlyMap<string, boolean>>()
 
@@ -874,6 +918,8 @@ export interface AddedSince {
   readonly from: number
   /** `from` was read off this process's clock, not off the file system's. */
   readonly wall?: boolean
+  /** Looks this check took already. */
+  readonly folders?: FolderOnce
   /** The folders in its project where the task's outputs stop: other projects', other workspaces'. */
   readonly nested: () => readonly string[]
 }
@@ -913,10 +959,30 @@ export function* outputsAdded(
     }
   }
   for (const [dir, bare] of folders) {
-    const st = statOf(dir)
+    const st = since.folders === undefined ? statOf(dir) : since.folders.at(dir)
     if (st?.isDirectory() !== true) continue
     // The ctime: a copy that keeps folder times sets the mtime back.
     if (moved(st.ctimeMs)) yield* look(dir, bare && !moved(st.mtimeMs) ? st.ctimeMs : undefined)
+  }
+}
+
+/** One look at each folder, for one check of many outputs. */
+export class FolderOnce {
+  private readonly stats = new Map<string, Stats | undefined>()
+  private readonly moved: Map<string, number>
+
+  /** The workspace itself is not looked at. */
+  constructor(root: string) {
+    this.moved = new Map([[root, 0]])
+  }
+
+  readonly at = (dir: string): Stats | undefined => {
+    if (!this.stats.has(dir)) this.stats.set(dir, statOf(dir))
+    return this.stats.get(dir)
+  }
+
+  movedMs(dir: string): number {
+    return folderMovedMs(dir, this.moved, this.at)
   }
 }
 
@@ -972,13 +1038,16 @@ export function outputPath(r: OutputFileRow, projectDir: string, root: string): 
   return projectDir.endsWith('/') ? projectDir + r.path : `${projectDir}/${r.path}`
 }
 
+const newestOf = (rows: readonly OutputFileRow[]): number =>
+  rows.reduce((max, r) => Math.max(max, r.ctimeMs ?? 0), 0)
+
 const leftAtOf = new WeakMap<readonly OutputFileRow[], number>()
 
 /** When a task left the outputs `rows` stamp: the newest of them, and a second for the links and folders beside them. */
 function leftAt(rows: readonly OutputFileRow[]): number {
   let at = leftAtOf.get(rows)
   if (at === undefined) {
-    at = rows.reduce((max, r) => Math.max(max, r.ctimeMs ?? 0), 0) + 1000
+    at = newestOf(rows) + 1000
     leftAtOf.set(rows, at)
   }
   return at

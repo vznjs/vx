@@ -4,6 +4,8 @@ import { existsSync } from 'node:fs'
 import { mkdir, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { FS_CLOCK_TICK_MS } from '../src/memo/index.js'
+import { doneAt } from '../src/orchestrator/input-recheck.js'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
 import { localWorkspaceSource } from './helpers/local-workspace.js'
 import { pluginSource } from './helpers/plugin.js'
@@ -129,6 +131,92 @@ describe('a file under a task moved while it ran', () => {
     expect(await readFile(at('dist/o'), 'utf8')).toBe('two\none\n')
     expect(r.text).toContain("an input of lib#build, changed after that task's key was taken")
   }, 30_000)
+
+  // The files in a folder moved out and in again keep their times, a link turned
+  // and turned back its target: the entry held the other build's text.
+  const AWAY = 'mv dist/d ../../k && mkdir dist/d && echo two > dist/d/a'
+  const BACK = 'rm -r dist/d && mv ../../k dist/d'
+  for (const [what, read, away, back, over] of [
+    ["a folder in a dependency's dist", 'd/a', AWAY, BACK, 'lib'],
+    [
+      "a dependency's whole dist",
+      'd/a',
+      'mv dist ../../k && mkdir -p dist/d && echo two > dist/d/a',
+      'rm -r dist && mv ../../k dist',
+      'lib',
+    ],
+    ["a link in a dependency's dist", 'cur', 'ln -sfn b dist/cur', 'ln -sfn d/a dist/cur', 'lib'],
+    ["a folder in the dist under a dependency's own", 'd/a', AWAY, BACK, 'mid'],
+  ] as const)
+    it(`${what} swapped, and put back, while the task that reads it builds: nothing is saved`, async () => {
+      await project(
+        `build: { dependsOn: ['${over}#build'], exec: { command: 'mkdir -p dist; touch dist/on; while [ ! -e dist/go ]; do sleep 0.02; done; cat ../lib/dist/${read} > dist/o; touch dist/read; while [ ! -e dist/end ]; do sleep 0.02; done; rm dist/on dist/go dist/read dist/end' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true }`,
+      )
+      const lib = await addProject(
+        root,
+        'lib',
+        `export default { tasks: { build: { exec: { command: 'mkdir -p dist/d; echo one > dist/d/a; echo two > dist/b; ln -sfn d/a dist/cur' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true } } }`,
+      )
+      await addProject(
+        root,
+        'mid',
+        `export default { tasks: { build: { dependsOn: ['lib#build'], exec: { command: 'mkdir -p dist; echo > dist/o' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true } } }`,
+      )
+      commit()
+      const at = (f: string) => path.join(dir, f)
+      const until = async (f: string): Promise<void> => {
+        while (!existsSync(at(f))) await Bun.sleep(5)
+      }
+      const sh = (command: string): void => {
+        expect(Bun.spawnSync(['sh', '-c', command], { cwd: lib }).exitCode).toBe(0)
+      }
+      const run = vx(root, ['run', 'app#build'])
+      await until('dist/on')
+      // Clear of the kernel's tick, which dated the folders as the task ended.
+      await Bun.sleep(100)
+      sh(away)
+      await writeFile(at('dist/go'), '')
+      await until('dist/read')
+      sh(back)
+      await writeFile(at('dist/end'), '')
+      const r = await run
+      expect(r.code).toBe(0)
+      expect(await readFile(at('dist/o'), 'utf8')).toBe('two\n')
+      expect(r.text).toMatch(/an output of lib#build,? changed/)
+    }, 30_000)
+
+  it('a task over outputs a hit laid, or a later task linked again, is saved', async () => {
+    const out = (command: string, more = ''): string =>
+      `{ exec: { command: '${command}' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true, ${more} }`
+    await writeFile(
+      path.join(root, '.vx/workspace.mjs'),
+      localWorkspaceSource([], '', '{ exclusiveOutputs: false }'),
+    )
+    await addProject(
+      root,
+      'lib',
+      `export default { tasks: {
+        build: ${out('mkdir -p dist/d; echo one > dist/d/a; ln -sfn d/a dist/cur')},
+        extra: ${out('ln -sfn d/a dist/cur; echo more > dist/more', `dependsOn: ['build']`)},
+      } }`,
+    )
+    await project(
+      `build: ${out('mkdir -p dist; cat src/a ../lib/dist/cur > dist/o', `dependsOn: ['lib#extra']`)}`,
+    )
+    commit()
+    expect((await vx(root, ['run', 'app#build'])).text).toMatch(/local 3↑/)
+    await rm(path.join(root, 'packages/lib/dist'), { recursive: true })
+    await writeFile(path.join(dir, 'src/a'), 'two\n')
+    const r = await vx(root, ['run', 'app#build'])
+    expect(r.text).toMatch(/local 2↓ 1↑/)
+    expect(r.text).not.toContain('changed')
+  }, 30_000)
+
+  it("a task's outputs are done at its end, or by their own dates where the disk's clock is ahead", () => {
+    const row = { path: 'dist/a', size: 1, mode: 0o644, mtimeMs: 900, ctimeMs: 900 }
+    expect(doneAt([row], 1_000)).toBe(1_000 + FS_CLOCK_TICK_MS)
+    expect(doneAt([{ ...row, ctimeMs: 5_000 }], 1_000)).toBe(6_000)
+  })
 
   it('names every input the task rewrote, three and a count', async () => {
     const files = ['a', 'b', 'c', 'd', 'e']
