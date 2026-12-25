@@ -361,6 +361,12 @@ export interface TaskMemo {
   leaveUnstamped?(hash: string, paths: Iterable<string>, workspaceRoot: string): void
   /** After it, where another checkout re-saved `hash` since this one's save (optional: its files read as moved). */
   settleResaved?(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined
+  /**
+   * Before a dependant's save asks `hash`'s stamps (optional): files stamped in
+   * their own second on a disk that keeps whole seconds hold once the entry
+   * proves to have their bytes. Without it they read as moved.
+   */
+  settleYoung?(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined
   /** A save the local store did not take (writes off): stamp its files in memory only. */
   stampUnstored?(
     hash: string,

@@ -65,6 +65,8 @@ export interface StoreMemo {
   // Another checkout re-saved the key since this one's save: this one's files
   // are stamped once the entry proves to hold their bytes. Undefined otherwise.
   settleResaved(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined
+  // Before a dependant's save: files stamped in their own second on a whole-second disk, held to the entry's bytes.
+  settleYoung(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined
   stampUnstored(
     hash: string,
     projectDir: string,

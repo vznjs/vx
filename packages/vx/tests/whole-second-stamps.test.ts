@@ -240,7 +240,11 @@ describe('a whole-second stamp', () => {
       const rows = memo.stampedRowsOf('c1')!
       return outputHeld(rows[0]!, out, fs.lstatSync(out), rows)
     }
-    await memo.recordOutputStamps('c1', proj, root)
+    const settle = async (): Promise<void> => {
+      void memo.recordOutputStamps('c1', proj, root)
+      await memo.settleYoung('c1', proj, root)
+    }
+    await settle()
     expect(held()).toBe(true)
     // A same-size rewrite later in the second keeps every stat field.
     writeFileSync(out, 'BBBB')
@@ -254,7 +258,7 @@ describe('a whole-second stamp', () => {
     writeFileSync(out, 'CCCC')
     expect(held()).toBe(false)
     // Written over after the save packed it, before the stamp: not the entry's.
-    await memo.recordOutputStamps('c1', proj, root)
+    await settle()
     expect(held()).toBe(false)
   })
 

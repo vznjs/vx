@@ -59,6 +59,7 @@ export interface StoreMemo {
     workspaceRoot: string,
   ): Promise<void> | undefined
   settleResaved(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined
+  settleYoung(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined
   stampUnstored(
     hash: string,
     projectDir: string,
@@ -336,20 +337,36 @@ export class LocalMemo implements StoreMemo {
   ): Promise<void> | undefined {
     const dated = this.datedMtimes.get(hash)
     this.datedMtimes.delete(hash)
-    const stamp = (seen?: ReadonlyMap<string, SeenBytes>): Promise<void> | undefined => {
+    const stamp = (seen?: ReadonlyMap<string, SeenBytes>): void => {
       const own = this.outputs.recordOutputStamps(hash, projectDir, workspaceRoot, dated, seen)
       if (own !== undefined) this.resaved.set(hash, own)
-      const racy = this.outputs.takeRacy(hash)
-      if (racy === undefined || own !== undefined) return undefined
-      // Hashed before this look: a rewrite since the entry took the bytes is in neither.
-      return this.storedHere?.(hash, [...racy.values()], (rel) =>
-        rowPath(rel, projectDir, workspaceRoot),
-      ).then((same) => {
-        if (same) this.outputs.vouch(hash, racy)
-      })
     }
-    if (!timesMayMove(workspaceRoot)) return stamp()
+    if (!timesMayMove(workspaceRoot)) return void stamp()
     return this.outputs.seenOutputs(hash, projectDir, workspaceRoot, dated).then(stamp)
+  }
+
+  private readonly settling = new Map<string, Promise<void>>()
+
+  /**
+   * Before a dependant's save asks `hash`'s stamps: its files still in the
+   * second they were written on a whole-second disk had none, and read as
+   * moved. They hold once the entry proves to have their bytes. Asked there
+   * only, as it reads both: a run that hits pays nothing.
+   */
+  settleYoung(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined {
+    const under = this.settling.get(hash)
+    if (under !== undefined) return under
+    const young = this.outputs.takeYoung(hash, projectDir, workspaceRoot)
+    if (young === undefined || young.size === 0) return undefined
+    // Hashed before this look, so a rewrite in between is held to the entry too.
+    const settled = this.storedHere?.(hash, [...young.values()], (rel) =>
+      rowPath(rel, projectDir, workspaceRoot),
+    ).then((same) => {
+      if (same) this.outputs.vouch(hash, young)
+      this.settling.delete(hash)
+    })
+    if (settled !== undefined) this.settling.set(hash, settled)
+    return settled
   }
 
   /**

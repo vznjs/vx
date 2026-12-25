@@ -1205,14 +1205,8 @@ export class KeyedTasks {
 
   /** The tasks whose command may have written `file`, an output of `id`, at `at`. */
   private writersOf(run: RunContext, id: string, file: string, at: number): string[] {
-    // A whole-second stamp stands for any moment of its second; `id` itself
-    // ended before its files were stamped.
-    const grainMs = stampGrainMs(at)
-    return (
-      run.commandWindows?.writersDuring(file, at, at + FS_CLOCK_TICK_MS + grainMs) ?? []
-    ).filter(
+    return (run.commandWindows?.writersDuring(file, at, at + FS_CLOCK_TICK_MS) ?? []).filter(
       (w) =>
-        !(w === id && grainMs > 0) &&
         this.nodes.get(w)?.config.exec?.persistent === undefined &&
         // Its own save found the change: not its command's, however close behind it.
         !(w === id && this.lostOutputs.has(id)),
@@ -1335,11 +1329,14 @@ export class KeyedTasks {
           continue
         }
         const known = stamped.get(hash) ?? read.get(hash)
-        if (known === undefined && this.nodes.get(id)?.config.cache === true) unread?.(id)
+        const cached = this.nodes.get(id)?.config.cache === true
+        if (known === undefined && cached) unread?.(id)
         const rows = known ?? []
         for (const r of rows) {
           // Never stamped here: it ran elsewhere, or its stamp was no proof.
           if (r.path.endsWith('/') || (r.mode !== LINK_MODE && r.ino === undefined)) continue
+          // Written in its disk's running second: no time says who wrote it since.
+          if (cached && (r as { racyDigest?: unknown }).racyDigest !== undefined) continue
           const abs = outputPath(r, projectDir, run.workspaceRoot)
           const st = lstatNow(abs)
           if (outputHeld(r, abs, st, rows)) continue

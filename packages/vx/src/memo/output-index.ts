@@ -134,7 +134,7 @@ const FILES_JOINED = `${FILES_SELECT} FROM json_each(?) q JOIN output_files f ON
  */
 interface StampedRow extends OutputFileRow {
   stampMtimeMs?: number
-  /** The bytes' hash, for a stamp taken in its own whole second (`racyRow`, `stampUnstored`'s `racyKept`). */
+  /** The bytes' hash, for a stamp taken in its own whole second (`takeYoung`, `stampUnstored`'s `racyKept`). */
   racyDigest?: number | bigint
   /** Where times move by themselves (`timesMayMove`): the digest of the file's bytes as stamped. */
   bytes?: string
@@ -144,19 +144,14 @@ interface StampedRow extends OutputFileRow {
 const inItsSecond = (s: Stats, now: number): boolean =>
   stampGrainMs(s.ctimeMs) !== 0 && s.ctimeMs >= now - racyWindowMs(s.ctimeMs, 0)
 
-/** `r` stamped as `s` in its own second, with the bytes' hash; undefined where there is none. */
-function racyRow(r: OutputFileRow, abs: string, s: Stats, bytes?: string): StampedRow | undefined {
-  const racyDigest = digestOrAbsent(abs, s.size)
-  if (racyDigest === undefined) return undefined
-  return {
-    ...r,
-    ino: s.ino,
-    ctimeMs: Math.floor(s.ctimeMs),
-    stampMtimeMs: s.mtimeMs,
-    racyDigest,
-    ...(bytes !== undefined ? { bytes } : {}),
-  }
-}
+/** `r` as `s` stamps it in its own second. */
+const youngRow = (r: OutputFileRow, s: Stats, bytes?: string): StampedRow => ({
+  ...r,
+  ino: s.ino,
+  ctimeMs: Math.floor(s.ctimeMs),
+  stampMtimeMs: s.mtimeMs,
+  ...(bytes !== undefined ? { bytes } : {}),
+})
 
 /** The file a row names in this checkout. */
 export const rowPath = (rel: string, projectDir: string, workspaceRoot: string): string =>
@@ -229,7 +224,8 @@ export class OutputIndex {
    * outputs with no statement (`stampedRowsOf`). Dropped with the rows.
    */
   private readonly stamped = new Map<string, readonly OutputFileRow[]>()
-  private readonly racy = new Map<string, ReadonlyMap<string, StampedRow>>()
+  /** Rows found in their own second on a whole-second file system, until `takeYoung`. */
+  private readonly young = new Map<string, ReadonlyMap<string, StampedRow>>()
   /**
    * The rows a save just committed, by hash, until its stamps take them: the
    * read back cost ~50 µs a save on a cold run's main thread (0.4 s at
@@ -314,6 +310,7 @@ export class OutputIndex {
       this.pendingStamps.delete(h)
       this.pendingDirs.delete(h)
       this.stamped.delete(h)
+      this.young.delete(h)
     }
     const { test, params } = inHashes(hashes)
     this.db.prepare(`DELETE FROM output_stamps WHERE entry_hash ${test}`).run(...params)
@@ -341,6 +338,7 @@ export class OutputIndex {
     this.savingAt.delete(hash)
     this.pendingStamps.delete(hash)
     this.stamped.delete(hash)
+    this.young.delete(hash)
     this.deleteOutputFiles.run(hash)
     this.deleteStamps.run(hash)
     let bytes = 0
@@ -755,8 +753,8 @@ export class OutputIndex {
    * restore left the tree equal to the entry. `dated` holds the mtime a restore
    * left each file with. A file whose size, mode or mtime differs, or whose
    * whole-second ctime is still racy, stays unstamped, so a later write is
-   * never vouched for; `takeRacy` answers those, by their bytes' hash, for this
-   * run's own checks: no dependant of a task just built was saved there. Written with the
+   * never vouched for; `takeYoung` answers those for this run's own
+   * checks: no dependant of a task just built was saved there. Written with the
    * snapshots in one transaction. `seen`: on a share whose times move by themselves, `seenOutputs`' answer.
    */
   recordOutputStamps(
@@ -776,8 +774,7 @@ export class OutputIndex {
     }
     const rows = current ?? this.rowsOf(hash)
     const stamps = new Map<string, [number, number, number]>()
-    // Young on a whole-second file system: this run's own checks only (`vouch`).
-    const racy = new Map<string, StampedRow>()
+    const young = new Map<string, StampedRow>()
     const now = Date.now()
     for (const e of rows) {
       if (e.path.endsWith('/') || e.mode === LINK_MODE) continue
@@ -797,17 +794,15 @@ export class OutputIndex {
           // gets no stamp; a sub-second ctime is trusted.
           if (!inItsSecond(s, now))
             stamps.set(e.path, [s.ino, Math.floor(s.ctimeMs), Math.floor(s.mtimeMs)])
-          else {
-            const row = racyRow(e, abs, s, seen?.get(abs)?.digest)
-            if (row !== undefined) racy.set(e.path, row)
-          }
+          else young.set(e.path, youngRow(e, s, seen?.get(abs)?.digest))
         }
       } catch {
         // gone: left unstamped
       }
     }
     if (stamps.size > 0) this.pendingStamps.set(hash, stamps)
-    if (racy.size > 0) this.racy.set(hash, racy)
+    this.young.delete(hash)
+    if (young.size > 0) this.young.set(hash, young)
     this.stamped.set(
       hash,
       rows.map((r): StampedRow => {
@@ -840,11 +835,25 @@ export class OutputIndex {
     return alike ? saved.rows : undefined
   }
 
-  /** The rows `recordOutputStamps` found in their own second, by path, once: `vouch` them when the entry holds their bytes. */
-  takeRacy(hash: string): ReadonlyMap<string, StampedRow> | undefined {
-    const racy = this.racy.get(hash)
-    this.racy.delete(hash)
-    return racy
+  /**
+   * The rows `recordOutputStamps` found in their own second, once, as stamped
+   * then and with their bytes' hash now. `vouch` them when the entry holds
+   * those bytes: a same-size rewrite in that second keeps every stat field.
+   */
+  takeYoung(
+    hash: string,
+    projectDir: string,
+    workspaceRoot: string,
+  ): ReadonlyMap<string, StampedRow> | undefined {
+    const young = this.young.get(hash)
+    if (young === undefined) return undefined
+    this.young.delete(hash)
+    const out = new Map<string, StampedRow>()
+    for (const [rel, r] of young) {
+      const racyDigest = digestOrAbsent(rowPath(rel, projectDir, workspaceRoot), r.size)
+      if (racyDigest !== undefined) out.set(rel, { ...r, racyDigest })
+    }
+    return out
   }
 
   /** Hold `hash`'s `rows` as this run's checks ask them. */
@@ -895,7 +904,10 @@ export class OutputIndex {
         !datedAt(s, r.mtimeMs)
       )
         return r
-      if (inItsSecond(s, now)) return racyRow(r, abs, s) ?? r
+      if (inItsSecond(s, now)) {
+        const racyDigest = digestOrAbsent(abs, s.size)
+        return racyDigest === undefined ? r : { ...youngRow(r, s), racyDigest }
+      }
       return {
         ...r,
         ino: s.ino,
