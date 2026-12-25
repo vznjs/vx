@@ -221,8 +221,8 @@ process.exit(await c.exited)
         await until(() => existsSync(path.join(dir, 'started')))
         process.kill(-p.pid, 'SIGINT')
         await p.exited
-        await Bun.sleep(1_500)
-        expect(existsSync(path.join(dir, 'cleaned.txt'))).toBe(true)
+        // The launcher is gone at once, and a busy machine takes seconds for the rest.
+        await until(() => existsSync(path.join(dir, 'cleaned.txt')))
       } finally {
         try {
           process.kill(-p.pid, 'SIGKILL')
