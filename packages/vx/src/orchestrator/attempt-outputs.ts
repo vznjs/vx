@@ -30,6 +30,7 @@ import {
   writeIndexBlobs,
   broughtByGit,
   ofACommit,
+  storedOids,
   liesAsRecorded,
   recordedByGit,
   stagedOnly,
@@ -1979,35 +1980,62 @@ export class OutputGuard {
   }
 
   /**
-   * A committed output that holds git's own bytes, written under the lock a
-   * git command still holds. A checkout writes all its files first and its
-   * index last, so until then nothing tells its file from one the command
-   * wrote alike: the index is waited for, and one that never comes
+   * An output that holds bytes of git's, of this branch or another, written
+   * under the lock a git command still holds. A checkout writes all its files
+   * first and its index last, so until then nothing tells its file from one
+   * the command wrote alike: the index is waited for, and one that never comes
    * (`git commit -a`, its editor open) leaves the file git's.
    */
   private async beingPutBack(): Promise<string | undefined> {
-    const { gitFilesCache: git, cache } = this.args.run
-    if (this.starts === undefined || this.starts.size === 0) return undefined
+    const { workspaceRoot, gitFilesCache: git, cache } = this.args.run
+    if (this.starts === undefined) return undefined
     const locked = indexTaken(git)
     if (locked === undefined) return undefined
+    const index = git!.indexNow()?.id
+    // The kernel's clock ticks up to 10 ms behind.
+    const under = (st: Stats): boolean => st.ctimeMs >= locked.at - 10 && st.ctimeMs <= locked.until
     let back: string | undefined
+    const made = new Map<string, Stats>()
     for (const [abs, { at, git: held, now }] of this.starts) {
       const st = heldStat(abs)
-      // The kernel's clock ticks up to 10 ms behind.
-      if (st === undefined || identityOf(st) === at || st.ctimeMs < locked.at - 10) continue
-      if (st.ctimeMs > locked.until) continue
+      if (st === undefined || identityOf(st) === at || !under(st)) continue
       const is = await cache.memo.hashFile(abs).catch(() => undefined)
-      if (is === undefined || (is !== held && is !== now)) continue
-      back = abs
-      break
+      if (is === undefined) continue
+      if (is === held || is === now) back ??= abs
+      else made.set(abs, st)
     }
+    for (const abs of [...(await this.outputsNow()), ...(await this.wsOutputsNow())]) {
+      if (this.starts.has(abs)) continue
+      const st = heldStat(abs)
+      if (st !== undefined && under(st)) made.set(abs, st)
+    }
+    let theirs = await this.heldByACommit(made)
+    back ??= theirs[0]
     if (back === undefined) return undefined
     const until = Date.now() + INDEX_WAIT_MS
     while (git!.indexLocked()?.at === locked.at) {
       if (Date.now() > until) return back
       await Bun.sleep(20)
     }
-    return undefined
+    theirs = theirs.filter((abs) => {
+      const st = heldStat(abs)
+      return st !== undefined && identityOf(st) === identityOf(made.get(abs)!)
+    })
+    // A switch that was stopped writes no index, and leaves the files it laid.
+    if (git!.indexNow()?.id === index) return theirs[0]
+    return writtenByGit(workspaceRoot, new Map(theirs.map((abs) => [abs, undefined])))
+  }
+
+  /** The ones of `files` whose version, as git would store it, some commit holds. */
+  private async heldByACommit(files: ReadonlyMap<string, Stats>): Promise<string[]> {
+    const { workspaceRoot, runStartedAtMs, cache } = this.args.run
+    if (files.size === 0) return []
+    const oids = storedOids([...files].filter(([, st]) => st.isFile()).map(([abs]) => abs))
+    for (const abs of files.keys()) {
+      const oid = oids.get(abs) ?? (await cache.memo.hashFile(abs).catch(() => undefined))
+      if (oid !== undefined) oids.set(abs, oid)
+    }
+    return [...ofACommit(workspaceRoot, oids, runStartedAtMs)]
   }
 
   /**

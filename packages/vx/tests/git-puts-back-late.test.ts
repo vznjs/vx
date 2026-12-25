@@ -2,7 +2,7 @@
 // and wait for their saves: git's old files were saved as the new build. A
 // `rm -rf packages/*/dist` then left apps saved that found no library.
 
-import { rmSync } from 'node:fs'
+import { existsSync, rmSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { afterEach, expect, it, mock, spyOn } from 'bun:test'
 import { Cache } from '../src/cache/index.js'
@@ -11,6 +11,7 @@ import { run } from '../src/index.js'
 import { OutputGuard } from '../src/orchestrator/attempt-outputs.js'
 import { adder, at, build, freshEach, HIT, list, root, TIMEOUT } from './helpers/committed-adder.js'
 import { writeLocalWorkspace } from './helpers/local-workspace.js'
+import { vxSync } from './helpers/vx.js'
 import { git } from './helpers/workspace.js'
 
 freshEach()
@@ -34,6 +35,114 @@ it(
     await rm(at('.git/index.lock'))
     expect(build()).not.toMatch(HIT)
     expect(await list()).toBe('b')
+  },
+  TIMEOUT,
+)
+
+/** The build waits for `theirs` in `page`; git writes `zslow` after `out`, and takes two seconds over it. */
+async function slowOther(page: string, after = ''): Promise<void> {
+  // The pause: what the command wrote is no more taken for git's.
+  await adder(
+    '',
+    `mkdir -p out; cat src/a.txt > out/list; if [ -f .tgit ]; then rm .tgit; sleep 0.2; touch .tup; until grep -qs theirs ${page}; do sleep 0.01; done; ${after} fi`,
+  )
+  await Bun.write(at('.gitattributes'), 'zslow filter=slow\n')
+  await Bun.write(at('zslow'), 'ours\n')
+}
+
+function commit(message: string): void {
+  git(root, 'add', '-A')
+  git(root, 'commit', '-q', '-m', message)
+}
+
+async function theirs(page: string): Promise<void> {
+  await Bun.write(at(page), 'theirs\n')
+  await Bun.write(at('zslow'), 'theirs\n')
+  commit('theirs')
+}
+
+/** Whether a build is saved that ends while `git switch other` still writes. */
+async function savedMeanwhile(stop = false): Promise<boolean> {
+  await rm(at('.vx/cache'), { recursive: true, force: true })
+  await Bun.write(at('.tgit'), '')
+  const built = run({ cwd: root, tasks: ['build'], log: quiet, handleSignals: false })
+  while (!existsSync(at('.tup'))) await Bun.sleep(5)
+  const switched = Bun.spawn({
+    cmd: ['git', '-c', 'filter.slow.smudge=sleep 2; cat', 'switch', '-q', 'other'],
+    cwd: root,
+  })
+  if (stop) {
+    await Bun.sleep(1000)
+    switched.kill('SIGINT')
+  }
+  const r = await built
+  expect(r.outcomes.map((o) => o.status)).toEqual(['success'])
+  expect((await switched.exited) === 0).toBe(!stop)
+  return r.outcomes[0]!.cache?.saved === true
+}
+
+it.each([
+  ['version of a page', 'out/list'],
+  ['own page', 'out/theirs'],
+])(
+  "another branch's %s, laid by a switch that still goes on, is not saved",
+  async (_, page) => {
+    await slowOther(page)
+    build()
+    commit('built')
+    git(root, 'switch', '-q', '-c', 'other')
+    await theirs(page)
+    git(root, 'switch', '-q', '-')
+    expect(await savedMeanwhile()).toBe(false)
+    git(root, 'switch', '-q', '-')
+    build()
+    expect(await list()).toBe('a')
+    expect(existsSync(at('out/theirs'))).toBe(false)
+  },
+  TIMEOUT,
+)
+
+it(
+  "another branch's page is not saved where this branch has no output in git",
+  async () => {
+    await slowOther('out/theirs')
+    vxSync(root, ['lock'])
+    git(root, 'rm', '-rq', 'out')
+    commit('none built')
+    git(root, 'switch', '-q', '-c', 'other')
+    await theirs('out/theirs')
+    git(root, 'switch', '-q', '-')
+    expect(await savedMeanwhile()).toBe(false)
+  },
+  TIMEOUT,
+)
+
+it(
+  "another branch's page is not saved when the switch is stopped before its end",
+  async () => {
+    // Its own page, alike, under git's lock too: that one is no answer for the other.
+    await slowOther('out/theirs', 'cat src/a.txt > out/list;')
+    build()
+    commit('built')
+    git(root, 'switch', '-q', '-c', 'other')
+    await theirs('out/theirs')
+    git(root, 'switch', '-q', '-')
+    expect(await savedMeanwhile(true)).toBe(false)
+  },
+  TIMEOUT,
+)
+
+it(
+  "another branch's page is not saved when git stores it by other bytes than it lays",
+  async () => {
+    await slowOther('out/theirs')
+    await Bun.write(at('.gitattributes'), 'zslow filter=slow\nout/theirs text eol=crlf\n')
+    build()
+    commit('built')
+    git(root, 'switch', '-q', '-c', 'other')
+    await theirs('out/theirs')
+    git(root, 'switch', '-q', '-')
+    expect(await savedMeanwhile()).toBe(false)
   },
   TIMEOUT,
 )

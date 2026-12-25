@@ -5101,13 +5101,27 @@ export function ofACommit(
         .filter(([, oid]) => fetched || born(oid) < since),
     )
     if (oidOf.size === 0) continue
-    // `:<mode> <mode> <oid> <oid> <status>\0<path>\0`
+    // One git never stored is in no commit: no walk of the history for a build's own files.
+    const known = Bun.spawnSync({
+      cmd: [executablePath('git'), 'cat-file', '--batch-check=%(objecttype)'],
+      env: { ...listingEnv(dir, workspaceRoot), GIT_NO_LAZY_FETCH: '1' },
+      cwd: dir,
+      stdin: Buffer.from([...oidOf.values()].map((oid) => `${oid}\n`).join('')),
+      stdout: 'pipe',
+      stderr: 'ignore',
+    })
+    if (known.exitCode === 0) {
+      const types = known.stdout.toString().split('\n')
+      for (const [i, abs] of [...oidOf.keys()].entries()) if (types[i] !== 'blob') oidOf.delete(abs)
+      if (oidOf.size === 0) continue
+    }
+    // `-m`: what a merge alone holds. `:<mode> <mode> <oid> <oid> <status>\0<path>\0`
     const fields = ask(
       gitOf(
         dir,
         [...oidOf.keys()],
         ...['log', '--all', '--format=', '--raw', '--no-abbrev', '--no-renames', '--relative'],
-        ...['-z', ...[...new Set(oidOf.values())].map((oid) => `--find-object=${oid}`)],
+        ...['-m', '-z', ...[...new Set(oidOf.values())].map((oid) => `--find-object=${oid}`)],
       ),
     ).split('\0')
     const held = new Set<string>()
