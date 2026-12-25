@@ -136,6 +136,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   enumeratedAtMs: number | undefined
   noteGitMarks(root: string): Promise<void> | undefined
   switchedSince(sinceMs: number, dir: string): boolean
+  submoduleSwitchedSince(sinceMs: number): boolean
   awaySince(sinceMs: number, dir: string): { from: number; to: number } | undefined
   ignoredOutputs: ReadonlySet<string>
   outputLinks: readonly string[]

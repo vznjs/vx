@@ -1,5 +1,6 @@
 // A file a submodule commits under a task's outputs is the user's: no clean
 // deletes it and no hit writes over it, whichever way the run was asked for.
+// And what git does inside a submodule while a build reads it.
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -240,6 +241,72 @@ it(
     await Bun.write(at('packages/a/src/x'), 'y\n')
     expect(run('a#build')).not.toContain('is not retried')
     expect(await read('docs/api.md')).toBe('y\n')
+  },
+  TIMEOUT,
+)
+
+// The command stands in for the person who runs git in the submodule meanwhile.
+for (const [what, away, back] of [
+  ['a branch switched and back', 'git switch -q feature', 'git switch -q -'],
+  ['a stash popped and put back', 'git stash pop -q', 'git stash -qu'],
+] as const)
+  it(
+    `a build that read the files of ${what} inside a submodule is not saved`,
+    async () => {
+      const command = `mkdir -p dist; if [ -f .git/go ]; then ${away}; cat src/*.txt > dist/o; ${back}; else cat src/*.txt > dist/o; fi`
+      await repoAt('packages/a', {
+        'package.json': '{"name":"a"}',
+        '.gitignore': 'dist/\n',
+        'src/a.txt': 'one\n',
+        'vx.config.mjs': task(command, `{ files: ['dist/**'] }`),
+      })
+      const sub = at('packages/a')
+      git(sub, 'switch', '-q', '-c', 'feature')
+      await Bun.write(at('packages/a/src/b.txt'), 'theirs\n')
+      git(sub, 'add', '-A')
+      git(sub, 'commit', '-q', '-m', 'feature')
+      git(sub, 'switch', '-q', '-')
+      await Bun.write(at('packages/a/src/b.txt'), 'theirs\n')
+      git(sub, 'stash', '-qu')
+      await commitAll()
+      await Bun.write(at('packages/a/.git/go'), '')
+      // Past the moment in which a move may be one from before the run.
+      await Bun.sleep(100)
+      expect(run('a#build')).toContain('not saved')
+      await rm(at('packages/a/.git/go'))
+      expect(run('a#build')).toMatch(/local 1↑/)
+      expect(await read('packages/a/dist/o')).toBe('one\n')
+      expect(run('a#build')).toMatch(/local 1✓/)
+    },
+    TIMEOUT,
+  )
+
+/** A submodule at `rel` whose branch `feature` has one file more. */
+async function subWithFeature(rel: string): Promise<void> {
+  await repoAt(rel, { 'src/a.txt': 'one\n' })
+  git(at(rel), 'switch', '-q', '-c', 'feature')
+  await Bun.write(at(`${rel}/src/b.txt`), 'theirs\n')
+  git(at(rel), 'add', '-A')
+  git(at(rel), 'commit', '-q', '-m', 'feature')
+  git(at(rel), 'switch', '-q', '-')
+}
+const away = (rel: string): string =>
+  `git -C ${rel} switch -q feature; cat ${rel}/src/*.txt > dist/o; git -C ${rel} switch -q -`
+
+it(
+  'a branch switched and back is seen in a submodule below a package whose own folder moved too',
+  async () => {
+    await subWithFeature('packages/a/vendor/ui')
+    await Bun.write(at('packages/a/package.json'), '{"name":"a"}')
+    await Bun.write(at('.gitignore'), '.vx/cache/\ndist/\n')
+    await Bun.write(
+      at('packages/a/vx.config.mjs'),
+      `export default { tasks: { build: { exec: { command: 'mkdir -p dist; ${away('vendor/ui')}' },
+         inputs: { files: ['**'] }, outputs: { files: ['dist/**'] }, cache: true } } }`,
+    )
+    await commitAll()
+    await Bun.sleep(100)
+    expect(run('a#build')).toContain('not saved')
   },
   TIMEOUT,
 )

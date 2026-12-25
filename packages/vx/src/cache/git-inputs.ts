@@ -1257,6 +1257,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   switchedSince(sinceMs: number, dir: string): boolean {
     const { marks } = this
     if (marks === undefined) return false
+    const nested = nestedRepoOf(dir, marks.root)
+    if (nested !== undefined && headMovedIn(nested, sinceMs)) return true
     const size = marks.tables ? -1 : sizeOf(marks.log)
     let at: number | string = size
     if (marks.size < 0 || size < marks.size) {
@@ -1279,6 +1281,12 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     if (files === 'all') return true
     const rel = relPosix(marks.root, dir)
     return files.some((f) => rel === '' || f.startsWith(`${rel}/`))
+  }
+
+  /** The same of any submodule, wherever it lies. */
+  submoduleSwitchedSince(sinceMs: number): boolean {
+    for (const link of this.gitlinks) if (headMovedIn(link, sinceMs)) return true
+    return false
   }
 
   /**
@@ -3004,6 +3012,19 @@ function nestedRepoOf(dir: string, workspaceRoot: string): string | undefined {
   for (let at = dir; at.startsWith(workspaceRoot + path.sep); at = path.dirname(at))
     if (existsSync(path.join(at, '.git'))) return at
   return undefined
+}
+
+/**
+ * Whether git may have written files since in the repository at `repo`, one
+ * nested in the workspace's. Without a log of `HEAD`, a switch still writes
+ * `HEAD`, a stash its ref and a reset `ORIG_HEAD`. A commit counts too.
+ */
+function headMovedIn(repo: string, sinceMs: number): boolean {
+  const at = gitFolderOf(repo)
+  return ['logs/HEAD', 'reftable/tables.list', 'HEAD', 'refs/stash', 'ORIG_HEAD'].some((file) => {
+    const ms = lstatOrAbsent(path.join(at, file))?.ctimeMs
+    return ms !== undefined && ms >= sinceMs - racyWindowMs(ms, FILE_HASH_RACY_MS)
+  })
 }
 
 /**
