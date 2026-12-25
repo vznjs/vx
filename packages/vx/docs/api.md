@@ -892,6 +892,7 @@ export interface ExecuteRequest {
   readonly signal?: AbortSignal
   readonly liveChildren?: Set<ReturnType<typeof Bun.spawn>>
   readonly onSpawn?: (pid: number) => void
+  readonly beforeSpawn?: () => Promise<void>
   readonly sandbox?: ExecuteSandbox
   readonly terminal?: true
   readonly servers?: readonly ServerSpec[]
@@ -3340,6 +3341,7 @@ export interface SandboxedRunArgs {
   onStderr?: (chunk: string) => void
   liveChildren?: Set<ReturnType<typeof Bun.spawn>>
   onSpawn?: (pid: number) => void
+  beforeSpawn?: () => Promise<void>
   signal?: AbortSignal
   timeoutMs?: number
   capture?: CaptureConfig

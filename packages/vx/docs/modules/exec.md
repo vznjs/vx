@@ -609,6 +609,9 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   `liveChildren?`, `onSpawn?` (an executor that runs the command as a
   process on this machine calls it with the pid, so a telemetry sink can
   sample the tree's CPU and memory; absent when nothing samples),
+  `beforeSpawn?` (awaited once all is ready, right before a command that
+  runs in this checkout starts: vx looks once more at the committed outputs
+  a user may have saved while a sandbox was built),
   `sandbox?: ExecuteSandbox`, `terminal?: true` (the
   task holds vx's terminal, `exec.interactive` on a TTY: its stdio is
   vx's own and the callbacks hear nothing; placement hands such a task

@@ -101,6 +101,8 @@ export interface SandboxedRunArgs {
   liveChildren?: Set<ReturnType<typeof Bun.spawn>>
   /** See `RunOptions.onSpawn`. */
   onSpawn?: (pid: number) => void
+  /** See `ExecuteRequest.beforeSpawn`. */
+  beforeSpawn?: () => Promise<void>
   /** `ExecuteRequest.signal`: once aborted, the tracer retry spawns nothing. */
   signal?: AbortSignal
   /** See `RunOptions.timeoutMs` — SIGTERM the child after this many ms. */

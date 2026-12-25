@@ -69,6 +69,7 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
     (m.inputs.described !== undefined && m.inputs.described.hash !== m.hash) ||
     (m.inputs.inputs?.folded !== undefined &&
       (await args.run.closure?.moved(args, m.inputs.inputs.folded, false)) !== undefined)
+  const lookAgain = local ? m.guard.lookAgain : undefined
   const base: ExecuteRequest = {
     taskId: node.id,
     ...(m.attempt > 1 ? { attempt: m.attempt } : {}),
@@ -98,6 +99,7 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
           },
         }
       : {}),
+    ...(lookAgain !== undefined ? { beforeSpawn: lookAgain } : {}),
     ...(policy.timeout !== undefined ? { timeoutMs: policy.timeout } : {}),
     ...(m.inputs.inputs !== undefined ? { inputs: m.inputs.inputs } : {}),
     ...(!local && m.inputs.inputs === undefined && node.config.inputs !== undefined

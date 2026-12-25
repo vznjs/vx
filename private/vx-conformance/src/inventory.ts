@@ -611,6 +611,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'sandbox-request',
     'sandbox-run-direct.unsafe',
     'sandbox-runtime.unsafe',
+    'sandbox-save-before-start.unsafe',
     'sandbox-scratch-probe.unsafe',
     'sandbox-session-guard.unsafe',
     'sandbox-signal-notice.unsafe',

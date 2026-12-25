@@ -52,6 +52,20 @@ describe('localExecutor', () => {
     expect(res.violations).toEqual([])
   })
 
+  it('awaits beforeSpawn before the command starts', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'vx-before-'))
+    try {
+      const beforeSpawn = async (): Promise<void> => {
+        await Bun.sleep(5)
+        await Bun.write(path.join(dir, 'f'), 'there')
+      }
+      const res = await localExecutor().execute(req({ command: 'cat f', cwd: dir, beforeSpawn }))
+      expect(res.stdout).toBe('there')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('appends forwardArgs to the command line, shell-quoted', async () => {
     // runCommand appends the args shell-quoted (`withForwardArgs`,
     // src/exec/runner.ts), so the args reach printf as two

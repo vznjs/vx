@@ -1458,6 +1458,9 @@ miss so keyed first writes the start back, dated before every input as
 `make` judges by file times, so the entry under that key is what those
 inputs make. A staged or committed edit still moves the key, and a hand
 edit keys by its bytes and is never written back.
+A save after the key was taken is kept too, and the result is not saved: vx
+looks at these files once more as the command is about to start, since
+building its sandbox takes up to half a second.
 Whose bytes they are, a run or a restore notes for each such file it
 wrote (`.vx/cache/committed/`: inode, ctime and a hash of the bytes, so
 `git stash pop`, a `touch` or a copied checkout changes nothing). An
