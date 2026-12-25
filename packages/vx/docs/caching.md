@@ -1190,6 +1190,9 @@ however deep: a bundler reads its dependency's `dist` and what that imports,
 two and three packages down, where the save checked one. A task ordered
 between, which rewrites those files in contract, moves nothing.
 
+So is one a folder or link of which was swapped for another and put back:
+the files keep their times, the folder's rename and the link's own date tell.
+
 A run killed before that sweep (`kill -9`, a machine gone) leaves entries
 nothing looked at a last time. They are marked in the store as they are
 saved, and no other run takes a marked entry until its run has passed it. The

@@ -71,6 +71,7 @@ import {
 import {
   bytesDigest,
   LINK_MODE,
+  linkRelaid,
   notePacked,
   readDigest,
   type OutputFileRow,
@@ -496,6 +497,7 @@ export async function planArtifact(args: PackArgs): Promise<ArtifactPlan> {
     const tmp = `${f.abs}.vx-link-${process.pid}-${Math.random().toString(36).slice(2)}`
     await symlink(f.link, tmp)
     await rename(tmp, f.abs)
+    linkRelaid(f.abs)
   }
   // In the outputs' order, not as each stat settled: one tree, one artifact.
   const regular: Array<Exclude<(typeof files)[number], { link: string }>> = []

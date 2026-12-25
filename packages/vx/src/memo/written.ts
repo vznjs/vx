@@ -20,23 +20,39 @@ export function writtenMs(file: string, st: Stats): number {
   }
 }
 
+const relaid = new Map<string, number>()
+
+/** A save laid the link at `file` again in its relative form: its new ctime is vx's own. */
+export function linkRelaid(file: string): void {
+  const st = lstatOrAbsent(file)
+  if (st !== undefined) relaid.set(file, st.ctimeMs)
+}
+
+/** The ctime `linkRelaid` noted of `file`. */
+export const linkRelaidMs = (file: string): number | undefined => relaid.get(file)
+
 /**
  * When `dir` or a folder above it was last renamed, or 0: a rename moves a
  * folder's ctime and leaves its mtime, where a file made or removed in it
- * moves both. `seen` holds each folder's answer.
+ * moves both. `seen` holds each folder's answer; `look`, for a caller that
+ * looks at the folders too.
  */
-export function folderMovedMs(dir: string, seen: Map<string, number>): number {
+export function folderMovedMs(
+  dir: string,
+  seen: Map<string, number>,
+  look: (dir: string) => Stats | undefined = lstatOrAbsent,
+): number {
   let at = seen.get(dir)
   if (at !== undefined) return at
   const above = path.dirname(dir)
-  at = above === dir ? 0 : folderMovedMs(above, seen)
-  const st = lstatOrAbsent(dir)
+  at = above === dir ? 0 : folderMovedMs(above, seen, look)
+  const st = look(dir)
   // A rename writes the folder it happens in too: a chmod, `cp -a x/. .` or an
   // unpacked archive's date moves the ctime alone.
   if (
     st !== undefined &&
     st.ctimeMs > st.mtimeMs &&
-    (lstatOrAbsent(above)?.mtimeMs ?? 0) + FS_CLOCK_TICK_MS >= st.ctimeMs
+    (look(above)?.mtimeMs ?? 0) + FS_CLOCK_TICK_MS >= st.ctimeMs
   )
     at = Math.max(at, st.ctimeMs)
   seen.set(dir, at)
