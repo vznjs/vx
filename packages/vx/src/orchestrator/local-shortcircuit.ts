@@ -41,7 +41,7 @@
 //     project, which is the old graph-wide rule. Excluded tasks still get
 //     an exec-tier probe reuse entry so there's no double work.
 
-import { normalizeGlob, relPosix, span, staticPrefix } from '../util/index.js'
+import { relPosix, span } from '../util/index.js'
 import {
   type CacheEntry,
   type CacheLayer,
@@ -54,12 +54,20 @@ import {
   earlyKeysLate,
   lateAbove,
   foldersAbove,
+  headsOf,
   literalPrefix,
   rederiveKeys,
   type StableKey,
   topoOrder,
 } from './stable-keys.js'
-import { readRunDelta, readRunKeys, runKeysToken, writeRunDelta, writeRunKeys } from './run-keys.js'
+import {
+  readRunDelta,
+  readRunKeys,
+  runKeysToken,
+  stillNamed,
+  writeRunDelta,
+  writeRunKeys,
+} from './run-keys.js'
 import { earlyHashCache, type HashCache, type UpfrontGroupKey } from './task-hash.js'
 import { getContext } from './remote-prefetch.js'
 
@@ -228,7 +236,9 @@ async function classify(args: ShortCircuitArgs): Promise<ShortCircuit> {
           uncached: [...uncachedKeys.keys()],
         }
       }
-      if (at !== undefined) {
+      // A task no token names is derived again next run whatever a row says of it.
+      const moved = at?.token !== undefined || delta?.edited !== false
+      if (at !== undefined && moved && stillNamed(args, at)) {
         writeRunKeys(args, at, { stableKeys, uncachedKeys })
         writeRunDelta(args, at, derivation)
       }
@@ -368,13 +378,10 @@ export function restoreTierExclusions(
   const prefixes: string[] = []
   let everything = false
   for (const node of nodes.values()) {
-    for (const raw of node.config.outputs?.workspaceFiles ?? []) {
-      // A `!` entry needs no skip: its prefix (`!gen`) names no directory,
-      // so it excludes nothing.
-      const glob = normalizeGlob(raw)
-      const prefix = staticPrefix(glob)
-      if (prefix === '.' || prefix === '' || prefix === '/') everything = true
-      else prefixes.push(prefix.replace(/^\.\//, ''))
+    // Less the `!` entries, which write nothing: `!**\/*.map` named the whole root.
+    for (const head of headsOf(node.config.outputs?.workspaceFiles)) {
+      if (head === '') everything = true
+      else prefixes.push(head)
     }
   }
   const out = new Set<string>()

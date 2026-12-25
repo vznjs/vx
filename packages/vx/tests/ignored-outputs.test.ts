@@ -108,6 +108,33 @@ describe('an output git ignores is no overlap', () => {
     }, 30_000)
   }
 
+  // Next.js's shape: the `!` read as an output of its own, so every `**/*`
+  // task beside the build waited for it, on a warm run too.
+  it.each([
+    ["'!dist/cache/**'", ''],
+    ["'!**/*.map'", 'coverage/**'],
+  ])(
+    'keys up front, unchanged by the build, where its outputs say %s',
+    async (back, own) => {
+      const { root, app } = await fixture({ '.gitignore': 'dist/\ncoverage/\n' })
+      try {
+        await writeFile(
+          path.join(app, 'vx.config.mjs'),
+          config
+            .replace("['**/dist/**']", `['dist/**', ${back}]`)
+            .replace(
+              'outputs: { files: [] }',
+              `outputs: { files: [${own === '' ? '' : `'${own}'`}] }`,
+            ),
+        )
+        await keyedTheSameAcrossTheBuild(root)
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+    30_000,
+  )
+
   it('CONTROL: with nothing ignored the rule refuses the reader', async () => {
     const { root } = await fixture({})
     try {

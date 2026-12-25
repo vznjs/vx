@@ -328,6 +328,7 @@ async function taskHash(args: ComputeHashArgs): Promise<string> {
     }
     const ahead = listAhead(args)
     if (ahead !== undefined) await ahead
+    await settleBehind(args)
     const folds = args.captureInto === undefined ? args.hashCache?.folds : undefined
     const token = folds === undefined ? undefined : tokenOf(args)
     if (folds === undefined || token === undefined) return await derive()
@@ -405,6 +406,7 @@ export async function keyOrDescribe(
   if (isKeyless(args.node.config)) return { hash: keylessHash(args.node.id) }
   const ahead = listAhead(args)
   if (ahead !== undefined) await ahead
+  await settleBehind(args)
   const folds = args.hashCache?.folds
   const { captureInto: _rows, ...unrowed } = args
   const token = folds === undefined ? undefined : tokenOf(unrowed)
@@ -1111,6 +1113,14 @@ export function forkHashCache(hashCache: HashCache): HashCache {
   return fork
 }
 
+/**
+ * The files still on their way that this key reads behind a link are here. Before
+ * its files token too, which names one that is not there yet as absent.
+ */
+async function settleBehind(args: ComputeHashArgs): Promise<void> {
+  await args.trailing?.settleBehindLinks(args.node, args.workspaceRoot, () => upstreamOf(args))
+}
+
 async function resolveKeyInput(
   args: ComputeHashArgs,
   skipFiles = false,
@@ -1121,8 +1131,7 @@ async function resolveKeyInput(
   held?: ReadonlyMap<string, string>
 }> {
   const cfg = args.node.config
-  if (!skipFiles)
-    await args.trailing?.settleBehindLinks(args.node, args.workspaceRoot, () => upstreamOf(args))
+  if (!skipFiles) await settleBehind(args)
   const resolved = await resolveInputs({
     ...inputsArgs(args),
     ...(skipFiles ? { skipFiles } : {}),

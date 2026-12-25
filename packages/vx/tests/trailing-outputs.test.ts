@@ -7,9 +7,9 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'bun:test'
-import { Cache, type ListedAtStart } from '../src/cache/index.js'
+import { Cache, GitFilesCache, type ListedAtStart } from '../src/cache/index.js'
 import type { TaskNode } from '../src/graph/index.js'
-import { computeTaskHash } from '../src/orchestrator/task-hash.js'
+import { computeTaskHash, createHashCache } from '../src/orchestrator/task-hash.js'
 import { lateKeys, trailable, TrailingOutputs } from '../src/orchestrator/trailing-outputs.js'
 import { localWorkspaceSource } from './helpers/local-workspace.js'
 import { pluginSource } from './helpers/plugin.js'
@@ -163,7 +163,10 @@ describe('TrailingOutputs', () => {
 // `out/current -> ../gen`, and the key folded `gen` before its files came, the
 // same for every source of them.
 describe('a key taken while files are still coming', () => {
-  const taken = async (glob: string): Promise<{ early: string; late: string; waited: boolean }> => {
+  const taken = async (
+    glob: string,
+    remembered = false,
+  ): Promise<{ early: string; late: string; waited: boolean }> => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'vx-late-key-'))
     Bun.spawnSync(['git', 'init', '-q'], { cwd: root })
     await mkdir(path.join(root, 'out'))
@@ -185,16 +188,40 @@ describe('a key taken while files are still coming', () => {
       taskName: 'link',
       config: { exec: { command: 'x' }, outputs: { files: ['out/**'] } },
     }
-    const key = (trailing?: TrailingOutputs): Promise<string> =>
-      computeTaskHash({
+    const rows = new Map<string, string>()
+    const key = async (trailing?: TrailingOutputs): Promise<string> => {
+      const gitFilesCache = new GitFilesCache()
+      if (remembered) {
+        const listed = ['out/page']
+        gitFilesCache.set(root, listed)
+        gitFilesCache.noteFilesDigest(root, listed, () => 'digest')
+      }
+      return computeTaskHash({
         node: n,
         upstream: [{ node: link, status: 'success', exitCode: 0, durationMs: 0, hash: 'h' }],
         workspaceRoot: root,
         cache,
         nestedProjectDirs: [],
         trailing,
+        ...(remembered
+          ? {
+              gitFilesCache,
+              hashCache: createHashCache({
+                lastKeys: () => new Map(),
+                get: (id, probe) => rows.get(`${id}\0${probe}`),
+                set: (id, probe, k) => void rows.set(`${id}\0${probe}`, k),
+                held: () => rows.size > 0,
+              }),
+            }
+          : {}),
       })
+    }
     try {
+      // Its key with the files not there, as an earlier look remembered it.
+      if (remembered) {
+        await key()
+        expect(rows.size).toBe(1)
+      }
       let landed = false
       const trailing = new TrailingOutputs()
       trailable(
@@ -229,6 +256,10 @@ describe('a key taken while files are still coming', () => {
       const { early, late, waited } = await taken(glob)
       expect([early, waited]).toEqual([late, true])
     })
+  it('waits for them where their absence is remembered', async () => {
+    const { early, late, waited } = await taken('out/current/x', true)
+    expect([early, waited]).toEqual([late, true])
+  })
   it('waits for none where it reads no link', async () => {
     const { early, late, waited } = await taken('out/page')
     expect([early, waited]).toEqual([late, false])
