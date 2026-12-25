@@ -21,6 +21,8 @@ import { afterEach, beforeEach, describe, expect, it, setSystemTime, spyOn } fro
 import { Cache } from '../src/cache/index.js'
 import { lockfileClaim } from '../src/index.js'
 import { measureFsClockLag, racyWindowMs, setFsClockLag } from '../src/memo/fs-clock.js'
+import type { OutputIndex } from '../src/memo/output-index.js'
+import { outputHeld } from '../src/orchestrator/input-recheck.js'
 import { movedInput } from '../src/orchestrator/task-hash.js'
 import { FingerprintWatch } from '../src/orchestrator/fingerprint-watch.js'
 import { readClaimedFiles } from '../src/workspace/index.js'
@@ -216,6 +218,82 @@ describe('a whole-second stamp', () => {
     } finally {
       ;(fs.statSync as unknown as { mockRestore(): void }).mockRestore()
     }
+  })
+
+  it("stamps a cached task's output in the second it was written, for its own run", async () => {
+    // An app starts right after its library ends: found unstamped, the
+    // library's files read as moved and the app was never saved in that run.
+    const proj = path.join(root, 'proj')
+    const out = path.join(proj, 'dist', 'a.js')
+    mkdirSync(path.dirname(out), { recursive: true })
+    writeFileSync(out, 'AAAA')
+    stamp = SECOND
+    await cache.save({
+      hash: 'c1',
+      projectDir: proj,
+      outputFiles: [out],
+      entry: { taskId: 'p#build', command: 'x', durationMs: 1, stdout: '' },
+    })
+    setSystemTime(new Date(stamp + 120))
+    const { memo } = cache
+    const held = (): boolean => {
+      const rows = memo.stampedRowsOf('c1')!
+      return outputHeld(rows[0]!, out, fs.lstatSync(out), rows)
+    }
+    const settle = async (): Promise<void> => {
+      void memo.recordOutputStamps('c1', proj, root)
+      await memo.settleYoung('c1', proj, root)
+    }
+    await settle()
+    expect(held()).toBe(true)
+    // A same-size rewrite later in the second keeps every stat field.
+    writeFileSync(out, 'BBBB')
+    expect(held()).toBe(false)
+    // The store vouches for nothing: the next run asks the bytes.
+    expect(memo.loadOutputFilesBatch(['c1']).get('c1')![0]!.ino).toBeUndefined()
+    // The same where another checkout saved the key meanwhile.
+    const { outputs } = memo as unknown as { outputs: OutputIndex }
+    outputs.stampOwnRows('c1', memo.loadOutputFilesBatch(['c1']).get('c1')!, proj, root)()
+    expect(held()).toBe(true)
+    writeFileSync(out, 'CCCC')
+    expect(held()).toBe(false)
+    // Written over after the save packed it, before the stamp: not the entry's.
+    await settle()
+    expect(held()).toBe(false)
+  })
+
+  it('holds the young outputs that are as saved, beside one written over', async () => {
+    // A dependant may declare one of them as its own and rewrite it.
+    const proj = path.join(root, 'proj')
+    const at = (n: string): string => path.join(proj, 'dist', n)
+    mkdirSync(at(''), { recursive: true })
+    const names = ['a', 'b', 'c', 'd']
+    // Past one read of the entry, so a difference is found mid-file.
+    const big = 'x'.repeat(300_000)
+    for (const n of names) writeFileSync(at(n), n + big)
+    stamp = SECOND
+    await cache.save({
+      hash: 'c2',
+      projectDir: proj,
+      outputFiles: names.map(at),
+      entry: { taskId: 'p#build', command: 'x', durationMs: 1, stdout: '' },
+    })
+    const { memo } = cache
+    const heldAt = async (ms: number): Promise<string[]> => {
+      setSystemTime(new Date(stamp + 120))
+      void memo.recordOutputStamps('c2', proj, root)
+      setSystemTime(new Date(stamp + ms))
+      await memo.settleYoung('c2', proj, root)
+      const rows = memo.stampedRowsOf('c2')!
+      return rows
+        .filter((r) => outputHeld(r, at(r.path.slice(5)), fs.lstatSync(at(r.path.slice(5))), rows))
+        .map((r) => r.path)
+    }
+    expect(await heldAt(200)).toEqual(['dist/a', 'dist/b', 'dist/c', 'dist/d'])
+    writeFileSync(at('b'), `B${big}`)
+    expect(await heldAt(200)).toEqual(['dist/a', 'dist/c', 'dist/d'])
+    // The same once their second is over, where no hash is taken.
+    expect(await heldAt(5_000)).toEqual(['dist/a', 'dist/c', 'dist/d'])
   })
 
   it("stamps an uncached task's output in the second it was written", () => {

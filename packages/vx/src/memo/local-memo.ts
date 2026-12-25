@@ -59,6 +59,7 @@ export interface StoreMemo {
     workspaceRoot: string,
   ): Promise<void> | undefined
   settleResaved(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined
+  settleYoung(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined
   stampUnstored(
     hash: string,
     projectDir: string,
@@ -327,6 +328,15 @@ export class LocalMemo implements StoreMemo {
       ) => Promise<boolean>)
     | undefined
 
+  /** The same of each file on its own: the ones alike, by the rows' paths. */
+  storedAlike:
+    | ((
+        hash: string,
+        rows: readonly OutputFileRow[],
+        fileOf: (rel: string) => string,
+      ) => Promise<ReadonlySet<string>>)
+    | undefined
+
   /** Stamp `hash`'s output rows once a save or restore left the tree equal to the entry. */
   recordOutputStamps(
     hash: string,
@@ -341,6 +351,30 @@ export class LocalMemo implements StoreMemo {
     }
     if (!timesMayMove(workspaceRoot)) return void stamp()
     return this.outputs.seenOutputs(hash, projectDir, workspaceRoot, dated).then(stamp)
+  }
+
+  private readonly settling = new Map<string, Promise<void>>()
+
+  /**
+   * Before a dependant's save asks `hash`'s stamps: its files still in the
+   * second they were written on a whole-second disk had none, and read as
+   * moved. They hold once the entry proves to have their bytes. Asked there
+   * only, as it reads both: a run that hits pays nothing.
+   */
+  settleYoung(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined {
+    const under = this.settling.get(hash)
+    if (under !== undefined) return under
+    const young = this.outputs.takeYoung(hash, projectDir, workspaceRoot)
+    if (young === undefined || young.size === 0) return undefined
+    // Hashed before this look, so a rewrite in between is held to the entry too.
+    const settled = this.storedAlike?.(hash, [...young.values()], (rel) =>
+      rowPath(rel, projectDir, workspaceRoot),
+    ).then((alike) => {
+      this.outputs.vouch(hash, new Map([...young].filter(([rel]) => alike.has(rel))))
+      this.settling.delete(hash)
+    })
+    if (settled !== undefined) this.settling.set(hash, settled)
+    return settled
   }
 
   /**
@@ -371,8 +405,9 @@ export class LocalMemo implements StoreMemo {
     if (own === undefined) return undefined
     this.resaved.delete(hash)
     const fileOf = (rel: string): string => rowPath(rel, projectDir, workspaceRoot)
+    const hold = this.outputs.stampOwnRows(hash, own, projectDir, workspaceRoot)
     return this.storedHere?.(hash, own, fileOf).then((same) => {
-      if (same) this.outputs.stampOwnRows(hash, own, projectDir, workspaceRoot)
+      if (same) hold()
     })
   }
 

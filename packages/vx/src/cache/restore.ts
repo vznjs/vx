@@ -267,11 +267,24 @@ export async function storedHere(
   rows: readonly OutputFileRow[],
   fileOf: (rel: string) => string,
 ): Promise<boolean> {
+  const alike = await storedAlike(ix, hash, rows, fileOf, true)
+  return rows.every((r) => r.path.endsWith('/') || r.mode === LINK_MODE || alike.has(r.path))
+}
+
+/** The files among `rows` it holds of; `all`: it stops at the first it does not. */
+export async function storedAlike(
+  ix: StoreIndex,
+  hash: string,
+  rows: readonly OutputFileRow[],
+  fileOf: (rel: string) => string,
+  all = false,
+): Promise<ReadonlySet<string>> {
+  const alike = new Set<string>()
   try {
     const left = new Set(
       rows.filter((r) => !r.path.endsWith('/') && r.mode !== LINK_MODE).map((r) => r.path),
     )
-    if (left.size === 0) return true
+    if (left.size === 0) return alike
     const blob = guard(ix, () => ix.selectBlob.get(hash)) as { bytes: Uint8Array } | null
     const tree = treePathOf(ix, hash)
     const tar =
@@ -281,32 +294,38 @@ export async function storedHere(
     for await (const e of tarEntries(tar)) {
       const rel = e.name.startsWith('outputs/') ? e.name.slice('outputs/'.length) : e.name
       if (left.delete(rel)) {
-        if (!(await holds(fileOf(rel), e.body))) return false
+        if (await holds(fileOf(rel), e.body).catch(() => false)) alike.add(rel)
+        else if (all) return alike
+        // One gone was never opened, nor its entry read.
+        else for await (const _ of e.body);
       } else for await (const _ of e.body);
     }
-    return left.size === 0
+    return alike
   } catch {
-    return false
+    // Read in part: what was compared before the damage proves nothing of the entry.
+    return new Set()
   }
 }
 
-/** Whether `file` holds exactly the bytes of `body`. */
+/** Whether `file` holds exactly the bytes of `body`, which is read to its end: the next entry follows it. */
 async function holds(file: string, body: AsyncIterable<Uint8Array>): Promise<boolean> {
   const fd = openSync(file, 'r')
   try {
     let at = 0
+    let same = true
     for await (const chunk of body) {
+      if (!same) continue
       const here = Buffer.allocUnsafe(chunk.byteLength)
       let got = 0
       while (got < here.length) {
         const n = readSync(fd, here, got, here.length - got, at + got)
-        if (n === 0) return false
+        if (n === 0) break
         got += n
       }
-      if (!here.equals(chunk)) return false
+      same = got === here.length && here.equals(chunk)
       at += got
     }
-    return fstatSync(fd).size === at
+    return same && fstatSync(fd).size === at
   } finally {
     closeSync(fd)
   }

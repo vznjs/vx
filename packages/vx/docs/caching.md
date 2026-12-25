@@ -566,7 +566,10 @@ On a hit:
    not stamped while that second, widened as the racy windows are, is
    current: a same-size hand edit later in the second of vx's own write
    kept every field and read up-to-date over the wrong bytes on every
-   later run. The next hit finds the bytes equal and stamps then. The
+   later run. The next hit finds the bytes equal and stamps then. Until
+   then the run that wrote it goes by the bytes' hash, so a dependant
+   started in that second is saved; an output edited, or a folder of it
+   swapped, and put back within that second (two on FAT) is not seen. The
    residual: ctime ticks on the kernel's coarse clock (4 ms at HZ=250),
    so a same-size rewrite inside the tick of vx's own write, in place or
    as a new file that took the same inode, still matches.

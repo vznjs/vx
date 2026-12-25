@@ -65,6 +65,8 @@ export interface StoreMemo {
   // Another checkout re-saved the key since this one's save: this one's files
   // are stamped once the entry proves to hold their bytes. Undefined otherwise.
   settleResaved(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined
+  // Before a dependant's save: files stamped in their own second on a whole-second disk, held to the entry's bytes.
+  settleYoung(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined
   stampUnstored(
     hash: string,
     projectDir: string,
@@ -273,7 +275,7 @@ export type TakenStats = Stats & { linkTarget?: Uint8Array }
 export function wideDirMode(disk: number): boolean
 // Every directory above the rows' paths, which a restore makes first.
 export function rowAncestors(rows: readonly OutputFileRow[]): string[]
-// A racy stamp's hash of a file's bytes (`stampUnstored`'s `racyKept`);
+// A racy stamp's hash of a file's bytes, for the checks of the run that wrote it;
 // undefined past 16 MiB or when unreadable.
 export function digestOrAbsent(abs: string, size: number): number | bigint | undefined
 // `dir` and a slash: a row's path appended to it is the file's.

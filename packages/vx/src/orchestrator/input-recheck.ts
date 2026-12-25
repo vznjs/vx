@@ -613,7 +613,16 @@ export async function upstreamOutputsHeld(
   }
   if (!fails && leftToOneLook(m)) return true
   // An uncached step (0) may be there to add the file, as it does on every run.
-  const found = movedUpstreamOutput(args, m.inputs.commandFrom || undefined)
+  const writers = lastWriters(passedDeps(args), args)
+  for (const by of writers.judged) {
+    const settled = args.run.cache.memo.settleYoung?.(
+      by.hash!,
+      by.node.projectDir,
+      args.run.workspaceRoot,
+    )
+    if (settled !== undefined) await settled
+  }
+  const found = movedUpstreamOutput(args, m.inputs.commandFrom || undefined, writers)
   if (found === undefined) return true
   const { node } = args
   const { by, moved } = found
@@ -690,18 +699,16 @@ export function upstreamMade(args: ExecuteArgs): ReadonlySet<string> {
 export function movedUpstreamOutput(
   args: ExecuteArgs,
   from?: number,
+  writers?: LastWriters,
 ): { by: TaskOutcome; moved: MovedOutput } | undefined {
   // Its workers read each other's outputs, never this disk's.
   if (args.executor.capabilities?.dependencyOutputs === true) return undefined
-  const deps = expandGroupUpstream(args.upstream).filter(
-    (o) => isPassStatus(o.status) && o.hash !== undefined,
-  )
-  if (deps.length === 0) return undefined
+  const { judged, later } = writers ?? lastWriters(passedDeps(args), args)
+  if (judged.length === 0) return undefined
   const { memo } = args.run.cache
   const { node } = args
   const root = args.run.workspaceRoot
   const { keyedTasks } = args.run
-  const { judged, later } = lastWriters(deps, args)
   const folders = new FolderOnce(root)
   const movedOf = (
     by: TaskOutcome,
@@ -773,16 +780,21 @@ export function movedUpstreamOutput(
   return undefined
 }
 
+const passedDeps = (args: ExecuteArgs): readonly TaskOutcome[] =>
+  expandGroupUpstream(args.upstream).filter((o) => isPassStatus(o.status) && o.hash !== undefined)
+
+interface LastWriters {
+  readonly judged: readonly TaskOutcome[]
+  readonly later: ReadonlyMap<string, ReadonlySet<string>>
+}
+
 /**
  * `deps`, and each task below that wrote into the outputs of one of them
  * (`exclusiveOutputs: false`); by id, the files a later one wrote over, which
  * its own stamp judges. Read by an earlier writer's, they looked changed and
  * a task after both was never saved.
  */
-function lastWriters(
-  deps: readonly TaskOutcome[],
-  args: ExecuteArgs,
-): { judged: readonly TaskOutcome[]; later: ReadonlyMap<string, ReadonlySet<string>> } {
+function lastWriters(deps: readonly TaskOutcome[], args: ExecuteArgs): LastWriters {
   const later = new Map<string, Set<string>>()
   if (!deps.some((d) => (d.node.outputsAddedToBy?.length ?? 0) > 0)) return { judged: deps, later }
   const { run } = args
@@ -1107,6 +1119,10 @@ function linkHeld(abs: string, r: OutputFileRow): boolean {
   const to = linkTargetBytes(abs)
   return to !== undefined && to.byteLength === r.size && Bun.hash.crc32(to) === r.mtimeMs
 }
+
+/** Whether `s` is dated the whole second `r` was stamped in and hashed for (`racyDigest`). */
+export const inStampedSecond = (r: StampedOutputRow, s: Stats | undefined): boolean =>
+  r.racyDigest !== undefined && s !== undefined && Math.floor(s.ctimeMs) === r.ctimeMs
 
 /** A row as `recordOutputStamps` leaves it: the mtime it stamped, beside the entry's. */
 type StampedOutputRow = OutputFileRow & {

@@ -69,6 +69,7 @@ import {
   doneAt,
   FolderOnce,
   swappedSince,
+  inStampedSecond,
   outputHeld,
   outputPath,
   ownOutputHint,
@@ -1329,7 +1330,8 @@ export class KeyedTasks {
           continue
         }
         const known = stamped.get(hash) ?? read.get(hash)
-        if (known === undefined && this.nodes.get(id)?.config.cache === true) unread?.(id)
+        const cached = this.nodes.get(id)?.config.cache === true
+        if (known === undefined && cached) unread?.(id)
         const rows = known ?? []
         for (const r of rows) {
           // Never stamped here: it ran elsewhere, or its stamp was no proof.
@@ -1337,6 +1339,8 @@ export class KeyedTasks {
           const abs = outputPath(r, projectDir, run.workspaceRoot)
           const st = lstatNow(abs)
           if (outputHeld(r, abs, st, rows)) continue
+          // Rewritten in the very second a whole-second disk stamped it: no time says by whom.
+          if (cached && inStampedSecond(r, st)) continue
           moved.push({ id, file: abs, at: st?.ctimeMs ?? goneAt(abs) })
           break
         }
