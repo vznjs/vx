@@ -1197,8 +1197,14 @@ export class OutputGuard {
     if (saved.size > 0) held = new Map([...held].filter(([abs]) => !saved.has(abs)))
     const missing = new Set<string>()
     const mayWrite = (abs: string): boolean => {
-      // There a moment ago: a person moves or removes it (`git mv`).
-      if (attempt === 1 && !missing.has(abs) && heldStat(abs) === undefined) {
+      // There a moment ago: `git mv` or `git rm` took it. Not a plain `mv`: its new
+      // name is one git does not know, which the clean takes.
+      if (
+        attempt === 1 &&
+        !missing.has(abs) &&
+        heldStat(abs) === undefined &&
+        run.gitFilesCache?.droppedSince(abs) === true
+      ) {
         saved.add(abs)
         return false
       }

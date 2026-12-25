@@ -1,7 +1,7 @@
 // What a run does over committed outputs while git changes them, or its index:
 // what is staged, switched to, laid and left alone meanwhile stays right.
 
-import { lstatSync, readdirSync } from 'node:fs'
+import { lstatSync, readdirSync, renameSync } from 'node:fs'
 import { appendFile, readdir, readFile, rm, symlink } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it, spyOn } from 'bun:test'
@@ -624,9 +624,13 @@ it(
   TIMEOUT,
 )
 
-it(
-  'a committed output moved with git as vx writes what a build starts from stays moved',
-  async () => {
+it.each([
+  ['with git stays moved', () => git(root, 'mv', 'out/list', 'out/moved'), 'moved'],
+  // Git does not know its new name, so the clean takes that one.
+  ['by a plain `mv` is laid back', () => renameSync(at('out/list'), at('out/moved')), 'list'],
+])(
+  'a committed output moved as vx writes what a build starts from: one moved %s',
+  async (_, move, left) => {
     await adder('', '[ ! -e out/list ] || cat src/a.txt >> out/list')
     build()
     await Bun.write(at('src/a.txt'), 'b\n')
@@ -640,7 +644,7 @@ it(
         this: GitFilesCache,
         abs,
       ) {
-        if (!moved) git(root, 'mv', 'out/list', 'out/moved')
+        if (!moved) move()
         moved = true
         return isFiltered.call(this, abs)
       })
@@ -656,7 +660,7 @@ it(
       spy.mockRestore()
     }
     expect(moved).toBe(true)
-    expect((await readdir(at('out'))).sort()).toEqual(['moved', 'page'])
+    expect((await readdir(at('out'))).sort()).toEqual([left, 'page'])
   },
   TIMEOUT,
 )
