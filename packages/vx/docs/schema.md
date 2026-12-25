@@ -905,7 +905,8 @@ agent: {
   not started either.
 - Behind a remote cache, through the same groups and servers, the server
   waits for the remote's answer on the dependants the local store missed,
-  and on the builds whose output they read, and starts at the first miss.
+  and starts at the first miss.
+- It waits for the builds whose output they read too.
 - It also starts if one of those hits turns out to need running (its
   artifact went), and that task runs once it is ready.
 - A dependant whose key the server's writes could change is not probed

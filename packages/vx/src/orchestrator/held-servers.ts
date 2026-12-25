@@ -68,7 +68,10 @@ export function remoteAsker(
     if (p === undefined) {
       const node = nodes.get(id)!
       p = cache
-        .get(shortCircuit.remoteAsk.get(id)!, getContext(node, node.config.exec?.command ?? ''))
+        .get(
+          shortCircuit.remoteAsk.get(id)!,
+          getContext(node, node.config.exec?.command ?? '', true),
+        )
         .catch(() => null)
       asked.set(id, p)
     }

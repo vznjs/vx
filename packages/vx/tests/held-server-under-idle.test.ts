@@ -124,36 +124,61 @@ it('a hit that must run lets go a server a task below it is held for', async () 
   expect(ran.slice(1)).toEqual(['docs#report', 'api#dev', 'web#test', 'docs#report', 'web#e2e'])
 })
 
-// The ask for a held server lends the slot of the build it asks for.
-it('a task whose slot an ask lent waits for it, and gives it back once', async () => {
-  let lend: ((id: string, download: Promise<unknown>) => Promise<void>) | undefined
-  const download = Promise.withResolvers<boolean>()
-  let running = 0
-  let most = 0
-  const command = async (): Promise<void> => {
-    most = Math.max(most, ++running)
-    await Bun.sleep(20)
-    running--
-  }
+// `web#build` is restored already, and holds back what is above it until its server ran.
+it('a hit that must run lets go a server a restored hit below it waits for', async () => {
+  const back = Promise.withResolvers<string[]>()
+  const ran: string[] = []
   const out = await within(
     2_000,
     runGraph({
-      nodes: new Map(['a#build', 'b#build', 'c#build', 'd#build'].map((id) => node(id, []))),
-      concurrency: 1,
-      lends: (l) => (lend = l),
+      nodes: new Map([
+        node('api#dev', [], true),
+        node('web#build', ['api#dev']),
+        node('web#report', ['web#build']),
+        node('web#test', ['web#report', 'api#dev']),
+      ]),
+      concurrency: 2,
+      restoreTier: new Set(['web#build', 'web#report']),
+      heldServers: new Map([['api#dev', back.promise]]),
+      onFinish: (o) => {
+        if (o.node.id === 'web#report') back.resolve([])
+      },
       execute: async (n) => {
-        if (n.id === 'a#build') {
-          void lend!('a#build', download.promise)
-          setTimeout(() => download.resolve(false), 10)
-          await lend!('a#build', download.promise)
+        ran.push(n.id)
+        if (n.id === 'web#report' && !ran.includes('api#dev')) {
+          await Bun.sleep(5)
+          throw new RestoreDemoted(n.id)
         }
-        await command()
         return { node: n, status: 'success', exitCode: 0, durationMs: 0 }
       },
     }),
   )
   expect(out).not.toBe(HUNG)
-  expect(most).toBe(1)
+  expect(ran.slice(2)).toEqual(['api#dev', 'web#report', 'web#test'])
+})
+
+it('a hit the remote named before the run began is restored once', async () => {
+  const back = Promise.withResolvers<string[]>()
+  const ran: string[] = []
+  const restoreTier = new Set(['web#build'])
+  await runGraph({
+    nodes: new Map([
+      node('api#dev', [], true),
+      node('web#build', ['api#dev']),
+      node('web#test', ['web#build', 'api#dev']),
+    ]),
+    concurrency: 2,
+    restoreTier,
+    heldServers: new Map([['api#dev', back.promise]]),
+    promoted: [Promise.resolve(['web#build'])],
+    execute: async (n) => {
+      ran.push(n.id)
+      await Bun.sleep(10)
+      if (n.id === 'web#build') back.resolve([])
+      return { node: n, status: 'success', exitCode: 0, durationMs: 0 }
+    },
+  })
+  expect(ran.sort()).toEqual(['api#dev', 'web#build', 'web#test'])
 })
 
 // A clean that may delete what a hit of the remote restored before it ran.

@@ -201,6 +201,19 @@ describe('resolveCache — a plugin returns the remote, core layers it', () => {
     }),
   )
 
+  // Lent for a held server's ask, a running command's slot let another start beside it.
+  it(
+    "a held server's ask lends no task's slot, the task's own does",
+    withTwo(async (a) => {
+      const layered = new LayeredCache(a, [{ remote: noRemote, read: true, write: true }])
+      const lent: string[] = []
+      layered.lend = async (id) => void lent.push(id)
+      await layered.get('h1', { taskId: 'p#ask', command: 'x', ahead: true })
+      await layered.get('h2', { taskId: 'p#own', command: 'x' })
+      expect(lent).toEqual(['p#own'])
+    }),
+  )
+
   it(
     'a whole cache layer is refused: the hook returns the remote alone',
     withTwo(async (a) => {

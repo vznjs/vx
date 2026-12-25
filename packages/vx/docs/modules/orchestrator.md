@@ -5169,8 +5169,8 @@ export interface PrefetchArgs {
 
 export function startRemotePrefetch(args: PrefetchArgs): Promise<void>
 // The CacheGetContext a lookup passes: task id, masked command, declared outputs;
-// shared with execute-task's own lookup
-export function getContext(node: TaskNode, command: string): CacheGetContext
+// shared with execute-task's own lookup. `ahead`: a held server's ask, which lends no task's slot
+export function getContext(node: TaskNode, command: string, ahead?: true): CacheGetContext
 ```
 
 - `startRemotePrefetch(args)` → `Promise<void>` handle. Fire-and-forget

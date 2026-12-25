@@ -196,6 +196,8 @@ export interface CacheGetContext {
   outputs?: DeclaredOutputs
   /** `getSaved` alone: the one copy asked for (`CacheLayer.copyOf`), read off a remote where the local store holds another. */
   copy?: string
+  /** Asked for a server held for the task, not by the task: its slot stays its own. */
+  ahead?: true
 }
 
 /** A task's declared outputs, as its config spells them. */

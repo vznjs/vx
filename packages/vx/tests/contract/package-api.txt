@@ -1000,6 +1000,7 @@ export interface CacheGetContext {
   command: string
   outputs?: DeclaredOutputs
   copy?: string
+  ahead?: true
 }
 == type CacheKeyInput (src/cache/layer.ts)
 export interface CacheKeyInput {

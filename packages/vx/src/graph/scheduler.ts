@@ -423,23 +423,9 @@ class GraphRun {
   /** How long a task that lent its slot then waited for a free one. */
   private readonly requeuedMs = new Map<string, number>()
 
-  /**
-   * Tasks whose slot is lent, until each has one again. A held server's ask for
-   * a task's entry lends it as the task's own does: the task waits for it too.
-   */
-  private readonly lending = new Map<string, Promise<void>>()
-
-  private lend(id: string, download: Promise<unknown>): Promise<void> {
-    const lent = this.lending.get(id)
-    if (lent !== undefined) return lent
+  private async lend(id: string, download: Promise<unknown>): Promise<void> {
     const leave = this.slots.get(id)
-    if (leave === undefined || this.lent >= LENT_AT_ONCE) return Promise.resolve()
-    const again = this.lendSlot(id, leave, download).finally(() => this.lending.delete(id))
-    this.lending.set(id, again)
-    return again
-  }
-
-  private async lendSlot(id: string, leave: () => void, download: Promise<unknown>): Promise<void> {
+    if (leave === undefined || this.lent >= LENT_AT_ONCE) return
     this.slots.delete(id)
     this.lent++
     leave()
@@ -453,8 +439,6 @@ class GraphRun {
     await new Promise<void>((resolve) => {
       const back = (): void => {
         this.requeuedMs.set(id, Math.round(performance.now() - since))
-        // One that ended without it needs none, and would never give it back.
-        if (this.outcomes.has(id)) return resolve()
         this.slots.set(id, this.lanes.take(id, false, false))
         if (!hit) this.track(id)
         resolve()
@@ -1032,8 +1016,9 @@ class GraphRun {
           this.execReady.push(d)
           this.readyAt.set(d, performance.now())
         }
-        // Through every task it still waits for: one of them may need the server.
-        if (!this.outcomes.has(d) && !this.inRestoreTier(d))
+        // Through every task that waits itself, a restored hit too: what is
+        // above it starts only once what it waits for has ended.
+        if ((this.pending.get(d) ?? 0) > 0)
           for (const m of this.nodes.get(d)?.deps ?? []) below.add(m)
       }
     }
@@ -1092,6 +1077,8 @@ class GraphRun {
   private promote(found: readonly string[]): void {
     for (const d of found) {
       if (this.options.restoreTier?.has(d) !== true) continue
+      // Found before the run began: queued then, and may be running.
+      if (this.restoreTier!.has(d)) continue
       this.restoreTier!.add(d)
       // In `readyAt`: already queued, released to the exec queue when its
       // server was skipped before this answer. On both lanes it ran twice.
