@@ -1573,6 +1573,7 @@ async function runOnBus(
       readableDeps: readable,
       outputOwners: outputOwners(locked, workspaceRoot, nodes, prepared.keyOnly),
       nestedDirsOf: nestedOf,
+      outputDirsWalledIn: nestedDirsOf(nodes, prepared.keyOnly, outputWallsOf(nestedDirsByProject)),
       unkeyedIgnoredOf: unkeyedIgnoredOf(
         // Asked again once a task of that project has ended: it may have
         // written there, as one that may write anywhere has. A project per

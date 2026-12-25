@@ -706,13 +706,13 @@ export function movedUpstreamOutput(
     let moved = outputMoved(rows, by.node.projectDir, root, node, rewritten)
     if (moved === undefined && from !== undefined) {
       const claims = claimsOf(node, root)
-      const projects = () => keyedTasks?.projectFolders() ?? []
+      const nested = () => args.run.outputDirsWalledIn?.(by.node.projectDir) ?? []
       if (keyedTasks !== undefined)
         outputLooks.set(
           keyedTasks,
           outputLooks.get(keyedTasks)! + outputFolders(rows, by.node, root).size,
         )
-      const since = { root, clean: args.run.cleanOutputs, from, projects }
+      const since = { root, clean: args.run.cleanOutputs, from, nested }
       for (const { file } of outputsAdded(rows, by.node, since))
         if (claims?.(file) !== true) {
           moved = { file, ctimeOnly: false }
@@ -860,8 +860,8 @@ export interface AddedSince {
   readonly from: number
   /** `from` was read off this process's clock, not off the file system's. */
   readonly wall?: boolean
-  /** The folders of the projects a task may write in. */
-  readonly projects: () => Iterable<string>
+  /** The folders in its project where the task's outputs stop: other projects', other workspaces'. */
+  readonly nested: () => readonly string[]
 }
 
 /**
@@ -883,26 +883,35 @@ export function* outputsAdded(
   const folders = outputFolders(rows, by, root)
   let held: Set<string> | undefined
   let takes: ReturnType<typeof outputTakes> | undefined
-  /** `whole`: moved here with all in it, which keeps its times. */
-  function* look(dir: string, whole: boolean): Generator<{ file: string; at: number }> {
+  /** `cameAt`: when `dir` was moved here with all in it, which keeps its times. */
+  function* look(dir: string, cameAt?: number): Generator<{ file: string; at: number }> {
     held ??= new Set(rows.map((r) => outputPath(r, by.projectDir, root).replace(/\/$/, '')))
-    takes ??= outputTakes(by, root, since.projects)
+    takes ??= outputTakes(by, root, since.nested())
     for (const e of entriesOf(dir)) {
       const abs = `${dir}/${e.name}`
       if (held.has(abs) || folders.has(abs)) continue
       const folder = e.isDirectory()
       if (!takes(abs, folder)) continue
-      const st = lstatOrAbsent(abs)
-      if (st === undefined || (!whole && !moved(st.ctimeMs))) continue
-      if (folder) yield* look(abs, whole || !moved(st.mtimeMs))
-      else yield { file: abs, at: Math.max(st.ctimeMs, whole ? from : 0) }
+      const st = statOf(abs)
+      if (st === undefined || (cameAt === undefined && !moved(st.ctimeMs))) continue
+      if (folder) yield* look(abs, cameAt ?? (moved(st.mtimeMs) ? undefined : st.ctimeMs))
+      else yield { file: abs, at: Math.max(st.ctimeMs, cameAt ?? 0) }
     }
   }
   for (const [dir, bare] of folders) {
-    const st = lstatOrAbsent(dir)
+    const st = statOf(dir)
     if (st?.isDirectory() !== true) continue
-    if (moved(st.mtimeMs)) yield* look(dir, false)
-    else if (bare && moved(st.ctimeMs)) yield* look(dir, true)
+    if (moved(st.mtimeMs)) yield* look(dir)
+    else if (bare && moved(st.ctimeMs)) yield* look(dir, st.ctimeMs)
+  }
+}
+
+/** `lstatSync`, or undefined where it cannot be asked: a folder listed but closed to this user. */
+function statOf(abs: string): Stats | undefined {
+  try {
+    return lstatSync(abs)
+  } catch {
+    return undefined
   }
 }
 
@@ -918,12 +927,9 @@ function entriesOf(dir: string) {
 function outputTakes(
   node: TaskNode,
   root: string,
-  projects: () => Iterable<string>,
+  nested: readonly string[],
 ): (abs: string, folder: boolean) => boolean {
   const { files = [], workspaceFiles = [] } = node.config.outputs ?? {}
-  const nested = [...projects()].filter(
-    (p) => p !== node.projectDir && atOrUnder(p, node.projectDir),
-  )
   const one = (base: string, globs: readonly string[], scope: 'project' | 'workspace') => {
     const file = restorableOutput(globs, scope, base)
     const out = outputExcluded(globs, scope, base)

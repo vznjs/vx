@@ -10,6 +10,7 @@ import {
   staticPrefix,
 } from '../util/index.js'
 import { outputsAdded, outputHeld, outputPath } from './input-recheck.js'
+import { outputWallsOf } from './prepare.js'
 import { type StableKey, topoOrder } from './stable-keys.js'
 import { type ComputeHashArgs, describeTaskInputs, workspaceCleanOf } from './task-hash.js'
 import type { RunContext } from './execute-task.js'
@@ -273,7 +274,7 @@ async function outputMoved(
     clean: args.hashCache && workspaceCleanOf(args.hashCache),
     from: since,
     wall: true,
-    projects: () => args.nestedDirsByProject.get(node.projectName) ?? [],
+    nested: () => outputWallsOf(args.nestedDirsByProject).get(node.projectName) ?? [],
   })
   return added.next().done !== true
 }
