@@ -4241,6 +4241,11 @@ async function refreshedIndex(
   return copy
 }
 
+/** The disk drops an open file's name a moment after its close: git's answer does not wait. */
+async function removeOnceClosed(dir: string): Promise<void> {
+  for (let ms = 5; ms < 2_000 && !removedDir(dir); ms *= 2) await Bun.sleep(ms)
+}
+
 function removedDir(dir: string): boolean {
   try {
     rmdirSync(dir)
@@ -4350,8 +4355,7 @@ export async function startGitEnumeration(
       return null
     } finally {
       if (fd !== undefined) closeSync(fd)
-      // The disk drops the name once told of the close, a moment later.
-      for (let i = 0; held !== undefined && i < 20 && !removedDir(held); i++) await Bun.sleep(5)
+      if (held !== undefined) void removeOnceClosed(held)
     }
   }
   const startedAtMs = Date.now()

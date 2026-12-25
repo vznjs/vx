@@ -2626,6 +2626,8 @@ export function deferRemovals(dir: string): void {
  * holds one of the files open (`KEPT_OPEN`): the run never ended.
  */
 async function emptyOnce(dir: string): Promise<void> {
+  // A link's own name goes, never what lies behind it.
+  if (lstatOrAbsent(dir)?.isSymbolicLink() === true) return unlink(dir)
   const names = await readdir(dir)
   await Promise.allSettled(names.map((name) => unlink(path.join(dir, name))))
   await rmdir(dir)

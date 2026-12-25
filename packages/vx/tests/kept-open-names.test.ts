@@ -90,6 +90,19 @@ it('the trash is emptied once: a page held open stays, the rest goes', async () 
   expect(endless).toEqual([])
 })
 
+it('a trash that is a link goes itself, never a file behind it', async () => {
+  const ws = disk()
+  real.mkdirSync(path.join(ws, 'theirs'))
+  real.writeFileSync(path.join(ws, 'theirs', 'a'), 'a')
+  real.symlinkSync('theirs', path.join(ws, 'trash'))
+  deferRemovals(path.join(ws, 'trash'))
+  for (let i = 0; i < 200 && real.readdirSync(ws).length > 1; i++) await Bun.sleep(5)
+  expect(real.readdirSync(ws, { recursive: true }).toSorted((a, b) => (a < b ? -1 : 1))).toEqual([
+    'theirs',
+    'theirs/a',
+  ])
+})
+
 it("git's list is read, and its folder goes once the list is closed", async () => {
   const ws = real.mkdtempSync(path.join(tmpdir, 'vx-kept-ws-'))
   made.push(ws)
@@ -99,6 +112,7 @@ it("git's list is read, and its folder goes once the list is closed", async () =
   process.env['TMPDIR'] = tmp
   expect(await startGitEnumeration(ws, ['.'])).not.toBeNull()
   expect(tries.size).toBeGreaterThan(0)
+  for (let i = 0; i < 200 && real.readdirSync(tmp).length > 0; i++) await Bun.sleep(5)
   expect(real.readdirSync(tmp)).toEqual([])
   expect(endless).toEqual([])
 })
