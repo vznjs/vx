@@ -51,7 +51,6 @@ import {
   foldersAbove,
   headsOf,
   literalPrefix,
-  type StableKey,
   topoOrder,
 } from './stable-keys.js'
 import { type UpfrontKeys, upfrontKeys } from './upfront-keys.js'
