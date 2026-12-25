@@ -51,7 +51,6 @@ import {
   type OutputFileRow,
   timesMayMove,
   WORKSPACE_OUTPUT_PREFIX,
-  FS_CLOCK_TICK_MS,
 } from '../memo/index.js'
 import { OutputsFailed } from '../graph/index.js'
 import { warnOf } from '../report/index.js'
@@ -1194,7 +1193,8 @@ export class OutputGuard {
   /**
    * Whether the key named an edit of `abs` that is gone since (`git stash`, or
    * another edit) while the task waited. Not asked by its change time: a
-   * sandbox's links move that.
+   * sandbox's links move that. Exact, though a write up to a tick later reads
+   * as before the key: with a margin, what the task before wrote last counted.
    */
   private editMoved(abs: string, st: Stats): boolean {
     const { node, run } = this.args
@@ -1205,7 +1205,7 @@ export class OutputGuard {
       Infinity
     return (
       git!.cleanAtListing(abs) === undefined &&
-      Math.max(st.mtimeMs, st.birthtimeMs) >= keyedMs - FS_CLOCK_TICK_MS &&
+      Math.max(st.mtimeMs, st.birthtimeMs) >= keyedMs &&
       noteAt(workspaceRoot, abs, st) === undefined
     )
   }
@@ -2219,7 +2219,8 @@ export class OutputGuard {
     this.indexes.clear()
     this.indexes.set(run.workspaceRoot, new IndexWatch(git))
     for (const dir of dirs) {
-      const nested = git.watchNested(dir, run.workspaceRoot)
+      git.watchNested(dir, run.workspaceRoot)
+      const nested = git.nestedIndex(dir, run.workspaceRoot)
       // A `.git` with no index is no repository of theirs: the one above holds the files.
       if (nested !== undefined && !this.indexes.has(nested.repo) && existsSync(nested.file))
         this.indexes.set(nested.repo, new IndexWatch(git, nested.file))

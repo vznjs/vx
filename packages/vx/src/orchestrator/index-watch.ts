@@ -79,9 +79,13 @@ export class IndexWatch {
     index.fd = undefined
   }
 
+  private now(): ReturnType<GitFilesCache['indexNow']> {
+    return this.file === undefined ? undefined : this.git.indexAt(this.file)
+  }
+
   look(told = false): void {
     const at = Date.now()
-    const index = this.git.indexNow(this.file)
+    const index = this.now()
     if (index === undefined) return
     let last = this.seen.at(-1)
     if (last?.id !== index.id) {
@@ -113,7 +117,7 @@ export class IndexWatch {
     } catch {
       return undefined
     }
-    if (this.git.indexNow(this.file)?.id === id) return fd
+    if (this.now()?.id === id) return fd
     closeSync(fd)
     return undefined
   }

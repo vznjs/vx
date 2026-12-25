@@ -2309,13 +2309,17 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     return this.top === null ? undefined : nestedRepoOf(dir, this.top)
   }
 
-  /** `indexMoved` looks at the index of `dir`'s own repository too, where it has one: that repository and its index. */
-  watchNested(dir: string, workspaceRoot: string): { repo: string; file: string } | undefined {
+  /** The repository `dir` lies in and its index, where it is one below the workspace's. */
+  nestedIndex(dir: string, workspaceRoot: string): { repo: string; file: string } | undefined {
     const repo = nestedRepoOf(dir, workspaceRoot)
-    if (repo === undefined) return undefined
-    const file = path.join(gitFolderOf(repo), 'index')
-    if (!this.nestedIndexes.has(file)) this.nestedIndexes.set(file, indexStampOf(file))
-    return { repo, file }
+    return repo === undefined ? undefined : { repo, file: path.join(gitFolderOf(repo), 'index') }
+  }
+
+  /** `indexMoved` looks at the index of `dir`'s own repository too, where it has one. */
+  watchNested(dir: string, workspaceRoot: string): void {
+    const file = this.nestedIndex(dir, workspaceRoot)?.file
+    if (file !== undefined && !this.nestedIndexes.has(file))
+      this.nestedIndexes.set(file, indexStampOf(file))
   }
 
   /**
@@ -2353,8 +2357,13 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    * The index as it lies: which one it is, and when (ms) git began it (0
    * where the disk keeps no such time) and put it there.
    */
-  indexNow(file = this.listedIndex?.file): { id: string; from: number; to: number } | undefined {
-    const st = file === undefined ? undefined : lstatOrAbsent(file)
+  indexNow(): { id: string; from: number; to: number } | undefined {
+    return this.listedIndex === undefined ? undefined : this.indexAt(this.listedIndex.file)
+  }
+
+  /** The same of the index `file`, a nested repository's. */
+  indexAt(file: string): { id: string; from: number; to: number } | undefined {
+    const st = lstatOrAbsent(file)
     if (st === undefined) return undefined
     const { ino, birthtimeMs: from, ctimeMs: to } = st
     return { id: `${ino}:${from}:${to}`, from, to }
