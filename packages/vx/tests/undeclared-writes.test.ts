@@ -365,6 +365,8 @@ describe('the workspace listing after an uncached command in one project', () =>
     await Bun.write(path.join(root, 'real', 'a.conf'), 'a')
     gitIn(root)('add', '-A')
     gitIn(root)('commit', '-q', '-m', 'init')
+    // A folder changed right before the listing has git list all again.
+    await Bun.sleep(150)
     const cache = new GitFilesCache()
     await populateGitFilesCache(root, [at('app'), at('lib')], cache, true)
     let stats = spyOn(fs, 'lstatSync')
