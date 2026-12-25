@@ -28,6 +28,7 @@ import {
   OUTPUT_DIRS_OVER_CAP,
   type OutputFileRow,
   WORKSPACE_OUTPUT_PREFIX,
+  stampGrainMs,
   FS_CLOCK_TICK_MS,
 } from '../memo/index.js'
 import {
@@ -1038,7 +1039,7 @@ function changedSince(args: ExecuteArgs, files: readonly string[]): string | und
     const st = heldStat(abs)
     return (
       st !== undefined &&
-      st.ctimeMs >= args.run.runStartedAtMs &&
+      st.ctimeMs + stampGrainMs(st.ctimeMs) >= args.run.runStartedAtMs &&
       !theirs(st) &&
       savedSince(workspaceRoot, abs)
     )

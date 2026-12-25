@@ -300,6 +300,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'watch-tree-linux',
     'watch-unignored-deletion',
     'watch-workspace-file-gone',
+    'whole-second-page',
     'whole-second-stamps',
     'wildcard-depends',
     'workspace-file-broken',

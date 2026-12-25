@@ -23,6 +23,7 @@ import {
   type StampProbe,
   stampGrainMs,
   WORKSPACE_OUTPUT_PREFIX,
+  fileDigest,
 } from '../memo/index.js'
 import {
   type ProjectFilesCache,
@@ -1598,14 +1599,28 @@ export function heldStarts(
           new Set(),
         )
         if (again.has(rel)) proven.set(id, again.get(rel))
+        noteYoung(run, id, abs, st)
       }
     }
     if (!proven.has(id)) continue
+    // A save later in the same whole second keeps the stamp, not the bytes.
+    const young = youngOf.get(run)?.get(id)
+    if (young !== undefined && young !== fileDigest(abs)) continue
     const own = proven.get(id)
     if (own !== undefined) held.set(abs, own)
     else if (!run.isFiltered(abs)) held.set(abs, run.stagedOids.get(abs)!)
   }
   return held
+}
+
+/** By run: the bytes of each changed committed file whose stamp a later save in its whole second would keep. */
+const youngOf = new WeakMap<object, Map<string, string | undefined>>()
+
+function noteYoung(run: object, id: string, abs: string, st: { ctimeMs: number }): void {
+  if (stampGrainMs(st.ctimeMs) === 0) return
+  let of = youngOf.get(run)
+  if (of === undefined) youngOf.set(run, (of = new Map()))
+  of.set(id, fileDigest(abs))
 }
 
 /**
@@ -1696,6 +1711,8 @@ function foldedIdentities(
     const st = heldStat(abs)
     if (st !== undefined && isFileOrLink(st))
       probes.push({ ino: st.ino, ctimeMs: st.ctimeMs, rel: relPosix(workspaceRoot, abs), oid })
+    if (st !== undefined && st.isFile())
+      noteYoung(run, `${relPosix(workspaceRoot, abs)}\0${identityOf(st)}`, abs, st)
   }
   seenOf.set(run, new Set(probes.map((p) => `${p.rel}\0${identityOf(p)}`)))
   const moved = new Set<string>()
