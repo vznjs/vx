@@ -759,7 +759,8 @@ export class OutputGuard {
     // One that adds to it may be out of the config on this branch only: what the note
     // holds is kept up.
     if (attempt === 1 && this.policy.keepOutputs && node.config.cache !== true)
-      this.madeBefore = lastMade(args.run.workspaceRoot, node.id) ?? cachedBefore(args)
+      this.madeBefore =
+        lastMade(args.run.workspaceRoot, node.id) ?? cachedBefore(args) ?? (await this.madeAsOne())
     // One step made two: the later one may make now what this one made till then.
     const before = this.madeBefore
     const split =
@@ -2103,6 +2104,23 @@ export class OutputGuard {
     return [...stillDoubted(this.args, (f) => pre.has(f) && liesAs(f, pre.get(f)))][0]
   }
 
+  /**
+   * For a step not cached that kept no note since: what a cached build of another command left,
+   * as of a branch where this step and a later one are one that cleans.
+   */
+  private async madeAsOne(): Promise<Made | undefined> {
+    const { node, run } = this.args
+    const adders = run.overlapping?.get(node.id) ?? []
+    const wasBehind = ({ id }: TaskNode): boolean =>
+      hasAdded(run.workspaceRoot, id) || laidBeside(run.workspaceRoot, id, node.id).size > 0
+    if (taskEntryHashes(run.cache, node.id).length === 0 || !adders.some(wasBehind))
+      return undefined
+    if (!this.lastWasAnother()) return undefined
+    const another = this.byAnother()
+    const now = [...(await this.outputsNow()), ...(await this.wsOutputsNow())].filter(another)
+    return now.length === 0 ? undefined : { made: new Set(now), unknown: new Set(), running: false }
+  }
+
   /** Whether the last entry that lay here is of another command. */
   private lastWasAnother(): boolean {
     const last = lastHere(this.args)[0]
@@ -2186,6 +2204,7 @@ export class OutputGuard {
       const theirs = lastTheirs(run.workspaceRoot, a.id)
       const added = lastAdded(run.workspaceRoot, a.id)
       const inEntry = entriesHold(this.args, a, false)
+      const asIs = entriesHold(this.args, a)
       const names = globsHold(a.projectDir, run.workspaceRoot, a.config.outputs)
       // Of its last cached runs the entries tell.
       const beside = laidBeside(run.workspaceRoot, node.id, a.id)
@@ -2196,9 +2215,22 @@ export class OutputGuard {
       return {
         may: (abs: string): boolean => names(abs) && away(abs),
         knows: (abs: string): boolean => theirs.has(abs) || added.has(abs) || inEntry(abs),
+        left: (abs: string): boolean => {
+          const [was, st] = [added.get(abs), heldStat(abs)]
+          return (was && st && sameAdded(was, abs, st)) || asIs(abs)
+        },
       }
     })
-    return (abs) => earlier(abs) && later.some((a) => a.may(abs) && !a.knows(abs))
+    // One the later one knew, but that lies as neither left it (stamped by the one step): that step
+    // did that one's work there too.
+    const laid = lastLaid(run.workspaceRoot, node.id)
+    const again = (abs: string): boolean => {
+      const was = laid.get(abs)
+      return was !== undefined && heldStat(abs) !== undefined && !holdsBytesOf(was, abs)
+    }
+    return (abs) =>
+      earlier(abs) &&
+      later.some((a) => a.may(abs) && (!a.knows(abs) || (again(abs) && !a.left(abs))))
   }
 
   /**
