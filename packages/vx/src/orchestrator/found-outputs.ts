@@ -60,8 +60,8 @@ export class FoundOutputs {
 
   private asides = 0
 
-  /** By folder on the way to a kept file: where it led, for one that was a link. */
-  private readonly ways = new Map<string, string | undefined>()
+  /** By folder on the way to a found file: its rights, or where it led for one that was a link. */
+  private readonly ways = new Map<string, number | string>()
 
   constructor(private readonly workspaceRoot: string) {}
 
@@ -162,32 +162,52 @@ export class FoundOutputs {
     return out
   }
 
-  private noteWay(dir: string): void {
+  /** Each folder down to `dir`, as `putWaysBack` and `putRightsBack` leave it. */
+  noteWay(dir: string): void {
     for (
       let at = dir;
       at.length > this.workspaceRoot.length && !this.ways.has(at);
       at = path.dirname(at)
-    )
-      this.ways.set(at, lstatOrAbsent(at)?.isSymbolicLink() === true ? readlinkSync(at) : undefined)
+    ) {
+      const st = lstatOrAbsent(at)
+      if (st !== undefined)
+        this.ways.set(at, st.isSymbolicLink() ? readlinkSync(at) : st.mode & 0o7777)
+    }
   }
 
   /**
-   * Removes a file or a link a failed attempt put in the place of a folder, and
-   * a link that stood there is laid again: a page laid through another went
-   * over what that leads to. A folder in a link's place stays.
+   * Makes each folder again, open to its owner. A file or a link a failed
+   * attempt put in its place goes, and a link that stood there is laid again:
+   * a page laid through another went over what that leads to. A folder in a
+   * link's place stays.
    */
-  private putWaysBack(): void {
+  putWaysBack(): void {
     for (const at of [...this.ways.keys()].sort((a, b) => a.length - b.length)) {
-      const link = this.ways.get(at)
+      const was = this.ways.get(at)
       const st = lstatOrAbsent(at)
-      if (st?.isDirectory() === true) continue
-      if (st !== undefined && !(st.isSymbolicLink() && readlinkSync(at) === link)) rmSync(at)
-      if (link === undefined) continue
+      if (st?.isDirectory() === true) {
+        if ((st.mode & 0o700) !== 0o700) chmodSync(at, (st.mode & 0o7777) | 0o700)
+        continue
+      }
+      if (st !== undefined && !(st.isSymbolicLink() && readlinkSync(at) === was)) rmSync(at)
       const dir = path.dirname(at)
       mkdirSync(dir, { recursive: true })
-      if (lstatOrAbsent(at) === undefined) symlinkSync(link, at)
+      if (typeof was !== 'string') {
+        mkdirSync(at)
+        continue
+      }
+      if (lstatOrAbsent(at) === undefined) symlinkSync(was, at)
       // The folder it leads to may be gone, and no folder is made through a link to none.
-      mkdirSync(path.resolve(realpathSync(dir), link), { recursive: true })
+      mkdirSync(path.resolve(realpathSync(dir), was), { recursive: true })
+    }
+  }
+
+  /** After the files, and deepest first: a folder may have been found read-only. */
+  putRightsBack(): void {
+    for (const [at, was] of [...this.ways].sort(([a], [b]) => b.length - a.length)) {
+      const st = lstatOrAbsent(at)
+      if (typeof was === 'number' && st?.isDirectory() === true && (st.mode & 0o7777) !== was)
+        chmodSync(at, was)
     }
   }
 

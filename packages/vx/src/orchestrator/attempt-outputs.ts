@@ -267,6 +267,8 @@ export class OutputGuard {
   private wsStampedBefore: ReadonlyMap<string, OutputStamp> | undefined
   /** The empty folders there with them: no work of its command's. */
   private readonly emptyBefore = new Set<string>()
+  /** The folders found with them, each with the rights it had. */
+  private readonly foldersBefore = new Map<string, number>()
   private readonly wsEmptyBefore = new Set<string>()
   /** A found file only an upstream with no entry may also own (`upstreamUnsure`). */
   private unsure: string | undefined
@@ -538,6 +540,7 @@ export class OutputGuard {
       const endStamp = span('miss: stamp outputs')
       if (this.stampedBefore === undefined) {
         this.stampedBefore = await stampOutputs(cleanArgs, this.emptyBefore)
+        this.noteFolders(node.projectDir, this.stampedBefore.keys(), this.emptyBefore)
         this.keepFound(this.stampedBefore)
       } else {
         const empty = new Set<string>()
@@ -602,6 +605,7 @@ export class OutputGuard {
       // reads them, ran.
       if (this.wsStampedBefore === undefined) {
         this.wsStampedBefore = await stampWorkspaceOutputs(wsCleanArgs, this.wsEmptyBefore)
+        this.noteFolders(args.run.workspaceRoot, this.wsStampedBefore.keys(), this.wsEmptyBefore)
         this.keepFound(this.wsStampedBefore)
       } else {
         const empty = new Set<string>()
@@ -664,6 +668,7 @@ export class OutputGuard {
         this.wsCommittedBefore,
       )
     }
+    if (attempt > 1) this.found.putRightsBack()
     if (attempt === 1) {
       this.starts = await this.committedStarts(clean, held, laid)
       noteRunning(args.run.workspaceRoot, node.id, this.starts)
@@ -1660,8 +1665,9 @@ export class OutputGuard {
     if (this.policy.maxAttempts > 1) this.found.keep(stamps.keys())
   }
 
-  /** Before a retry: each found file the failed attempt changed or removed, as it was. */
+  /** Before a retry: each found file and folder the failed attempt changed or removed, as it was. */
   private putBackFound(): void {
+    this.found.putWaysBack()
     // One a task before this one laid too: a cache hit lays pages nobody but a user writes (`madeAbove`).
     const theirs = (abs: string): boolean =>
       this.cleanArgs.committed(abs) || this.wsCleanArgs.committed(abs)
@@ -2107,6 +2113,8 @@ export class OutputGuard {
       mine.ownWsOutputFiles = files
       mine.ownWsOutputDirs = made(empty, this.wsEmptyBefore)
     }
+    const folder = this.folderChanged(mine, isOwn)
+    if (folder !== undefined) return this.unsaved(folder)
     // Saved without it, the entry would hold too little: a hit over a wiped
     // tree restored none of it, green (2026-12-03).
     if (this.unsure !== undefined)
@@ -2114,6 +2122,46 @@ export class OutputGuard {
         `it found ${relPosix(this.args.run.workspaceRoot, this.unsure)} under its outputs and left it alone, and no entry tells whose it is (its own, an upstream's that ran here and left it too, or a dependant's): remove it to save`,
       )
     return mine
+  }
+
+  private noteFolders(root: string, files: Iterable<string>, empty: Iterable<string>): void {
+    const note = (dir: string): void => {
+      for (let d = dir; d.length > root.length && !this.foldersBefore.has(d); d = path.dirname(d)) {
+        const st = lstatOrAbsent(d)
+        if (st?.isDirectory() === true) this.foldersBefore.set(d, st.mode & 0o777)
+      }
+      this.found.noteWay(dir)
+    }
+    for (const f of files) note(path.dirname(f))
+    for (const d of empty) note(d)
+  }
+
+  /**
+   * Its entry holds the files it wrote: another task's empty folder it removed,
+   * or a folder whose rights it changed (`chmod 700 dist/keys`), came back from
+   * a hit as the task before it left it. The rights of a folder an own file
+   * lies in are in the entry, and one that held files went with those.
+   */
+  private folderChanged(mine: OwnOutputs, isOwn: (dir: string) => boolean): string | undefined {
+    if (this.foldersBefore.size === 0) return undefined
+    const said = (did: string, d: string): string =>
+      `it ${did} ${relPosix(this.args.run.workspaceRoot, d)}, a folder it found under its outputs, which no hit puts back`
+    const saved = new Set<string>()
+    const save = (at: string): void => {
+      for (let d = at; !saved.has(d) && d !== path.dirname(d); d = path.dirname(d)) saved.add(d)
+    }
+    for (const f of [...(mine.ownOutputFiles ?? []), ...(mine.ownWsOutputFiles ?? [])])
+      save(path.dirname(f))
+    for (const d of [...(mine.ownOutputDirs ?? []), ...(mine.ownWsOutputDirs ?? [])]) save(d)
+    for (const [d, mode] of this.foldersBefore) {
+      const st = lstatOrAbsent(d)
+      if (st === undefined) {
+        if ((this.emptyBefore.has(d) || this.wsEmptyBefore.has(d)) && !isOwn(d))
+          return said('removed', d)
+      } else if (st.isDirectory() && ((st.mode ^ mode) & 0o755) !== 0 && !saved.has(d))
+        return said('changed the rights of', d)
+    }
+    return undefined
   }
 
   /**
