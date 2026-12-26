@@ -80,6 +80,7 @@ import {
   lastUnknown,
   lastTheirs,
   noteTheirs,
+  lastLaid,
   ranElsewhere,
   sameAdded,
 } from './added-notes.js'
@@ -1607,7 +1608,16 @@ function leftAloneBy(args: ExecuteArgs, d: TaskOutcome): (abs: string) => boolea
   // own though a dependant wrote them again.
   const keeps = keepsOutputs(d.node, args.run.cleanOutputs)
   const own = keeps ? keptAsOwn(args, d.node) : entriesHold(args, d.node, true)
-  return (abs) => liesAs(abs, pre.get(abs)) && !own(abs)
+  let laid: ReadonlyMap<string, string> | undefined
+  // One no entry names, written by a run of it alone: known by its note.
+  const wrote = (abs: string): boolean => {
+    if (!keeps || d.node.config.cache === true) return false
+    laid ??= lastLaid(args.run.workspaceRoot, d.node.id)
+    const was = laid.get(abs)
+    const st = was === undefined ? undefined : heldStat(abs)
+    return st !== undefined && sameAdded(was!, abs, st)
+  }
+  return (abs) => liesAs(abs, pre.get(abs)) && !own(abs) && !wrote(abs)
 }
 
 /**

@@ -122,6 +122,8 @@ import {
   addedMayGo,
   lastUnknown,
   noteAddedFiles,
+  lastLaid,
+  noteLaid,
   noteHere,
   sameAdded,
   allNamed,
@@ -190,7 +192,7 @@ import {
   wipedFolders,
   asFirstSeen,
 } from './task-hash.js'
-import { notePreRun } from './pre-run.js'
+import { liesAs, notePreRun, preRunOf } from './pre-run.js'
 import type { TaskPolicy } from './task-policy.js'
 
 /**
@@ -1069,7 +1071,8 @@ export class OutputGuard {
     // One that keeps its outputs too: a run of it that saves nothing leaves no entry
     // that names its pages, and the next hit left them there.
     if (this.policy.additive) await this.noteAdded(wrote, (f) => foundAt.has(f))
-    if (!this.policy.keepOutputs || args.node.config.cache !== true) return
+    if (!this.policy.keepOutputs) return
+    if (args.node.config.cache !== true) return this.noteUncached()
     const before = lastOwnFiles(args)
     const inEntry = entriesHold(args, args.node, false)
     let now: string[]
@@ -1102,6 +1105,30 @@ export class OutputGuard {
           (was.has(f) ? doubted.has(f) && before?.has(f) === true : before?.has(f) || inEntry(f)),
       ),
     )
+  }
+
+  /** After an uncached keeper's command, where others add to its folder: what it wrote, now or before. */
+  private async noteUncached(): Promise<void> {
+    const { run, node } = this.args
+    if (!isLocalExecutor(this.args.executor) || !run.overlapping?.has(node.id)) return
+    const pre = preRunOf(this.args, node.id)
+    if (pre === undefined) return
+    const before = lastLaid(run.workspaceRoot, node.id)
+    const laid = new Map<string, string>()
+    let now: string[]
+    try {
+      now = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
+    } catch {
+      return // As in `noteOwn`.
+    }
+    for (const f of now) {
+      const st = heldStat(f)
+      if (st === undefined) continue
+      const was = before.get(f)
+      if (!liesAs(f, pre.get(f)) || (was !== undefined && sameAdded(was, f, st)))
+        laid.set(f, addedAs(f, st, was))
+    }
+    noteLaid(run.workspaceRoot, node.id, laid)
   }
 
   /**

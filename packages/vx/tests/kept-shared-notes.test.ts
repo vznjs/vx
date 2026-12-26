@@ -800,6 +800,45 @@ it(
   TIMEOUT,
 )
 
+for (const act of [
+  'an edit and a run of the first step alone',
+  'an edit and a failed run of the first step',
+  'one of its pages deleted',
+])
+  it(
+    `the last step is saved again after ${act}`,
+    async () => {
+      const js =
+        'mkdir -p dist; for f in lib/*; do p=dist/$(basename $f).js; [ $p -nt $f ] || cp $f $p; done; [ ! -e .fail ]'
+      await setUp(
+        LAST()
+          .replace(/mkdir -p dist; [^']*/, () => js)
+          .replace("'inc.mjs'", "'lib/**'"),
+      )
+      await mkdir(path.join(app, 'lib'), { recursive: true })
+      const lib = path.join(app, 'lib/x')
+      await writeFile(lib, '1')
+      await run()
+      await run()
+      if (act.startsWith('one')) {
+        await unlink(path.join(app, 'dist/x.js'))
+        await run()
+      } else {
+        await writeFile(lib, '2')
+        const fails = act.includes('failed')
+        if (fails) await writeFile(path.join(app, '.fail'), '')
+        const alone = await vx(root, ['run', 'packages/app#js'])
+        expect(alone.code, alone.text).toBe(fails ? 1 : 0)
+        await rm(path.join(app, '.fail'), { force: true })
+      }
+      await src('one', 'v2')
+      expect(await run()).not.toContain('not saved')
+      expect(await run()).toMatch(/ 1[↓✓]/)
+      expect(dist()).toEqual(['last', 'x.js'])
+    },
+    TIMEOUT,
+  )
+
 it(
   'the last step is not saved without a page of the first one it once wrote again',
   async () => {

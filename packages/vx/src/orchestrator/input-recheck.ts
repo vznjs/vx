@@ -514,7 +514,7 @@ export async function backdateOutputs(
   // Those that add to this one too: a run that waited for another finds that one's pages new.
   const behind = (args.run.overlapping?.get(node.id) ?? []).map((w) => w.id)
   // A page of a task this one adds to stays that one's (`addedLast`), its own its own.
-  const noted = [...beside, ...(beside.length > 0 ? [node.id] : []), ...behind]
+  const noted = [...beside, ...(beside.length + behind.length > 0 ? [node.id] : []), ...behind]
   const dated = new Map<string, AddedStat>()
   // Of a run that went first though it asked later: dated by that one, and not this task's.
   // Written since this run's keys, it may be older than an edit.

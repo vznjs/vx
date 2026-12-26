@@ -167,6 +167,17 @@ export function noteTheirs(root: string, taskId: string, files: ReadonlyMap<stri
   writeFiles(root, theirsOf(root, taskId), files)
 }
 
+const laidOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.laid`
+
+/** The files an uncached task that keeps its outputs wrote here, each as it left it (`addedAs`): no entry names them. */
+export function lastLaid(root: string, taskId: string): ReadonlyMap<string, string> {
+  return filesOf(root, laidOf(root, taskId))
+}
+
+export function noteLaid(root: string, taskId: string, files: ReadonlyMap<string, string>): void {
+  writeFiles(root, laidOf(root, taskId), files)
+}
+
 export function noteAllNamed(root: string, taskId: string, named: boolean): void {
   writeNote(allNamedOf(root, taskId), [named ? 'yes' : 'no'])
 }
@@ -190,7 +201,7 @@ export function followAdded(
   taskId: string,
   dated: ReadonlyMap<string, AddedStat>,
 ): void {
-  for (const note of [addedOf(root, taskId), theirsOf(root, taskId)]) {
+  for (const note of [addedOf(root, taskId), theirsOf(root, taskId), laidOf(root, taskId)]) {
     const files = new Map(filesOf(root, note))
     let moved = false
     for (const [f, was] of files) {
