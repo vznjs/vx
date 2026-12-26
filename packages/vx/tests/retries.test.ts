@@ -8,7 +8,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { addProject, makeWorkspace as makeWorkspaceRoot } from './helpers/workspace.js'
+import { addProject, gitIn, makeWorkspace as makeWorkspaceRoot } from './helpers/workspace.js'
 import type { RunSummaryRecord, TelemetrySink } from '../src/orchestrator/index.js'
 import type { Logger } from '../src/report/index.js'
 import { run } from './helpers/orchestrator.js'
@@ -53,6 +53,32 @@ describe('exec.retries — e2e', () => {
   afterEach(async () => {
     await rm(fixture.root, { recursive: true, force: true })
   })
+
+  // A page was laid back through the link, over the source it leads to.
+  it.each([
+    ['', 'ln -s ../src/assets dist/assets'],
+    ['a folder higher', 'mv dist old; ln -s src dist'],
+  ])(
+    'a retry lays no page through a link the failed attempt made %s',
+    async (_, link) => {
+      const { root } = fixture
+      const dir = await addProject(root, 'p', {
+        config: `export default { tasks: { build: {
+          exec: { command: 'if [ -e tried ]; then cat dist/assets/a.css > seen; exit 0; fi; touch tried; rm -rf dist/assets; ${link}; exit 1', retries: 1 },
+          outputs: { files: ['dist/**'] } } } }`,
+        files: { 'src/assets/a.css': 'source\n', 'dist/assets/a.css': 'page\n' },
+      })
+      gitIn(root)('add', '-A')
+      gitIn(root)('commit', '-q', '-m', 'fixture')
+      expect((await run({ cwd: root, tasks: ['build'], log: capturingLogger(fixture) })).ok).toBe(
+        true,
+      )
+      expect(readFileSync(path.join(dir, 'src/assets/a.css'), 'utf8')).toBe('source\n')
+      expect(readFileSync(path.join(dir, 'seen'), 'utf8')).toBe('page\n')
+      expect(readFileSync(path.join(dir, 'dist/assets/a.css'), 'utf8')).toBe('page\n')
+    },
+    TIMEOUT,
+  )
 
   // Item 1101: the outcome carried the last attempt's duration alone, so a
   // retried task read shorter than the run spent on it.

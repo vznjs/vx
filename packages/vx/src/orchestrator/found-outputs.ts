@@ -59,6 +59,9 @@ export class FoundOutputs {
 
   private asides = 0
 
+  /** By folder on the way to a kept file: where it led, for one that was a link. */
+  private readonly ways = new Map<string, string | undefined>()
+
   constructor(private readonly workspaceRoot: string) {}
 
   /**
@@ -83,6 +86,7 @@ export class FoundOutputs {
     for (const f of files) {
       const st = lstatOrAbsent(f)
       if (st === undefined || this.copies.has(f)) continue
+      this.noteWay(path.dirname(f))
       const meta = { mode: st.mode, atime: st.atime, mtime: st.mtime }
       if (st.isSymbolicLink()) {
         this.copies.set(f, { ...meta, link: readlinkSync(f) })
@@ -129,6 +133,7 @@ export class FoundOutputs {
     for (const f of moved) {
       const copy = this.copies.get(f)
       if (copy === undefined) continue
+      this.makeWay(path.dirname(f))
       const kept =
         theirs(f) && lstatOrAbsent(f)?.isFile() === true && !sameBytes(f, copy)
           ? path.join(this.stage(), `replaced-${String(this.asides++)}`)
@@ -137,7 +142,6 @@ export class FoundOutputs {
         copyFileSync(f, kept, constants.COPYFILE_FICLONE)
         keep?.(f)
       }
-      this.makeWay(path.dirname(f))
       rmSync(f, { recursive: true, force: true })
       mkdirSync(path.dirname(f), { recursive: true })
       if (copy.link !== undefined) {
@@ -156,12 +160,28 @@ export class FoundOutputs {
     return out
   }
 
-  /** Removes a file a failed attempt put in the place of `dir`, or of a folder above it. */
+  private noteWay(dir: string): void {
+    for (
+      let at = dir;
+      at.length > this.workspaceRoot.length && !this.ways.has(at);
+      at = path.dirname(at)
+    )
+      this.ways.set(at, lstatOrAbsent(at)?.isSymbolicLink() === true ? readlinkSync(at) : undefined)
+  }
+
+  /**
+   * Removes a file or a link a failed attempt put in the place of `dir`, or of
+   * a folder above it: through a link, a page went over what it leads to.
+   */
   private makeWay(dir: string): void {
-    for (let at = dir; at.length > this.workspaceRoot.length; at = path.dirname(at)) {
+    const up: string[] = []
+    for (let at = dir; at.length > this.workspaceRoot.length; at = path.dirname(at)) up.push(at)
+    for (const at of up.reverse()) {
       const st = lstatOrAbsent(at)
-      if (st === undefined) continue
-      if (st.isFile()) rmSync(at)
+      if (st === undefined) return
+      if (st.isDirectory()) continue
+      if (st.isSymbolicLink() && this.ways.get(at) === readlinkSync(at)) continue
+      rmSync(at)
       return
     }
   }
@@ -198,6 +218,7 @@ export class FoundOutputs {
     dropStage(this.dir)
     this.dir = undefined
     this.copies.clear()
+    this.ways.clear()
   }
 
   private stage(): string {

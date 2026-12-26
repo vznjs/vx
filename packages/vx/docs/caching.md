@@ -1661,7 +1661,8 @@ With the rule off, an edge fixes the order, and the dependant is
 - before a **retry**, what the failed attempt added is removed (an empty
   folder too, or `cp -r src dist/pub` lands one folder deeper) and what
   it changed or removed is put back, so each attempt starts from the same
-  files and a pass is saved;
+  files and a pass is saved. A link it made in a folder's place goes
+  first: no page is laid through it, over a source it leads to;
 - before a **run**, what earlier runs left under its outputs is removed,
   empty folders too, and what the tasks before it hold stays (`outputs.clean: false` keeps
   both, except its own rows when its upstream's clean or restore took files
