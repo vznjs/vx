@@ -1115,7 +1115,8 @@ export class OutputGuard {
     const inEntry = keptAsOwn(args, node)
     const ours = (f: string): boolean => inEntry(f) || left?.has(f) === true
     const rewritten = (f: string): boolean => adds.some((names) => names(f))
-    const added = (f: string): boolean => rewritten(f) && !ours(f)
+    // One in doubt may be this task's though a later one wrote it again: gone, nobody makes it.
+    const added = (f: string): boolean => rewritten(f) && !ours(f) && !doubted.has(f)
     // Nothing noted here yet (built outside vx, or its cache is new): all stays, as
     // under one task. A tool whose record lies elsewhere takes it for built.
     if (left === undefined && !saved) {
@@ -2221,16 +2222,15 @@ export class OutputGuard {
         },
       }
     })
-    // One the later one knew, but that lies as neither left it (stamped by the one step): that step
+    // One the later one knew, but that lies as none left it (stamped by the one step): that step
     // did that one's work there too.
     const laid = lastLaid(run.workspaceRoot, node.id)
     const again = (abs: string): boolean => {
       const was = laid.get(abs)
       return was !== undefined && heldStat(abs) !== undefined && !holdsBytesOf(was, abs)
     }
-    return (abs) =>
-      earlier(abs) &&
-      later.some((a) => a.may(abs) && (!a.knows(abs) || (again(abs) && !a.left(abs))))
+    const stamped = (abs: string): boolean => again(abs) && !later.some((a) => a.left(abs))
+    return (abs) => earlier(abs) && later.some((a) => a.may(abs) && (!a.knows(abs) || stamped(abs)))
   }
 
   /**
@@ -2612,9 +2612,9 @@ export class OutputGuard {
     // Nobody knows who made it: gone, it may be lost, and with it kept no entry is made.
     const anyones = (f: string): boolean =>
       unsure?.(f) === true &&
-      (mine(f) || named(f)) &&
-      !noted.has(f) &&
-      keepers.some((k) => k.unknown(f))
+      (mine(f) || named(f) || noted.has(f)) &&
+      // What this task wrote again in a run that was not saved is in doubt still.
+      (doubted.some((d) => d.has(f)) || (!noted.has(f) && keepers.some((k) => k.unknown(f))))
     const owned = (f: string): boolean => {
       if (madeAbove(f)) return true
       if (anyones(f)) {

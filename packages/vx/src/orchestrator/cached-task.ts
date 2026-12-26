@@ -32,7 +32,7 @@ import { OutputGuard } from './attempt-outputs.js'
 import { upstreamOutputsHere } from './attempt-request.js'
 import { GivenBack, runAttempts } from './attempt.js'
 import { forgetLaid } from './laid-rows.js'
-import { noteAsAdder, restoreHit, sweepLanded } from './hit-restore.js'
+import { noteAsAdder, restoreHit, sweepLanded, takesFromAbove } from './hit-restore.js'
 import {
   addedInputOf,
   backdateUnsaved,
@@ -112,6 +112,7 @@ export async function restoreOrMiss(
   cacheOpStart: number,
   taskStartNs: bigint,
 ): Promise<TaskOutcome | null> {
+  if (takesFromAbove(args, hash, hit)) return null
   const describing = performance.now()
   const inputs = hit.source === 'remote' ? await remoteHitInputs(args, hash, hit) : undefined
   // The re-derivation is not the restore's time.

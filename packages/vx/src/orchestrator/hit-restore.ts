@@ -1614,6 +1614,40 @@ export function noteTakenFrom(args: ExecuteArgs, files: readonly string[]): void
 }
 
 /**
+ * Whether a hit would take away a page an uncached step above made, that this task wrote again
+ * here (a stamp the hit's entry does not name): its first bytes are in no entry, and that step
+ * takes it for made. Only the command gives them back.
+ */
+export function takesFromAbove(args: ExecuteArgs, hash: string, hit: CacheEntry): boolean {
+  const { node, run } = args
+  const root = run.workspaceRoot
+  const above = (node.addsToOutputsOf ?? []).flatMap((id) => {
+    const up = run.laterWriters?.node(id)
+    if (up === undefined || up.config.cache === true || !keepsOutputs(up, run.cleanOutputs))
+      return []
+    const last = lastMade(root, id)
+    return last === undefined ? [] : [{ made: last.made, laid: lastLaid(root, id) }]
+  })
+  if (above.length === 0) return false
+  const isWs = (r: string): boolean => r.startsWith(WORKSPACE_OUTPUT_PREFIX)
+  const left = ownLeftovers(
+    placeOf(args),
+    hash,
+    hit.outputFiles.filter((r) => !isWs(r)),
+    hit.outputFiles.filter(isWs).map((r) => r.slice(WORKSPACE_OUTPUT_PREFIX.length)),
+  )
+  const goes = (f: string): boolean =>
+    above.some(({ made, laid }) => {
+      const st = made.has(f) ? heldStat(f) : undefined
+      return st !== undefined && !(laid.has(f) && sameAdded(laid.get(f)!, f, st))
+    })
+  return (
+    left.rels.some((r) => goes(path.join(node.projectDir, r))) ||
+    left.wsRels.some((r) => goes(path.join(root, r)))
+  )
+}
+
+/**
  * Whether a file is one of an uncached step above, for a hit of one that adds to it. That step has
  * no rows: its note names what it made and leaves as it is, though an entry of this task, of a
  * branch where both are one step, names it too. So does one nobody knows the maker of (that
