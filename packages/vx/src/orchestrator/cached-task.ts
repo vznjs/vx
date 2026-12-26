@@ -441,6 +441,7 @@ async function runMiss(
             if (farAway) m.guard.writing(false)
             return m.guard.noteLeft(passed)
           })
+          .then(() => m.guard.noteLanded())
           .then(() => (policy.save ? undefined : backdateUnsaved(m)))
       : undefined
   if (landed === undefined && farAway) m.guard.writing(false)

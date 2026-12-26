@@ -338,3 +338,75 @@ it(
   },
   TIMEOUT,
 )
+
+for (const how of ['ran cached for a while', 'took it over from the last one'])
+  it(
+    `a page of the first step stays once that step ${how}`,
+    async () => {
+      const own = how.startsWith('took') ? '[ -e lib/z ] || echo z > dist/z; ' : ''
+      const tasks = (more: string): string =>
+        BANNER.replace(
+          "['dist/**'], clean: false } },",
+          `['dist/**', '.rec-*'], clean: false }${more} },`,
+        ).replace('for f in dist/*', () => `${own}for f in dist/*`)
+      await setUp(tasks(''))
+      await mkdir(path.join(app, 'lib'))
+      await writeFile(path.join(app, 'lib/x'), 'x0\n')
+      await run()
+      await run()
+      const config = path.join(app, 'vx.config.mjs')
+      const was = await readFile(config, 'utf8')
+      const turn = async (more: string): Promise<void> => {
+        await writeFile(
+          config,
+          was.replace(tasks(''), () => tasks(more)),
+        )
+        expect((await vx(root, ['lock'])).code).toBe(0)
+      }
+      if (own === '') await turn(', cache: true')
+      await writeFile(path.join(app, 'lib/z'), 'z1\n')
+      await src('two', '1')
+      const r = await vx(root, ['run', 'packages/app#build', '--no-cache'])
+      expect(r.code, r.text).toBe(0)
+      if (own === '') await turn('')
+      await run()
+      await src('one', 'b1')
+      expect(await run()).not.toContain('not saved')
+      expect(dist()).toEqual(['x', 'z'])
+      expect(await page('z')).toBe('z1 b1')
+    },
+    TIMEOUT,
+  )
+
+it(
+  'a step is saved again after builds on a branch whose config has no such step',
+  async () => {
+    const js = `js: { exec: { command: 'mkdir -p dist; for f in lib/*; do cmp -s $f dist/$(basename $f) || cp $f dist/; done; cat lib/* > dist/.rec' },
+      inputs: { files: ['lib/**'] }, outputs: { files: ['dist/**'], clean: false } }`
+    const both = `{ ${js}, build: { dependsOn: ['js'], exec: { command: 'cat src/one > dist/own' },
+      inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true } }`
+    await setUp(both)
+    await mkdir(path.join(app, 'lib'))
+    await writeFile(path.join(app, 'lib/x'), 'x0\n')
+    await run()
+    await run()
+    const config = path.join(app, 'vx.config.mjs')
+    const was = await readFile(config, 'utf8')
+    await writeFile(
+      config,
+      was.replace(both, () => `{ ${js} }`),
+    )
+    expect((await vx(root, ['lock'])).code).toBe(0)
+    for (const text of ['x1\n', 'x2\n']) {
+      await writeFile(path.join(app, 'lib/x'), text)
+      const r = await vx(root, ['run', 'packages/app#js'])
+      expect(r.code, r.text).toBe(0)
+    }
+    await writeFile(config, was)
+    expect((await vx(root, ['lock'])).code).toBe(0)
+    expect(await run()).not.toContain('not saved')
+    expect(dist()).toEqual(['.rec', 'own', 'x'])
+    expect(await page('x')).toBe('x2')
+  },
+  TIMEOUT,
+)

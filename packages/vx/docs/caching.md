@@ -1705,6 +1705,9 @@ it once knew as another's stay so, in a copied checkout too.
 A page an uncached upstream with `clean: false` made stays, also once this
 task wrote into it: that tool may never write it again.
 
+vx keeps that list while the later task is out of the config too, as on a
+branch without it. A page such an upstream wrote again counts as its own.
+
 An uncached upstream finds what its dependants added in the run before. Two
 of them side by side that write theirs again are both saved. A task that adds
 nothing there but reads the folder while one of them writes is not.

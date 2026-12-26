@@ -1,7 +1,7 @@
 // Which files the last run of a task left in outputs it shares with the tasks
 // before it: a run that saved no entry has no other list of them.
 
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { lstatOrAbsent, xxh3hex } from '../util/index.js'
 import { stampGrainMs } from '../memo/index.js'
@@ -204,6 +204,22 @@ export function lastMade(root: string, taskId: string): Made | undefined {
     return { made: at(note.made), unknown: at(note.unknown), running: note.running === true }
   } catch {
     return undefined
+  }
+}
+
+export function anyMade(root: string): boolean {
+  try {
+    return readdirSync(path.join(root, '.vx', 'cache', 'kept')).some((f) => f.endsWith('.made'))
+  } catch {
+    return false
+  }
+}
+
+export function forgetMade(root: string, taskId: string): void {
+  try {
+    rmSync(madeOf(root, taskId), { force: true })
+  } catch {
+    // A tree vx cannot write: as `writeNote`.
   }
 }
 

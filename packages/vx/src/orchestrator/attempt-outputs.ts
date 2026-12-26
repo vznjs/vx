@@ -175,6 +175,8 @@ import {
   noteMixed,
   noteOwnFiles,
   dropOwnNotes,
+  cachedBefore,
+  dropMade,
   noteTaken,
   noteDoubted,
   stillDoubted,
@@ -279,6 +281,12 @@ const unmoved = (was: OutputStamp, now: OutputStamp): boolean =>
 /** Its bytes where a write later in the same second would keep its stamp. */
 const youngBytes = (abs: string, st: { ctimeMs: number }): { bytes?: string | undefined } =>
   stampGrainMs(st.ctimeMs) === 0 ? {} : { bytes: digestOf(abs) }
+
+/** A task above that keeps its outputs: which files it is known to have made, and which nothing tells of. */
+interface Keeper {
+  readonly made: (abs: string) => boolean
+  readonly unknown: (abs: string) => boolean
+}
 
 /** Whether `abs`, now `st`, holds what it did when `was` noted its `youngBytes`. */
 const sameBytes = (abs: string, st: Stats, was: { bytes?: string | undefined }): boolean =>
@@ -731,7 +739,14 @@ export class OutputGuard {
     // What a dependant adds here survives the clean: stamped once it is
     // done, a file this run then leaves as it was is told from one it wrote
     // (`upstreamUnsure`).
-    if (attempt === 1 && (node.outputsAddedToBy?.length ?? 0) > 0) {
+    // One that adds to it may be out of the config on this branch only: what the note
+    // holds is kept up.
+    if (attempt === 1 && this.policy.keepOutputs && node.config.cache !== true)
+      this.madeBefore = lastMade(args.run.workspaceRoot, node.id) ?? cachedBefore(args)
+    if (
+      attempt === 1 &&
+      ((node.outputsAddedToBy?.length ?? 0) > 0 || this.madeBefore !== undefined)
+    ) {
       const proj =
         outputs.length === 0 ? undefined : (this.stampedBefore ?? (await stampOutputs(cleanArgs)))
       const ws =
@@ -739,11 +754,9 @@ export class OutputGuard {
           ? undefined
           : (this.wsStampedBefore ?? (await stampWorkspaceOutputs(wsCleanArgs)))
       notePreRun(args, new Map([...(proj ?? []), ...(ws ?? [])]))
-      if (this.policy.keepOutputs && node.config.cache !== true && isLocalExecutor(args.executor)) {
-        this.madeBefore = lastMade(args.run.workspaceRoot, node.id)
-        if (this.madeBefore !== undefined)
-          noteMade(args.run.workspaceRoot, node.id, { ...this.madeBefore, running: true })
-      }
+      // One on another machine touches nothing here until it is over.
+      if (this.madeBefore !== undefined && isLocalExecutor(args.executor))
+        noteMade(args.run.workspaceRoot, node.id, { ...this.madeBefore, running: true })
     }
   }
 
@@ -1081,7 +1094,10 @@ export class OutputGuard {
     // One that keeps its outputs too: a run of it that saves nothing leaves no entry
     // that names its pages, and the next hit left them there.
     if (this.policy.additive) await this.noteAdded(wrote, (f) => foundAt.has(f))
-    if (!this.policy.keepOutputs) return
+    if (!this.policy.keepOutputs) {
+      dropMade(args)
+      return
+    }
     if (args.node.config.cache !== true) return this.noteUncached()
     const before = lastOwnFiles(args)
     const inEntry = entriesHold(args, args.node, false)
@@ -1121,10 +1137,15 @@ export class OutputGuard {
   /** One this task wrote into and a task above may have made (`clearEarlierRun`). */
   private anyones: string | undefined
 
+  /** Files of another machine that came after the command: the note is taken once they are here. */
+  async noteLanded(): Promise<void> {
+    if (this.madeBefore !== undefined) await this.noteUncached()
+  }
+
   /** After an uncached keeper's command, where others add to its folder: what it wrote, now or before. */
   private async noteUncached(): Promise<void> {
     const { run, node } = this.args
-    if (!isLocalExecutor(this.args.executor) || !run.overlapping?.has(node.id)) return
+    if (!run.overlapping?.has(node.id) && this.madeBefore === undefined) return
     const pre = preRunOf(this.args, node.id)
     if (pre === undefined) return
     const before = lastLaid(run.workspaceRoot, node.id)
@@ -1136,7 +1157,7 @@ export class OutputGuard {
       return // As in `noteOwn`.
     }
     // One it found and wrote again may be a later task's: its own only where a note says so.
-    const later = run.overlapping!.get(node.id)!
+    const later = run.overlapping?.get(node.id) ?? []
     let notes: { theirs: ReadonlyMap<string, string>; holds: (abs: string) => boolean }[]
     const known = (f: string): boolean => {
       notes ??= later.map((a) => {
@@ -1158,16 +1179,15 @@ export class OutputGuard {
       if (wrote || (was !== undefined && sameAdded(was, f, st)))
         laid.set(f, addedAs(f, st, was, true))
     }
-    noteLaid(run.workspaceRoot, node.id, laid)
+    // What another machine sent is dated by vx, not by this task's command.
+    if (isLocalExecutor(this.args.executor)) noteLaid(run.workspaceRoot, node.id, laid)
     // By path alone: a later task may write each of them again.
     const last = this.madeBefore
     const told = last?.running === false ? last.unknown : undefined
     const own = new Set(
       now.filter((f) => {
-        const found = pre.get(f)
-        if (found === undefined || last?.made.has(f) === true) return true
-        // Anyone's till now, and written by this one: a page too many beats one lost.
-        return told?.has(f) !== false && !liesAs(f, found)
+        // One it found and wrote again too, whoever made it: a page too many beats one lost.
+        return last?.made.has(f) === true || !liesAs(f, pre.get(f))
       }),
     )
     dropOwnNotes(this.args)
@@ -2142,18 +2162,31 @@ export class OutputGuard {
     }
     // An entry of this task holds each page it wrote again too. One a task above made stays:
     // that one's record says it is done, and nobody would write it again.
-    const keepers = (node.addsToOutputsOf ?? []).flatMap((id) => {
+    const keepers = (node.addsToOutputsOf ?? []).flatMap((id): Keeper[] => {
       const up = run.laterWriters?.node(id)
-      if (up === undefined || up.config.cache === true) return []
-      return keepsOutputs(up, run.cleanOutputs) ? [lastMade(run.workspaceRoot, id)] : []
+      if (up === undefined || !keepsOutputs(up, run.cleanOutputs)) return []
+      if (up.config.cache !== true) {
+        const last = lastMade(run.workspaceRoot, id)
+        return [
+          {
+            made: (f) => last?.made.has(f) === true,
+            unknown: (f) => last === undefined || last.running || last.unknown.has(f),
+          },
+        ]
+      }
+      // Its note tells, and with none its entries: an old one may name a page it gave up.
+      const left = lastOwnFiles({ ...args, node: up })
+      const holds = keptAsOwn(args, up)
+      const told = left !== undefined || taskEntryHashes(run.cache, id).length > 0
+      return [{ made: (f) => left?.has(f) ?? holds(f), unknown: () => !told }]
     })
-    const madeAbove = (f: string): boolean => keepers.some((k) => k?.made.has(f) === true)
+    const madeAbove = (f: string): boolean => keepers.some((k) => k.made(f))
     // Nobody knows who made it: gone, it may be lost, and with it kept no entry is made.
     const anyones = (f: string): boolean =>
       unsure?.(f) === true &&
       (mine(f) || named(f)) &&
       !noted.has(f) &&
-      keepers.some((k) => k === undefined || k.running || k.unknown.has(f))
+      keepers.some((k) => k.unknown(f))
     const owned = (f: string): boolean => {
       if (madeAbove(f)) return true
       if (anyones(f)) {
@@ -2387,7 +2420,7 @@ export class OutputGuard {
       )
     if (this.unsure !== undefined)
       return this.unsaved(
-        `it found ${relPosix(this.args.run.workspaceRoot, this.unsure)} under its outputs and left it alone, and no entry tells whose it is (its own, an upstream's that ran here and left it too, or a dependant's): remove it to save`,
+        `it found ${relPosix(this.args.run.workspaceRoot, this.unsure)} under its outputs and left it alone, and no entry tells whose it is (its own, an upstream's that ran here and left it too, or a dependant's): delete the outputs of these tasks, with any record their tools keep of them, to save`,
       )
     return mine
   }
