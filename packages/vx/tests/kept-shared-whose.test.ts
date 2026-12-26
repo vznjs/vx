@@ -305,3 +305,36 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a step that keeps a shared dist is saved once its cache is turned on',
+  async () => {
+    const tasks = (more: string): string => `{
+      build: { exec: { command: 'mkdir -p dist; cat src/* > dist/one' }, inputs: { files: ['src/**'] },
+        outputs: { files: ['dist/**'], clean: false }${more} },
+      last: { dependsOn: ['build'], exec: { command: 'echo > dist/last' }, inputs: { files: ['inc.mjs'] },
+        outputs: { files: ['dist/**'], clean: false } } }`
+    await setUp(tasks(''))
+    const last = async (): Promise<string> => {
+      const r = await vx(root, ['run', 'packages/app#last'])
+      expect(r.code, r.text).toBe(0)
+      return r.text
+    }
+    await last()
+    const config = path.join(app, 'vx.config.mjs')
+    const was = await readFile(config, 'utf8')
+    await writeFile(
+      config,
+      was.replace(tasks(''), () => tasks(', cache: true')),
+    )
+    expect((await vx(root, ['lock'])).code).toBe(0)
+    expect(await last()).toContain('1↑')
+    await src('one', 'v2')
+    expect(await last()).toContain('1↑')
+    await rm(path.join(app, 'dist'), { recursive: true })
+    const only = await vx(root, ['run', 'packages/app#build'])
+    expect(only.text).toContain('1↓')
+    expect(dist()).toEqual(['one'])
+  },
+  TIMEOUT,
+)

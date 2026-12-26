@@ -174,6 +174,7 @@ import {
   noteGlobs,
   noteMixed,
   noteOwnFiles,
+  dropOwnNotes,
   noteTaken,
   noteDoubted,
   stillDoubted,
@@ -998,7 +999,7 @@ export class OutputGuard {
       }
       return false
     }
-    if (endedMs === Number.NEGATIVE_INFINITY) return true
+    if (endedMs === Number.NEGATIVE_INFINITY && left === undefined) return true
     if (!files.every(rewritten) || !wsFiles.every(rewritten)) return true
     // A dependant's page beside a record of its that this task's entry names too
     // (both lay in git): gone alone, its tool takes the page for built.
@@ -1169,6 +1170,7 @@ export class OutputGuard {
         return told?.has(f) !== false && !liesAs(f, found)
       }),
     )
+    dropOwnNotes(this.args)
     noteMade(run.workspaceRoot, node.id, {
       made: own,
       unknown: new Set(now.filter((f) => !own.has(f) && told?.has(f) !== false)),
@@ -2255,7 +2257,7 @@ export class OutputGuard {
     const lying = this.leftLying()
     if (lying !== undefined)
       return this.unsaved(
-        `${relPosix(this.args.run.workspaceRoot, lying)} ${this.unknown || this.doubts ? 'was there before vx first built here' : 'is of an earlier build: the next one starts clean'}`,
+        `${relPosix(this.args.run.workspaceRoot, lying)} ${this.unknown || this.doubts ? 'was there before the first cached build here, and no note tells who made it: delete the outputs, with any record their tools keep of them, to save' : 'is of an earlier build: the next one starts clean'}`,
       )
     if (this.edited !== undefined)
       return this.unsaved(
