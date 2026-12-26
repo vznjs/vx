@@ -208,7 +208,11 @@ export function lastMade(root: string, taskId: string): Made | undefined {
 }
 
 export function forgetMade(root: string, taskId: string): void {
-  rmSync(madeOf(root, taskId), { force: true })
+  try {
+    rmSync(madeOf(root, taskId), { force: true })
+  } catch {
+    // A tree vx cannot write: as `writeNote`.
+  }
 }
 
 export function noteMade(root: string, taskId: string, { made, unknown, running }: Made): void {

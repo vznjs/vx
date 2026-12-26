@@ -175,6 +175,7 @@ import {
   noteMixed,
   noteOwnFiles,
   dropOwnNotes,
+  cachedBefore,
   dropMade,
   noteTaken,
   noteDoubted,
@@ -741,7 +742,7 @@ export class OutputGuard {
     // One that adds to it may be out of the config on this branch only: what the note
     // holds is kept up.
     if (attempt === 1 && this.policy.keepOutputs && node.config.cache !== true)
-      this.madeBefore = lastMade(args.run.workspaceRoot, node.id)
+      this.madeBefore = lastMade(args.run.workspaceRoot, node.id) ?? cachedBefore(args)
     if (
       attempt === 1 &&
       ((node.outputsAddedToBy?.length ?? 0) > 0 || this.madeBefore !== undefined)
@@ -753,7 +754,8 @@ export class OutputGuard {
           ? undefined
           : (this.wsStampedBefore ?? (await stampWorkspaceOutputs(wsCleanArgs)))
       notePreRun(args, new Map([...(proj ?? []), ...(ws ?? [])]))
-      if (this.madeBefore !== undefined)
+      // One on another machine touches nothing here until it is over.
+      if (this.madeBefore !== undefined && isLocalExecutor(args.executor))
         noteMade(args.run.workspaceRoot, node.id, { ...this.madeBefore, running: true })
     }
   }
@@ -1093,7 +1095,7 @@ export class OutputGuard {
     // that names its pages, and the next hit left them there.
     if (this.policy.additive) await this.noteAdded(wrote, (f) => foundAt.has(f))
     if (!this.policy.keepOutputs) {
-      if ((args.node.outputsAddedToBy?.length ?? 0) > 0) dropMade(args)
+      dropMade(args)
       return
     }
     if (args.node.config.cache !== true) return this.noteUncached()
@@ -1134,6 +1136,11 @@ export class OutputGuard {
   private madeBefore: Made | undefined
   /** One this task wrote into and a task above may have made (`clearEarlierRun`). */
   private anyones: string | undefined
+
+  /** Files of another machine that came after the command: the note is taken once they are here. */
+  async noteLanded(): Promise<void> {
+    if (this.madeBefore !== undefined) await this.noteUncached()
+  }
 
   /** After an uncached keeper's command, where others add to its folder: what it wrote, now or before. */
   private async noteUncached(): Promise<void> {
@@ -2167,11 +2174,11 @@ export class OutputGuard {
           },
         ]
       }
-      // Its entries tell, and of a run that saved none its note.
+      // Its note tells, and with none its entries: an old one may name a page it gave up.
       const left = lastOwnFiles({ ...args, node: up })
       const holds = keptAsOwn(args, up)
       const told = left !== undefined || taskEntryHashes(run.cache, id).length > 0
-      return [{ made: (f) => left?.has(f) === true || holds(f), unknown: () => !told }]
+      return [{ made: (f) => left?.has(f) ?? holds(f), unknown: () => !told }]
     })
     const madeAbove = (f: string): boolean => keepers.some((k) => k.made(f))
     // Nobody knows who made it: gone, it may be lost, and with it kept no entry is made.

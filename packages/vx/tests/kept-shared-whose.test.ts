@@ -371,7 +371,7 @@ for (const how of ['ran cached for a while', 'took it over from the last one'])
       if (own === '') await turn('')
       await run()
       await src('one', 'b1')
-      await run()
+      expect(await run()).not.toContain('not saved')
       expect(dist()).toEqual(['x', 'z'])
       expect(await page('z')).toBe('z1 b1')
     },

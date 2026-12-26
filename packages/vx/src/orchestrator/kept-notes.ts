@@ -13,7 +13,7 @@ import { fsClockNow, onSourceDisk, runClockDir } from '../memo/index.js'
 import { lstatOrAbsent } from '../util/index.js'
 import type { TaskOutcome } from '../graph/index.js'
 import type { ExecuteArgs } from './execute-task.js'
-import { forgetMade, lastMade, noteOf, writeNote } from './added-notes.js'
+import { type Made, forgetMade, lastMade, noteOf, writeNote } from './added-notes.js'
 import { backdateOutputs } from './input-recheck.js'
 import { laidRows } from './laid-rows.js'
 import { taskPolicy } from './task-policy.js'
@@ -126,6 +126,12 @@ function madeUncached(args: ExecuteArgs): ReadonlySet<string> | undefined {
   if (args.node.config.cache !== true) return undefined
   const last = lastMade(args.run.workspaceRoot, args.node.id)
   return last === undefined || last.running || last.unknown.size > 0 ? undefined : last.made
+}
+
+/** For a keeper not cached any more: what the note of its last cached run calls its own. */
+export function cachedBefore(args: ExecuteArgs): Made | undefined {
+  const made = lastOwnFiles(args)
+  return made && { made, unknown: new Set(), running: false }
 }
 
 /** After a run or hit of a task that is cached or cleans: what it made since is not in the note of its uncached ones. */
