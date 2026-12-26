@@ -1986,7 +1986,7 @@ export class OutputGuard {
    * Nor is a file known for its own that the keeper wrote while this task was out of the config
    * (both one step on another branch), and that lies there still.
    */
-  async doubtFirst(): Promise<boolean> {
+  async doubtFirst(passed = true): Promise<boolean> {
     if (this.firstDoubted !== undefined) return this.firstDoubted
     this.firstDoubted = false
     const { node, run } = this.args
@@ -2035,6 +2035,8 @@ export class OutputGuard {
       const now = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
       if (now.some((f) => !start.has(f) || !liesAs(f, start.get(f)))) return false
     }
+    // A failed one tells nothing: the next run is its first.
+    if (!passed) return (this.firstDoubted = true)
     // Nor may the keeper save them for its own, run without this task, while they lie there.
     for (const id of node.addsToOutputsOf ?? []) {
       const up = run.laterWriters?.node(id)

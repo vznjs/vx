@@ -322,3 +322,31 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a new step whose first run fails leaves no doubt on the cached one before it',
+  async () => {
+    const first = js(COMPILE).replace(/ }$/, ', cache: true }')
+    await start(`{ ${first} }`)
+    await build('js')
+    const config = path.join(app, 'vx.config.mjs')
+    const was = await readFile(config, 'utf8')
+    const change = async (command: string): Promise<void> => {
+      const own = `own: { dependsOn: ['js'], exec: { command: '${command}' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true }`
+      await writeFile(
+        config,
+        was.replace(`{ ${first} }`, () => `{ ${first}, ${own} }`),
+      )
+      expect((await vx(root, ['lock'])).code).toBe(0)
+    }
+    await change('exit 3')
+    await writeFile(path.join(app, 'lib/x'), 'x1\n')
+    expect((await vx(root, ['run', 'packages/app#own'])).code).toBe(1)
+    await change('cat src/one > dist/own')
+    await build('own')
+    await writeFile(path.join(app, 'lib/x'), 'x2\n')
+    expect(await build('own')).not.toContain('not saved')
+  },
+  TIMEOUT,
+)
