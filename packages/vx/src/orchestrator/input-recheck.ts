@@ -737,7 +737,7 @@ export function movedUpstreamOutput(
     // before, is no output of `by`. Any other reader may have read it half written.
     const beside =
       node.addsToOutputsOf?.includes(by.node.id) === true
-        ? addedBefore(args, by.node.id)
+        ? addedBefore(args.run, by.node.id)
         : undefined
     const notIts = (f: string): boolean => rewritten?.has(f) === true || beside?.has(f) === true
     let moved = outputMoved(rows, by.node.projectDir, root, node, notIts)

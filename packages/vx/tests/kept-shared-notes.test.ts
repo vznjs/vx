@@ -666,6 +666,33 @@ for (const [how, cached, first] of [
     TIMEOUT,
   )
 
+// The quick one's entry was saved, and dropped as the run ended.
+it(
+  'a step stays saved when a slower one beside it writes after its end',
+  async () => {
+    await pair(`css: ${waits(6, 'cat src/* > dist/all.css', `${all('css')}, cache: true`)},
+      min: ${waits(1, 'cat src/* > dist/all.min', `${all('min')}, cache: true`)}`)
+    await run()
+    await src('one', 'v2')
+    expect(await run()).not.toContain('are dropped')
+    expect(await run()).toMatch(/ 2[↓✓]/)
+    expect(holds('all.min')).toBe('v2\nv1')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a quick task that reads the dist is not saved while a slower step writes there',
+  async () => {
+    await pair(`css: ${waits(6, 'cat src/* > dist/all.css', `${all('css')}, cache: true`)},
+      min: { dependsOn: ['js'], exec: { command: 'cat dist/* > pack' }, inputs: { files: ['src/**'] }, outputs: { files: ['pack'] }, cache: true }`)
+    await run()
+    await src('one', 'v2')
+    expect(await run()).toMatch(/app#min: an output of|entries of packages\/app#min are dropped/)
+  },
+  TIMEOUT,
+)
+
 // What it read may be the page of the run before, or half of the new one.
 it(
   'a task that reads the dist two steps fill is not saved while the second writes there',
