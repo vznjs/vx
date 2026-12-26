@@ -316,3 +316,30 @@ it(
   },
   TIMEOUT,
 )
+
+// No sandbox on this machine, or a plugin's server is down: the command never began.
+it.each([false, true])(
+  'lines typed between runs that could not start the command stay in the page (remote: %p)',
+  async (remote) => {
+    await adder()
+    await Bun.write(
+      at('.vx/down.mjs'),
+      `import { definePlugin } from '${path.resolve(import.meta.dir, '../src/index.ts')}'
+export default definePlugin({ dir: '${root}', dirname: '${root}' }, {
+  executor: () => ({ name: 'down', capabilities: { remote: ${remote} }, execute() { throw new Error('server is down') } }),
+})`,
+    )
+    await Bun.write(
+      at('.vx/workspace.mjs'),
+      "import down from './down.mjs'\nexport default { plugins: [down] }\n",
+    )
+    let page = 'page\n'
+    for (const line of ['one', 'two', 'three']) {
+      await Bun.write(at('out/page'), (page += `${line}\n`))
+      expect(build()).toContain('server is down')
+      expect(await readFile(at('out/page'), 'utf8')).toBe(page)
+    }
+    expect(existsSync(at('.vx/cache/committed/replaced'))).toBe(false)
+  },
+  TIMEOUT,
+)

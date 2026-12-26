@@ -418,6 +418,9 @@ async function runMiss(
     if (!(err instanceof GivenBack && (err.soFar?.attempt ?? 0) > 0)) {
       m.guard.unwatch()
       m.guard.dropFound()
+      // A command that never began (no sandbox here) was not killed: with its
+      // note left, the next run took every save since for that command's work.
+      await m.guard.noteLeft(false).catch(() => {})
     }
     throw err
   }
