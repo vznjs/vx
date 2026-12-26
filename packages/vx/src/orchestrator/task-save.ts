@@ -15,6 +15,7 @@ import {
 } from './input-recheck.js'
 import { markUnsaved, markWrittenOutputs, saveMiss, unsavedOutputBytes } from './miss-save.js'
 import type { MissRun } from './miss-run.js'
+import { noteAddedBefore } from './pre-run.js'
 import { forgetUndeclaredWrites } from './task-process.js'
 import { noteLeft } from './watch-kept.js'
 
@@ -304,6 +305,7 @@ export async function applySave(
             outputs,
             wsOutputs,
           })
+          if (policy.keepOutputs) noteAddedBefore(args, marked.files)
           if (args.run.kept !== undefined) noteLeft(node, marked.files)
           if (marked.thin && outputsGone(m, ran)) check.unkeyed = true
           // What is built on it is held to the marks: git's file took one.

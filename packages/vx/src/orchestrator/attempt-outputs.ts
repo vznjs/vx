@@ -122,6 +122,7 @@ import {
   addedMayGo,
   lastUnknown,
   noteAddedFiles,
+  noteHere,
   allNamed,
   noteAllNamed,
   noteUnknown,
@@ -1133,6 +1134,7 @@ export class OutputGuard {
     }
     const namedBefore = allNamed(run.workspaceRoot, node.id)
     noteAddedFiles(run.workspaceRoot, node.id, added)
+    noteHere(run.workspaceRoot, node.id)
     const was = this.unknownBefore
     // Nobody looked, and nothing says so: the next run has to.
     if (!this.lookedBeside && was === undefined) {
