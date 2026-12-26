@@ -453,3 +453,116 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  "the last step's old page goes with its record once a hit before it took files",
+  async () => {
+    const step = (ext: string, from: string, more: string): string =>
+      `{ ${more} exec: { command: 'bun inc.mjs ${ext} .rec-${ext} ${from}' }, inputs: { files: ['${from}/**', 'inc.mjs'] },
+        outputs: { files: ['dist/**', '.rec-${ext}'], clean: false } }`
+    await setUp(`{ first: ${step('js', 'src', '')},
+      middle: ${step('d', 'more', "cache: true, dependsOn: ['first'],")},
+      build: ${step('css', 'last', "dependsOn: ['middle'],")} }`)
+    const last = path.join(app, 'last')
+    let fresh = true
+    for (const [next, page] of [
+      ['b1', 'x'],
+      ['a1', 'x'],
+      ['b1', 'x'],
+      ['a1', 'y'],
+    ] as const) {
+      await more(next)
+      await rm(last, { recursive: true, force: true })
+      await mkdir(last)
+      await writeFile(path.join(last, page), '1')
+      await run()
+      // As a new checkout beside the same store: nothing built, no note, the entry there.
+      if (fresh)
+        for (const f of ['dist', '.rec-js', '.rec-d', '.rec-css', '../../.vx/cache/kept'])
+          await rm(path.join(app, f), { recursive: true, force: true })
+      fresh = false
+    }
+    expect(pages()).toEqual(['a.d', 'one.js', 'two.js', 'y.css'])
+  },
+  TIMEOUT,
+)
+
+// An older vx left no word on files nobody named.
+it.each([false, true])(
+  'without its notes a last step whose record lies in dist loses no page to a hit before it (older vx: %p)',
+  async (older) => {
+    const step = (ext: string, from: string, more: string): string =>
+      `{ ${more} exec: { command: 'bun inc.mjs ${ext} dist/.rec-${ext} ${from}' }, inputs: { files: ['${from}/**', 'inc.mjs'] },
+        outputs: { files: ['dist/**'], clean: false } }`
+    await setUp(`{ first: ${step('js', 'src', '')},
+      middle: ${step('d', 'more', "cache: true, dependsOn: ['first'],")},
+      build: ${step('css', 'last', "dependsOn: ['middle'],")} }`)
+    const last = path.join(app, 'last')
+    const kept = path.join(root, '.vx/cache/kept')
+    await mkdir(last)
+    const build = async (next: string, page: string): Promise<void> => {
+      await more(next)
+      await writeFile(path.join(last, page), '1')
+      await run()
+    }
+    await build('b1', 'x')
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await rm(kept, { recursive: true })
+    await build('a1', 'x')
+    await rm(kept, { recursive: true })
+    await build('a1', 'y')
+    if (older)
+      for (const f of (await readdir(kept)).filter((n) => n.endsWith('.named')))
+        await rm(path.join(kept, f))
+    await build('b1', 'y')
+    await build('a1', 'y')
+    expect(pages()).toEqual(['a.d', 'one.js', 'two.js', 'x.css', 'y.css'])
+  },
+  TIMEOUT,
+)
+
+// The second run waits for the first, and dates what that one laid as its own.
+it(
+  'a page of a build started twice at once goes with the next edit',
+  async () => {
+    await setUp(RECORDS(false))
+    await more('a1')
+    await run()
+    await more('b1')
+    await Promise.all([run(), run()])
+    await more('c1')
+    await run()
+    expect(pages()).toEqual(['c.d', 'one.js', 'two.js'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a last step whose tool ran by hand loses no page to a hit before it',
+  async () => {
+    // Writes its record only where something changed.
+    const last = 'cmp -s last/x dist/.rec-css || { cp last/x dist/x.css; cp last/x dist/.rec-css; }'
+    await setUp(`{ first: { exec: { command: 'mkdir -p dist; [ -e dist/z ] || echo > dist/z' }, inputs: { files: ['inc.mjs'] },
+        outputs: { files: ['dist/**'], clean: false } },
+      middle: { cache: true, dependsOn: ['first'], exec: { command: 'bun inc.mjs d dist/.rec-d more' },
+        inputs: { files: ['more/**', 'inc.mjs'] }, outputs: { files: ['dist/**'], clean: false } },
+      build: { dependsOn: ['middle'], exec: { command: '${last}' }, inputs: { files: ['last/**'] },
+        outputs: { files: ['dist/**'], clean: false } } }`)
+    await mkdir(path.join(app, 'last'))
+    await writeFile(path.join(app, 'last/x'), '1')
+    await more('b1')
+    await run()
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await rm(path.join(root, '.vx/cache/kept'), { recursive: true })
+    await more('a1')
+    await run()
+    await writeFile(path.join(app, 'dist/.rec-css'), '1')
+    await run()
+    await more('b1')
+    await run()
+    await more('a1')
+    await run()
+    expect(pages()).toEqual(['a.d', 'x.css', 'z'])
+  },
+  TIMEOUT,
+)
