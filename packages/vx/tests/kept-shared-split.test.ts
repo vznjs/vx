@@ -294,12 +294,13 @@ it(
   TIMEOUT,
 )
 
-it(
-  'an old page of a cached step that did the later one’s work for a while',
-  async () => {
+it.each([true, false])(
+  'an old page of a cached step that did the later one’s work for a while (that one cached: %p)',
+  async (both) => {
+    const unsaved = both ? '2 not saved' : '1 not saved'
     const clean = `${GZIP}; for f in dist/*.gz; do [ -e \${f%.gz} ] || rm -f $f; done`
     const cached = (command: string): string => js(command).replace(/ }$/, ', cache: true }')
-    const two = `{ ${cached(COMPILE)}, ${gz.replace(GZIP, () => clean)} }`
+    const two = `{ ${cached(COMPILE)}, ${gz.replace(GZIP, () => clean).replace(', cache: true', both ? ', cache: true' : '')} }`
     await start(two)
     await build('gz')
     const config = path.join(app, 'vx.config.mjs')
@@ -313,7 +314,7 @@ it(
     await build('js')
     await change(was)
     await rm(path.join(app, 'lib/y'))
-    expect(await build('gz')).toContain('2 not saved')
+    expect(await build('gz')).toContain(unsaved)
     await rm(path.join(app, 'dist'), { recursive: true })
     for (let i = 0; i < 3; i++) {
       expect(await build('gz')).not.toContain('not saved')

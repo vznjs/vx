@@ -2064,14 +2064,17 @@ export class OutputGuard {
 
   /**
    * Where the last entry that lay here is of another command, as of a branch where this step and a
-   * later one are one: the files that lie as it left them, and that the later one's entries name.
+   * later one are one: the files that lie as it left them, and that the later one's entries or note name.
    */
   private joinedLast(adders: readonly TaskNode[]): ((abs: string) => boolean) | undefined {
     if (!this.lastWasAnother()) return undefined
     const own = entriesHold(this.args, this.args.node)
-    const names = adders
-      .filter((a) => a.config.cache === true)
-      .map((a) => entriesHold(this.args, a, false))
+    // One not cached, now or then, has no entry: the note on its last run here names its files.
+    const names = adders.map((a) => {
+      const inEntry = entriesHold(this.args, a, false)
+      const added = lastAdded(this.args.run.workspaceRoot, a.id)
+      return (abs: string): boolean => added.has(abs) || inEntry(abs)
+    })
     return (abs) => names.some((holds) => holds(abs)) && own(abs)
   }
 
