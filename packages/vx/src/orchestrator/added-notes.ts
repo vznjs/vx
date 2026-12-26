@@ -29,12 +29,14 @@ export interface AddedStat {
 /**
  * What a note says of `abs`, now `st`: its bytes too where a write in the same whole second
  * would keep its stamp, or where its write time is one a tool gave it. `was`, an earlier
- * note's word of it, says them still where its change time does.
+ * note's word of it, says them still where its change time does. `exact`: its bytes always,
+ * as a task after it in the run gets the same write time from vx.
  */
-export const addedAs = (abs: string, st: AddedStat, was?: string): string => {
+export const addedAs = (abs: string, st: AddedStat, was?: string, exact = false): string => {
   const whole = stampGrainMs(st.ctimeMs) !== 0
   if (was !== undefined && !whole && was.startsWith(`${identityOf(st)}:`)) return was
-  const bytes = whole || Math.abs(st.ctimeMs - st.mtimeMs) > 1000 ? digestOf(abs) : undefined
+  const bytes =
+    exact || whole || Math.abs(st.ctimeMs - st.mtimeMs) > 1000 ? digestOf(abs) : undefined
   return wordOf(st, bytes ?? '')
 }
 

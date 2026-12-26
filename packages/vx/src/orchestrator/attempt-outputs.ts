@@ -123,6 +123,7 @@ import {
   lastUnknown,
   noteAddedFiles,
   lastLaid,
+  lastTheirs,
   noteLaid,
   noteHere,
   sameAdded,
@@ -1121,12 +1122,28 @@ export class OutputGuard {
     } catch {
       return // As in `noteOwn`.
     }
+    // One it found and wrote again may be a later task's: its own only where a note says so.
+    const later = run.overlapping!.get(node.id)!
+    let notes: { theirs: ReadonlyMap<string, string>; holds: (abs: string) => boolean }[]
+    const known = (f: string): boolean => {
+      notes ??= later.map((a) => {
+        const added = lastAdded(run.workspaceRoot, a.id)
+        const named = a.config.cache === true ? entriesHold(this.args, a, false) : undefined
+        return {
+          theirs: lastTheirs(run.workspaceRoot, a.id),
+          holds: (abs) => added.has(abs) || named?.(abs) === true,
+        }
+      })
+      return notes.some((n) => n.theirs.has(f)) && !notes.some((n) => n.holds(f))
+    }
     for (const f of now) {
       const st = heldStat(f)
       if (st === undefined) continue
       const was = before.get(f)
-      if (!liesAs(f, pre.get(f)) || (was !== undefined && sameAdded(was, f, st)))
-        laid.set(f, addedAs(f, st, was))
+      const found = pre.get(f)
+      const wrote = !liesAs(f, found) && (found === undefined || was !== undefined || known(f))
+      if (wrote || (was !== undefined && sameAdded(was, f, st)))
+        laid.set(f, addedAs(f, st, was, true))
     }
     noteLaid(run.workspaceRoot, node.id, laid)
   }

@@ -1,7 +1,7 @@
 // Two steps fill one `dist` and the first keeps its files. What the second left
 // there and no entry holds (a run that saved nothing, an emptied cache) is
 // known from vx's notes alone.
-import { cp, mkdir, readdir, rename, rm, unlink, writeFile } from 'node:fs/promises'
+import { cp, mkdir, readdir, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
 import {
@@ -838,6 +838,48 @@ for (const act of [
     },
     TIMEOUT,
   )
+
+it(
+  'a page of the last step that the first one, run alone, wrote again stays in its entry',
+  async () => {
+    const copy = 'for f in src/*; do p=dist/$(basename $f).css; [ $p -nt $f ] || cp $f $p; done'
+    const banner =
+      'mkdir -p dist; [ -e dist/rec ] || echo > dist/rec; for f in dist/*.css; do [ ! -e $f ] || grep -q banner $f || echo banner >> $f; done'
+    await setUp(`{
+      js: { exec: { command: '${banner}' }, inputs: { files: ['inc.mjs'] }, outputs: { files: ['dist/**'], clean: false } },
+      build: { dependsOn: ['js'], exec: { command: '${copy}' }, inputs: { files: ['src/**'] },
+        outputs: { files: ['dist/**'], clean: false }, cache: true } }`)
+    await run()
+    const all = dist()
+    const alone = await vx(root, ['run', 'packages/app#js'])
+    expect(alone.code, alone.text).toBe(0)
+    await src('two', 'v2')
+    await run()
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await run()
+    expect(dist()).toEqual(all)
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page of the first step that the last one wrote again at the same size is not lost',
+  async () => {
+    await setUp(`{
+      js: { exec: { command: 'mkdir -p dist; [ -e dist/js ] || echo dev > dist/js' }, inputs: { files: ['inc.mjs'] },
+        outputs: { files: ['dist/**'], clean: false } },
+      build: { dependsOn: ['js'], exec: { command: 'grep -q prd dist/js || echo prd > dist/js; cat src/* > dist/last' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'], clean: false }, cache: true } }`)
+    const first = await vx(root, ['run', 'packages/app#build', '--no-cache'])
+    expect(first.code, first.text).toBe(0)
+    await src('one', 'v2')
+    await run()
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await run()
+    expect(await readFile(path.join(app, 'dist/js'), 'utf8')).toBe('prd\n')
+  },
+  TIMEOUT,
+)
 
 it(
   'the last step is not saved without a page of the first one it once wrote again',
