@@ -25,14 +25,11 @@ export interface KeptKeyRows {
 export function splitKeyRows(
   components: readonly { kind: string; name: string; hash: string }[],
 ): KeptKeyRows & { list: string | null } {
-  const byId = new Map<string, KeyRow>()
-  for (const c of components) {
-    const id = `${c.kind}\0${c.name}`
-    if (!byId.has(id)) byId.set(id, [c.kind, c.name, c.hash])
-  }
-  const rows = [...byId.keys()]
-    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
-    .map((id) => byId.get(id)!)
+  // A stable sort, so the first of a repeat stays ahead of the others.
+  const rows = components
+    .map((c): KeyRow => [c.kind, c.name, c.hash])
+    .sort(byKindAndName)
+    .filter((r, i, all) => i === 0 || byKindAndName(all[i - 1]!, r) !== 0)
   const files = rows.filter((r) => r[0] === 'file')
   if (files.length < SHARED_FROM)
     return { components: JSON.stringify(rows), files: null, list: null }
@@ -43,6 +40,9 @@ export function splitKeyRows(
     list,
   }
 }
+
+const byKindAndName = (a: KeyRow, b: KeyRow): number =>
+  a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0
 
 /** Writes a key's rows through `table`'s own list table, inside the caller's transaction. */
 export class KeyRowWriter {

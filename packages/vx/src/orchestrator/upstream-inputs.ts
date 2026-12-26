@@ -1583,14 +1583,73 @@ export class KeyedTasks {
    * The dirty tasks `node`'s key folds, transitively. Its own closure is
    * walked, not the run's dirty set: a scan of every dirty task on each
    * start and save was tasks² time (101,000 per-file tasks: past 11 min).
+   * One with no inputs keys none, and may be left out.
    */
   private dirtyUnder(node: TaskNode): string[] {
     const found: string[] = []
-    this.walkFolded([node], (i) => {
-      if (this.isDirtyAt(i)) found.push(this.nodeAt[i]!.id)
-    })
+    // A task folding one other has that one's closure under it: the tests,
+    // the type check and the build of a package share one list.
+    let ids = this.foldedOf(node)
+    while (ids.length === 1) {
+      const at = ids[0]!
+      if (this.isDirtyAt(at)) found.push(this.nodeAt[at]!.id)
+      ids = this.foldedIdx[at] ?? this.foldedOf(this.nodeAt[at]!)
+    }
+    if (ids.length === 0) return found
+    const under = this.closureOver(ids)
+    for (let k = 0; k < under.length; k++)
+      if (this.isDirtyAt(under[k]!)) found.push(this.nodeAt[under[k]!]!.id)
     return found
   }
+
+  /**
+   * `ids` (a list of `foldedOf`) and what they fold, transitively, the nearest
+   * first and only those with inputs: walked once while `CLOSURES_HELD` holds it.
+   */
+  private closureOver(ids: Int32Array): Int32Array {
+    let under = this.closures.get(ids)
+    // Asked last, dropped last.
+    if (under !== undefined) this.closures.delete(ids)
+    else {
+      under = this.walkOver(ids)
+      this.closuresHeld += under.length
+      for (const [old, list] of this.closures) {
+        if (this.closuresHeld <= CLOSURES_HELD) break
+        this.closures.delete(old)
+        this.closuresHeld -= list.length
+      }
+    }
+    this.closures.set(ids, under)
+    return under
+  }
+  private readonly closures = new Map<Int32Array, Int32Array>()
+  private closuresHeld = 0
+
+  private walkOver(ids: Int32Array): Int32Array {
+    const walk = ++this.walks
+    const marks = this.marks
+    const queue = (this.queue ??= new Int32Array(this.nodeAt.length))
+    let end = 0
+    const add = (list: Int32Array): void => {
+      for (let k = 0; k < list.length; k++) {
+        const i = list[k]!
+        if (marks[i] === walk) continue
+        marks[i] = walk
+        queue[end++] = i
+      }
+    }
+    add(ids)
+    let kept = 0
+    for (let next = 0; next < end; next++) {
+      const i = queue[next]!
+      const node = this.nodeAt[i]!
+      add(this.foldedIdx[i] ?? this.foldedOf(node))
+      // Behind `next`: what was read already is written over.
+      if (node.config.inputs !== undefined) queue[kept++] = i
+    }
+    return queue.slice(0, kept)
+  }
+  private queue: Int32Array | undefined
 
   /** Visit once each task the keys of `from` fold, transitively; returns the walk's mark. */
   private walkFolded(from: readonly TaskNode[], visit: (i: number) => void): number {
@@ -1610,6 +1669,8 @@ export class KeyedTasks {
     return walk
   }
 
+  private readonly lists = new Map<string, Int32Array>()
+
   /** The indices of the tasks `node`'s key folds directly, in this run's graph. */
   private foldedOf(node: TaskNode): Int32Array {
     const at = this.index.get(node.id)
@@ -1620,7 +1681,14 @@ export class KeyedTasks {
       const i = this.index.get(id)
       if (i !== undefined) found.push(i)
     }
-    const idx = Int32Array.from(found)
+    let idx: Int32Array = Int32Array.from(found)
+    if (found.length > 1) {
+      // A group of dependencies and a task folding the same ones share one list.
+      const name = found.join()
+      const same = this.lists.get(name)
+      if (same === undefined) this.lists.set(name, idx)
+      else idx = same
+    }
     if (at !== undefined) this.foldedIdx[at] = idx
     return idx
   }
@@ -1631,6 +1699,9 @@ function asksProbe(node: TaskNode): boolean {
   const { inputs } = node.config
   return (inputs?.runtime?.length ?? 0) + (inputs?.workspaceRuntime?.length ?? 0) > 0
 }
+
+/** The most entries `closureOver` keeps (4 MiB): a list per task of a large run is tasks² memory. */
+const CLOSURES_HELD = 1 << 20
 
 /** How many tasks' outputs `sweepOutputs` looks at at once. */
 const OUTPUT_SWEEP_BATCH = 256

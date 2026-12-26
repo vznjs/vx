@@ -26,6 +26,8 @@ interface Proc {
   cpuMs: number
   /** The executable's name; Linux only. */
   comm?: string
+  /** How many threads it has; Linux only. */
+  threads?: number
   /** Resident KiB when the table carries it; Linux reads it per tree member. */
   rssKiB?: number
 }
@@ -121,7 +123,7 @@ function readProc(file: string): string | undefined {
 /**
  * `<pid> (<comm>) <state> <ppid> …`: comm may hold spaces and parens, so the
  * fields start after the LAST ')': state is [0], ppid [1], utime [11], stime
- * [12], cutime [13], cstime [14]. The reaped children's share keeps a tree's
+ * [12], cutime [13], cstime [14], num_threads [17]. The reaped children's share keeps a tree's
  * sum from dropping when a member exits: what a task's short-lived
  * processes used stays counted. Undefined for a zombie or a dead one.
  */
@@ -133,6 +135,7 @@ function parseStat(stat: string): Proc | undefined {
     ppid: Number(f[1]),
     cpuMs: (Number(f[11]) + Number(f[12]) + Number(f[13]) + Number(f[14])) * TICK_MS,
     comm: stat.slice(stat.indexOf('(') + 1, close),
+    threads: Number(f[17]),
   }
 }
 
@@ -174,9 +177,10 @@ function linuxTree(root: number, skip?: ReadonlySet<string>): TreeUsage | undefi
       rss.add(pid)
       pids.push(pid)
     }
-    let tids: string[]
+    let tids: readonly (string | number)[]
     try {
-      tids = readdirSync(`/proc/${pid}/task`)
+      // Its one thread bears its number: nothing to list.
+      tids = p.threads === 1 ? [pid] : readdirSync(`/proc/${pid}/task`)
     } catch {
       continue // exited since its stat
     }

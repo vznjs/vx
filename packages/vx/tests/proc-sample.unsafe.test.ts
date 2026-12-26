@@ -1,10 +1,11 @@
 // The live sampler reads the host's process table: under the sandbox's
 // own pid namespace /proc is a table of strangers, so this is unsafe.
+import * as fs from 'node:fs'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { Database } from 'bun:sqlite'
-import { afterAll, describe, expect, it } from 'bun:test'
+import { afterAll, describe, expect, it, spyOn } from 'bun:test'
 import { psTimeMs, sampleTrees } from '../src/exec/proc-sample.js'
 import { run } from './helpers/orchestrator.js'
 import {
@@ -94,6 +95,41 @@ describe('sampleTrees', () => {
       stop(live)
     }
   })
+
+  it.skipIf(process.platform !== 'linux')(
+    "lists a process's threads only where it has more than one, and finds a child of any",
+    async () => {
+      const dir = mkdtempSync(path.join(tmpdir(), 'vx-proc-threads-'))
+      roots.push(dir)
+      const marker = path.join(dir, 'started')
+      // The child is the second thread's, which `/proc` lists under that thread.
+      const script = `
+        const own = "const c = Bun.spawn(['sleep', '60']); require('node:fs').writeFileSync(process.env.MARKER, String(c.pid))"
+        new Worker(URL.createObjectURL(new Blob([own])))
+        setInterval(() => {}, 1 << 30)
+      `
+      const child = Bun.spawn(['sh', '-c', '"$0" -e "$1" & wait', process.execPath, script], {
+        env: { ...process.env, MARKER: marker },
+        stdout: 'ignore',
+        stderr: 'ignore',
+        detached: true,
+      })
+      const lists = spyOn(fs, 'readdirSync')
+      try {
+        while (!existsSync(marker) || readFileSync(marker, 'utf8') === '') await Bun.sleep(20)
+        const started = Number(readFileSync(marker, 'utf8'))
+        lists.mockClear()
+        const usage = (await sampleTrees([child.pid])).get(child.pid)
+        expect(usage!.pids).toContain(started)
+        const listed = lists.mock.calls.map(([dir]) => dir)
+        expect(listed).toHaveLength(1)
+        expect(listed).not.toContain(`/proc/${child.pid}/task`)
+      } finally {
+        lists.mockRestore()
+        stop(child)
+      }
+    },
+  )
 
   // A look reads every process's stat on the machine, 4 times a second while
   // any task runs. A promise per file cost 1.3 ms of vx's thread a look at 84
