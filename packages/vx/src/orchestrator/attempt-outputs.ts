@@ -670,6 +670,7 @@ export class OutputGuard {
         this.wsCommittedBefore,
       )
     }
+    if (attempt > 1) this.putRightsBack()
     if (attempt === 1) {
       this.starts = await this.committedStarts(clean, held, laid)
       noteRunning(args.run.workspaceRoot, node.id, this.starts)
@@ -1668,6 +1669,14 @@ export class OutputGuard {
 
   /** Before a retry: each found file and folder the failed attempt changed or removed, as it was. */
   private putBackFound(): void {
+    this.found.putWaysBack()
+    const folders = [...this.foldersBefore].sort(([a], [b]) => a.length - b.length)
+    for (const [d] of folders) {
+      mkdirSync(d, { recursive: true })
+      // One the attempt closed takes its files back; `putRightsBack` sets the rest.
+      const { mode } = lstatSync(d)
+      if ((mode & 0o700) !== 0o700) chmodSync(d, (mode & 0o777) | 0o700)
+    }
     // One a task before this one laid too: a cache hit lays pages nobody but a user writes (`madeAbove`).
     const theirs = (abs: string): boolean =>
       this.cleanArgs.committed(abs) || this.wsCleanArgs.committed(abs)
@@ -1683,9 +1692,11 @@ export class OutputGuard {
     this.wsStampedBefore = back(this.wsStampedBefore)
     this.committedBefore = back(this.committedBefore)
     this.wsCommittedBefore = back(this.wsCommittedBefore)
-    // Parents first, and after the files: a folder may have been found read-only.
-    for (const [d, mode] of [...this.foldersBefore].sort(([a], [b]) => a.length - b.length)) {
-      if (lstatOrAbsent(d) === undefined) mkdirSync(d, { recursive: true })
+  }
+
+  /** After its files, and deepest first: a folder may have been found read-only. */
+  private putRightsBack(): void {
+    for (const [d, mode] of [...this.foldersBefore].sort(([a], [b]) => b.length - a.length)) {
       const st = lstatOrAbsent(d)
       if (st?.isDirectory() === true && (st.mode & 0o777) !== mode) chmodSync(d, mode)
     }
@@ -2119,7 +2130,7 @@ export class OutputGuard {
       mine.ownWsOutputFiles = files
       mine.ownWsOutputDirs = made(empty, this.wsEmptyBefore)
     }
-    const folder = this.folderChanged()
+    const folder = this.folderChanged(mine, isOwn)
     if (folder !== undefined) return this.unsaved(folder)
     // Saved without it, the entry would hold too little: a hit over a wiped
     // tree restored none of it, green (2026-12-03).
@@ -2136,24 +2147,36 @@ export class OutputGuard {
         const st = lstatOrAbsent(d)
         if (st?.isDirectory() === true) this.foldersBefore.set(d, st.mode & 0o777)
       }
+      this.found.noteWay(dir)
     }
     for (const f of files) note(path.dirname(f))
     for (const d of empty) note(d)
   }
 
   /**
-   * Its entry holds the files it wrote: a found folder it removed, or whose
-   * rights it changed (`chmod 700 dist/keys`), came back from a hit as the
-   * task before it left it.
+   * Its entry holds the files it wrote: another task's empty folder it removed,
+   * or a folder whose rights it changed (`chmod 700 dist/keys`), came back from
+   * a hit as the task before it left it. The rights of a folder an own file
+   * lies in are in the entry, and one that held files went with those.
    */
-  private folderChanged(): string | undefined {
-    const root = this.args.run.workspaceRoot
+  private folderChanged(mine: OwnOutputs, isOwn: (dir: string) => boolean): string | undefined {
+    if (this.foldersBefore.size === 0) return undefined
+    const said = (did: string, d: string): string =>
+      `it ${did} ${relPosix(this.args.run.workspaceRoot, d)}, a folder it found under its outputs, which no hit puts back`
+    const saved = new Set<string>()
+    const save = (at: string): void => {
+      for (let d = at; !saved.has(d) && d !== path.dirname(d); d = path.dirname(d)) saved.add(d)
+    }
+    for (const f of [...(mine.ownOutputFiles ?? []), ...(mine.ownWsOutputFiles ?? [])])
+      save(path.dirname(f))
+    for (const d of [...(mine.ownOutputDirs ?? []), ...(mine.ownWsOutputDirs ?? [])]) save(d)
     for (const [d, mode] of this.foldersBefore) {
       const st = lstatOrAbsent(d)
-      const what = `${relPosix(root, d)}, a folder it found under its outputs, which no hit puts back`
-      if (st === undefined) return `it removed ${what}`
-      if (st.isDirectory() && ((st.mode ^ mode) & 0o755) !== 0)
-        return `it changed the rights of ${what}`
+      if (st === undefined) {
+        if ((this.emptyBefore.has(d) || this.wsEmptyBefore.has(d)) && !isOwn(d))
+          return said('removed', d)
+      } else if (st.isDirectory() && ((st.mode ^ mode) & 0o755) !== 0 && !saved.has(d))
+        return said('changed the rights of', d)
     }
     return undefined
   }

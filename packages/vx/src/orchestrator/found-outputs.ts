@@ -162,7 +162,8 @@ export class FoundOutputs {
     return out
   }
 
-  private noteWay(dir: string): void {
+  /** Each folder down to `dir`, as `putWaysBack` lays it. */
+  noteWay(dir: string): void {
     for (
       let at = dir;
       at.length > this.workspaceRoot.length && !this.ways.has(at);
@@ -176,7 +177,7 @@ export class FoundOutputs {
    * a link that stood there is laid again: a page laid through another went
    * over what that leads to. A folder in a link's place stays.
    */
-  private putWaysBack(): void {
+  putWaysBack(): void {
     for (const at of [...this.ways.keys()].sort((a, b) => a.length - b.length)) {
       const link = this.ways.get(at)
       const st = lstatOrAbsent(at)

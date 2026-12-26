@@ -1652,8 +1652,8 @@ With the rule off, an edge fixes the order, and the dependant is
   upstream's intermediate) saves nothing: an artifact holds what a run
   wrote, never what it took away, and the upstream's restore puts the
   file back, so the dependant runs again on every warm run. So does one
-  that removes a folder it found, or changes its rights (`chmod 700
-dist/keys`). A file of
+  that removes an empty folder it found, or changes a folder's rights
+  (`chmod 700 dist/keys`) and writes nothing in it. A file of
   its own that another of its entries left as it lies (its command
   cleaning an earlier key's file) is the exception: a hit takes it away
   too, so that run is saved. Any

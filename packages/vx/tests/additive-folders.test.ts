@@ -1,7 +1,7 @@
 // Two tasks fill one `dist` (`exclusiveOutputs: false`). An empty folder the
 // second makes is its output as a file is: cleared before it runs again, saved,
 // and laid by a hit. One the first made stays the first's.
-import { lstatSync, readdirSync, readFileSync } from 'node:fs'
+import { chmodSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
@@ -281,6 +281,54 @@ it(
     await go()
     expect(readFileSync(path.join(app, 'seen'), 'utf8')).toBe('755\n755\n755\n755\n')
     expect(tree()).toEqual(['keys', 'pub/page', 'x'])
+  },
+  TIMEOUT,
+)
+
+it.each([
+  ['a link to the sources', 'chmod 755 dist/a; rm -r dist/a; ln -s ../src dist/a'],
+  ['a file', 'chmod 755 dist/a; rm -r dist/a; echo f > dist/a'],
+  ['a file in the empty one', 'chmod 755 dist/a; rmdir dist/a/b; echo f > dist/a/b'],
+  ['nothing', 'chmod 755 dist/a; rmdir dist/a/b; echo f > dist/a/new'],
+])(
+  'a retry finds an empty folder where the failed try left %s',
+  async (_, fails) => {
+    await pair(
+      `if [ -e tried ]; then ls -R dist > seen; echo x > dist/x; exit 0; fi; touch tried; ${fails}; exit 1`,
+      'retries: 1',
+      'mkdir -p dist/a/b; chmod 555 dist/a',
+    )
+    await go()
+    expect(readFileSync(path.join(app, 'seen'), 'utf8')).toBe(
+      'dist:\na\n\ndist/a:\nb\n\ndist/a/b:\n',
+    )
+    expect(readdirSync(path.join(app, 'src'))).toEqual(['a'])
+    expect(lstatSync(path.join(app, 'dist/a')).mode & 0o777).toBe(0o555)
+    chmodSync(path.join(app, 'dist/a'), 0o755)
+  },
+  TIMEOUT,
+)
+
+it(
+  'a task that closes a folder for its own page, or drops its own old folder, is saved',
+  async () => {
+    const status = async (): Promise<string | undefined> => (await go()).at(-1)
+    await pair(
+      'v=$(cat src/a); chmod 700 dist/keys; echo x > dist/keys/x; for d in dist/own-*; do [ $d = dist/own-$v ] || rm -rf $d; done; mkdir -p dist/own-$v; echo p > dist/own-$v/page',
+      '',
+      'mkdir -p dist/keys; echo i > dist/keys/index',
+      '',
+      'clean: false',
+    )
+    await go()
+    expect(await status()).toBe('cache-hit')
+    await rm(path.join(app, 'dist'), { recursive: true })
+    expect(await status()).toBe('cache-hit')
+    expect(lstatSync(path.join(app, 'dist/keys')).mode & 0o777).toBe(0o700)
+    await edit('src/a', '2')
+    await go()
+    expect(tree()).toEqual(['keys/index', 'keys/x', 'own-2/page'])
+    expect(await status()).toBe('cache-hit')
   },
   TIMEOUT,
 )
