@@ -293,3 +293,32 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'an old page of a cached step that did the later one’s work for a while',
+  async () => {
+    const clean = `${GZIP}; for f in dist/*.gz; do [ -e \${f%.gz} ] || rm -f $f; done`
+    const cached = (command: string): string => js(command).replace(/ }$/, ', cache: true }')
+    const two = `{ ${cached(COMPILE)}, ${gz.replace(GZIP, () => clean)} }`
+    await start(two)
+    await build('gz')
+    const config = path.join(app, 'vx.config.mjs')
+    const was = await readFile(config, 'utf8')
+    const change = async (text: string): Promise<void> => {
+      await writeFile(config, text)
+      expect((await vx(root, ['lock'])).code).toBe(0)
+    }
+    await change(was.replace(two, () => `{ ${cached(`${COMPILE}; ${clean}`)} }`))
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await build('js')
+    await change(was)
+    await rm(path.join(app, 'lib/y'))
+    expect(await build('gz')).toContain('2 not saved')
+    await rm(path.join(app, 'dist'), { recursive: true })
+    for (let i = 0; i < 3; i++) {
+      expect(await build('gz')).not.toContain('not saved')
+      expect(dist()).toEqual(['x', 'x.gz'])
+    }
+  },
+  TIMEOUT,
+)

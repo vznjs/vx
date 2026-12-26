@@ -56,7 +56,7 @@ import {
   timesMayMove,
   WORKSPACE_OUTPUT_PREFIX,
 } from '../memo/index.js'
-import { OutputsFailed } from '../graph/index.js'
+import { OutputsFailed, type TaskNode } from '../graph/index.js'
 import { warnOf } from '../report/index.js'
 import {
   firstThree,
@@ -1021,7 +1021,7 @@ export class OutputGuard {
     this.foundAt = new Map(all.map((f) => [f, lstatOrAbsent(f)?.ctimeMs]))
     // Nor does a later run know them for its own: while they lie there it saves nothing.
     let doubted = doubtedOwn(args)
-    const split = splitOff(args, () => this.lastWasAnother())
+    const split = splitOff(args, () => this.lastWasAnother()) ?? this.joinedLast(adders)
     // One git holds stays there whatever the user deletes.
     const either =
       split === undefined
@@ -2058,6 +2058,19 @@ export class OutputGuard {
   private lastWasAnother(): boolean {
     const last = lastHere(this.args)[0]
     return last !== undefined && entryCommand(this.args.run.cache, last) !== this.command
+  }
+
+  /**
+   * Where the last entry that lay here is of another command, as of a branch where this step and a
+   * later one are one: the files that lie as it left them, and that the later one's entries name.
+   */
+  private joinedLast(adders: readonly TaskNode[]): ((abs: string) => boolean) | undefined {
+    if (!this.lastWasAnother()) return undefined
+    const own = entriesHold(this.args, this.args.node)
+    const names = adders
+      .filter((a) => a.config.cache === true)
+      .map((a) => entriesHold(this.args, a, false))
+    return (abs) => names.some((holds) => holds(abs)) && own(abs)
   }
 
   private madeByAnother({ by }: Made): boolean {

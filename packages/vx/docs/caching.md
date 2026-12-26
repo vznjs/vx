@@ -1710,6 +1710,9 @@ nothing to do: that one may have done its work till now.
 A cached one before it in the run waits a build with its own save, till that is
 known.
 
+The other way round too: a file one task made while it did both, as on another
+branch, is in doubt once the later task is back.
+
 A page an uncached upstream with `clean: false` made stays, also once this
 task wrote into it: that tool may never write it again.
 
