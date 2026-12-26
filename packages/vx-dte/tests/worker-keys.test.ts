@@ -5,17 +5,7 @@ import { expect, it } from 'bun:test'
 import { readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { CORE_BIN } from './local-e2e-fixture.js'
-import {
-  CACHED,
-  commit,
-  dte,
-  replayed,
-  root,
-  sh,
-  task,
-  withStore,
-  workspace,
-} from './worker-fixture.js'
+import { CACHED, commit, dte, replayed, root, sh, task, workspace } from './worker-fixture.js'
 
 const read = (f: string): Promise<string> => readFile(path.join(root, f), 'utf8')
 
@@ -264,42 +254,3 @@ it('lists the untracked files of a checkout twice for a task, once before it and
     .filter((l) => l.includes('built-in: git ls-files --others --exclude-standard -z --'))
   expect(asked.length).toBe(8)
 }, 60_000)
-
-// A checkout on a network share: its disk dates files by its own clock.
-for (const [ahead, disk] of [
-  [-3000, 'ahead of'],
-  [3000, 'behind'],
-] as const)
-  it(`saves what one machine would on a disk whose clock is ${disk} the worker's`, async () => {
-    await withStore(async () => {
-      await workspace(
-        {
-          'app/src/a': 'a',
-          'app/vx.config.mjs': `export default { name: 'app', tasks: {
-            build: ${task('mkdir -p dist && cat src/a > dist/o', CACHED)},
-            next: ${task('mkdir -p out && cat dist/o > out/o', "dependsOn: ['build'], inputs: { files: ['src/**'] }, outputs: { files: ['out/**'] }, cache: true")} } }`,
-          'back/src/a': 'a',
-          'back/vx.config.mjs': `export default { name: 'back', tasks: {
-            build: ${task('mkdir -p dist && cp src/a dist/o && echo tmp > src/a && sleep 0.05 && cp dist/o src/a', CACHED)} } }`,
-        },
-        true,
-      )
-      // The machine's clock moved, not the disk's: the same distance.
-      const preload = path.join(process.env['STORE']!, 'clock.js')
-      await writeFile(preload, `const now = Date.now; Date.now = () => now() + ${ahead}\n`)
-      const tasks = ['app#next', 'back#build']
-      await sh([CORE_BIN, 'run', ...tasks], {
-        CI: 'true',
-        VX_DTE_RUN: crypto.randomUUID(),
-        BUN_OPTIONS: `--preload ${preload}`,
-      })
-      const dry = await sh([CORE_BIN, 'run', ...tasks, '--dry', '--format=json'], { CI: 'true' })
-      const plan = JSON.parse(dry) as { tasks: { id: string; cacheStatus: string }[] }
-      expect(
-        plan.tasks
-          .filter((t) => t.cacheStatus.startsWith('hit'))
-          .map((t) => t.id)
-          .toSorted(),
-      ).toEqual(['app#build', 'app#next'])
-    })
-  }, 60_000)

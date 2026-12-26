@@ -2,7 +2,7 @@
 // clock: against this machine's, the files a worker had just laid read as the
 // task's writes, or the task's own as older than it (2026-12-26).
 
-import { accessSync, constants, mkdirSync, statSync } from 'node:fs'
+import { accessSync, constants, statSync } from 'node:fs'
 import path from 'node:path'
 import { fsClockNow } from '@vzn/vx'
 
@@ -16,20 +16,20 @@ export function diskNow(root: string, tick = 0): number {
   return dir === undefined ? Date.now() - tick : fsClockNow(dir)
 }
 
-/** The git-ignored cache folder, or `.vx` where that lies on another disk than the sources. */
+/**
+ * The git-ignored cache folder, or `.vx` where there is none or it lies on
+ * another disk than the sources. Not made here: with one in each worker's
+ * checkout a small run took 1.5 s longer.
+ */
 function clockDir(root: string): string | undefined {
   const own = path.join(root, '.vx')
   const cache = path.join(own, 'cache')
-  try {
-    mkdirSync(cache)
-  } catch {
-    // quiet: it is there, or the checks below pass it over
-  }
   return [cache, own].find((dir) => {
     try {
       accessSync(dir, constants.W_OK | constants.X_OK)
       return statSync(dir).dev === statSync(own).dev
     } catch {
+      // quiet: a folder nothing can be written to has no clock to ask
       return false
     }
   })
