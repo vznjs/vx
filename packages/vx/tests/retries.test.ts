@@ -3,12 +3,23 @@
 // final outcome (and the cached artifact) is the last attempt's. The
 // CLI default never touches cache keys.
 
-import { readFileSync, writeFileSync } from 'node:fs'
+import {
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readlinkSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { addProject, gitIn, makeWorkspace as makeWorkspaceRoot } from './helpers/workspace.js'
+import { type OutputStamp, stampFound } from '../src/cache/index.js'
+import { FoundOutputs } from '../src/orchestrator/found-outputs.js'
 import type { RunSummaryRecord, TelemetrySink } from '../src/orchestrator/index.js'
 import type { Logger } from '../src/report/index.js'
 import { run } from './helpers/orchestrator.js'
@@ -79,6 +90,41 @@ describe('exec.retries — e2e', () => {
     },
     TIMEOUT,
   )
+
+  it('a retry finds the folders its files lie in as they were, links and all', async () => {
+    const at = (...p: string[]): string => path.join(fixture.root, ...p)
+    const page = (f: string): string => readFileSync(at(f), 'utf8')
+    mkdirSync(at('dist'))
+    mkdirSync(at('real'))
+    symlinkSync('real', at('linked'))
+    const files = ['dist/a', 'dist/b', 'linked/c'].map((f) => at(f))
+    for (const f of files) writeFileSync(f, 'page')
+    const found = new FoundOutputs(fixture.root)
+    try {
+      found.keep(files)
+      let before: ReadonlyMap<string, OutputStamp> = new Map(files.map((f) => [f, stampFound(f)!]))
+      // Moved away and linked to: `b` is not written, but no longer lies there.
+      renameSync(at('dist'), at('old'))
+      symlinkSync('old', at('dist'))
+      writeFileSync(at('dist/a'), 'other')
+      // Repointed.
+      mkdirSync(at('src'))
+      writeFileSync(at('src/c'), 'source')
+      rmSync(at('linked'))
+      symlinkSync('src', at('linked'))
+      before = found.putBack(before)
+      expect(lstatSync(at('dist')).isDirectory()).toBe(true)
+      expect(['dist/a', 'dist/b', 'linked/c'].map(page)).toEqual(['page', 'page', 'page'])
+      expect(readlinkSync(at('linked'))).toBe('real')
+      expect([page('old/a'), page('src/c')]).toEqual(['other', 'source'])
+      // The link stands, the folder behind it is gone.
+      rmSync(at('real'), { recursive: true })
+      found.putBack(before)
+      expect(page('real/c')).toBe('page')
+    } finally {
+      found.drop()
+    }
+  })
 
   // Item 1101: the outcome carried the last attempt's duration alone, so a
   // retried task read shorter than the run spent on it.

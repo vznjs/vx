@@ -13,6 +13,7 @@ import {
   mkdirSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   lutimesSync,
@@ -127,13 +128,14 @@ export class FoundOutputs {
     theirs: (file: string) => boolean = () => false,
     keep?: (file: string) => void,
   ): ReadonlyMap<string, OutputStamp> {
+    // First: a page the attempt left alone is reached no more once its link goes.
+    this.putWaysBack()
     const moved = this.moved(before)
     if (moved.length === 0) return before
     const out = new Map(before)
     for (const f of moved) {
       const copy = this.copies.get(f)
       if (copy === undefined) continue
-      this.makeWay(path.dirname(f))
       const kept =
         theirs(f) && lstatOrAbsent(f)?.isFile() === true && !sameBytes(f, copy)
           ? path.join(this.stage(), `replaced-${String(this.asides++)}`)
@@ -170,19 +172,22 @@ export class FoundOutputs {
   }
 
   /**
-   * Removes a file or a link a failed attempt put in the place of `dir`, or of
-   * a folder above it: through a link, a page went over what it leads to.
+   * Removes a file or a link a failed attempt put in the place of a folder, and
+   * a link that stood there is laid again: a page laid through another went
+   * over what that leads to. A folder in a link's place stays.
    */
-  private makeWay(dir: string): void {
-    const up: string[] = []
-    for (let at = dir; at.length > this.workspaceRoot.length; at = path.dirname(at)) up.push(at)
-    for (const at of up.reverse()) {
+  private putWaysBack(): void {
+    for (const at of [...this.ways.keys()].sort((a, b) => a.length - b.length)) {
+      const link = this.ways.get(at)
       const st = lstatOrAbsent(at)
-      if (st === undefined) return
-      if (st.isDirectory()) continue
-      if (st.isSymbolicLink() && this.ways.get(at) === readlinkSync(at)) continue
-      rmSync(at)
-      return
+      if (st?.isDirectory() === true) continue
+      if (st !== undefined && !(st.isSymbolicLink() && readlinkSync(at) === link)) rmSync(at)
+      if (link === undefined) continue
+      const dir = path.dirname(at)
+      mkdirSync(dir, { recursive: true })
+      if (lstatOrAbsent(at) === undefined) symlinkSync(link, at)
+      // The folder it leads to may be gone, and no folder is made through a link to none.
+      mkdirSync(path.resolve(realpathSync(dir), link), { recursive: true })
     }
   }
 
