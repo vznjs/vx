@@ -1176,9 +1176,8 @@ after that task's key was taken — …``, naming the run's task that may
 have written it. A write in that moment's own tick is judged by its
 bytes. A branch switched and switched back while the task ran (`git checkout`,
 `git stash` and `git stash pop`) can leave every file as it was: where a folder the globs
-reach changed and git moved `HEAD` or the stash since the listing, the
-entry is withheld as for a new file. Inside a submodule its own `HEAD` counts, from when the
-key was taken: a task before may fetch it. On an SMB share, whose client moves a
+reach changed and git moved `HEAD` or the stash since the key was taken, the
+entry is withheld as for a new file. Inside a submodule its own `HEAD` counts. On an SMB share, whose client moves a
 file's times once by itself about a second after its last writer, a source
 saved just before the run is judged by its bytes for two seconds, and an
 output by its bytes throughout. A write no window covers (a task writing into another project, an

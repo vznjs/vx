@@ -2245,7 +2245,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   statOf(abs: string): Stats | undefined // a path's lstat, once until a partition moves
   isPlain(abs: string): boolean // a file and no link, asked again only once a command may have written in its project
   switchedSince(sinceMs: number, dir: string): boolean // git may have written files below `dir` since the enumeration
-  switchedSinceKey(sinceMs: number, dir: string, keyedMs: number): boolean // the same, a repository of its own at `dir` asked since the key
+  switchedSinceKey(sinceMs: number, dir: string, keyedMs: number): boolean // the same, and since a key taken at `keyedMs`
   awaySince(sinceMs: number, dir: string): { from: number; to: number } | undefined // when files may have lain there that neither the start nor now has: two moves of HEAD, or a stash
   setGone(absPaths: readonly string[]): void
   goneAtSnapshot(abs: string): boolean // git's status listed it deleted as the run began, and no `statOf` met it since

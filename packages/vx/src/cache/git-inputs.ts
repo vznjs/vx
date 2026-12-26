@@ -1265,9 +1265,9 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   }
 
   /**
-   * `switchedSince`, for a key taken at `keyedMs`: a repository of its own at
-   * `dir` is asked since then. A task before may have cloned it or checked it
-   * out, and the key was taken of what that left.
+   * `switchedSince`, for a key taken at `keyedMs`: nothing where git has not
+   * moved `HEAD` since then. A task before may have cloned, merged or reset,
+   * and the key was taken of what that left.
    */
   switchedSinceKey(sinceMs: number, dir: string, keyedMs: number): boolean {
     const { marks } = this
@@ -1280,12 +1280,13 @@ export class GitFilesCache extends Map<string, readonly string[]> {
       const now = marks.paths.map(markOf)
       const moved = now.some((mark, i) => {
         const ms = Number(mark.split(' ')[0])
-        return mark !== marks.were[i] && ms >= sinceMs - racyWindowMs(ms, FILE_HASH_RACY_MS)
+        return mark !== marks.were[i] && ms >= keyedMs - racyWindowMs(ms, FILE_HASH_RACY_MS)
       })
       if (!moved || !marks.tables) return moved
       at = now.join('\0')
     }
     if (size === marks.size && !marks.tables) return false
+    if (keyedMs > sinceMs && !movedLately([marks.log, ...marks.paths], keyedMs)) return false
     if (this.touched?.at !== at) {
       const moves = marks.tables
         ? movesInTables(marks.root, marks.logged)
@@ -3069,8 +3070,17 @@ function nestedRepoOf(dir: string, workspaceRoot: string): string | undefined {
  */
 function headMovedIn(repo: string, sinceMs: number): boolean {
   const at = gitFolderOf(repo)
-  return ['logs/HEAD', 'reftable/tables.list', 'HEAD', 'refs/stash', 'ORIG_HEAD'].some((file) => {
-    const ms = lstatOrAbsent(path.join(at, file))?.ctimeMs
+  const files = ['logs/HEAD', 'reftable/tables.list', 'HEAD', 'refs/stash', 'ORIG_HEAD']
+  return movedLately(
+    files.map((file) => path.join(at, file)),
+    sinceMs,
+  )
+}
+
+/** Whether one of git's files was written since `sinceMs`. */
+function movedLately(files: readonly string[], sinceMs: number): boolean {
+  return files.some((file) => {
+    const ms = lstatOrAbsent(file)?.ctimeMs
     return ms !== undefined && ms >= sinceMs - racyWindowMs(ms, FS_CLOCK_TICK_MS)
   })
 }
