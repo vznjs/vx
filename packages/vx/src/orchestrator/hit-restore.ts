@@ -81,6 +81,7 @@ import {
   noteKept,
   noteOwnFiles,
   stillDoubted,
+  takenMadeGood,
   tookFiles,
 } from './kept-notes.js'
 import { laidRows } from './laid-rows.js'
@@ -869,6 +870,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
       ])
     }
   }
+  if (!skipRestore && anyOutputs) takenMadeGood(args)
   // What lies here is this entry's now, not the last command's.
   if (!skipRestore && anyOutputs && taskPolicy(args).keepOutputs) {
     const { cache, workspaceRoot } = args.run

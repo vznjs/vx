@@ -7,7 +7,7 @@
 // a killed run's, or stays for a command that did not end by itself, and the
 // next first attempt starts clean.
 
-import { readFileSync, rmSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { fsClockNow, onSourceDisk, runClockDir } from '../memo/index.js'
 import { lstatOrAbsent } from '../util/index.js'
@@ -187,6 +187,11 @@ function readNote(
   }
 }
 
+const takenOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.taken`
+
+/** Whether an earlier run left that note, asked once a task. */
+const takenBefore = new WeakMap<ExecuteArgs, boolean>()
+
 /** By run: the tasks whose clean or restore took files away, a dependant's additions among them. */
 const tookOf = new WeakMap<object, Set<string>>()
 
@@ -194,12 +199,32 @@ export function tookFiles(args: ExecuteArgs): void {
   const took = tookOf.get(args.run)
   if (took === undefined) tookOf.set(args.run, new Set([args.node.id]))
   else took.add(args.node.id)
+  // One outside this run, or that this one never gets to, learns of it in its next.
+  for (const w of args.run.overlapping?.get(args.node.id) ?? [])
+    noteTaken(args.run.workspaceRoot, w.id)
 }
 
-/** Whether a task `args`'s adds to took files away this run: its tool's record may name them still. */
+/** For the next run of a task that lost files to one before it. */
+export function noteTaken(root: string, taskId: string): void {
+  writeNote(takenOf(root, taskId), [])
+}
+
+/** Whether a task `args`'s adds to took files away, this run or in one since its own last: its tool's record may name them still. */
 export function additionsTaken(args: ExecuteArgs): boolean {
+  const above = args.node.addsToOutputsOf ?? []
+  if (above.length === 0) return false
   const took = tookOf.get(args.run)
-  return took !== undefined && (args.node.addsToOutputsOf ?? []).some((id) => took.has(id))
+  if (took !== undefined && above.some((id) => took.has(id))) return true
+  let before = takenBefore.get(args)
+  if (before === undefined)
+    takenBefore.set(args, (before = existsSync(takenOf(args.run.workspaceRoot, args.node.id))))
+  return before
+}
+
+/** Once the task starts clean, or an entry of its lies there whole. */
+export function takenMadeGood(args: ExecuteArgs): void {
+  if ((args.node.addsToOutputsOf?.length ?? 0) > 0)
+    rmSync(takenOf(args.run.workspaceRoot, args.node.id), { force: true })
 }
 
 /** The run ended and dated what it had to: its notes go. */

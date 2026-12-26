@@ -1,7 +1,7 @@
 // Which files the last run of a task left in outputs it shares with the tasks
 // before it: a run that saved no entry has no other list of them.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { lstatOrAbsent, xxh3hex } from '../util/index.js'
 import { stampGrainMs } from '../memo/index.js'
@@ -42,8 +42,8 @@ const unknownOf = (root: string, taskId: string): string => `${noteOf(root, task
 
 /** Files a task's first run here with no note of it found beside another's, that no entry names. */
 export interface Unknown {
-  /** Workspace-relative. */
-  readonly files: readonly string[]
+  /** Each workspace-relative, with its mtime as the task's last command left it. */
+  readonly files: readonly (readonly [rel: string, mtimeMs: number])[]
   /** One of them it wrote again since: its tool's record, which may name the others. */
   readonly rewrote: boolean
   /** The task's command had not ended: it may have written any of them. */
@@ -60,13 +60,25 @@ export function lastUnknown(root: string, taskId: string): Unknown | undefined {
 }
 
 /**
+ * Those that lie there still (absolute). One newer than the note another task wrote, or a
+ * person: no record of this one's. vx dates files back only, a killed run's among them.
+ */
+export function stillUnknown(root: string, unknown: Unknown): string[] {
+  return unknown.files.flatMap(([rel, mtimeMs]) => {
+    const abs = path.join(root, rel)
+    const at = lstatOrAbsent(abs)?.mtimeMs
+    return at !== undefined && (unknown.running === true || at <= mtimeMs) ? [abs] : []
+  })
+}
+
+/**
  * Whether what `lastAdded` names may go before the task runs. Not where its tool's record
  * may lie there unnamed: cleared in part, that tells of pages that went.
  */
 export function addedMayGo(root: string, taskId: string): boolean {
   const unknown = lastUnknown(root, taskId)
   if (unknown === undefined || unknown.running === true) return false
-  return !unknown.rewrote || !unknown.files.some((f) => existsSync(path.join(root, f)))
+  return !unknown.rewrote || stillUnknown(root, unknown).length === 0
 }
 
 export function noteUnknown(root: string, taskId: string, unknown: Unknown): void {
