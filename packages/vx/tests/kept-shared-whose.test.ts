@@ -291,10 +291,17 @@ it(
     await rm(path.join(root, '.vx/cache/kept'), { recursive: true })
     await src('one', 'b1')
     for (let i = 0; i < 2; i++) {
-      expect(await run()).toContain('not saved')
+      expect(await run()).toContain('nothing tells whether a task before it made that file')
       expect(await page('x')).toBe('x0 b1')
       expect(await page('y')).toBe('y0 b1')
     }
+    // Written again by the first step, they are known for its own.
+    for (const f of ['x', 'y']) await writeFile(path.join(app, 'lib', f), `${f}1\n`)
+    await run()
+    await src('one', 'b2')
+    expect(await run()).not.toContain('not saved')
+    expect(await page('x')).toBe('x1 b2')
+    expect(await page('y')).toBe('y1 b2')
   },
   TIMEOUT,
 )

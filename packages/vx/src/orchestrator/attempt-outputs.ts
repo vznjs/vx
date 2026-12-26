@@ -1117,6 +1117,8 @@ export class OutputGuard {
   }
 
   private madeBefore: Made | undefined
+  /** One this task wrote into and a task above may have made (`clearEarlierRun`). */
+  private anyones: string | undefined
 
   /** After an uncached keeper's command, where others add to its folder: what it wrote, now or before. */
   private async noteUncached(): Promise<void> {
@@ -1158,9 +1160,15 @@ export class OutputGuard {
     noteLaid(run.workspaceRoot, node.id, laid)
     // By path alone: a later task may write each of them again.
     const last = this.madeBefore
-    const made = now.filter((f) => pre.get(f) === undefined || last?.made.has(f) === true)
-    const own = new Set(made)
     const told = last?.running === false ? last.unknown : undefined
+    const own = new Set(
+      now.filter((f) => {
+        const found = pre.get(f)
+        if (found === undefined || last?.made.has(f) === true) return true
+        // Anyone's till now, and written by this one: a page too many beats one lost.
+        return told?.has(f) !== false && !liesAs(f, found)
+      }),
+    )
     noteMade(run.workspaceRoot, node.id, {
       made: own,
       unknown: new Set(now.filter((f) => !own.has(f) && told?.has(f) !== false)),
@@ -2147,7 +2155,7 @@ export class OutputGuard {
     const owned = (f: string): boolean => {
       if (madeAbove(f)) return true
       if (anyones(f)) {
-        this.unsure ??= f
+        this.anyones ??= f
         return true
       }
       return (
@@ -2371,6 +2379,10 @@ export class OutputGuard {
     if (folder !== undefined) return this.unsaved(folder)
     // Saved without it, the entry would hold too little: a hit over a wiped
     // tree restored none of it, green (2026-12-03).
+    if (this.anyones !== undefined)
+      return this.unsaved(
+        `it wrote into ${relPosix(this.args.run.workspaceRoot, this.anyones)}, and nothing tells whether a task before it made that file: delete the outputs of both, with any record their tools keep of them, to save`,
+      )
     if (this.unsure !== undefined)
       return this.unsaved(
         `it found ${relPosix(this.args.run.workspaceRoot, this.unsure)} under its outputs and left it alone, and no entry tells whose it is (its own, an upstream's that ran here and left it too, or a dependant's): remove it to save`,
