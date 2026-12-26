@@ -24,6 +24,7 @@ const HEAVY = [
   'seal',
   // With them the rest ran past its 2 min (2026-12-23).
   'landings',
+  'worker-dist',
   'worker-inputs',
   'worker-keys',
   'worker-links',

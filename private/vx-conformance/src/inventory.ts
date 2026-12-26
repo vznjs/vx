@@ -745,6 +745,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'vx-dte/trace',
     'vx-dte/tree',
     'vx-dte/units',
+    'vx-dte/worker-dist',
     'vx-dte/worker-inputs',
     'vx-dte/worker-keys',
     'vx-dte/worker-links',

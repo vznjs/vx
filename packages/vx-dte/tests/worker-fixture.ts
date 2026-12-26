@@ -110,3 +110,25 @@ export async function withStore(run: () => Promise<void>): Promise<void> {
 /** The keys uploaded so far, one for each upload. */
 export const uploads = async (): Promise<string[]> =>
   (await readFile(path.join(process.env['STORE']!, 'puts'), 'utf8')).trim().split('\n')
+
+export const read = (f: string): Promise<string> => readFile(path.join(root, f), 'utf8')
+
+export const SHARED = (
+  types: string,
+  rules = '',
+): string => `import { dte } from ${JSON.stringify(DTE)}
+import { local } from ${JSON.stringify(LOCAL)}
+export default { ${rules} plugins: [dte({ workers: { ${types} }, adapter: local() })] }
+`
+export const one = (name: string): string =>
+  `${name}: { machines: { small: { max: 1, cpu: 2, memory: '1GB' } } }`
+
+/** A file each command makes on its first try, in no worker's checkout. */
+export async function withOnce(run: (once: string) => Promise<void>): Promise<void> {
+  const once = path.join(os.tmpdir(), `vx-once-${crypto.randomUUID()}`)
+  try {
+    await run(once)
+  } finally {
+    await rm(once, { recursive: true, force: true })
+  }
+}
