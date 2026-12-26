@@ -17,8 +17,17 @@ await mock.module('node:fs/promises', () => ({
     return realReaddir(dir, opts)
   },
 }))
-const { firstBehind, leftUnder, outputFiles, pruneDirs, removeLeft, trackedPastLinks } =
-  await import('../src/outputs.js')
+const {
+  firstBehind,
+  foldersChanged,
+  foldersOf,
+  putFoldersBack,
+  leftUnder,
+  outputFiles,
+  pruneDirs,
+  removeLeft,
+  trackedPastLinks,
+} = await import('../src/outputs.js')
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'vx-dte-outputs-'))
 afterAll(() => fs.rm(root, { recursive: true, force: true }))
@@ -254,4 +263,41 @@ it('finds a file behind a link by each name links lead to it, and in no loop or 
   read.length = 0
   expect(await behind('away', /^no such file$/)).toBeUndefined()
   expect(read.length).toBeLessThanOrEqual(100)
+})
+
+// Root reads a closed folder: there this holds without the fix.
+it('gives a failed try’s folders back, below one it closed and never through its link', async () => {
+  const ws = path.join(root, 'folders')
+  for (const d of ['p/dist/shut/in', 'p/dist/gone/f', 'p/src/f', 'p/dist/ro/sub'])
+    await fs.mkdir(path.join(ws, d), { recursive: true })
+  for (const d of ['p/dist', 'p/dist/shut', 'p/dist/shut/in', 'p/dist/gone', 'p/dist/gone/f'])
+    await fs.chmod(path.join(ws, d), 0o755)
+  await fs.chmod(path.join(ws, 'p/dist/ro/sub'), 0o755)
+  await fs.chmod(path.join(ws, 'p/dist/ro'), 0o555)
+  await fs.chmod(path.join(ws, 'p/src/f'), 0o700)
+  const was = await foldersOf(ws, [], ['p/dist/shut/in', 'p/dist/gone/f', 'p/dist/ro/sub'], (f) =>
+    f.startsWith('p/dist/'),
+  )
+  expect([...was.keys()].toSorted()).toEqual([
+    'p/dist',
+    'p/dist/gone',
+    'p/dist/gone/f',
+    'p/dist/ro',
+    'p/dist/ro/sub',
+    'p/dist/shut',
+    'p/dist/shut/in',
+  ])
+  await fs.chmod(path.join(ws, 'p/dist/shut'), 0)
+  await fs.chmod(path.join(ws, 'p/dist/ro'), 0o755)
+  await fs.rm(path.join(ws, 'p/dist/ro'), { recursive: true })
+  await fs.rm(path.join(ws, 'p/dist/gone'), { recursive: true })
+  await fs.symlink('../src', path.join(ws, 'p/dist/gone'))
+  expect(await foldersChanged(ws, was)).toContainEqual(['p/dist/shut', 0])
+  await putFoldersBack(ws, was)
+  const mode = async (f: string) => (await fs.lstat(path.join(ws, f))).mode & 0o777
+  expect([await mode('p/dist/shut'), await mode('p/src/f')]).toEqual([0o755, 0o700])
+  await fs.rm(path.join(ws, 'p/dist/gone'))
+  await putFoldersBack(ws, was)
+  expect(await foldersChanged(ws, was)).toEqual([])
+  await fs.chmod(path.join(ws, 'p/dist/ro'), 0o755)
 })

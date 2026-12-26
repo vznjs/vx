@@ -39,7 +39,12 @@ export interface DepOrder {
   nested: string[]
   /** Workspace-relative files its run removed under its outputs: gone here too once its entry is laid. */
   removed?: string[]
+  /** The found folders its run changed under its outputs (`WiredResult.folders`): changed here too. */
+  folders?: FolderChange[]
 }
+
+/** A folder, workspace-relative, and the rights it was left with, or that it is gone. */
+export type FolderChange = readonly [dir: string, mode: number | 'gone']
 
 /** A committed output a task starts from other than its checkout holds it (`ToWorker`'s `start`). */
 export interface StartFile {
@@ -313,7 +318,7 @@ export const bytesOf = (body: unknown): number => Buffer.byteLength(JSON.stringi
 export const TRAIL_LOG_BYTES = 256 * 1024
 
 /** The lists a long result sends ahead of its `end`, in parts. */
-export const PART_LISTS = ['violations', 'changed', 'removed'] as const
+export const PART_LISTS = ['violations', 'changed', 'removed', 'folders'] as const
 export type PartList = (typeof PART_LISTS)[number]
 
 /** A result as JSON carries it: its output stays in the cache entry, and a violation's time is a string. */
@@ -330,6 +335,8 @@ export type WiredResult = Omit<
   cpuShare?: number
   /** Workspace-relative files under its outputs the task removed (an upstream's, a committed one): this machine removes them too. */
   removed?: string[]
+  /** The folders it found there, and removed or gave other rights: its entry holds files, so says neither. */
+  folders?: FolderChange[]
   /** The uncached upstreams whose files here its failed run changed, put away since: they are made again. */
   spoiled?: string[]
   /** A digest of the files `readBy` names that an uncached task left: two workers' copies of it may differ. */

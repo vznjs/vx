@@ -37,6 +37,7 @@ import {
   type KeyedFiles,
   PART_LISTS,
   type PartList,
+  type FolderChange,
   type WorkerInfo,
   type DepOrder,
   type RunOrder,
@@ -72,6 +73,7 @@ import {
   pastLinks,
   pruneDirs,
   removeGone,
+  layFolders,
   removeLeft,
   trackedPastLinks,
 } from './outputs.js'
@@ -480,6 +482,8 @@ export class Orchestrator extends RunReport<Worker> {
   }
   /** What each task's run removed under its outputs, for the workers that lay its entry. */
   private readonly removedBy = new Map<string, string[]>()
+  /** The same for the folders it changed there. */
+  private readonly foldersBy = new Map<string, FolderChange[]>()
   /** Each graph's upstreams as orders name them (`dep`). */
   private readonly deps = new WeakMap<ReadonlyMap<string, TaskNode>, Map<string, DepPlace | null>>()
   /** `made`'s answers, once per graph. */
@@ -2183,6 +2187,7 @@ export class Orchestrator extends RunReport<Worker> {
           outputs: d.outputs,
           nested: d.nested,
           ...(this.removedBy.has(id) ? { removed: this.removedBy.get(id)! } : {}),
+          ...(this.foldersBy.has(id) ? { folders: this.foldersBy.get(id)! } : {}),
         })
       }
       // A task sent here leaves its outputs here for its dependants.
@@ -2724,6 +2729,8 @@ export class Orchestrator extends RunReport<Worker> {
     this.savedAs.set(task, key)
     if (head.removed === undefined) this.removedBy.delete(task)
     else this.removedBy.set(task, head.removed)
+    if (head.folders === undefined) this.foldersBy.delete(task)
+    else this.foldersBy.set(task, head.folders)
     this.ranOn.set(task, a.id)
     // Eager only: a trailing one's dependants took their keys up front, from
     // the checkout's bytes.
@@ -2771,19 +2778,24 @@ export class Orchestrator extends RunReport<Worker> {
     const lay = async () => {
       const above = upstream()
       let typed: Typed | undefined
+      let laid = false
       try {
         // Once its entry is here: a download takes seconds, and text saved during it is a person's too.
         // Downloaded at once and laid in its turn: one after another, a chain of
         // quick builds came home for as long as all its downloads add up to.
-        return await restore(async () => {
+        const log = await restore(async () => {
           await above
           typed = await this.typed(job, node)
           await this.clear(job, node)
           // Before its files are laid: a committed folder the task made a file stood in its way.
           await this.unlay(task, head, job, node)
         })
+        laid = log !== null
+        return log
       } finally {
         for (const [file, was] of typed ?? []) await this.putTyped(file, was, job)
+        // Last: a folder it closed takes no file.
+        if (laid) await this.refolder(head, job, node, 'after')
       }
     }
     // A remote-only task's files stay off this disk: an install's
@@ -3009,13 +3021,26 @@ export class Orchestrator extends RunReport<Worker> {
   ): Promise<void> {
     // An upstream's file the task removed there is gone here too: a restore
     // lays files, never removes one, and this disk is what core saves from.
-    if (head.removed === undefined) return
     const ours = names(path.relative(this.o.root, node?.projectDir ?? job.req.cwd), job.req.outputs)
-    await removeGone(this.o.root, head.removed, ours, (f) =>
-      this.warn(
-        `dte: ${task}: kept ${f}, which the worker removed: a link on its path leads elsewhere`,
-      ),
-    )
+    if (head.removed !== undefined)
+      await removeGone(this.o.root, head.removed, ours, (f) =>
+        this.warn(
+          `dte: ${task}: kept ${f}, which the worker removed: a link on its path leads elsewhere`,
+        ),
+      )
+    await this.refolder(head, job, node, 'before')
+  }
+
+  /** Does here what the task did to the folders it found where it ran. */
+  private async refolder(
+    head: WiredResult,
+    job: Job,
+    node: TaskNode | undefined,
+    when: 'before' | 'after',
+  ): Promise<void> {
+    if (head.folders === undefined) return
+    const ours = names(path.relative(this.o.root, node?.projectDir ?? job.req.cwd), job.req.outputs)
+    await layFolders(this.o.root, head.folders, ours, when)
   }
 
   /**
@@ -3729,7 +3754,15 @@ function said(text: string): string {
 }
 
 function result(r: WiredResult, log: readonly CapturedChunk[]): ExecuteResult {
-  const { cpuShare: _, removed: __, unread: ___, unsent: ____, copy: _____, ...rest } = r
+  const {
+    cpuShare: _,
+    removed: __,
+    unread: ___,
+    unsent: ____,
+    copy: _____,
+    folders: ______,
+    ...rest
+  } = r
   const violations = (r.violations ?? []).map((v) => ({ ...v, timestamp: new Date(v.timestamp) }))
   const of = (err: boolean) =>
     log
