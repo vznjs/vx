@@ -131,6 +131,7 @@ import {
   noteAlone,
   wasAlone,
   hasAdded,
+  laidBeside,
   noteMade,
   type Made,
   noteHere,
@@ -2074,14 +2075,33 @@ export class OutputGuard {
     return last !== undefined && entryCommand(this.args.run.cache, last) !== this.command
   }
 
-  /** Whether a file lies as an entry of another command of `task` left it, saved here or laid by a hit, and no entry of this one. */
-  private byAnother(task: TaskNode): (abs: string) => boolean {
-    const { cache } = this.args.run
-    const command = task.id === this.args.node.id ? this.command : task.config.exec?.command
-    const same = (hash: string): boolean => entryCommand(cache, hash) === command
-    const other = entriesHold(this.args, task, true, (h) => !same(h))
-    const own = entriesHold(this.args, task, true, same)
+  /** Whether a file lies as an entry of another command of this task left it, saved here or laid by a hit, and no entry of this one. */
+  private byAnother(): (abs: string) => boolean {
+    const { node, run } = this.args
+    const same = (hash: string): boolean => entryCommand(run.cache, hash) === this.command
+    const other = entriesHold(this.args, node, true, (h) => !same(h))
+    const own = entriesHold(this.args, node, true, same)
     return (abs) => other(abs) && !own(abs)
+  }
+
+  /**
+   * As `byAnother`, for a task that adds to another's outputs: by an entry it was not seen to
+   * lay or save while it did, as of a branch where both are one step.
+   */
+  private notBeside(
+    task: TaskNode,
+    command: string | undefined,
+  ): ((abs: string) => boolean) | undefined {
+    const { cache, workspaceRoot } = this.args.run
+    if (!hasAdded(workspaceRoot, task.id)) return undefined
+    const beside = laidBeside(workspaceRoot, task.id)
+    const apart = (h: string): boolean => !beside.has(h) && entryCommand(cache, h) !== command
+    if (!taskEntryHashes(cache, task.id).some(apart)) return undefined
+    const added = lastAdded(workspaceRoot, task.id)
+    const theirs = lastTheirs(workspaceRoot, task.id)
+    const other = entriesHold(this.args, task, true, apart)
+    const own = entriesHold(this.args, task, true, (h) => !apart(h))
+    return (abs) => !added.has(abs) && !theirs.has(abs) && other(abs) && !own(abs)
   }
 
   /**
@@ -2089,11 +2109,11 @@ export class OutputGuard {
    * another command left them, and that the later one's entries or note name.
    */
   private joinedLast(adders: readonly TaskNode[]): (abs: string) => boolean {
-    const another = this.byAnother(this.args.node)
+    const another = this.byAnother()
+    const { workspaceRoot } = this.args.run
     // One not cached, now or then, has no entry: the note on its last run here names its files.
     const names = adders.map((a) => {
       const inEntry = entriesHold(this.args, a, false)
-      const { workspaceRoot } = this.args.run
       const added = lastAdded(workspaceRoot, a.id)
       // One only its entry names is this task's, written again (a banner).
       const noted = hasAdded(workspaceRoot, a.id)
@@ -2135,17 +2155,7 @@ export class OutputGuard {
    * of its runs behind this task ever saw or made.
    */
   private joinedUnder(adders: readonly TaskNode[]): ((abs: string) => boolean) | undefined {
-    const { run } = this.args
-    const others = adders.flatMap((a) => {
-      if (!hasAdded(run.workspaceRoot, a.id)) return []
-      const { command } = a.config.exec ?? {}
-      const hashes = taskEntryHashes(run.cache, a.id)
-      if (!hashes.some((h) => entryCommand(run.cache, h) !== command)) return []
-      const added = lastAdded(run.workspaceRoot, a.id)
-      const theirs = lastTheirs(run.workspaceRoot, a.id)
-      const another = this.byAnother(a)
-      return [(f: string): boolean => !added.has(f) && !theirs.has(f) && another(f)]
-    })
+    const others = adders.flatMap((a) => this.notBeside(a, a.config.exec?.command) ?? [])
     if (others.length === 0) return undefined
     // Nor one this task made and the later one wrote again.
     const mine = lastOwnFiles(this.args)
@@ -2509,7 +2519,7 @@ export class OutputGuard {
       const holds = keptAsOwn(args, up)
       const told = left !== undefined || taskEntryHashes(run.cache, id).length > 0
       // One of a build that did not add to that task (both were one step) may be either's.
-      const alone = hasAdded(run.workspaceRoot, node.id) ? this.byAnother(node) : undefined
+      const alone = this.notBeside(node, this.command)
       const unknown = (f: string): boolean => !told || alone?.(f) === true
       return [{ made: (f) => left?.has(f) ?? holds(f), unknown }]
     })

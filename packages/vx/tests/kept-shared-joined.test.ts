@@ -32,8 +32,8 @@ async function change(tasks: string): Promise<void> {
   await writeFile(path.join(app, 'vx.config.mjs'), `export default { tasks: { ${tasks} } }\n`)
   expect((await vx(root, ['lock'])).code).toBe(0)
 }
-async function build(task: string): Promise<string> {
-  const r = await vx(root, ['run', `packages/app#${task}`])
+async function build(task: string, ...flags: string[]): Promise<string> {
+  const r = await vx(root, ['run', `packages/app#${task}`, ...flags])
   expect(r.code, r.text).toBe(0)
   return r.text
 }
@@ -108,6 +108,8 @@ it.each([true, false])(
     await lib('z')
     await build('gz')
     await change(two)
+    // Run without the first step, the later one tells nothing of whose the pages are.
+    await build('gz', '--exclude-dependencies')
     await refusedOnce(cached ? 2 : 1, [...both, 'z', 'z.gz'])
     // The same with that branch laid by a hit, its entry older than this one's.
     await change(one)
@@ -153,6 +155,44 @@ it(
         expect(await build('gz')).not.toContain('not saved')
       }
     }
+  },
+  TIMEOUT,
+)
+
+/** The last step ran here without `z`, whose pages a hit laid since. */
+async function zByHit(two: string): Promise<void> {
+  await start(two)
+  await lib('z')
+  await build('gz')
+  await rm(path.join(app, 'lib/z'))
+  await src('one', 'b1')
+  await build('gz')
+  await lib('z')
+  await src('one', 'b0')
+  expect(await build('gz')).toContain('2↓')
+}
+
+it(
+  'pages a hit of the last step laid leave no doubt once its command changes',
+  async () => {
+    await zByHit(`${js(COMPILE, true)}, ${gz()}`)
+    await change(`${js(COMPILE, true)}, ${gz(`${GZIP}; true`)}`)
+    await lib('x', 'x1')
+    expect(await build('gz')).not.toContain('not saved')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page only an entry of the last step names is in doubt where the first one did its work since',
+  async () => {
+    const two = `${js(COMPILE, true)}, ${gz()}`
+    await zByHit(two)
+    await change(js(`${COMPILE}; ${GZIP}`, true))
+    await build('js')
+    await change(two)
+    await lib('x', 'x1')
+    await refusedOnce(2, [...both, 'z', 'z.gz'])
   },
   TIMEOUT,
 )

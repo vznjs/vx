@@ -84,6 +84,7 @@ import {
   lastMade,
   lastTheirs,
   noteAdder,
+  noteLaidBeside,
   noteTheirs,
   lastLaid,
   ranElsewhere,
@@ -925,6 +926,8 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
   }
   if (!skipRestore && anyOutputs) takenMadeGood(args)
   noteAsAdder(args)
+  if (anyOutputs && node.addsToOutputsOf !== undefined)
+    noteLaidBeside(args.run.workspaceRoot, node.id, hash)
   // What lies here is this entry's now, not the last command's.
   if (!skipRestore && anyOutputs) dropMade(args)
   if (!skipRestore && anyOutputs && taskPolicy(args).keepOutputs) {
@@ -1618,6 +1621,9 @@ export function noteTakenFrom(args: ExecuteArgs, files: readonly string[]): void
 export function noteBeside(args: ExecuteArgs, found: readonly string[]): void {
   const held = heldFor(args)
   if (held === undefined) return
+  // One left out of this run (`--exclude-dependencies`) says nothing of what is its.
+  const { addsToOutputsOf, excludedUpstream } = args.node
+  if (addsToOutputsOf?.some((id) => excludedUpstream?.some((u) => u.node.id === id))) return
   const before = lastTheirs(args.run.workspaceRoot, args.node.id)
   const theirs = new Map<string, string>()
   for (const f of found) {

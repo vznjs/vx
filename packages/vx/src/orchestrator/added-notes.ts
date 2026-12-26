@@ -126,6 +126,23 @@ export function noteAdder(root: string, taskId: string, adder: Adder): void {
   writeNote(addersOf(root, taskId), [JSON.stringify(rows)])
 }
 
+const besideOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.beside`
+
+/** The entries of `taskId` laid here while it added to another's outputs: `lastAdded` tells of its runs only. */
+export function laidBeside(root: string, taskId: string): ReadonlySet<string> {
+  try {
+    return new Set(readFileSync(besideOf(root, taskId), 'utf8').split('\n'))
+  } catch {
+    return new Set()
+  }
+}
+
+export function noteLaidBeside(root: string, taskId: string, hash: string): void {
+  const was = laidBeside(root, taskId)
+  // The newest last: a file lies as one of the last few left it.
+  if (!was.has(hash)) writeNote(besideOf(root, taskId), [[...was, hash].slice(-100).join('\n')])
+}
+
 const elsewhereOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.elsewhere`
 
 /** Another machine ran the task: what it sent is in no note here, and `lastAdded` is an older run's. */

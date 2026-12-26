@@ -10,7 +10,7 @@
 //   save      task-save.ts       the one save verdict, carried out
 //   outcome   miss-outcome.ts    what it all adds up to
 
-import { noteElsewhere } from './added-notes.js'
+import { noteElsewhere, noteLaidBeside } from './added-notes.js'
 import { keepNote, noteEnded, noteKept } from './kept-notes.js'
 import { tagged } from '../ui/index.js'
 import path from 'node:path'
@@ -450,8 +450,10 @@ async function runMiss(
   if (landed === undefined && farAway) m.guard.writing(false)
   // In doubt it stays new here: the task before it is told apart from it no sooner.
   if (!policy.additive || !(await m.guard.doubtFirst(passed))) noteAsAdder(args)
-  if (farAway && node.addsToOutputsOf !== undefined && node.config.cache !== true)
-    noteElsewhere(args.run.workspaceRoot, node.id)
+  if (farAway && node.addsToOutputsOf !== undefined) {
+    if (node.config.cache === true) noteLaidBeside(args.run.workspaceRoot, node.id, hash)
+    else noteElsewhere(args.run.workspaceRoot, node.id)
+  }
   if (landed === undefined) await m.guard.noteLeft(passed)
   // A throw before anything waits for it is said by its waiter, not by the process.
   landed?.catch(() => {})
