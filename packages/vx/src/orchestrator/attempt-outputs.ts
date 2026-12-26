@@ -8,10 +8,12 @@
 import path from 'node:path'
 import { isLocalExecutor } from './local-executor.js'
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   lstatSync,
   lutimesSync,
+  mkdirSync,
   readdirSync,
   rmSync,
   type Stats,
@@ -267,6 +269,8 @@ export class OutputGuard {
   private wsStampedBefore: ReadonlyMap<string, OutputStamp> | undefined
   /** The empty folders there with them: no work of its command's. */
   private readonly emptyBefore = new Set<string>()
+  /** The folders found with them, each with the rights it had. */
+  private readonly foldersBefore = new Map<string, number>()
   private readonly wsEmptyBefore = new Set<string>()
   /** A found file only an upstream with no entry may also own (`upstreamUnsure`). */
   private unsure: string | undefined
@@ -538,6 +542,7 @@ export class OutputGuard {
       const endStamp = span('miss: stamp outputs')
       if (this.stampedBefore === undefined) {
         this.stampedBefore = await stampOutputs(cleanArgs, this.emptyBefore)
+        this.noteFolders(node.projectDir, this.stampedBefore.keys(), this.emptyBefore)
         this.keepFound(this.stampedBefore)
       } else {
         const empty = new Set<string>()
@@ -602,6 +607,7 @@ export class OutputGuard {
       // reads them, ran.
       if (this.wsStampedBefore === undefined) {
         this.wsStampedBefore = await stampWorkspaceOutputs(wsCleanArgs, this.wsEmptyBefore)
+        this.noteFolders(args.run.workspaceRoot, this.wsStampedBefore.keys(), this.wsEmptyBefore)
         this.keepFound(this.wsStampedBefore)
       } else {
         const empty = new Set<string>()
@@ -1660,7 +1666,7 @@ export class OutputGuard {
     if (this.policy.maxAttempts > 1) this.found.keep(stamps.keys())
   }
 
-  /** Before a retry: each found file the failed attempt changed or removed, as it was. */
+  /** Before a retry: each found file and folder the failed attempt changed or removed, as it was. */
   private putBackFound(): void {
     // One a task before this one laid too: a cache hit lays pages nobody but a user writes (`madeAbove`).
     const theirs = (abs: string): boolean =>
@@ -1677,6 +1683,12 @@ export class OutputGuard {
     this.wsStampedBefore = back(this.wsStampedBefore)
     this.committedBefore = back(this.committedBefore)
     this.wsCommittedBefore = back(this.wsCommittedBefore)
+    // Parents first, and after the files: a folder may have been found read-only.
+    for (const [d, mode] of [...this.foldersBefore].sort(([a], [b]) => a.length - b.length)) {
+      if (lstatOrAbsent(d) === undefined) mkdirSync(d, { recursive: true })
+      const st = lstatOrAbsent(d)
+      if (st?.isDirectory() === true && (st.mode & 0o777) !== mode) chmodSync(d, mode)
+    }
   }
 
   /**
@@ -2107,6 +2119,8 @@ export class OutputGuard {
       mine.ownWsOutputFiles = files
       mine.ownWsOutputDirs = made(empty, this.wsEmptyBefore)
     }
+    const folder = this.folderChanged()
+    if (folder !== undefined) return this.unsaved(folder)
     // Saved without it, the entry would hold too little: a hit over a wiped
     // tree restored none of it, green (2026-12-03).
     if (this.unsure !== undefined)
@@ -2114,6 +2128,34 @@ export class OutputGuard {
         `it found ${relPosix(this.args.run.workspaceRoot, this.unsure)} under its outputs and left it alone, and no entry tells whose it is (its own, an upstream's that ran here and left it too, or a dependant's): remove it to save`,
       )
     return mine
+  }
+
+  private noteFolders(root: string, files: Iterable<string>, empty: Iterable<string>): void {
+    const note = (dir: string): void => {
+      for (let d = dir; d.length > root.length && !this.foldersBefore.has(d); d = path.dirname(d)) {
+        const st = lstatOrAbsent(d)
+        if (st?.isDirectory() === true) this.foldersBefore.set(d, st.mode & 0o777)
+      }
+    }
+    for (const f of files) note(path.dirname(f))
+    for (const d of empty) note(d)
+  }
+
+  /**
+   * Its entry holds the files it wrote: a found folder it removed, or whose
+   * rights it changed (`chmod 700 dist/keys`), came back from a hit as the
+   * task before it left it.
+   */
+  private folderChanged(): string | undefined {
+    const root = this.args.run.workspaceRoot
+    for (const [d, mode] of this.foldersBefore) {
+      const st = lstatOrAbsent(d)
+      const what = `${relPosix(root, d)}, a folder it found under its outputs, which no hit puts back`
+      if (st === undefined) return `it removed ${what}`
+      if (st.isDirectory() && ((st.mode ^ mode) & 0o755) !== 0)
+        return `it changed the rights of ${what}`
+    }
+    return undefined
   }
 
   /**

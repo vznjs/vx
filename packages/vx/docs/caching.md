@@ -1651,7 +1651,9 @@ With the rule off, an edge fixes the order, and the dependant is
 - a run that **removes** a file it found (a bundler deleting the
   upstream's intermediate) saves nothing: an artifact holds what a run
   wrote, never what it took away, and the upstream's restore puts the
-  file back, so the dependant runs again on every warm run. A file of
+  file back, so the dependant runs again on every warm run. So does one
+  that removes a folder it found, or changes its rights (`chmod 700
+dist/keys`). A file of
   its own that another of its entries left as it lies (its command
   cleaning an earlier key's file) is the exception: a hit takes it away
   too, so that run is saved. Any
@@ -1660,7 +1662,7 @@ With the rule off, an edge fixes the order, and the dependant is
   warning, and `vx why` repeats it;
 - before a **retry**, what the failed attempt added is removed (an empty
   folder too, or `cp -r src dist/pub` lands one folder deeper) and what
-  it changed or removed is put back, so each attempt starts from the same
+  it changed or removed is put back, folders and their rights too, so each attempt starts from the same
   files and a pass is saved. A link it made in a folder's place goes
   first, and one it repointed leads where it did: no page is laid
   through it, over a source it leads to;

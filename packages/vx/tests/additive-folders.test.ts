@@ -1,7 +1,7 @@
 // Two tasks fill one `dist` (`exclusiveOutputs: false`). An empty folder the
 // second makes is its output as a file is: cleared before it runs again, saved,
 // and laid by a hit. One the first made stays the first's.
-import { lstatSync, readdirSync } from 'node:fs'
+import { lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
@@ -242,6 +242,45 @@ it(
     await go()
     const again = await run({ cwd: root, tasks: ['second'], log: silent, handleSignals: false })
     expect(again.outcomes.map((o) => o.cache?.restored)).toEqual([false, false])
+  },
+  TIMEOUT,
+)
+
+// Its entry holds the files it wrote: a hit laid the folder as the first task left it.
+it.each([
+  ['removes an empty folder', 'rmdir dist/keys'],
+  ['removes an empty folder and writes a file', 'rmdir dist/keys; echo x > dist/x'],
+  ['takes a folder from others', 'chmod 700 dist/keys'],
+  ['takes a folder from others and writes a file', 'chmod 700 dist/keys; echo x > dist/x'],
+])(
+  'a second task that %s is right after dist is lost',
+  async (_, command) => {
+    await pair(command, '', 'mkdir -p dist/keys; echo i > dist/index')
+    const now = (): unknown[] => [
+      tree(),
+      (lstatSync(path.join(app, 'dist/keys'), { throwIfNoEntry: false })?.mode ?? 0) & 0o777,
+    ]
+    await go()
+    const built = now()
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await go()
+    expect(now()).toEqual(built)
+  },
+  TIMEOUT,
+)
+
+it(
+  'a retry finds the folders the failed try removed or closed as they were',
+  async () => {
+    const look = 'stat -c %a dist/keys dist/pub >> seen || stat -f %Lp dist/keys dist/pub >> seen'
+    await pair(
+      `${look}; if [ -e tried ]; then echo x > dist/x; exit 0; fi; touch tried; rmdir dist/keys; chmod 700 dist/pub; exit 1`,
+      'retries: 1',
+      'mkdir -p dist/keys dist/pub; echo p > dist/pub/page',
+    )
+    await go()
+    expect(readFileSync(path.join(app, 'seen'), 'utf8')).toBe('755\n755\n755\n755\n')
+    expect(tree()).toEqual(['keys', 'pub/page', 'x'])
   },
   TIMEOUT,
 )
