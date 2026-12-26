@@ -392,6 +392,8 @@ export class OutputGuard {
   private unknown = false
   /** Whether some of `lain` a run before this one could not tell either (`doubtedOwn`). */
   private doubts = false
+  /** Whether one of `lain` may be a task's that never ran here till now (`unknownFound`). */
+  private joined = false
   /** Copies made before the first attempt, unsaid (`Note.unsure`). */
   private asked: Unsure[] = []
   /** Copies of the files found, while `retries` can follow. */
@@ -1034,6 +1036,16 @@ export class OutputGuard {
       if (st !== undefined) this.lain.set(f, identityOf(st))
     }
     this.doubts = this.lain.size > 0
+    // One that never ran here may do now what this task did till now, inside a script perhaps:
+    // its first run, later in this one, tells (`doubtFirst`). What this command leaves waits.
+    const inRun = adders.filter((a) => run.laterWriters?.node(a.id) !== undefined)
+    const joins = split === undefined ? splitOff(args, () => true, inRun) : undefined
+    for (const f of joins === undefined ? [] : all) {
+      const st = joins?.(f) === true && !this.committed(f) ? heldStat(f) : undefined
+      if (st === undefined || this.lain.has(f)) continue
+      this.lain.set(f, identityOf(st))
+      this.joined = true
+    }
     const own = entriesHold(args, node)
     const theirs = adders.filter((a) => a.config.cache === true).map((a) => entriesHold(args, a))
     const left = lastOwnFiles(args)
@@ -1273,6 +1285,14 @@ export class OutputGuard {
       unknown: new Set(now.filter((f) => !own.has(f) && told?.has(f) !== false)),
       running: false,
       by: older ? 'several' : xxh3hex(this.command),
+      alone: new Set(
+        [...own].filter((f) =>
+          liesAs(f, pre.get(f))
+            ? // Not one a later task wrote again since.
+              last?.alone?.has(f) === true && laid.has(f)
+            : later.length === 0,
+        ),
+      ),
     })
   }
 
@@ -1963,19 +1983,32 @@ export class OutputGuard {
    * this task's work till now (one step made two, inside a script perhaps, where no command tells).
    * Its files lay there before the run, the keeper left them, and this task wrote one of them
    * again, or found nothing to write at all. On another machine it finds none of them.
+   * Nor is a file known for its own that the keeper wrote while this task was out of the config
+   * (both one step on another branch), and that lies there still.
    */
-  private async doubtFirst(): Promise<boolean> {
+  async doubtFirst(): Promise<boolean> {
     if (this.firstDoubted !== undefined) return this.firstDoubted
     this.firstDoubted = false
     const { node, run } = this.args
     const start = new Map([...(this.stampedBefore ?? []), ...(this.wsStampedBefore ?? [])])
-    if (
-      start.size === 0 ||
-      !isLocalExecutor(this.args.executor) ||
-      hasAdded(run.workspaceRoot, node.id) ||
-      taskEntryHashes(run.cache, node.id).length > 0
-    )
-      return false
+    if (start.size === 0 || !isLocalExecutor(this.args.executor)) return false
+    if (hasAdded(run.workspaceRoot, node.id) || taskEntryHashes(run.cache, node.id).length > 0) {
+      const alone = (node.addsToOutputsOf ?? []).flatMap((id) => [
+        ...(lastMade(run.workspaceRoot, id)?.alone ?? []),
+      ])
+      if (alone.length === 0) return false
+      const names = entriesHold(this.args, node, false)
+      const noted = lastAdded(run.workspaceRoot, node.id)
+      const theirs = alone.find(
+        (f) =>
+          (names(f) || noted.has(f)) &&
+          !this.committed(f) &&
+          start.has(f) &&
+          liesAs(f, start.get(f)),
+      )
+      this.unsure ??= theirs
+      return (this.firstDoubted = theirs !== undefined)
+    }
     const lay = (node.addsToOutputsOf ?? []).flatMap((id) => {
       const up = run.laterWriters?.node(id)
       const pre = preRunOf(this.args, id)
@@ -1996,13 +2029,21 @@ export class OutputGuard {
     )
     if (lay.length === 0 || old.length === 0) return false
     const over = old.find(([f, st]) => !liesAs(f, st))
-    // A new file tells of new work only where the keeper wrote nothing: else it may be of a
-    // page that came now, with those of the others left as the keeper made them.
-    if (over === undefined && old.length === found.length) {
+    // A new file tells of new work, but where the keeper made one too: it may be of that page,
+    // with those of the others left as the keeper made them.
+    if (over === undefined && found.every(([f]) => lay.some((pre) => pre.has(f)))) {
       const now = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
       if (now.some((f) => !start.has(f) || !liesAs(f, start.get(f)))) return false
     }
-    this.anyones ??= (over ?? old[0]!)[0]
+    // Nor may the keeper save them for its own, run without this task, while they lie there.
+    for (const id of node.addsToOutputsOf ?? []) {
+      const up = run.laterWriters?.node(id)
+      if (up?.config.cache !== true || !keepsOutputs(up, run.cleanOutputs)) continue
+      const at = { ...this.args, node: up }
+      noteDoubted(at, [...new Set([...doubtedOwn(at), ...old.map(([f]) => f)])])
+    }
+    if (over !== undefined) this.anyones ??= over[0]
+    else this.unsure ??= old[0]![0]
     return (this.firstDoubted = true)
   }
 
@@ -2485,7 +2526,13 @@ export class OutputGuard {
     const lying = this.leftLying()
     if (lying !== undefined)
       return this.unsaved(
-        `${relPosix(this.args.run.workspaceRoot, lying)} ${this.unknown || this.doubts ? 'was there before this build, and no note tells which task makes it now: delete the outputs, with any record their tools keep of them, to save' : 'is of an earlier build: the next one starts clean'}`,
+        `${relPosix(this.args.run.workspaceRoot, lying)} ${
+          this.unknown || this.doubts
+            ? 'was there before this build, and no note tells which task makes it now: delete the outputs, with any record their tools keep of them, to save'
+            : this.joined
+              ? 'was there before this build, and a task that is new here may make it now: the next build tells'
+              : 'is of an earlier build: the next one starts clean'
+        }`,
       )
     if (this.edited !== undefined)
       return this.unsaved(

@@ -235,6 +235,8 @@ export interface Made {
   readonly running: boolean
   /** A hash of the command that ran (it may hold a secret), `several` where files of an earlier one lie; undefined in a note taken from another. */
   readonly by?: string
+  /** Of `made`: what it wrote while no task that adds to it was in the config. */
+  readonly alone?: ReadonlySet<string>
 }
 
 /** Undefined where vx forgot, or never knew. */
@@ -245,14 +247,16 @@ export function lastMade(root: string, taskId: string): Made | undefined {
       unknown: string[]
       running?: boolean
       by?: string
+      alone?: string[]
     }
     const at = (rels: string[]): Set<string> => new Set(rels.map((r) => path.join(root, r)))
-    const { made, unknown, running, by } = note
+    const { made, unknown, running, by, alone } = note
     return {
       made: at(made),
       unknown: at(unknown),
       running: running === true,
       ...(by === undefined ? {} : { by }),
+      ...(alone === undefined ? {} : { alone: at(alone) }),
     }
   } catch {
     return undefined
@@ -323,7 +327,11 @@ function dropNote(file: string): void {
   }
 }
 
-export function noteMade(root: string, taskId: string, { made, unknown, running, by }: Made): void {
+export function noteMade(
+  root: string,
+  taskId: string,
+  { made, unknown, running, by, alone }: Made,
+): void {
   const rels = (files: ReadonlySet<string>): string[] =>
     [...files].map((f) => path.relative(root, f))
   writeNote(madeOf(root, taskId), [
@@ -332,6 +340,7 @@ export function noteMade(root: string, taskId: string, { made, unknown, running,
       unknown: rels(unknown),
       ...(running ? { running: true } : {}),
       ...(by === undefined ? {} : { by }),
+      ...(alone === undefined || alone.size === 0 ? {} : { alone: rels(alone) }),
     }),
   ])
 }
