@@ -142,7 +142,6 @@ import {
   ranAbove,
   heldByAdders,
   leftForAdders,
-  notePreRun,
   ownLeftovers,
   sweptAway,
   upstreamHeld,
@@ -187,6 +186,7 @@ import {
   wipedFolders,
   asFirstSeen,
 } from './task-hash.js'
+import { notePreRun } from './pre-run.js'
 import type { TaskPolicy } from './task-policy.js'
 
 /**

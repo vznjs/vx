@@ -46,6 +46,7 @@ import {
   taskGlobOf,
 } from '../util/index.js'
 import { warnOf } from '../report/index.js'
+import { leftAsFound } from './pre-run.js'
 import { followNote } from './committed-notes.js'
 import { addedAs, followAdded } from './added-notes.js'
 import type { ExecuteArgs } from './execute-task.js'
@@ -515,11 +516,13 @@ export async function backdateOutputs(
   // A page of a task this one adds to stays that one's (`addedLast`), its own its own.
   const noted = [...beside, ...(beside.length > 0 ? [node.id] : []), ...behind]
   const dated = new Map<string, string>()
+  // Of a run that went first though it asked later: dated by that one, and not this task's.
+  const found = leftAsFound(args)
   try {
     await Promise.all(
       files.map(async (f) => {
         const st = await lstat(f).catch(() => undefined)
-        if (st === undefined || st.mtimeMs <= startedMs) return
+        if (st === undefined || st.mtimeMs <= startedMs || found(f)) return
         if (noted.length > 0) dated.set(f, addedAs(f, st))
         await lutimes(f, at, at).catch(() => {})
         followNote(args.run.workspaceRoot, f, st)

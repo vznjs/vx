@@ -15,7 +15,8 @@ import {
   task,
   TIMEOUT,
 } from './helpers/kept-shared-dist.js'
-import { vx } from './helpers/vx.js'
+import { BIN, vx } from './helpers/vx.js'
+import { acquireRunLock } from '../src/orchestrator/index.js'
 
 removeEach()
 
@@ -563,6 +564,55 @@ it(
     await more('a1')
     await run()
     expect(pages()).toEqual(['a.d', 'x.css', 'z'])
+  },
+  TIMEOUT,
+)
+
+const QUIET = `import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+const from = process.argv[2], rec = 'dist/.rec-' + from
+const had = existsSync(rec) ? readFileSync(rec, 'utf8') : '{}'
+const now = Object.fromEntries(readdirSync(from).map((f) => [f, readFileSync(from + '/' + f, 'utf8')]))
+mkdirSync('dist', { recursive: true })
+for (const f of Object.keys(JSON.parse(had))) if (!(f in now)) rmSync('dist/' + f, { force: true })
+for (const f in now) if (JSON.parse(had)[f] !== now[f]) writeFileSync('dist/' + f, now[f])
+if (JSON.stringify(now) !== had) writeFileSync(rec, JSON.stringify(now))
+`
+
+// Its pages are dated after the other's start.
+it(
+  'a run that waits while one that asked later goes first saves each step with its pages',
+  async () => {
+    // Each writes its record only where something changed.
+    const step = (n: string, rest: string): string =>
+      `{ exec: { command: 'bun quiet.mjs ${n}' }, inputs: { files: ['${n}/**', 'quiet.mjs'] }, ${rest} }`
+    await setUp(`{
+      first: ${step('src', "outputs: { files: ['dist/**'], clean: false }")},
+      middle: ${step('more', "outputs: { files: ['dist/**'] }, cache: true, dependsOn: ['first']")},
+      build: ${step('last', "outputs: { files: ['dist/**'] }, dependsOn: ['middle']")} }`)
+    await writeFile(path.join(app, 'quiet.mjs'), QUIET)
+    await mkdir(path.join(app, 'last'))
+    await writeFile(path.join(app, 'last/x'), '1')
+    await more('a1 k1')
+    await run()
+    await more('b1 k1')
+    const release = await acquireRunLock(root, { log: () => {} })
+    const forced = Bun.spawn([process.execPath, BIN, 'run', 'packages/app#build', '--force'], {
+      cwd: root,
+      env: { ...process.env, NO_COLOR: '1', CI: '', GITHUB_ACTIONS: '' },
+      stdout: 'pipe',
+      stderr: 'inherit',
+    })
+    let said = ''
+    const text = new TextDecoder()
+    for await (const chunk of forced.stdout)
+      if ((said += text.decode(chunk)).includes('waiting for')) break
+    forced.kill('SIGSTOP')
+    await release()
+    await run()
+    forced.kill('SIGCONT')
+    expect(await forced.exited).toBe(0)
+    await run()
+    expect(pages()).toEqual(['b', 'k', 'one', 'two', 'x'])
   },
   TIMEOUT,
 )
