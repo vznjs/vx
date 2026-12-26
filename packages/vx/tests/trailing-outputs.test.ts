@@ -515,3 +515,54 @@ it('a cached dependant starts before the files are here, on an empty store and o
     await rm(root, { recursive: true, force: true })
   }
 }, 30_000)
+
+it('an input written while the files come is seen by the save', async () => {
+  const root = await makeWorkspace({ prefix: 'vx-trailing-edit-' })
+  try {
+    const far = `{ executor() { return {
+  name: 'far',
+  capabilities: { remote: true },
+  execute: async (req) => {
+    const { writeFileSync } = await import('node:fs')
+    const done = { exitCode: 0, durationMs: 1, stdout: '', stderr: '', violations: [] }
+    if (req.download !== 'trailing') throw new Error('not trailing')
+    const landed = new Promise((ok) =>
+      setTimeout(() => {
+        writeFileSync(req.cwd + '/src.txt', '2')
+        writeFileSync(req.cwd + '/made.txt', 'M')
+        ok()
+      }, 300),
+    )
+    return { ...done, outputs: { kind: 'trailing', landed } }
+  },
+} } }`
+    await Bun.write(
+      path.join(root, '.vx/workspace.mjs'),
+      localWorkspaceSource([pluginSource('org/far', far)]),
+    )
+    await addProject(root, 'tools', {
+      config: `export default { tasks: { make: { exec: { command: 'true' }, inputs: { files: ['src.txt'] }, outputs: { files: ['made.txt'] }, cache: true } } }`,
+    })
+    await Bun.write(path.join(root, 'packages/tools/src.txt'), '1')
+    const p = Bun.spawnSync({
+      cmd: [
+        process.execPath,
+        path.resolve(import.meta.dir, 'helpers', 'vx-locked.ts'),
+        'run',
+        'make',
+        '--all',
+      ],
+      cwd: root,
+      stdout: 'pipe',
+      stderr: 'pipe',
+      env: { ...process.env, NO_COLOR: '1', CI: '' },
+    })
+    const said = p.stdout.toString() + p.stderr.toString()
+    expect([p.exitCode, said]).toEqual([
+      0,
+      expect.stringContaining('src.txt` changed after its key was taken'),
+    ])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}, 30_000)

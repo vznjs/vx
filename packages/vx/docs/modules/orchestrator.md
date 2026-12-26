@@ -1954,8 +1954,8 @@ export interface UpfrontGroupKey {
   share may have dated by itself (`maySettle`, memo.md), where `alone`
   answers that no other command may have written it. Returns the
   first moved path; execute-task then withholds the save. The looks are
-  those of `KeyedTasks.saveLooks`: saves that ask at the same time share
-  one look at each file, and the check of the inputs under a save
+  those of `KeyedTasks.saveLooks`, made since the command ended or its files landed: saves share
+  one look at each file, none waits, and the check of the inputs under a save
   (`KeyedTasks.moved`) reads the same ones.
 - `keyOf` — wraps a key derivation for `executeTask` and `plan()`: a
   throw (a runtime probe that exits non-zero, a refused `inputs.env`

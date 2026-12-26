@@ -539,6 +539,7 @@ async function runMiss(
     // Nothing to save, or no one to settle it later: once its files are here,
     // every check made again on them.
     await landed.catch(() => {})
+    keyedTasks?.landed(node.id)
     await sweep()
     save = await applySave(m, ran, await saveVerdict(sayOnce(m), ran, check), check)
   } else {
@@ -548,6 +549,7 @@ async function runMiss(
     // that never come fail the run (`TrailingOutputs.lost`); nothing is saved.
     const settled: Promise<SaveFacts> = landed.then(
       async () => {
+        keyedTasks?.landed(node.id)
         const now = await saveBy({ unkeyed: false })
         // A save on the run's lane parked its own settling here.
         const lane = saves.get(node.id)

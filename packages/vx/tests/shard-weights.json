@@ -735,6 +735,7 @@
   "servers-held-apart.test.ts": 2300,
   "settings.test.ts": 33,
   "settle-now.test.ts": 25,
+  "settle-share.test.ts": 60,
   "shard-partition.test.ts": 106,
   "share-times.test.ts": 8600,
   "shared-list-switched.test.ts": 4000,

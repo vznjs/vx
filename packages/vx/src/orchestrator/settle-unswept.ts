@@ -35,6 +35,8 @@ export class SaveSettler {
   private timer: ReturnType<typeof setTimeout> | undefined
   private look: Promise<void> | undefined
   private probesAt = performance.now()
+  /** When the next look may start: `SETTLE_SHARE` times what the last one took after it, its pauses left out. */
+  private nextAt = 0
   private over = false
 
   constructor(
@@ -46,17 +48,23 @@ export class SaveSettler {
   ) {}
 
   /** A task ended: its save is looked at soon. */
-  saved(after = SETTLE_AFTER_MS): void {
+  saved(): void {
     if (this.over || this.timer !== undefined || this.look !== undefined) return
-    this.timer = setTimeout(() => {
-      this.timer = undefined
-      const from = performance.now()
-      this.look = this.settle(from).finally(() => {
-        this.look = undefined
-        const next = Math.max(SETTLE_AFTER_MS, (performance.now() - from) * SETTLE_SHARE)
-        if (this.keyed.hasSaves) this.saved(next)
-      })
-    }, after)
+    this.timer = setTimeout(
+      () => {
+        this.timer = undefined
+        const from = performance.now()
+        const { pausedMs } = this.keyed
+        this.look = this.settle(from).finally(() => {
+          this.look = undefined
+          const now = performance.now()
+          const took = now - from - (this.keyed.pausedMs - pausedMs)
+          this.nextAt = now + took * SETTLE_SHARE
+          if (this.keyed.hasSaves) this.saved()
+        })
+      },
+      Math.max(SETTLE_AFTER_MS, this.nextAt - performance.now()),
+    )
     this.timer.unref()
   }
 

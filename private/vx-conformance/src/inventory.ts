@@ -1456,6 +1456,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'scoped-git-graph',
     'server-death-properties',
     'settle-now',
+    'settle-share',
     'shared-store',
     'shared-store-memos',
     'shell-verdict',

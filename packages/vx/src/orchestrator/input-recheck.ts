@@ -143,7 +143,7 @@ export async function movedSinceKey(
       m.policy.stability.strategy === 'mutable' ? ownRewrite : undefined,
       ownRewrite,
       args.run.workspaceRoot,
-      (check.looks = await args.run.keyedTasks?.saveLooks()),
+      (check.looks = args.run.keyedTasks?.saveLooks(node.id)),
     )) ?? addedInputOf(m, described!)
   )
 }
