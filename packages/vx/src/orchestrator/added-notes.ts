@@ -180,6 +180,45 @@ export function noteLaid(root: string, taskId: string, files: ReadonlyMap<string
   writeFiles(root, laidOf(root, taskId), files)
 }
 
+const madeOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.made`
+
+/** Whose the files in the folder of an uncached task that keeps its outputs are, by path: whoever wrote them last. */
+export interface Made {
+  /** Not there before a run of it, there after: its own, and never lost since. */
+  readonly made: ReadonlySet<string>
+  /** There before the first run that noted anything, or since one that was killed: anyone's. */
+  readonly unknown: ReadonlySet<string>
+  /** Its command had not ended. */
+  readonly running: boolean
+}
+
+/** Undefined where vx forgot, or never knew. */
+export function lastMade(root: string, taskId: string): Made | undefined {
+  try {
+    const note = JSON.parse(readFileSync(madeOf(root, taskId), 'utf8')) as {
+      made: string[]
+      unknown: string[]
+      running?: boolean
+    }
+    const at = (rels: string[]): Set<string> => new Set(rels.map((r) => path.join(root, r)))
+    return { made: at(note.made), unknown: at(note.unknown), running: note.running === true }
+  } catch {
+    return undefined
+  }
+}
+
+export function noteMade(root: string, taskId: string, { made, unknown, running }: Made): void {
+  const rels = (files: ReadonlySet<string>): string[] =>
+    [...files].map((f) => path.relative(root, f))
+  writeNote(madeOf(root, taskId), [
+    JSON.stringify({
+      made: rels(made),
+      unknown: rels(unknown),
+      ...(running ? { running: true } : {}),
+    }),
+  ])
+}
+
 export function noteAllNamed(root: string, taskId: string, named: boolean): void {
   writeNote(allNamedOf(root, taskId), [named ? 'yes' : 'no'])
 }

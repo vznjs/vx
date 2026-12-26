@@ -247,3 +247,94 @@ it('a page written again under the same fixed date is not the noted one', async 
   await writeFile(f, 'b')
   expect(sameAdded(was, f, copied)).toBe(false)
 })
+
+// The first step goes by its own record, so a page cleared is a page lost.
+const BANNER = `{
+  js: { exec: { command: 'mkdir -p dist; for f in lib/*; do n=$(basename $f); [ .rec-$n -nt $f ] || { cat $f > dist/$n; touch .rec-$n; }; done' },
+    inputs: { files: ['lib/**'] }, outputs: { files: ['dist/**'], clean: false } },
+  build: { dependsOn: ['js'], exec: { command: 'for f in dist/*; do t=$(head -n 1 $f); { echo $t; cat src/one; } > $f; done' },
+    inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true } }`
+const page = async (name: string): Promise<string> =>
+  (await readFile(path.join(app, 'dist', name), 'utf8')).trim().split('\n').join(' ')
+
+for (const edit of ['the last step', 'the first step'])
+  it(
+    `the pages the first step made stay after an edit of ${edit}, which writes them again`,
+    async () => {
+      await setUp(BANNER)
+      await mkdir(path.join(app, 'lib'))
+      for (const f of ['x', 'y']) await writeFile(path.join(app, 'lib', f), `${f}0\n`)
+      await src('one', 'b0')
+      await run()
+      await run()
+      const first = edit.includes('first')
+      if (first) await writeFile(path.join(app, 'lib/x'), 'x1\n')
+      else await src('one', 'b1')
+      for (let i = 0; i < 3; i++) {
+        expect(await run()).not.toContain('not saved')
+        expect(dist()).toEqual(['x', 'y'])
+        expect(await page('x')).toBe(first ? 'x1 b0' : 'x0 b1')
+        expect(await page('y')).toBe(first ? 'y0 b0' : 'y0 b1')
+      }
+    },
+    TIMEOUT,
+  )
+
+it(
+  'a page no note tells the maker of stays, and the step that writes it again is not saved',
+  async () => {
+    await setUp(BANNER)
+    await mkdir(path.join(app, 'lib'))
+    for (const f of ['x', 'y']) await writeFile(path.join(app, 'lib', f), `${f}0\n`)
+    await src('one', 'b0')
+    await run()
+    await rm(path.join(root, '.vx/cache/kept'), { recursive: true })
+    await src('one', 'b1')
+    for (let i = 0; i < 2; i++) {
+      expect(await run()).toContain('nothing tells whether a task before it made that file')
+      expect(await page('x')).toBe('x0 b1')
+      expect(await page('y')).toBe('y0 b1')
+    }
+    // Written again by the first step, they are known for its own.
+    for (const f of ['x', 'y']) await writeFile(path.join(app, 'lib', f), `${f}1\n`)
+    await run()
+    await src('one', 'b2')
+    expect(await run()).not.toContain('not saved')
+    expect(await page('x')).toBe('x1 b2')
+    expect(await page('y')).toBe('y1 b2')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a step that keeps a shared dist is saved once its cache is turned on',
+  async () => {
+    const tasks = (more: string): string => `{
+      build: { exec: { command: 'mkdir -p dist; cat src/* > dist/one' }, inputs: { files: ['src/**'] },
+        outputs: { files: ['dist/**'], clean: false }${more} },
+      last: { dependsOn: ['build'], exec: { command: 'echo > dist/last' }, inputs: { files: ['inc.mjs'] },
+        outputs: { files: ['dist/**'], clean: false } } }`
+    await setUp(tasks(''))
+    const last = async (): Promise<string> => {
+      const r = await vx(root, ['run', 'packages/app#last'])
+      expect(r.code, r.text).toBe(0)
+      return r.text
+    }
+    await last()
+    const config = path.join(app, 'vx.config.mjs')
+    const was = await readFile(config, 'utf8')
+    await writeFile(
+      config,
+      was.replace(tasks(''), () => tasks(', cache: true')),
+    )
+    expect((await vx(root, ['lock'])).code).toBe(0)
+    expect(await last()).toContain('1↑')
+    await src('one', 'v2')
+    expect(await last()).toContain('1↑')
+    await rm(path.join(app, 'dist'), { recursive: true })
+    const only = await vx(root, ['run', 'packages/app#build'])
+    expect(only.text).toContain('1↓')
+    expect(dist()).toEqual(['one'])
+  },
+  TIMEOUT,
+)

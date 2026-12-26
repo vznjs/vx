@@ -13,7 +13,7 @@ import { fsClockNow, onSourceDisk, runClockDir } from '../memo/index.js'
 import { lstatOrAbsent } from '../util/index.js'
 import type { TaskOutcome } from '../graph/index.js'
 import type { ExecuteArgs } from './execute-task.js'
-import { noteOf, writeNote } from './added-notes.js'
+import { lastMade, noteOf, writeNote } from './added-notes.js'
 import { backdateOutputs } from './input-recheck.js'
 import { laidRows } from './laid-rows.js'
 import { taskPolicy } from './task-policy.js'
@@ -112,14 +112,25 @@ export function noteEnded(args: ExecuteArgs): void {
 
 const ownOf = (args: ExecuteArgs): string => `${fileOf(args)}.own`
 
-/** The files a keeper's last command here left as its own; undefined where none was noted. */
+/** The files a keeper's last command here left as its own, or made while it was not cached; undefined where none was noted. */
 export function lastOwnFiles(args: ExecuteArgs): ReadonlySet<string> | undefined {
   try {
     const rels = JSON.parse(readFileSync(ownOf(args), 'utf8')) as string[]
     return new Set(rels.map((r) => path.join(args.run.workspaceRoot, r)))
   } catch {
-    return undefined
+    return madeUncached(args)
   }
+}
+
+function madeUncached(args: ExecuteArgs): ReadonlySet<string> | undefined {
+  if (args.node.config.cache !== true) return undefined
+  const last = lastMade(args.run.workspaceRoot, args.node.id)
+  return last === undefined || last.running || last.unknown.size > 0 ? undefined : last.made
+}
+
+/** After a keeper's run that was not cached: the notes of its last cached one tell of older files. */
+export function dropOwnNotes(args: ExecuteArgs): void {
+  for (const note of [ownOf(args), endOf(args)]) rmSync(note, { force: true })
 }
 
 export function noteOwnFiles(args: ExecuteArgs, files: readonly string[]): void {
