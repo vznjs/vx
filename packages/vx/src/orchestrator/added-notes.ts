@@ -29,12 +29,14 @@ export interface AddedStat {
 /**
  * What a note says of `abs`, now `st`: its bytes too where a write in the same whole second
  * would keep its stamp, or where its write time is one a tool gave it. `was`, an earlier
- * note's word of it, says them still where its change time does.
+ * note's word of it, says them still where its change time does. `exact`: its bytes always,
+ * as a task after it in the run gets the same write time from vx.
  */
-export const addedAs = (abs: string, st: AddedStat, was?: string): string => {
+export const addedAs = (abs: string, st: AddedStat, was?: string, exact = false): string => {
   const whole = stampGrainMs(st.ctimeMs) !== 0
   if (was !== undefined && !whole && was.startsWith(`${identityOf(st)}:`)) return was
-  const bytes = whole || Math.abs(st.ctimeMs - st.mtimeMs) > 1000 ? digestOf(abs) : undefined
+  const bytes =
+    exact || whole || Math.abs(st.ctimeMs - st.mtimeMs) > 1000 ? digestOf(abs) : undefined
   return wordOf(st, bytes ?? '')
 }
 
@@ -167,6 +169,17 @@ export function noteTheirs(root: string, taskId: string, files: ReadonlyMap<stri
   writeFiles(root, theirsOf(root, taskId), files)
 }
 
+const laidOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.laid`
+
+/** The files an uncached task that keeps its outputs wrote here, each as it left it (`addedAs`): no entry names them. */
+export function lastLaid(root: string, taskId: string): ReadonlyMap<string, string> {
+  return filesOf(root, laidOf(root, taskId))
+}
+
+export function noteLaid(root: string, taskId: string, files: ReadonlyMap<string, string>): void {
+  writeFiles(root, laidOf(root, taskId), files)
+}
+
 export function noteAllNamed(root: string, taskId: string, named: boolean): void {
   writeNote(allNamedOf(root, taskId), [named ? 'yes' : 'no'])
 }
@@ -190,7 +203,7 @@ export function followAdded(
   taskId: string,
   dated: ReadonlyMap<string, AddedStat>,
 ): void {
-  for (const note of [addedOf(root, taskId), theirsOf(root, taskId)]) {
+  for (const note of [addedOf(root, taskId), theirsOf(root, taskId), laidOf(root, taskId)]) {
     const files = new Map(filesOf(root, note))
     let moved = false
     for (const [f, was] of files) {

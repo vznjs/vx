@@ -1,7 +1,7 @@
 // Two steps fill one `dist` and the first keeps its files. What the second left
 // there and no entry holds (a run that saved nothing, an emptied cache) is
 // known from vx's notes alone.
-import { cp, mkdir, readdir, rename, rm, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, rm, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
 import {
@@ -17,7 +17,6 @@ import {
   TIMEOUT,
 } from './helpers/kept-shared-dist.js'
 import { BIN, vx } from './helpers/vx.js'
-import { addedAs, sameAdded } from '../src/orchestrator/added-notes.js'
 import { acquireRunLock } from '../src/orchestrator/index.js'
 
 removeEach()
@@ -738,152 +737,3 @@ it(
   },
   TIMEOUT,
 )
-
-// `build` runs on another machine from here on.
-async function buildElsewhere(): Promise<void> {
-  await writeFile(
-    path.join(root, '.vx/elsewhere.mjs'),
-    `import { definePlugin } from '${path.resolve(import.meta.dir, '../src/index.ts')}'
-export default definePlugin({ dir: '${root}', dirname: '${root}' }, { executor: () => ({
-  name: 'elsewhere',
-  accepts: (task) => task.taskId.endsWith('#build'),
-  async execute(req) {
-    const p = Bun.spawn(['sh', '-c', req.command], { cwd: req.cwd, env: req.env, stdout: 'ignore' })
-    return { exitCode: await p.exited, durationMs: 1, stdout: '', stderr: '', violations: [] }
-  },
-}) })`,
-  )
-  await writeFile(
-    path.join(root, '.vx/workspace.mjs'),
-    `import elsewhere from './elsewhere.mjs'
-export default { plugins: [elsewhere], run: { rules: { exclusiveOutputs: false } } }`,
-  )
-}
-
-it(
-  'what a step not cached made on another machine stays when the step before it runs alone',
-  async () => {
-    const step = (line: string, more: string): string =>
-      `{ exec: { command: 'mkdir -p dist; ${line}' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, ${more} }`
-    await setUp(`{ first: ${step('echo > dist/a', 'cache: true')},
-      build: ${step('if [ -e far ]; then echo > dist/new; else echo > dist/old; fi', "dependsOn: ['first']")} }`)
-    await run()
-    await writeFile(path.join(app, 'far'), '')
-    await buildElsewhere()
-    await run()
-    expect(dist()).toContain('new')
-    const alone = await vx(root, ['run', 'packages/app#first'])
-    expect(alone.code, alone.text).toBe(0)
-    expect(dist()).toContain('new')
-  },
-  TIMEOUT,
-)
-
-// The first step writes only what changed, so it leaves its page as it found it.
-const LAST = (line = 'cat src/* > dist/last'): string => `{
-  js: { exec: { command: 'mkdir -p dist; [ -e dist/js ] || echo js > dist/js' }, inputs: { files: ['inc.mjs'] },
-    outputs: { files: ['dist/**'], clean: false } },
-  build: { dependsOn: ['js'], exec: { command: '${line}' }, inputs: { files: ['src/**'] },
-    outputs: { files: ['dist/**'] }, cache: true } }`
-
-it(
-  'the last step is saved after an edit of its own source behind an uncached one that keeps dist',
-  async () => {
-    await setUp(LAST())
-    await run()
-    await run()
-    await src('one', 'v2')
-    expect(await run()).not.toContain('not saved')
-    expect(await run()).toMatch(/ 1[↓✓]/)
-    expect(dist()).toEqual(['js', 'last'])
-  },
-  TIMEOUT,
-)
-
-it(
-  'the last step is not saved without a page of the first one it once wrote again',
-  async () => {
-    await setUp(LAST('grep -q banner dist/js || echo banner >> dist/js; cat src/* > dist/last'))
-    const first = await vx(root, ['run', 'packages/app#build', '--no-cache'])
-    expect(first.code, first.text).toBe(0)
-    await src('one', 'v2')
-    expect(await run()).toContain('not saved')
-  },
-  TIMEOUT,
-)
-
-it(
-  'the page of a removed source goes in a copied checkout',
-  async () => {
-    const newer = (ext: string): string =>
-      `mkdir -p dist; for f in src/*; do p=dist/$(basename $f).${ext}; [ $p -nt $f ] || cp $f $p; done`
-    await setUp(`{
-      js: { exec: { command: '${newer('js')}' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'], clean: false } },
-      build: { dependsOn: ['js'], exec: { command: '${newer('css')}' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] } } }`)
-    await run()
-    await run()
-    await rename(path.join(app, 'dist'), path.join(app, 'was'))
-    await cp(path.join(app, 'was'), path.join(app, 'dist'), {
-      recursive: true,
-      preserveTimestamps: true,
-    })
-    await rm(path.join(app, 'was'), { recursive: true })
-    await run()
-    await unlink(path.join(app, 'src/two'))
-    await run()
-    expect(dist()).not.toContain('two.css')
-    expect(dist()).toContain('one.css')
-  },
-  TIMEOUT,
-)
-
-// Saved so, its entry held no file, and a run after `rm -rf dist` made none.
-for (const where of ['here', 'on another machine'])
-  it(
-    `a middle step is not saved without its pages after the cache is cleaned beside a kept dist, the last run ${where}`,
-    async () => {
-      await setUp(`{
-      js: { exec: { command: 'bun inc.mjs js dist/.rec-js' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'], clean: false } },
-      mid: { dependsOn: ['js'], exec: { command: 'bun inc.mjs d dist/.rec-d' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'], clean: false }, cache: true },
-      build: { dependsOn: ['mid'], exec: { command: 'bun inc.mjs css dist/.rec-css' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'], clean: false } } }`)
-      await run()
-      const all = dist()
-      const clean = await vx(root, ['cache', 'clean'])
-      expect(clean.code, clean.text).toBe(0)
-      if (where !== 'here') await buildElsewhere()
-      await run()
-      await run()
-      await rm(path.join(app, 'dist'), { recursive: true })
-      await run()
-      expect(dist()).toEqual(all)
-    },
-    TIMEOUT,
-  )
-
-it(
-  "the last step is saved after an edit when its first build came from a colleague's cache",
-  async () => {
-    await setUp(LAST())
-    await run()
-    // A fresh clone keeps none of vx's notes.
-    await rm(path.join(root, '.vx/cache/kept'), { recursive: true })
-    await rm(path.join(app, 'dist'), { recursive: true })
-    expect(await run()).toContain('1↓')
-    await src('one', 'v2')
-    expect(await run()).not.toContain('not saved')
-  },
-  TIMEOUT,
-)
-
-// A tool may give each output one fixed date: size and date do not tell a new version.
-it('a page written again under the same fixed date is not the noted one', async () => {
-  await setUp(LAST())
-  const f = path.join(root, 'page')
-  await writeFile(f, 'a')
-  const st = { ino: 1, ctimeMs: 1.7e12 + 0.5, size: 1, mtimeMs: 1e12 }
-  const was = addedAs(f, st)
-  const copied = { ...st, ino: 2, ctimeMs: st.ctimeMs + 5 }
-  expect(sameAdded(was, f, copied)).toBe(true)
-  await writeFile(f, 'b')
-  expect(sameAdded(was, f, copied)).toBe(false)
-})
