@@ -488,3 +488,30 @@ it.each([true, false])(
   },
   TIMEOUT,
 )
+
+// The build that leaves the page saves nothing: it fails, or is told to.
+for (const [how, args, code] of [
+  ['fails', [], 1],
+  ['runs with --no-cache', ['--no-cache'], 0],
+] as const)
+  it(
+    `a page of an undone edit goes with the hit after a build that ${how}`,
+    async () => {
+      await setUp(`{
+        pages: { exec: { command: 'mkdir -p dist; [ -e dist/a ] || echo a > dist/a' },
+          inputs: { files: ['inc.mjs'] }, outputs: { files: ['dist/**'], clean: false } },
+        build: ${task('js', "dependsOn: ['pages'], inputs: { files: ['src/**', 'inc.mjs'] },").replace(".rec-js'", ".rec-js && [ ! -e fail ]'")} }`)
+      await run()
+      expect(dist()).toEqual(['a', 'one.js', 'two.js'])
+      await src('new', 'v1')
+      if (code === 1) await mkdir(path.join(app, 'fail'))
+      const r = await vx(root, ['run', 'packages/app#build', ...args])
+      expect(r.code, r.text).toBe(code)
+      expect(dist()).toContain('new.js')
+      await unlink(path.join(app, 'src/new'))
+      await rm(path.join(app, 'fail'), { recursive: true, force: true })
+      expect(await run()).toMatch(/ 1[↓✓]/)
+      expect(dist()).toEqual(['a', 'one.js', 'two.js'])
+    },
+    TIMEOUT,
+  )
