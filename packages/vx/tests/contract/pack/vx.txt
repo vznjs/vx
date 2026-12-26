@@ -178,6 +178,7 @@ src/orchestrator/plan.ts
 src/orchestrator/plugin-host.ts
 src/orchestrator/plugin-throw.ts
 src/orchestrator/plugin.ts
+src/orchestrator/pre-run.ts
 src/orchestrator/prepare.ts
 src/orchestrator/projects.ts
 src/orchestrator/read-only.ts

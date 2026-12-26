@@ -14,8 +14,6 @@ import {
   type CacheLayer,
   type GitFilesCache,
   cleanOutputPaths,
-  type OutputStamp,
-  rewrittenYoung,
   ArtifactVanishedError,
   committedFiles,
   inputsReadBelow,
@@ -75,6 +73,7 @@ import {
   noteGone,
 } from './committed-notes.js'
 import { addedAs, lastAdded, lastUnknown } from './added-notes.js'
+import { liesAs, preRunOf } from './pre-run.js'
 import {
   doubtedOwn,
   lastOwnFiles,
@@ -1534,26 +1533,13 @@ export function noteTakenFrom(args: ExecuteArgs, files: readonly string[]): void
 
 /** Whether `d`, which ran here, found a file before it ran and left it, with no entry of its own holding it. */
 function leftAloneBy(args: ExecuteArgs, d: TaskOutcome): (abs: string) => boolean {
-  const pre = preRunOf.get(args.run)?.get(d.node.id)
+  const pre = preRunOf(args, d.node.id)
   if (pre === undefined) return () => false
   // One that keeps its folder wrote its files in earlier runs: they stay its
   // own though a dependant wrote them again.
   const keeps = keepsOutputs(d.node, args.run.cleanOutputs)
   const own = keeps ? keptAsOwn(args, d.node) : entriesHold(args, d.node, true)
-  return (abs) => {
-    const was = pre.get(abs)
-    if (was === undefined) return false
-    const st = lstatOrAbsent(abs)
-    return (
-      st !== undefined &&
-      st.size === was.size &&
-      st.mtimeMs === was.mtimeMs &&
-      st.ino === was.ino &&
-      st.ctimeMs === was.ctimeMs &&
-      !rewrittenYoung(abs, was) &&
-      !own(abs)
-    )
-  }
+  return (abs) => liesAs(abs, pre.get(abs)) && !own(abs)
 }
 
 /**
@@ -1633,41 +1619,16 @@ export function heldByAdders(args: ExecuteArgs): ((abs: string) => boolean) | un
 }
 
 /**
- * The stamps of the files under a task's outputs once it is cleaned, before
- * it runs here, when a dependant adds to them (its additions survive the
- * clean): what its run left alone is told from what it wrote. By run, then
- * task id.
- */
-const preRunOf = new WeakMap<object, Map<string, ReadonlyMap<string, OutputStamp>>>()
-
-export function notePreRun(args: ExecuteArgs, stamps: ReadonlyMap<string, OutputStamp>): void {
-  let byTask = preRunOf.get(args.run)
-  if (byTask === undefined) preRunOf.set(args.run, (byTask = new Map()))
-  byTask.set(args.node.id, stamps)
-}
-
-/**
  * Whether a file an entry of a task adding to this one's outputs names lies as
  * it did before the command (git, a stash or a restore laid it since).
  */
 export function leftForAdders(args: ExecuteArgs): (abs: string) => boolean {
-  const pre = preRunOf.get(args.run)?.get(args.node.id)
+  const pre = preRunOf(args, args.node.id)
   const names = (args.run.overlapping?.get(args.node.id) ?? [])
     .filter((a) => a.config.cache === true)
     .map((a) => entriesHold(args, a, false))
   if (pre === undefined || names.length === 0) return () => false
-  return (abs) => {
-    const was = pre.get(abs)
-    const st = was === undefined ? undefined : lstatOrAbsent(abs)
-    return (
-      st !== undefined &&
-      st.size === was!.size &&
-      st.mtimeMs === was!.mtimeMs &&
-      st.ino === was!.ino &&
-      st.ctimeMs === was!.ctimeMs &&
-      names.some((holds) => holds(abs))
-    )
-  }
+  return (abs) => liesAs(abs, pre.get(abs)) && names.some((holds) => holds(abs))
 }
 
 /** An entry's rows are the task's own files, in another repository too. */
