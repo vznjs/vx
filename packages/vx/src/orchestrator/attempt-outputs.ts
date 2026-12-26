@@ -758,7 +758,9 @@ export class OutputGuard {
     // One step made two: the later one may make now what this one made till then.
     const before = this.madeBefore
     const split =
-      before === undefined ? undefined : splitOff(args, () => this.madeByAnother(before))
+      before === undefined
+        ? undefined
+        : (splitOff(args, () => this.madeByAnother(before)) ?? this.joinedSince(before))
     if (before !== undefined && split !== undefined) {
       this.madeBefore = {
         ...before,
@@ -2076,6 +2078,26 @@ export class OutputGuard {
       return (abs: string): boolean => added.has(abs) || inEntry(abs)
     })
     return (abs) => names.some((holds) => holds(abs)) && own(abs)
+  }
+
+  /**
+   * As `joinedLast`, for a task that is not cached: a file under a later one's outputs that came
+   * while this one ran another command, and that no later one has seen or made since.
+   */
+  private joinedSince(before: Made): ((abs: string) => boolean) | undefined {
+    const { node, run } = this.args
+    const adders = run.overlapping?.get(node.id) ?? []
+    if (adders.length === 0 || !this.madeByAnother(before)) return undefined
+    const later = adders.map((a) => {
+      const theirs = lastTheirs(run.workspaceRoot, a.id)
+      const added = lastAdded(run.workspaceRoot, a.id)
+      const inEntry = entriesHold(this.args, a, false)
+      return {
+        names: globsHold(a.projectDir, run.workspaceRoot, a.config.outputs),
+        knows: (abs: string): boolean => theirs.has(abs) || added.has(abs) || inEntry(abs),
+      }
+    })
+    return (abs) => later.some((a) => a.names(abs)) && !later.some((a) => a.knows(abs))
   }
 
   private madeByAnother({ by }: Made): boolean {
