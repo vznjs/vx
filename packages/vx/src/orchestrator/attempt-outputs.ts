@@ -85,6 +85,7 @@ import {
   identityOf,
   isFileOrLink,
   keepReplaced,
+  keepAgain,
   keepUnsure,
   layStart,
   leftAlone,
@@ -1312,6 +1313,8 @@ export class OutputGuard {
     const saved = new Set([...held.keys()].filter((abs) => wayBlocked(root, abs, seen)))
     if (saved.size > 0) held = new Map([...held].filter(([abs]) => !saved.has(abs)))
     const missing = new Set<string>()
+    /** The last copy of each file a killed run may have written. */
+    const afterKill = new Map<string, Unsure>()
     const mayWrite = (abs: string): boolean => {
       // There a moment ago: `git mv` or `git rm` took it. Not a plain `mv`: its new
       // name is one git does not know, which the clean takes.
@@ -1327,13 +1330,23 @@ export class OutputGuard {
       // Put back just now with its date (`putBackFound`): another one is of a save since.
       const st = attempt > 1 ? heldStat(abs) : undefined
       const user = (): boolean => savedSince(root, abs) || userSince(root, abs, held.get(abs) ?? '')
-      if (attempt > 1 ? st === undefined : !user()) return true
+      if (attempt > 1 ? st === undefined : !user()) {
+        // Git took a while: a save since the copy is in neither.
+        const kept = afterKill.get(abs)
+        const again = kept === undefined ? undefined : keepAgain(root, kept)
+        if (again !== undefined) {
+          this.asked.push(again)
+          afterKill.set(abs, again)
+        }
+        return true
+      }
       if (st !== undefined && st.mtimeMs === LAID_DATE_S * 1000) return false
       saved.add(abs)
       return false
     }
     if (attempt === 1) {
       this.asked = keepUnsure(run, held.keys())
+      for (const k of this.asked) if (k.why === 'killed') afterKill.set(k.abs, k)
       // Of a folder that is gone whole, an incremental tool leaves what is laid and up to date.
       const { id: taskId } = this.args.node
       const { inWiped, beside } = this.wipedNow()
