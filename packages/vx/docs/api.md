@@ -1170,6 +1170,26 @@ export interface FingerprintDigests {
 }
 ```
 
+## `fsClockNow`
+
+function · `src/memo/fs-clock.ts`
+
+"Now" as the file system will stamp the next write, not as `Date.now()`
+reads it: a stamp read off a file written in `dir` (the run's cache
+dir), and every later write's mtime and ctime is at or after it. Linux before 6.13 stamps from its coarse clock, a tick behind the
+fine clock `Date.now()` reads — on a Linux box, 2 of
+3,000 tight writes carried an mtime 5.8 ms EARLIER than a `Date.now()`
+taken before the write, and more under CPU load. That lag is under the
+one `measureFsClockLag` applies, so a window that asks "written after
+this moment?" takes the moment from here: `vx watch`'s arm and cycle
+start (an edit right after the ready line was dropped as "before the
+arm"), and the re-check's command start. A dir that cannot take the
+file falls back to `Date.now()` less the measured lag.
+
+```ts
+export function fsClockNow(dir: string): number
+```
+
 ## `fsRefusal`
 
 function · `src/util/errors.ts`

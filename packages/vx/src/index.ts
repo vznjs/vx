@@ -357,4 +357,4 @@ export type { EmbeddedBinary } from './util/index.js'
 
 // Puts back the committed outputs a request names (`ExecuteRequest.committedOutputs`).
 export { clearsDir, writeIndexBlobs } from './cache/index.js'
-export { writtenMs } from './memo/index.js'
+export { fsClockNow, writtenMs } from './memo/index.js'

@@ -713,6 +713,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'vx-dte-server/worker-sockets',
     'vx-dte/container',
     'vx-dte/cpu-account',
+    'vx-dte/disk-clock',
     'vx-dte/docker',
     'vx-dte/entry-at',
     'vx-dte/fixture',
