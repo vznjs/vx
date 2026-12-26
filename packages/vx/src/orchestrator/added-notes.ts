@@ -109,6 +109,11 @@ function addersNoted(root: string, taskId: string): readonly Adder[] {
   }
 }
 
+/** Whether `taskId` ran here before, adding to another's outputs. */
+export function hasAdded(root: string, taskId: string): boolean {
+  return existsSync(addedOf(root, taskId))
+}
+
 /** `adder` ran or was laid here beside what task `taskId` left. */
 export function noteAdder(root: string, taskId: string, adder: Adder): void {
   const adders = addersNoted(root, taskId)
@@ -259,6 +264,29 @@ function anyNote(run: object, root: string, kind: string): boolean {
     kinds.set(run, left)
   }
   return left.has(kind)
+}
+
+const aloneOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.alone`
+
+/**
+ * An uncached task that keeps its outputs ran with none that adds to them: all that lies there
+ * is its own. The first command stays noted: what it made a later one may not.
+ */
+export function noteAlone(root: string, taskId: string, command: string): void {
+  const note = aloneOf(root, taskId)
+  if (!existsSync(note)) writeNote(note, [command])
+}
+
+/** Whether it did till now, by this command; asked once: what is noted from then on tells more. */
+export function wasAlone(root: string, taskId: string, command: string): boolean {
+  const note = aloneOf(root, taskId)
+  try {
+    const by = readFileSync(note, 'utf8')
+    rmSync(note, { force: true })
+    return by === command
+  } catch {
+    return false
+  }
 }
 
 export function forgetMade(run: object, root: string, taskId: string): void {

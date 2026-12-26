@@ -574,3 +574,71 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'one step made two: a page either may make is in no entry, and is the second’s after a clean build',
+  async () => {
+    const step = (name: string, more: string, command: string): string =>
+      `${name}: { ${more} exec: { command: '${command}' }, inputs: { files: ['lib/**', 'src/**'] },`
+    const one = `{ ${step('build', '', `${COMPILE}; ${GZIP}`)} outputs: { files: ['dist/**'], clean: false }, cache: true } }`
+    const two = `{ ${step('js', '', COMPILE)} outputs: { files: ['dist/**'], clean: false }, cache: true },
+      ${step('build', "dependsOn: ['js'],", GZIP)} outputs: { files: ['dist/**'] } } }`
+    await setUp(one.replace('build:', 'js:'))
+    await mkdir(path.join(app, 'lib'))
+    const lib = (text: string) => writeFile(path.join(app, 'lib/x'), text)
+    await lib('x0\n')
+    await src('one', 'b0')
+    await alone()
+    const config = path.join(app, 'vx.config.mjs')
+    const was = await readFile(config, 'utf8')
+    await writeFile(
+      config,
+      was.replace(one.replace('build:', 'js:'), () => two),
+    )
+    expect((await vx(root, ['lock'])).code).toBe(0)
+    for (const text of ['x0', 'x1', 'x2']) {
+      await lib(`${text}\n`)
+      for (let i = 0; i < 2; i++) {
+        expect(await run()).toContain('no note tells which task makes it now')
+        expect(await page('x.gz')).toBe(`${text} b0`)
+      }
+    }
+    await rm(path.join(app, 'dist'), { recursive: true })
+    for (const text of ['x2', 'x3', 'x4']) {
+      await lib(`${text}\n`)
+      for (let i = 0; i < 2; i++) {
+        expect(await run()).not.toContain('not saved')
+        expect(await page('x.gz')).toBe(`${text} b0`)
+      }
+    }
+  },
+  TIMEOUT,
+)
+
+it(
+  'a step added behind an uncached compiler that has built is saved',
+  async () => {
+    const js = `js: { exec: { command: '${COMPILE}' }, inputs: { files: ['lib/**'] },
+      outputs: { files: ['dist/**'], clean: false } }`
+    await setUp(`{ ${js} }`)
+    await mkdir(path.join(app, 'lib'))
+    await writeFile(path.join(app, 'lib/x'), 'x0\n')
+    await src('one', 'b0')
+    await alone()
+    await alone()
+    const config = path.join(app, 'vx.config.mjs')
+    const was = await readFile(config, 'utf8')
+    const both = `{ ${js}, build: { dependsOn: ['js'], exec: { command: 'cat src/one > dist/own' },
+      inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true } }`
+    await writeFile(
+      config,
+      was.replace(`{ ${js} }`, () => both),
+    )
+    expect((await vx(root, ['lock'])).code).toBe(0)
+    expect(await run()).not.toContain('not saved')
+    await src('one', 'b1')
+    expect(await run()).not.toContain('not saved')
+    expect(dist()).toEqual(['own', 'x'])
+  },
+  TIMEOUT,
+)

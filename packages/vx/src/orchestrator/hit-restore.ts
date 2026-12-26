@@ -22,6 +22,7 @@ import {
   resolveWorkspaceOutputTree,
   sweepRestoreTemps,
   taskEntryHashes,
+  lastEntryCommand,
 } from '../cache/index.js'
 import {
   LINK_MODE,
@@ -80,6 +81,7 @@ import {
   lastUnknown,
   type Adder,
   lastAdders,
+  hasAdded,
   lastTheirs,
   noteAdder,
   noteTheirs,
@@ -1566,10 +1568,12 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
  */
 export function keptAsOwn(args: ExecuteArgs, task: TaskNode): (abs: string) => boolean {
   const at = { ...args, node: task }
-  const named = entriesHold(args, task, false)
   const doubted = doubtedOwn(at)
-  const noted = doubted.size === 0 ? undefined : lastOwnFiles(at)
-  return (abs) => (doubted.has(abs) ? noted?.has(abs) === true : named(abs))
+  const noted = lastOwnFiles(at)
+  // Where its note tells, an entry that names the file tells only of one as that entry left
+  // it: an old one names pages the task has not made since.
+  const held = entriesHold(args, task, noted !== undefined)
+  return (abs) => noted?.has(abs) === true || (!doubted.has(abs) && held(abs))
 }
 
 /**
@@ -1750,6 +1754,22 @@ export function heldByAwayAdders(args: ExecuteArgs): ((abs: string) => boolean) 
       })
     )
   }
+}
+
+/**
+ * Whether a task that adds to this one's outputs may make a file this one made till now: such a
+ * task is new here, and this one runs another command than its last entry (one step made two).
+ */
+export function splitOff(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
+  const { node, run } = args
+  const adders = run.overlapping?.get(node.id) ?? []
+  const known = new Set(lastAdders(run, run.workspaceRoot, node.id).map((a) => a.id))
+  const added = adders.filter((a) => !known.has(a.id) && !hasAdded(run.workspaceRoot, a.id))
+  if (added.length === 0) return undefined
+  const last = lastEntryCommand(run.cache, node.id)
+  if (last === undefined || last === node.config.exec?.command) return undefined
+  const names = added.map((a) => globsHold(a.projectDir, run.workspaceRoot, a.config.outputs))
+  return (abs) => names.some((holds) => holds(abs))
 }
 
 /** Leaves word with each task this one adds to that it ran or was laid here. */

@@ -172,6 +172,18 @@ export function taskEntryHashes(layer: CacheLayer, taskId: string): string[] {
   )
 }
 
+/** The command of the newest entry this machine holds for the task. */
+export function lastEntryCommand(layer: CacheLayer, taskId: string): string | undefined {
+  const [hash] = taskEntryHashes(layer, taskId)
+  const local = layer instanceof Cache ? layer : (layer as { local?: unknown }).local
+  if (hash === undefined || !(local instanceof Cache)) return undefined
+  const ix = storeIndexOf(local)
+  return guard(ix, () => {
+    const row = ix.db.query('SELECT command FROM entries WHERE hash = ?').get(hash)
+    return (row as { command: string } | null)?.command
+  })
+}
+
 /**
  * The files a store keeps its history in; undefined when it keeps none on disk.
  */
