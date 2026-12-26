@@ -877,6 +877,7 @@ it(
 
 // A tool may give each output one fixed date: size and date do not tell a new version.
 it('a page written again under the same fixed date is not the noted one', async () => {
+  await setUp(LAST())
   const f = path.join(root, 'page')
   await writeFile(f, 'a')
   const st = { ino: 1, ctimeMs: 1.7e12 + 0.5, size: 1, mtimeMs: 1e12 }
