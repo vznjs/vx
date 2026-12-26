@@ -429,3 +429,27 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  "a page a later step's banner changed comes back once deleted, and is saved after --no-cache",
+  async () => {
+    await setUp(`{ first: { exec: { command: 'mkdir -p dist; echo > dist/z' }, inputs: { files: ['inc.mjs'] },
+        outputs: { files: ['dist/**'], clean: false } },
+      middle: { cache: true, dependsOn: ['first'], exec: { command: 'bun inc.mjs d dist/.rec-d more' },
+        inputs: { files: ['more/**', 'inc.mjs'] }, outputs: { files: ['dist/**'], clean: false } },
+      build: { dependsOn: ['middle'], inputs: { files: ['more/**'] }, outputs: { files: ['dist/**'], clean: false },
+        exec: { command: 'for f in dist/*.d; do grep -q banner $f || echo banner >> $f; done' } } }`)
+    await more('a1 b1')
+    await run()
+    await rm(path.join(app, 'dist/b.d'))
+    await more('a1 b1 c1')
+    await run()
+    expect(pages()).toEqual(['a.d', 'b.d', 'c.d', 'z'])
+    await rm(path.join(app, 'dist'), { recursive: true })
+    expect((await vx(root, ['run', 'packages/app#build', '--no-cache'])).code).toBe(0)
+    await more('a1 b1 c1 d1')
+    expect(await run()).not.toContain('left it alone')
+    expect(await run()).toMatch(/ 1[↓✓]/)
+  },
+  TIMEOUT,
+)
