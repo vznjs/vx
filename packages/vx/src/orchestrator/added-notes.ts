@@ -38,6 +38,53 @@ export function lastAdded(root: string, taskId: string): ReadonlyMap<string, str
   }
 }
 
+const unknownOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.unknown`
+
+/** Files a task's first run here with no note of it found beside another's, that no entry names. */
+export interface Unknown {
+  /** Each workspace-relative, with its mtime as the task's last command left it. */
+  readonly files: readonly (readonly [rel: string, mtimeMs: number])[]
+  /** One of them it wrote again since: its tool's record, which may name the others. */
+  readonly rewrote: boolean
+  /** The task's command had not ended: it may have written any of them. */
+  readonly running?: boolean
+}
+
+/** Undefined where vx forgot, never knew, or did not look. */
+export function lastUnknown(root: string, taskId: string): Unknown | undefined {
+  try {
+    return JSON.parse(readFileSync(unknownOf(root, taskId), 'utf8')) as Unknown
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Those that lie there still (absolute). One newer than the note another task wrote, or a
+ * person: no record of this one's. vx dates files back only, a killed run's among them.
+ */
+export function stillUnknown(root: string, unknown: Unknown): string[] {
+  return unknown.files.flatMap(([rel, mtimeMs]) => {
+    const abs = path.join(root, rel)
+    const at = lstatOrAbsent(abs)?.mtimeMs
+    return at !== undefined && (unknown.running === true || at <= mtimeMs) ? [abs] : []
+  })
+}
+
+/**
+ * Whether what `lastAdded` names may go before the task runs. Not where its tool's record
+ * may lie there unnamed: cleared in part, that tells of pages that went.
+ */
+export function addedMayGo(root: string, taskId: string): boolean {
+  const unknown = lastUnknown(root, taskId)
+  if (unknown === undefined || unknown.running === true) return false
+  return !unknown.rewrote || stillUnknown(root, unknown).length === 0
+}
+
+export function noteUnknown(root: string, taskId: string, unknown: Unknown): void {
+  writeNote(unknownOf(root, taskId), [JSON.stringify(unknown)])
+}
+
 export function noteAddedFiles(
   root: string,
   taskId: string,

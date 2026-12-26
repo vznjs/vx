@@ -115,10 +115,21 @@ import {
   digestOf,
 } from './committed-notes.js'
 import type { ExecuteArgs } from './execute-task.js'
-import { addedAs, lastAdded, noteAddedFiles } from './added-notes.js'
+import {
+  addedAs,
+  lastAdded,
+  addedMayGo,
+  lastUnknown,
+  noteAddedFiles,
+  noteUnknown,
+  stillUnknown,
+  type Unknown,
+} from './added-notes.js'
 import { FoundOutputs, renamed } from './found-outputs.js'
 import {
   entriesHold,
+  noteTakenFrom,
+  keptAsOwn,
   heldAbove,
   indexTaken,
   globsHold,
@@ -152,6 +163,11 @@ import {
   noteGlobs,
   noteMixed,
   noteOwnFiles,
+  noteTaken,
+  noteDoubted,
+  stillDoubted,
+  doubtedOwn,
+  takenMadeGood,
   tookFiles,
 } from './kept-notes.js'
 import { IndexWatch } from './index-watch.js'
@@ -346,6 +362,8 @@ export class OutputGuard {
   private readonly lain = new Map<string, string>()
   /** Nothing noted who made `lain` (`unknownFound`). */
   private unknown = false
+  /** Whether some of `lain` a run before this one could not tell either (`doubtedOwn`). */
+  private doubts = false
   /** Copies made before the first attempt, unsaid (`Note.unsure`). */
   private asked: Unsure[] = []
   /** Copies of the files found, while `retries` can follow. */
@@ -586,6 +604,10 @@ export class OutputGuard {
       watch.say()
       args.run.gitFilesCache?.markOutputsChanged(node.projectDir, cleanedRels)
       if (cleanedRels.length > 0 && spared === undefined) tookFiles(args)
+      noteTakenFrom(
+        args,
+        cleanedRels.map((r) => path.join(node.projectDir, r)),
+      )
       this.committedBefore = this.checkCommitted(
         node.projectDir,
         cleanedRels,
@@ -653,6 +675,10 @@ export class OutputGuard {
       }
       args.run.gitFilesCache?.markWorkspaceOutputsChanged(args.run.workspaceRoot, cleanedWsRels)
       if (cleanedWsRels.length > 0 && spared === undefined) tookFiles(args)
+      noteTakenFrom(
+        args,
+        cleanedWsRels.map((r) => path.join(args.run.workspaceRoot, r)),
+      )
       this.wsCommittedBefore = this.checkCommitted(
         args.run.workspaceRoot,
         cleanedWsRels,
@@ -903,6 +929,13 @@ export class OutputGuard {
     if (adders.length === 0) return false
     const all = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
     this.foundAt = new Map(all.map((f) => [f, lstatOrAbsent(f)?.ctimeMs]))
+    // Nor does a later run know them for its own: while they lie there it saves nothing.
+    const doubted = doubtedOwn(args)
+    for (const f of doubted.size === 0 ? [] : all) {
+      const st = doubted.has(f) ? heldStat(f) : undefined
+      if (st !== undefined) this.lain.set(f, identityOf(st))
+    }
+    this.doubts = this.lain.size > 0
     const own = entriesHold(args, node)
     const theirs = adders.filter((a) => a.config.cache === true).map((a) => entriesHold(args, a))
     const left = lastOwnFiles(args)
@@ -923,7 +956,7 @@ export class OutputGuard {
     // A cached one too: under `--no-cache` it ran and saved nothing.
     const adds = adders.map((a) => globsHold(a.projectDir, run.workspaceRoot, a.config.outputs))
     // Named by an entry, or left by a run that saved none (`--no-cache`).
-    const inEntry = entriesHold(args, node, false)
+    const inEntry = keptAsOwn(args, node)
     const ours = (f: string): boolean => inEntry(f) || left?.has(f) === true
     const rewritten = (f: string): boolean => adds.some((names) => names(f))
     const added = (f: string): boolean => rewritten(f) && !ours(f)
@@ -943,8 +976,10 @@ export class OutputGuard {
     // A dependant's page beside a record of its that this task's entry names too
     // (both lay in git): gone alone, its tool takes the page for built.
     const found = [...files, ...wsFiles]
-    // One its last run left is its own, though a dependant wrote it again.
-    if (found.some(added) && found.some((f) => !added(f) && left?.has(f) !== true)) return true
+    // One its last run left is its own, though a dependant wrote it again: not one it
+    // kept unwritten, which may be that record.
+    const mine = (f: string): boolean => left?.has(f) === true && !doubted.has(f)
+    if (found.some(added) && found.some((f) => !added(f) && !mine(f))) return true
     const rels = files.filter(added).map((f) => relPosix(node.projectDir, f))
     const wsRels = wsFiles.filter(added).map((f) => relPosix(run.workspaceRoot, f))
     await cleanOutputPaths({
@@ -962,6 +997,7 @@ export class OutputGuard {
     run.gitFilesCache?.markOutputsChanged(node.projectDir, rels)
     run.gitFilesCache?.markWorkspaceOutputsChanged(run.workspaceRoot, wsRels)
     if (rels.length + wsRels.length > 0) tookFiles(args)
+    noteTakenFrom(args, [...files, ...wsFiles].filter(added))
     return false
   }
 
@@ -984,6 +1020,20 @@ export class OutputGuard {
     })
   }
 
+  /** What lay in the shared outputs before the command and no entry or note names, its upstreams having left it alone. */
+  private readonly unknownBeside = new Set<string>()
+  private unknownBefore: Unknown | undefined
+  /** Whether the note on what this task added may be older than its last command. */
+  private get killedSince(): boolean {
+    return this.unknownBefore === undefined || this.unknownBefore.running === true
+  }
+  /** `unknownBeside` was asked: a step that keeps its files mostly is not. */
+  private lookedBeside = false
+  /** What an entry of this task holds as it lay before the command. */
+  private readonly namedBeside = new Set<string>()
+  /** What the last note says this task added, and none above claims since. */
+  private readonly notedBeside = new Set<string>()
+
   /** The outputs `unknownFound` met, by change time. */
   private foundAt: ReadonlyMap<string, number | undefined> | undefined
 
@@ -1000,8 +1050,9 @@ export class OutputGuard {
         ]),
       )
     const wrote = (f: string): boolean => foundAt.get(f) !== lstatOrAbsent(f)?.ctimeMs
-    if (this.policy.additive && !this.policy.keepOutputs)
-      return this.noteAdded(wrote, (f) => foundAt.has(f))
+    // One that keeps its outputs too: a run of it that saves nothing leaves no entry
+    // that names its pages, and the next hit left them there.
+    if (this.policy.additive) await this.noteAdded(wrote, (f) => foundAt.has(f))
     if (!this.policy.keepOutputs || args.node.config.cache !== true) return
     const before = lastOwnFiles(args)
     const inEntry = entriesHold(args, args.node, false)
@@ -1020,15 +1071,26 @@ export class OutputGuard {
           .map((a) => globsHold(a.projectDir, args.run.workspaceRoot, a.config.outputs))
           .filter((names) => made.length > 0 && !made.some(names))
     const kept = (f: string): boolean => this.unknown && !others.some((names) => names(f))
+    // No longer once it went, though a dependant makes it again, or this task wrote it.
+    const was = doubtedOwn(args)
+    const doubted = this.unknown
+      ? new Set(now.filter((f) => this.lain.has(f) && kept(f) && !wrote(f)))
+      : stillDoubted(args, (f) => foundAt.has(f) && !wrote(f))
+    if (this.unknown) noteDoubted(args, [...doubted])
     noteOwnFiles(
       args,
-      now.filter((f) => before?.has(f) === true || inEntry(f) || wrote(f) || kept(f)),
+      now.filter(
+        (f) =>
+          wrote(f) ||
+          kept(f) ||
+          (was.has(f) ? doubted.has(f) && before?.has(f) === true : before?.has(f) || inEntry(f)),
+      ),
     )
   }
 
   /**
    * After the command of a task that adds to another's outputs: which files
-   * there it left, for the next run's tasks before it (`clearLaterWriters`) and
+   * it left, there and beside them (its tool's record), for the next run's tasks before it (`clearLaterWriters`) and
    * its own next clear (`addedLast`), as it may save no entry that says so.
    */
   private async noteAdded(
@@ -1038,12 +1100,6 @@ export class OutputGuard {
     const { run, node } = this.args
     // Another machine's files are still to come, or came all at once.
     if (!isLocalExecutor(this.args.executor)) return
-    const shared = (node.addsToOutputsOf ?? []).flatMap((id) => {
-      const up = run.laterWriters?.node(id)
-      return up === undefined
-        ? []
-        : [globsHold(up.projectDir, run.workspaceRoot, up.config.outputs)]
-    })
     const before = lastAdded(run.workspaceRoot, node.id)
     let now: string[]
     try {
@@ -1054,13 +1110,29 @@ export class OutputGuard {
     const added = new Map<string, string>()
     for (const f of now) {
       const st = heldStat(f)
-      if (st === undefined || !shared.some((names) => names(f))) continue
+      if (st === undefined) continue
       const id = addedAs(f, st)
       // One it found and wrote again is the other task's, which may lay it anew.
       const own = before.has(f) || !found(f)
-      if ((own && wrote(f)) || before.get(f) === id) added.set(f, id)
+      // One killed since that note was taken may have written it, and none said so.
+      const killed = this.killedSince && this.notedBeside.has(f)
+      if ((own && wrote(f)) || before.get(f) === id || killed) added.set(f, id)
     }
     noteAddedFiles(run.workspaceRoot, node.id, added)
+    const was = this.unknownBefore
+    // Nobody looked, and nothing says so: the next run has to.
+    if (!this.lookedBeside && was === undefined) return
+    // Laid by an entry of its own since, it is known.
+    const files = [...this.unknownBeside].filter((f) => found(f) && !this.namedBeside.has(f))
+    const rows = files.flatMap((f): [string, number][] => {
+      const st = lstatOrAbsent(f)
+      return st === undefined ? [] : [[relPosix(run.workspaceRoot, f), st.mtimeMs]]
+    })
+    noteUnknown(run.workspaceRoot, node.id, {
+      files: rows,
+      rewrote:
+        rows.length > 0 && (was?.rewrote === true || was?.running === true || files.some(wrote)),
+    })
   }
 
   private outputsNow(): Promise<string[]> | [] {
@@ -1835,7 +1907,7 @@ export class OutputGuard {
             keepsOutputs(a, run.cleanOutputs) &&
             w.addsToOutputsOf?.includes(a.id) === true,
         )
-        .map((a) => entriesHold(this.args, a, false))
+        .map((a) => keptAsOwn(this.args, a))
       const stays = (abs: string): boolean =>
         fromAbove(abs) ||
         between.some((holds) => holds(abs)) ||
@@ -1858,14 +1930,24 @@ export class OutputGuard {
       const inProject = globsHold(w.projectDir, w.projectDir, {
         files: w.config.outputs?.files ?? [],
       })
-      for (const [abs, was] of lastAdded(run.workspaceRoot, w.id)) {
+      const shared = (w.addsToOutputsOf ?? []).flatMap((id) => {
+        const up = run.laterWriters?.node(id)
+        return up === undefined
+          ? []
+          : [globsHold(up.projectDir, run.workspaceRoot, up.config.outputs)]
+      })
+      const noted = addedMayGo(run.workspaceRoot, w.id) ? lastAdded(run.workspaceRoot, w.id) : []
+      for (const [abs, was] of noted) {
         const st = heldStat(abs)
         if (st === undefined || addedAs(abs, st) !== was) continue
+        // One beside the folder they share: no other task writes there.
+        if (!shared.some((names) => names(abs))) continue
         if (inProject(abs)) mine.add(relPosix(w.projectDir, abs))
         else wsMine.add(relPosix(run.workspaceRoot, abs))
       }
       const rels = [...mine].filter((r) => !stays(path.join(w.projectDir, r)))
       const wsRels = [...wsMine].filter((r) => !stays(path.join(run.workspaceRoot, r)))
+      if (rels.length + wsRels.length > 0) noteTaken(run.workspaceRoot, w.id)
       if (rels.length > 0) {
         await cleanOutputPaths({
           projectDir: w.projectDir,
@@ -1901,6 +1983,13 @@ export class OutputGuard {
     const { args, cleanArgs, wsCleanArgs } = this
     const { node, run } = args
     const { outputs, wsOutputs, keepOutputs } = this.policy
+    const mayGo = addedMayGo(run.workspaceRoot, node.id)
+    const was = (this.unknownBefore = lastUnknown(run.workspaceRoot, node.id))
+    if (was !== undefined && isLocalExecutor(args.executor)) {
+      for (const f of stillUnknown(run.workspaceRoot, was)) this.unknownBeside.add(f)
+      // Until its command ended and noted them anew.
+      noteUnknown(run.workspaceRoot, node.id, { ...was, running: true })
+    }
     if (
       keepOutputs &&
       // Git's versions went back (`prepare`).
@@ -1920,7 +2009,23 @@ export class OutputGuard {
     // Also one a dependant wrote again since: its row there lies no longer.
     const named = entriesHold(args, node, false)
     const above = notUpstreams(args)
-    const added = addedLast(args)
+    const added = mayGo ? addedLast(args) : () => false
+    // A task above that kept it without writing it cannot tell either.
+    const doubted = (node.addsToOutputsOf ?? []).flatMap((id) => {
+      const up = run.laterWriters?.node(id)
+      return up === undefined ? [] : [doubtedOwn({ ...args, node: up })]
+    })
+    const noted = lastAdded(run.workspaceRoot, node.id)
+    // While one lies there that nothing names, so do its own beside the folder that nothing
+    // names, a record that tells of all: then all of them stay.
+    let unclear = false
+    const look = (f: string): void => {
+      if (mine(f)) this.namedBeside.add(f)
+      if (unsure?.(f) !== true && !doubted.some((d) => d.has(f))) return
+      if (!mine(f) && !named(f) && !added(f)) unclear = true
+      if (noted.has(f)) this.notedBeside.add(f)
+      else if (was === undefined && !mine(f) && !named(f)) this.unknownBeside.add(f)
+    }
     const owned = (f: string): boolean =>
       upstreams(f) &&
       !(unsure?.(f) === true && mine(f)) &&
@@ -1929,18 +2034,30 @@ export class OutputGuard {
     if (keepOutputs) {
       if (await this.strayRecord(held)) return
       const found = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
-      if (found.some((f) => unsure?.(f) === true && !mine(f))) return
+      if (!additionsTaken(args) && found.some((f) => unsure?.(f) === true && !mine(f))) return
     }
+    this.lookedBeside = true
     // An empty folder is an earlier run's too, but for one a task above made.
     const keep = upstreamFolders(args)
     const aboveIs = folderAbove(args)
     const emptyOf = (root: string, dirs: readonly string[]): string[] =>
       dirs.filter((d) => aboveIs?.(d) === false).map((d) => relPosix(root, d))
-    if (outputs.length > 0) {
-      const tree = await resolveOutputTree(cleanArgs)
-      const rels = tree.files
-        .filter((f) => !owned(f) && !spared(f))
-        .map((f) => relPosix(node.projectDir, f))
+    const tree = outputs.length > 0 ? await resolveOutputTree(cleanArgs) : undefined
+    const wsTree = wsOutputs.length > 0 ? await resolveWorkspaceOutputTree(wsCleanArgs) : undefined
+    const all = [...(tree?.files ?? []), ...(wsTree?.files ?? [])]
+    for (const f of all) look(f)
+    const nameless = (f: string): boolean => !upstreams(f) && !mine(f) && !named(f) && !added(f)
+    const left = unclear && !additionsTaken(args) ? all.find(nameless) : undefined
+    if (left !== undefined) {
+      // Of an earlier build perhaps: no entry is made of it.
+      this.unsure ??= left
+      return
+    }
+    // Pages of a task that adds to this one go too: its next run is told.
+    const going = new Set(all.filter((f) => !owned(f) && !spared(f)))
+    noteTakenFrom(args, [...going])
+    if (tree !== undefined) {
+      const rels = tree.files.filter((f) => going.has(f)).map((f) => relPosix(node.projectDir, f))
       const emptyDirs = emptyOf(node.projectDir, tree.emptyDirs)
       if (rels.length + emptyDirs.length > 0)
         await cleanOutputPaths({
@@ -1953,12 +2070,11 @@ export class OutputGuard {
         })
       run.gitFilesCache?.markOutputsChanged(node.projectDir, rels)
     }
-    if (wsOutputs.length > 0) {
-      const tree = await resolveWorkspaceOutputTree(wsCleanArgs)
-      const rels = tree.files
-        .filter((f) => !owned(f) && !spared(f))
+    if (wsTree !== undefined) {
+      const rels = wsTree.files
+        .filter((f) => going.has(f))
         .map((f) => relPosix(run.workspaceRoot, f))
-      const emptyDirs = emptyOf(run.workspaceRoot, tree.emptyDirs)
+      const emptyDirs = emptyOf(run.workspaceRoot, wsTree.emptyDirs)
       if (rels.length + emptyDirs.length > 0)
         await cleanOutputPaths({
           projectDir: run.workspaceRoot,
@@ -1970,6 +2086,7 @@ export class OutputGuard {
         })
       run.gitFilesCache?.markWorkspaceOutputsChanged(run.workspaceRoot, rels)
     }
+    takenMadeGood(args)
   }
 
   /**
@@ -1997,7 +2114,7 @@ export class OutputGuard {
     const lying = this.leftLying()
     if (lying !== undefined)
       return this.unsaved(
-        `${relPosix(this.args.run.workspaceRoot, lying)} ${this.unknown ? 'was there before vx first built here' : 'is of an earlier build: the next one starts clean'}`,
+        `${relPosix(this.args.run.workspaceRoot, lying)} ${this.unknown || this.doubts ? 'was there before vx first built here' : 'is of an earlier build: the next one starts clean'}`,
       )
     if (this.edited !== undefined)
       return this.unsaved(
@@ -2560,6 +2677,7 @@ export class OutputGuard {
     // laid back in a folder that was gone, which the command had no need to write.
     // Nor had it where git's version was not laid (`leftAsIs`).
     const asIs = leftAsIs.get(args.run)?.has(node.id) === true
+    const added = addedLast(args)
     const rewritten = (abs: string): boolean =>
       rowsAt(abs).length > 0 &&
       (this.putBack.has(abs) ||
@@ -2568,6 +2686,8 @@ export class OutputGuard {
       left: (abs) =>
         rowsAt(abs).some(([root, row]) => args.run.cache.memo.isOutputsCurrent(root, [row])) ||
         rewritten(abs) ||
+        // One a run that saved nothing made, and its tool has no need to write again.
+        (this.policy.keepOutputs && added(abs)) ||
         noUpstreams(abs),
       wasLeft: (abs, was) =>
         // A hit takes no committed file away, whoever wrote it. Run on another

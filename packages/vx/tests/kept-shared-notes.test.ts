@@ -1,0 +1,410 @@
+// Two steps fill one `dist` and the first keeps its files. What the second left
+// there and no entry holds (a run that saved nothing, an emptied cache) is
+// known from vx's notes alone.
+import { mkdir, readdir, rm, unlink, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { expect, it } from 'bun:test'
+import {
+  app,
+  dist,
+  removeEach,
+  root,
+  run,
+  setUp,
+  src,
+  task,
+  TIMEOUT,
+} from './helpers/kept-shared-dist.js'
+import { vx } from './helpers/vx.js'
+
+removeEach()
+
+// The build that leaves the page saves nothing: it fails, or is told to.
+for (const [how, args, code] of [
+  ['fails', [], 1],
+  ['runs with --no-cache', ['--no-cache'], 0],
+] as const)
+  it(
+    `a page of an undone edit goes with the hit after a build that ${how}`,
+    async () => {
+      await setUp(`{
+        pages: { exec: { command: 'mkdir -p dist; [ -e dist/a ] || echo a > dist/a' },
+          inputs: { files: ['inc.mjs'] }, outputs: { files: ['dist/**'], clean: false } },
+        build: ${task('js', "dependsOn: ['pages'], inputs: { files: ['src/**', 'inc.mjs'] },").replace(".rec-js'", ".rec-js && [ ! -e fail ]'")} }`)
+      await run()
+      expect(dist()).toEqual(['a', 'one.js', 'two.js'])
+      await src('new', 'v1')
+      if (code === 1) await mkdir(path.join(app, 'fail'))
+      const r = await vx(root, ['run', 'packages/app#build', ...args])
+      expect(r.code, r.text).toBe(code)
+      expect(dist()).toContain('new.js')
+      await unlink(path.join(app, 'src/new'))
+      await rm(path.join(app, 'fail'), { recursive: true, force: true })
+      expect(await run()).toMatch(/ 1[↓✓]/)
+      expect(dist()).toEqual(['a', 'one.js', 'two.js'])
+    },
+    TIMEOUT,
+  )
+
+// A banner: the second step writes the first one's files again.
+const BANNER = `for f in dist/*.js; do grep -q banner $f || echo banner >> $f; done; echo z > dist/z`
+
+/** Two tools, each with its record in the one `dist`: the first keeps its files, the second is cleaned. */
+const RECORDS = (cached: boolean, second = 'bun inc.mjs d dist/.rec-d more'): string => `{
+  gen: { exec: { command: 'bun inc.mjs js dist/.rec-js' }, inputs: { files: ['src/**', 'inc.mjs'] },
+    outputs: { files: ['dist/**'], clean: false }, cache: ${cached} },
+  build: { dependsOn: ['gen'], exec: { command: ${JSON.stringify(second)} },
+    inputs: { files: ['more/**', 'inc.mjs'] }, outputs: { files: ['dist/**'] }, cache: true } }`
+/** The second tool's sources, whole: `a1 b1` is `a` holding 1 and `b` holding 1. */
+const more = async (files: string): Promise<void> => {
+  await rm(path.join(app, 'more'), { recursive: true, force: true })
+  await mkdir(path.join(app, 'more'))
+  for (const f of files.split(' ')) await writeFile(path.join(app, 'more', f[0]!), f[1]!)
+}
+const pages = (): string[] => dist().filter((f) => !f.startsWith('.'))
+
+// Cleared in part, a tool's record tells of pages that went, and it writes none of them.
+it(
+  'after `vx cache clean` no page goes without the record that names it',
+  async () => {
+    await setUp(RECORDS(false))
+    await more('a1 b1')
+    await run()
+    expect((await vx(root, ['cache', 'clean'])).code).toBe(0)
+    await run()
+    for (const next of ['a1 c1', 'c1 d1']) {
+      await more(next)
+      await run()
+    }
+    expect(pages()).toEqual(['c.d', 'd.d', 'one.js', 'two.js'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page a forced run finds beside files nobody knew goes with the record too',
+  async () => {
+    await setUp(RECORDS(true))
+    for (const next of ['a1 b1', 'c1']) {
+      await more(next)
+      await run()
+    }
+    expect((await vx(root, ['cache', 'clean'])).code).toBe(0)
+    await run()
+    await more('c1 d1')
+    for (const flag of ['--no-cache', '--force']) {
+      const r = await vx(root, ['run', 'packages/app#build', flag])
+      expect(r.code, r.text).toBe(0)
+      expect(pages(), flag).toEqual(['c.d', 'd.d', 'one.js', 'two.js'])
+    }
+  },
+  TIMEOUT,
+)
+
+it(
+  'with the files nobody knew gone, every build is saved again',
+  async () => {
+    await setUp(RECORDS(true))
+    await more('a1 b1')
+    await run()
+    expect((await vx(root, ['cache', 'clean'])).code).toBe(0)
+    expect(await run()).toContain('.rec-d was there before vx first built here')
+    await rm(path.join(app, 'dist'), { recursive: true })
+    expect(await run()).not.toContain('not saved')
+    for (const v of ['v2', 'v3']) {
+      await src('one', v)
+      expect(await run(), v).not.toContain('not saved')
+    }
+  },
+  TIMEOUT,
+)
+
+it(
+  'an entry made of files nobody knew is no word on whose they are once they went',
+  async () => {
+    await setUp(RECORDS(true))
+    await more('a1 b1')
+    await run()
+    expect((await vx(root, ['cache', 'clean'])).code).toBe(0)
+    await run()
+    await src('one', 'v2')
+    await run()
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await src('one', 'v3')
+    await more('a1')
+    await run()
+    await more('c1 d1')
+    await run()
+    const r = await vx(root, ['run', 'packages/app#build', '--no-cache'])
+    expect(r.code, r.text).toBe(0)
+    expect(pages()).toEqual(['c.d', 'd.d', 'one.js', 'two.js'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'old pages still go where the task also writes the first one’s files again',
+  async () => {
+    await setUp(RECORDS(false, `${BANNER}; for f in more/*; do cp $f dist/$(basename $f).d; done`))
+    for (const next of ['a1 b1', 'a1 c1', 'c1 d1']) {
+      await more(next)
+      const r = await vx(root, ['run', 'packages/app#build', '--no-cache'])
+      expect(r.code, r.text).toBe(0)
+    }
+    expect(pages()).toEqual(['c.d', 'd.d', 'one.js', 'two.js', 'z'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a file no other step may write is the step’s own after a cache clean',
+  async () => {
+    const own = 'mkdir -p dist gen; [ -e gen/x ] || echo x > gen/x; cat src/* > dist/all.js'
+    await setUp(
+      RECORDS(true)
+        .replace('bun inc.mjs js dist/.rec-js', own)
+        .replace("['dist/**']", "['dist/**', 'gen/**']"),
+    )
+    await more('a1')
+    await run()
+    expect((await vx(root, ['cache', 'clean'])).code).toBe(0)
+    for (const f of ['a.d', '.rec-d']) await rm(path.join(app, 'dist', f))
+    await run()
+    await src('one', 'v2')
+    expect(await run()).not.toContain('not saved')
+  },
+  TIMEOUT,
+)
+
+for (const [how, left] of [
+  ['a run killed under its command', '{"files":[],"rewrote":false,"running":true}'],
+  ['an older vx', undefined],
+] as const)
+  it(
+    `old pages go again in the second run after ${how}`,
+    async () => {
+      // Its record is new each time, and it takes no old page away.
+      const second = 'for f in more/*; do cp $f dist/$(basename $f).d; done; ls more > dist/.rec-d'
+      await setUp(RECORDS(false, second))
+      const forced = async (next: string): Promise<void> => {
+        await more(next)
+        const r = await vx(root, ['run', 'packages/app#build', '--no-cache'])
+        expect(r.code, r.text).toBe(0)
+      }
+      await forced('a1 b1')
+      const kept = path.join(root, '.vx/cache/kept')
+      const [name] = (await readdir(kept)).filter((f) => f.endsWith('.unknown'))
+      const note = path.join(kept, name!)
+      await (left === undefined ? rm(note) : writeFile(note, left))
+      // As its command had left it: written since the note on it.
+      await writeFile(path.join(app, 'dist/.rec-d'), 'b')
+      for (const next of ['c1', 'd1']) await forced(next)
+      expect(pages()).toEqual(['d.d', 'one.js', 'two.js'])
+    },
+    TIMEOUT,
+  )
+
+it(
+  'a step told to clean from now on leaves no record of pages that went',
+  async () => {
+    await setUp(RECORDS(false).replace("['dist/**'] }", "['dist/**'], clean: false }"))
+    await more('a1 b1')
+    await run()
+    expect((await vx(root, ['cache', 'clean'])).code).toBe(0)
+    await more('a1 b1 c1')
+    await run()
+    const config = path.join(app, 'vx.config.mjs')
+    const text = await Bun.file(config).text()
+    await writeFile(
+      config,
+      text.replace('clean: false }, cache: true', 'clean: true }, cache: true'),
+    )
+    await more('a1 b1 c1 d1')
+    await run()
+    expect(pages()).toEqual(['a.d', 'b.d', 'c.d', 'd.d', 'one.js', 'two.js'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'files nobody knew are known once `dist` was deleted and built again',
+  async () => {
+    await setUp(RECORDS(false))
+    await more('a1')
+    await run()
+    expect((await vx(root, ['cache', 'clean'])).code).toBe(0)
+    await run()
+    await more('b1')
+    await run()
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await run()
+    await src('one', 'v2')
+    await more('c1')
+    await run()
+    await more('d1')
+    await run()
+    expect(pages()).toEqual(['d.d', 'one.js', 'two.js'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a file the first step writes again since is no record of the second one’s',
+  async () => {
+    const second =
+      'for f in dist/*.js; do echo z >> $f; done; for f in more/*; do cp $f dist/$(basename $f).d; done'
+    await setUp(RECORDS(false, second))
+    const forced = () => vx(root, ['run', 'packages/app#build', '--no-cache'])
+    await more('a1')
+    await forced()
+    expect((await vx(root, ['cache', 'clean'])).code).toBe(0)
+    await forced()
+    await rm(path.join(app, 'dist/a.d'))
+    for (const f of ['one', 'two']) await src(f, 'v2')
+    for (const next of ['b1', 'c1']) {
+      await more(next)
+      await forced()
+    }
+    expect(pages()).toEqual(['c.d', 'one.js', 'two.js'])
+  },
+  TIMEOUT,
+)
+
+// Each tool's record beside the one `dist`, as `tsconfig.types.tsbuildinfo` is.
+const beside = (deps: string, ext: string, from: string, cached: boolean, clean: boolean): string =>
+  `{ dependsOn: [${deps}], exec: { command: 'bun inc.mjs ${ext} .rec-${ext} ${from}; [ ! -e fail-${ext} ]' },
+    inputs: { files: ['${from}/**', 'inc.mjs'] },
+    outputs: { files: ['dist/**', '.rec-${ext}'], clean: ${clean} }, cache: ${cached} }`
+const go = async (...args: string[]): Promise<{ code: number; text: string }> =>
+  vx(root, ['run', ...args])
+
+it(
+  'the first step run alone takes the pages of a second with its record',
+  async () => {
+    await setUp(`{ gen: ${beside('', 'js', 'src', true, false)},
+      build: ${beside("'gen'", 'd', 'more', false, false)} }`)
+    await more('a1')
+    await run()
+    await src('one', 'v2')
+    await run()
+    await src('one', 'v1')
+    expect((await go('packages/app#gen')).code).toBe(0)
+    await run()
+    expect(pages()).toEqual(['a.d', 'one.js', 'two.js'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'after `vx cache clean` a record beside the folder stays with the pages it names',
+  async () => {
+    await setUp(`{ gen: ${beside('', 'js', 'src', false, false)},
+      build: ${beside("'gen'", 'd', 'more', true, true)} }`)
+    await more('a1 b1')
+    await run()
+    expect((await vx(root, ['cache', 'clean'])).code).toBe(0)
+    await more('a1')
+    await run()
+    expect(pages()).toEqual(['a.d', 'one.js', 'two.js'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a first step that failed once it took a second’s pages leaves it no record of them',
+  async () => {
+    await setUp(`{ gen: ${beside('', 'js', 'src', true, false)},
+      build: ${beside("'gen'", 'd', 'more', true, true)} }`)
+    await more('a1')
+    await run()
+    expect((await vx(root, ['cache', 'clean'])).code).toBe(0)
+    await run()
+    await writeFile(path.join(app, 'fail-js'), '')
+    for (const flag of ['--no-cache', '--no-cache'])
+      expect((await go('packages/app#build', flag)).code).toBe(1)
+    await rm(path.join(app, 'fail-js'))
+    await go('packages/app#build', '--no-cache')
+    expect(pages()).toEqual(['a.d', 'one.js', 'two.js'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a step that failed and was fixed is saved with the pages it did not write again',
+  async () => {
+    await setUp(`{ gen: ${beside('', 'js', 'src', false, false)},
+      mid: ${beside("'gen'", 'd', 'more', true, false)},
+      build: ${beside("'mid'", 'z', 'src', false, false)} }`)
+    await more('a1')
+    await run()
+    await more('b1')
+    await writeFile(path.join(app, 'fail-d'), '')
+    expect((await go('packages/app#build')).code).toBe(1)
+    await rm(path.join(app, 'fail-d'))
+    await run()
+    await run()
+    for (const f of ['dist', '.rec-js', '.rec-d', '.rec-z'])
+      await rm(path.join(app, f), { recursive: true })
+    await run()
+    expect(pages()).toEqual(['b.d', 'one.js', 'one.z', 'two.js', 'two.z'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a middle step run alone takes the last one’s pages with its record',
+  async () => {
+    await setUp(`{ gen: ${beside('', 'js', 'src', true, true)},
+      mid: ${beside("'gen'", 'd', 'more', false, true)},
+      build: ${beside("'mid'", 'z', 'src', false, false)} }`)
+    await more('a1')
+    await run()
+    expect((await go('packages/app#mid')).code).toBe(0)
+    await run()
+    expect(pages()).toEqual(['a.d', 'one.js', 'one.z', 'two.js', 'two.z'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'an old file beside the folder is in no entry while nothing says whose the folder’s files are',
+  async () => {
+    await setUp(`{
+      gen: { exec: { command: 'mkdir -p dist; for f in src/*; do cp $f dist/$(basename $f).js; done' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'], clean: false } },
+      build: { dependsOn: ['gen'], exec: { command: 'mkdir -p gen; cat more/* > dist/all.d; cp more/* gen/' },
+        inputs: { files: ['more/**'] }, outputs: { files: ['dist/**', 'gen/**'] }, cache: true } }`)
+    await more('a1 b1')
+    await run()
+    expect((await vx(root, ['cache', 'clean'])).code).toBe(0)
+    await more('a1')
+    await run()
+    for (const f of ['dist', 'gen']) await rm(path.join(app, f), { recursive: true })
+    await run()
+    expect((await readdir(path.join(app, 'gen'))).toSorted()).toEqual(['a'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'the first step taking a page of its own alone leaves the second its record',
+  async () => {
+    const seen = beside("'gen'", 'd', 'more', true, false).replace(
+      'bun inc.mjs',
+      '[ ! -e .rec-d ] || touch seen; bun inc.mjs',
+    )
+    await setUp(`{ gen: ${beside('', 'js', 'src', true, false)}, build: ${seen} }`)
+    await more('a1')
+    await run()
+    await src('new', 'v1')
+    await run()
+    await unlink(path.join(app, 'src/new'))
+    expect((await go('packages/app#gen')).code).toBe(0)
+    expect(pages()).toEqual(['a.d', 'one.js', 'two.js'])
+    await rm(path.join(app, 'seen'), { force: true })
+    await more('a2')
+    await run()
+    expect(await Bun.file(path.join(app, 'seen')).exists()).toBe(true)
+  },
+  TIMEOUT,
+)

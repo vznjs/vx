@@ -7,9 +7,10 @@
 // a killed run's, or stays for a command that did not end by itself, and the
 // next first attempt starts clean.
 
-import { readFileSync, rmSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { fsClockNow, onSourceDisk, runClockDir } from '../memo/index.js'
+import { lstatOrAbsent } from '../util/index.js'
 import type { TaskOutcome } from '../graph/index.js'
 import type { ExecuteArgs } from './execute-task.js'
 import { noteOf, writeNote } from './added-notes.js'
@@ -127,6 +128,38 @@ export function noteOwnFiles(args: ExecuteArgs, files: readonly string[]): void 
   ])
 }
 
+const doubtOf = (args: ExecuteArgs): string => `${fileOf(args)}.doubt`
+
+/**
+ * What a keeper with nothing noted here kept without writing it, a dependant's files
+ * perhaps: an entry that names them says nothing of whose they are.
+ */
+export function doubtedOwn(args: ExecuteArgs): ReadonlySet<string> {
+  try {
+    const rels = JSON.parse(readFileSync(doubtOf(args), 'utf8')) as string[]
+    return new Set(rels.map((r) => path.join(args.run.workspaceRoot, r)))
+  } catch {
+    return new Set()
+  }
+}
+
+export function noteDoubted(args: ExecuteArgs, files: readonly string[]): void {
+  writeNote(doubtOf(args), [
+    JSON.stringify(files.map((f) => path.relative(args.run.workspaceRoot, f))),
+  ])
+}
+
+/** Drops those `lies` no longer says so of, for later runs too. */
+export function stillDoubted(
+  args: ExecuteArgs,
+  lies: (abs: string) => boolean,
+): ReadonlySet<string> {
+  const was = doubtedOwn(args)
+  const still = new Set([...was].filter((f) => lies(f) && lstatOrAbsent(f) !== undefined))
+  if (still.size < was.size) noteDoubted(args, [...still])
+  return still
+}
+
 const globsOf = (args: ExecuteArgs): string => `${fileOf(args)}.globs`
 
 /** The output globs the last pass here of an uncached keeper left files under: no entry of it says so. */
@@ -154,6 +187,11 @@ function readNote(
   }
 }
 
+const takenOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.taken`
+
+/** Whether an earlier run left that note, asked once a task. */
+const takenBefore = new WeakMap<ExecuteArgs, boolean>()
+
 /** By run: the tasks whose clean or restore took files away, a dependant's additions among them. */
 const tookOf = new WeakMap<object, Set<string>>()
 
@@ -163,10 +201,31 @@ export function tookFiles(args: ExecuteArgs): void {
   else took.add(args.node.id)
 }
 
-/** Whether a task `args`'s adds to took files away this run: its tool's record may name them still. */
+/** For the next run of a task that lost files to one before it. */
+export function noteTaken(root: string, taskId: string): void {
+  writeNote(takenOf(root, taskId), [])
+}
+
+/** Whether a task `args`'s adds to took files away, this run or in one since its own last: its tool's record may name them still. */
 export function additionsTaken(args: ExecuteArgs): boolean {
+  const above = args.node.addsToOutputsOf ?? []
+  if (above.length === 0) return false
   const took = tookOf.get(args.run)
-  return took !== undefined && (args.node.addsToOutputsOf ?? []).some((id) => took.has(id))
+  if (took !== undefined && above.some((id) => took.has(id))) return true
+  let before = takenBefore.get(args)
+  if (before === undefined)
+    takenBefore.set(args, (before = existsSync(takenOf(args.run.workspaceRoot, args.node.id))))
+  return before
+}
+
+/** Once the task starts clean, or an entry of its lies there whole. */
+export function takenMadeGood(args: ExecuteArgs): void {
+  if ((args.node.addsToOutputsOf?.length ?? 0) === 0) return
+  try {
+    rmSync(takenOf(args.run.workspaceRoot, args.node.id), { force: true })
+  } catch {
+    // Another user's note: the next run starts clean once more.
+  }
 }
 
 /** The run ended and dated what it had to: its notes go. */

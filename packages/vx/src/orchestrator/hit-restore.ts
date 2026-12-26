@@ -74,8 +74,17 @@ import {
   noteWiped,
   noteGone,
 } from './committed-notes.js'
-import { addedAs, lastAdded } from './added-notes.js'
-import { noteKept, noteOwnFiles, tookFiles } from './kept-notes.js'
+import { addedAs, lastAdded, lastUnknown } from './added-notes.js'
+import {
+  doubtedOwn,
+  lastOwnFiles,
+  noteKept,
+  noteOwnFiles,
+  stillDoubted,
+  noteTaken,
+  takenMadeGood,
+  tookFiles,
+} from './kept-notes.js'
 import { laidRows } from './laid-rows.js'
 import { entryHolds, isAddersMark, markAdders } from './miss-save.js'
 import { decodeOutputLog } from './output-log.js'
@@ -782,6 +791,10 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
       }
       if (staleRels.length + staleDirs.length + staleWsRels.length + staleWsDirs.length > 0)
         tookFiles(args)
+      noteTakenFrom(args, [
+        ...staleRels.map((r) => path.join(node.projectDir, r)),
+        ...staleWsRels.map((r) => path.join(args.run.workspaceRoot, r)),
+      ])
       if (staleRels.length > 0 || staleDirs.length > 0) {
         await cleanOutputPaths({
           projectDir: node.projectDir,
@@ -862,18 +875,19 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
       ])
     }
   }
+  if (!skipRestore && anyOutputs) takenMadeGood(args)
   // What lies here is this entry's now, not the last command's.
   if (!skipRestore && anyOutputs && taskPolicy(args).keepOutputs) {
     const { cache, workspaceRoot } = args.run
     const rows = cache.memo.loadOutputFilesBatch([hash]).get(hash) ?? []
-    noteOwnFiles(
-      args,
-      rows.map((r) =>
-        r.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
-          ? path.join(workspaceRoot, r.path.slice(WORKSPACE_OUTPUT_PREFIX.length))
-          : path.join(node.projectDir, r.path),
-      ),
+    const laid = rows.map((r) =>
+      r.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
+        ? path.join(workspaceRoot, r.path.slice(WORKSPACE_OUTPUT_PREFIX.length))
+        : path.join(node.projectDir, r.path),
     )
+    noteOwnFiles(args, laid)
+    const own = new Set(laid)
+    stillDoubted(args, (f) => !own.has(f))
   }
   return hitOutcome(restore, !skipRestore && anyOutputs)
 }
@@ -1478,6 +1492,38 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
   }
 }
 
+/**
+ * Whether a task that keeps its outputs holds a file as its own: by an entry of its, but one
+ * of a run that could not tell its files from a dependant's (`doubtedOwn`), or its last note.
+ */
+export function keptAsOwn(args: ExecuteArgs, task: TaskNode): (abs: string) => boolean {
+  const at = { ...args, node: task }
+  const named = entriesHold(args, task, false)
+  const doubted = doubtedOwn(at)
+  const noted = doubted.size === 0 ? undefined : lastOwnFiles(at)
+  return (abs) => (doubted.has(abs) ? noted?.has(abs) === true : named(abs))
+}
+
+/**
+ * Leaves word for each task that adds to this one's outputs and lost some of `files`, as far
+ * as its entries and notes tell: one outside this run, or that it never gets to, starts its
+ * next one clean.
+ */
+export function noteTakenFrom(args: ExecuteArgs, files: readonly string[]): void {
+  if (files.length === 0) return
+  const { workspaceRoot, overlapping } = args.run
+  for (const w of overlapping?.get(args.node.id) ?? []) {
+    const unknown = lastUnknown(workspaceRoot, w.id)
+    const added = lastAdded(workspaceRoot, w.id)
+    const named = entriesHold(args, w, false)
+    const lost = (f: string): boolean =>
+      added.has(f) ||
+      unknown?.files.some(([rel]) => path.join(workspaceRoot, rel) === f) === true ||
+      named(f)
+    if (unknown === undefined || files.some(lost)) noteTaken(workspaceRoot, w.id)
+  }
+}
+
 /** Whether `d`, which ran here, found a file before it ran and left it, with no entry of its own holding it. */
 function leftAloneBy(args: ExecuteArgs, d: TaskOutcome): (abs: string) => boolean {
   const pre = preRunOf.get(args.run)?.get(d.node.id)
@@ -1485,7 +1531,7 @@ function leftAloneBy(args: ExecuteArgs, d: TaskOutcome): (abs: string) => boolea
   // One that keeps its folder wrote its files in earlier runs: they stay its
   // own though a dependant wrote them again.
   const keeps = keepsOutputs(d.node, args.run.cleanOutputs)
-  const own = entriesHold(args, d.node, !keeps)
+  const own = keeps ? keptAsOwn(args, d.node) : entriesHold(args, d.node, true)
   return (abs) => {
     const was = pre.get(abs)
     if (was === undefined) return false
@@ -1696,6 +1742,7 @@ function strays(
       if (!gone(abs)) return false
       // The dependant's too, where both write one path: its tool starts anew.
       tookFiles(args)
+      noteTakenFrom(args, [abs])
       return true
     })
   }

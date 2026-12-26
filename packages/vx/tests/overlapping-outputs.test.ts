@@ -2116,8 +2116,11 @@ it(
       expect(await bundled(['app#stamp'])).toEqual(['index'])
       // What the tasks it adds to made stays, built again or not.
       expect(readdirSync(path.join(app, 'dist')).sort()).toEqual(['docs', 'index', 'version'])
-      // One it wrote into is the other task's.
-      expect([...lastAdded(root, 'app#stamp').keys()]).toEqual([path.join(app, 'dist/version')])
+      // One it wrote into is the other task's; its own beside the folder are noted with the rest.
+      expect([...lastAdded(root, 'app#stamp').keys()]).toEqual([
+        path.join(app, 'dist/version'),
+        path.join(app, 'zip/z'),
+      ])
       await bundled(['app#stamp'], { excludeDependencies: 'all' })
       await writeFile(path.join(app, 't'), '2b')
       expect(await bundled(['app#bundle'])).toEqual(['index'])

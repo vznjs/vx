@@ -521,8 +521,9 @@ export async function backdateOutputs(
         followNote(args.run.workspaceRoot, f, st)
       }),
     )
-    // A page of a task this one adds to stays that one's (`addedLast`).
-    for (const id of beside) followAdded(args.run.workspaceRoot, id, dated)
+    // A page of a task this one adds to stays that one's (`addedLast`), its own its own.
+    const noted = beside.length > 0 ? [...beside, node.id] : []
+    for (const id of noted) followAdded(args.run.workspaceRoot, id, dated)
   } finally {
     closeWindow()
   }
