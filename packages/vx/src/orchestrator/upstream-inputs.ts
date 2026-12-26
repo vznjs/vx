@@ -127,6 +127,8 @@ interface Keyed {
   at: number
   /** `at` on `Date.now()`'s clock, for the commands that ran since (command-windows.ts). */
   atMs: number
+  /** When its key was taken (ms epoch): `atMs`, but for a miss that ended since. */
+  takenMs: number
   /** A miss's keyed facts, judged as its own re-check judges them. */
   facts?: readonly InputFact[]
   /**
@@ -433,7 +435,12 @@ export class KeyedTasks {
   /** A task dispatched: its key is the up-front one until `keyedNow` says otherwise. */
   dispatched(args: ExecuteArgs): void {
     const { id } = args.node
-    this.keyed.set(id, { args, at: this.keysFrom, atMs: this.keysFromMs })
+    this.keyed.set(id, {
+      args,
+      at: this.keysFrom,
+      atMs: this.keysFromMs,
+      takenMs: this.keysFromMs,
+    })
     const i = this.index.get(id)
     if (i !== undefined) this.keyedBit[i] = 1
     this.mark(id)
@@ -473,6 +480,7 @@ export class KeyedTasks {
     const k = this.keyed.get(args.node.id)
     if (k === undefined) return
     Object.assign(k, bothClocksNow(clockDirOf(args.run)))
+    k.takenMs = k.atMs
     // Asked of a task that ran no command: a no-op, or a hit. One that ran is judged by its own re-check.
     k.listedMs = args.run.gitFilesCache?.droppedAtMs(args.node.projectDir)
     this.mark(args.node.id)
@@ -480,7 +488,7 @@ export class KeyedTasks {
 
   /** When the task's key was taken (ms epoch). */
   keyedMs(id: string): number {
-    return this.keyed.get(id)?.atMs ?? this.keysFromMs
+    return this.keyed.get(id)?.takenMs ?? this.keysFromMs
   }
 
   /** The task took its key at `at` (the file system's clock), `atMs` (ms epoch), before its dispatch (`prepareKey`). */
@@ -489,6 +497,7 @@ export class KeyedTasks {
     if (k === undefined) return
     k.at = at
     k.atMs = atMs
+    k.takenMs = atMs
     k.listedMs = listedMs
     this.mark(args.node.id)
   }
@@ -1380,11 +1389,11 @@ export class KeyedTasks {
     return new Set(
       asked
         .filter(({ args, at }) => {
-          const since = this.keyed.get(args.node.id)?.atMs ?? -Infinity
+          const since = this.keyedMs(args.node.id)
           if (at < away.from || since > away.to) return false
           // A task before this one's key may have been the one that did it: a
           // `git reset --hard` has no known end.
-          return run.gitFilesCache!.movedHeadSince(since)
+          return run.gitFilesCache!.awayStill(since)
         })
         .map((s) => s.args.node.id),
     )

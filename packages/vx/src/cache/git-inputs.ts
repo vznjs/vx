@@ -172,6 +172,9 @@ interface GitMarks {
   /** `HEAD`'s log and its size; -1 where no such file is kept. */
   log: string
   size: number
+  /** The stash's log and its size: a line for each one kept. */
+  stash: string
+  stashSize: number
   paths: readonly string[]
   were: readonly string[]
   /** `paths` are ref tables: they move at a commit and a fetch too. */
@@ -232,6 +235,18 @@ const tablesLog = (root: string): { cmd: string[]; env: Record<string, string>; 
   env: gitEnv(),
   cwd: root,
 })
+
+/** Whether a stash is kept; asked of git, where the ref tables hold it. */
+function hasStash(root: string): boolean {
+  const proc = Bun.spawnSync({
+    cmd: [executablePath('git'), 'rev-parse', '--verify', '--quiet', 'refs/stash'],
+    env: gitEnv(),
+    cwd: root,
+    stdout: 'ignore',
+    stderr: 'ignore',
+  })
+  return proc.exitCode !== 1
+}
 
 /** How many moves `HEAD`'s log in the ref tables holds; undefined where none is kept. */
 async function movesLogged(root: string): Promise<number | undefined> {
@@ -1232,6 +1247,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     const tables = existsSync(lists.at(-1)!)
     const paths = tables ? lists : [path.join(facts.gitDir, 'HEAD'), path.join(common, 'refs')]
     const size = tables ? -1 : sizeOf(log)
+    const stash = path.join(common, 'logs', 'refs', 'stash')
     const rules = [
       path.join(common, 'config'),
       path.join(common, 'info', 'exclude'),
@@ -1241,6 +1257,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
       root,
       log,
       size,
+      stash,
+      stashSize: tables ? -1 : sizeOf(stash),
       paths,
       were: paths.map(markOf),
       tables,
@@ -1305,10 +1323,16 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     return false
   }
 
-  /** Whether git moved `HEAD`, or may still have been at it, since `sinceMs`. */
-  movedHeadSince(sinceMs: number): boolean {
+  /**
+   * Whether files `awaySince` tells of may still have been away at `sinceMs`:
+   * git moved `HEAD` since, or a stash is out that was not at the run's start,
+   * as `git stash apply` brings its files back and moves nothing.
+   */
+  awayStill(sinceMs: number): boolean {
     const { marks } = this
-    return marks !== undefined && movedLately([marks.log, ...marks.paths], sinceMs)
+    if (marks === undefined) return false
+    if (movedLately([marks.log, ...marks.paths], sinceMs)) return true
+    return marks.tables ? hasStash(marks.root) : sizeOf(marks.stash) > marks.stashSize
   }
 
   /**
