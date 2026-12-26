@@ -14,6 +14,7 @@ import { mkdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/p
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { FILE_HASH_RACY_MS, racyWindowMs } from '../src/memo/index.js'
+import { GitFilesCache } from '../src/cache/git-inputs.js'
 import { type CachePolicy } from '../src/cache/index.js'
 import type { TaskNode } from '../src/graph/index.js'
 import type { RunSummary } from '../src/orchestrator/index.js'
@@ -1442,6 +1443,19 @@ it.each([
     '2',
     'success',
   ],
+  // The command goes on after git put the files back.
+  [
+    'stashed and popped early on',
+    ['git stash -q', 'git stash pop -q && sleep 0.3'],
+    '3',
+    'success',
+  ],
+  [
+    'there and back early on',
+    ['git checkout -q main', 'git checkout -q next && sleep 2.5'],
+    '2',
+    'success',
+  ],
   // One move ends where the run's end asks again, and the pin is the same there.
   ['moved on once', ['git checkout -q same', ':'], '2', 'cache-hit'],
 ])(
@@ -1473,3 +1487,53 @@ it.each([
   },
   TIMEOUT,
 )
+
+// A step that ended before the build's key was taken: a reset has no known end, so
+// the build was dropped in every run.
+it.each([
+  ['resets', 'git reset -q --hard'],
+  ['stashes and pops', 'echo 3 > pin && git stash -q && git stash pop -q && git checkout -q pin'],
+])(
+  'a build that asks a tool version is saved behind a step that %s',
+  async (_, command) => {
+    await addProject(root, 'app', {
+      files: { 'src/a': 'a' },
+      config: `export default { tasks: {
+        step: { exec: { command: 'cd ../.. && ${command} && sleep 0.1' }, inputs: { files: ['src/**'] } },
+        build: { dependsOn: ['step'], exec: { command: 'cp ../../pin out' },
+          inputs: { files: ['src/**'], workspaceRuntime: ['cat pin'] },
+          outputs: { files: ['out'] }, cache: true } } }`,
+    })
+    await writeFile(path.join(root, '.gitignore'), 'out\n.vx/cache\n.vx/tmp\nnode_modules\n')
+    await writeFile(path.join(root, 'pin'), '1')
+    commit()
+    gitIn(root)('branch', '-M', 'main')
+    const statusOf = async (): Promise<string | undefined> =>
+      (await runTask('build')).outcomes.find((o) => o.node.id === 'app#build')?.status
+    expect(await statusOf()).toBe('success')
+    expect(await statusOf()).toBe('cache-hit')
+  },
+  TIMEOUT,
+)
+
+// `git stash apply` writes no ref and no log, so while a stash is out its files
+// may be put back unseen.
+it('files a stash holds are still away until it is popped', async () => {
+  await writeFile(path.join(root, 'pin'), '1')
+  commit()
+  const git = gitIn(root)
+  await writeFile(path.join(root, 'pin'), 'older')
+  git('stash', '-q')
+  const marks = new GitFilesCache()
+  await marks.noteGitMarks(root)
+  await writeFile(path.join(root, 'pin'), '3')
+  git('stash', '-q')
+  // Past the window a whole-second disk needs.
+  expect(marks.awayStill(Date.now() + 5000)).toBe(true)
+  git('stash', 'pop', '-q')
+  expect(marks.awayStill(Date.now() + 5000)).toBe(false)
+  // Another in place of the older one: as many as before.
+  git('stash', 'drop', '-q')
+  git('stash', '-q')
+  expect(marks.awayStill(Date.now() + 5000)).toBe(true)
+})

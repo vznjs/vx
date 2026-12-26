@@ -12,6 +12,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'bun:test'
+import { GitFilesCache } from '../src/cache/git-inputs.js'
 import type { RunSummary } from '../src/orchestrator/index.js'
 import type { Logger } from '../src/report/index.js'
 import { lock, run } from './helpers/orchestrator.js'
@@ -316,6 +317,28 @@ describe.skipIf(!reftable)("a repository in Git 3's defaults (reftable, sha256)"
       expect(p.exitCode).toBe(0)
       expect(out).toContain('a#build')
       expect(out).not.toContain('b#build')
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'knows a stash that is out from one that was popped',
+    async () => {
+      const root = await workspace('reftable')
+      const git = gitIn(root)
+      await writeFile(path.join(root, 'packages', 'a', 'src', 'x.txt'), 'older')
+      git('stash', '-q')
+      const marks = new GitFilesCache()
+      await marks.noteGitMarks(root)
+      await writeFile(path.join(root, 'packages', 'a', 'src', 'x.txt'), 'a2')
+      git('stash', '-q')
+      expect(marks.awayStill(Date.now() + 5000)).toBe(true)
+      git('stash', 'pop', '-q')
+      expect(marks.awayStill(Date.now() + 5000)).toBe(false)
+      // Another in place of the older one: as many as before.
+      git('stash', 'drop', '-q')
+      git('stash', '-q')
+      expect(marks.awayStill(Date.now() + 5000)).toBe(true)
     },
     TIMEOUT,
   )

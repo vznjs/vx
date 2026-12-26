@@ -138,6 +138,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   switchedSince(sinceMs: number, dir: string): boolean
   switchedSinceKey(sinceMs: number, dir: string, keyedMs: number): boolean
   submoduleSwitchedSince(sinceMs: number): boolean
+  awayStill(sinceMs: number): boolean
   awaySince(sinceMs: number, dir: string): { from: number; to: number } | undefined
   ignoredOutputs: ReadonlySet<string>
   outputLinks: readonly string[]

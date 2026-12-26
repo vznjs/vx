@@ -172,6 +172,9 @@ interface GitMarks {
   /** `HEAD`'s log and its size; -1 where no such file is kept. */
   log: string
   size: number
+  /** The newest stash then (`stashIn`); undefined where git moved as it was asked. */
+  stash?: string
+  commonDir: string
   paths: readonly string[]
   were: readonly string[]
   /** `paths` are ref tables: they move at a commit and a fetch too. */
@@ -229,6 +232,22 @@ const tablesLog = (root: string): { cmd: string[]; env: Record<string, string>; 
     'HEAD',
     '--',
   ],
+  env: gitEnv(),
+  cwd: root,
+})
+
+/** The newest stash's commit, '' where none lies in a file of its own. */
+function stashIn(root: string, commonDir: string): string {
+  try {
+    return readFileSync(path.resolve(root, commonDir, 'refs', 'stash'), 'utf8')
+  } catch {
+    return ''
+  }
+}
+
+/** The same, asked of git, where the ref tables hold it. */
+const stashAsked = (root: string): { cmd: string[]; env: Record<string, string>; cwd: string } => ({
+  cmd: [executablePath('git'), 'rev-parse', '--verify', '--quiet', 'refs/stash'],
   env: gitEnv(),
   cwd: root,
 })
@@ -1241,6 +1260,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
       root,
       log,
       size,
+      ...(tables ? {} : { stash: stashIn(root, common) }),
+      commonDir: common,
       paths,
       were: paths.map(markOf),
       tables,
@@ -1250,8 +1271,11 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     this.marks = marks
     if (!tables) return undefined
     // One made while they are counted may be in the count.
-    return movesLogged(root).then((n) => {
-      if (paths.every((p, i) => markOf(p) === marks.were[i])) marks.logged = n
+    const proc = Bun.spawn({ ...stashAsked(root), stdin: 'ignore', stderr: 'ignore' })
+    return Promise.all([movesLogged(root), new Response(proc.stdout).text()]).then(([n, stash]) => {
+      if (!paths.every((p, i) => markOf(p) === marks.were[i])) return
+      marks.logged = n
+      marks.stash = stash
     })
   }
 
@@ -1303,6 +1327,22 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   submoduleSwitchedSince(sinceMs: number): boolean {
     for (const link of this.gitlinks) if (headMovedIn(link, sinceMs)) return true
     return false
+  }
+
+  /**
+   * Whether files `awaySince` tells of may still have been away at `sinceMs`:
+   * git moved `HEAD` since, or the newest stash is not the one of the run's
+   * start, as `git stash apply` brings its files back and moves nothing.
+   */
+  awayStill(sinceMs: number): boolean {
+    const { marks } = this
+    if (marks === undefined) return false
+    if (movedLately([marks.log, ...marks.paths], sinceMs)) return true
+    const { root, commonDir, stash } = marks
+    const now = marks.tables
+      ? Bun.spawnSync({ ...stashAsked(root), stderr: 'ignore' }).stdout.toString()
+      : stashIn(root, commonDir)
+    return now !== stash
   }
 
   /**
