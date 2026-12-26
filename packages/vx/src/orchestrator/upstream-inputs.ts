@@ -1381,7 +1381,10 @@ export class KeyedTasks {
       asked
         .filter(({ args, at }) => {
           const since = this.keyed.get(args.node.id)?.atMs ?? -Infinity
-          return at >= away.from && since <= away.to
+          if (at < away.from || since > away.to) return false
+          // A task before this one's key may have been the one that did it: a
+          // `git reset --hard` has no known end.
+          return run.gitFilesCache!.movedHeadSince(since)
         })
         .map((s) => s.args.node.id),
     )

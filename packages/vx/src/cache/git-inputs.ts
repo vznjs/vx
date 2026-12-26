@@ -1305,6 +1305,12 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     return false
   }
 
+  /** Whether git moved `HEAD`, or may still have been at it, since `sinceMs`. */
+  movedHeadSince(sinceMs: number): boolean {
+    const { marks } = this
+    return marks !== undefined && movedLately([marks.log, ...marks.paths], sinceMs)
+  }
+
   /**
    * When git may have had files there that lie there neither at the run's start
    * nor now: from one move of `HEAD` to a later one, or since a stash, which its
