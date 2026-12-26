@@ -945,11 +945,21 @@ export class OutputGuard {
     if (!saved && all.some((f) => left?.has(f) !== false && theirs.some((holds) => holds(f))))
       return true
     const endedMs = lastEnded(args)
+    // On a disk that keeps whole seconds, a dependant's page may be dated as this command's
+    // end is: the notes on both tell.
+    let noted: ReadonlyMap<string, string>[] | undefined
+    const addedThen = (f: string, ctimeMs: number): boolean => {
+      if (ctimeMs !== endedMs || stampGrainMs(ctimeMs) === 0 || left?.has(f) !== false) return false
+      noted ??= adders.map((a) => lastAdded(run.workspaceRoot, a.id))
+      const st = noted.some((n) => n.has(f)) ? heldStat(f) : undefined
+      return st !== undefined && noted.some((n) => n.get(f) === addedAs(f, st))
+    }
+    const ended = (f: string): boolean => {
+      const at = lstatOrAbsent(f)?.ctimeMs ?? 0
+      return at <= endedMs && !addedThen(f, at)
+    }
     const unknown = (committed: (f: string) => boolean) => (f: string) =>
-      !own(f) &&
-      !theirs.some((holds) => holds(f)) &&
-      !committed(f) &&
-      !((lstatOrAbsent(f)?.ctimeMs ?? 0) <= endedMs)
+      !own(f) && !theirs.some((holds) => holds(f)) && !committed(f) && !ended(f)
     const files = (await this.outputsNow()).filter(unknown(cleanArgs.committed))
     const wsFiles = (await this.wsOutputsNow()).filter(unknown(wsCleanArgs.committed))
     if (files.length + wsFiles.length === 0) return false

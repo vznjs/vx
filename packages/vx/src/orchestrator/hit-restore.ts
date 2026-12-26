@@ -994,6 +994,8 @@ interface Held {
   readonly upstreams: (abs: string) => boolean
   readonly held: (abs: string) => boolean
   readonly unsure: (abs: string) => boolean
+  /** `unsure`, and what this task's last run noted as its own though a later task's globs name it. */
+  readonly left: (abs: string) => boolean
   /** No upstream's: none holds it, and each that ran here found it and left it. */
   readonly notUpstreams: (abs: string) => boolean
   /** As `notUpstreams`, for a file git holds too. */
@@ -1442,6 +1444,10 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
   // dependant has no entries; its globs alone say.
   const addersHold = addedByEntries(args, false)
   const byGlobs = (abs: string): boolean => named.some((n) => n.holds(abs))
+  // An uncached dependant's globs say so of a page this task's last run left too.
+  let last: ReadonlySet<string> | undefined
+  const leftOwn = (abs: string): boolean =>
+    keepsOutputs(node, args.run.cleanOutputs) && (last ??= lastOwnFiles(args) ?? new Set()).has(abs)
   // Unsure of a file only when every such upstream naming it ran here,
   // found it before it ran and left it as it was, and none of its own
   // entries holds it as it is (an incremental `tsc`'s file): one it wrote
@@ -1471,6 +1477,13 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
   }
   const rows = (abs: string): boolean =>
     namesOf(abs).length > 0 || dirs.some((d) => abs.startsWith(d))
+  const mayLeave = (abs: string, byNote: boolean): boolean => {
+    if (sure(abs)) return false
+    const naming = named.filter((n) => n.holds(abs))
+    if (naming.length > 0 && !naming.every((n) => leftBy(n.d)(abs))) return false
+    if (isAddition(abs)) return !addersHold(abs) || (byNote && leftOwn(abs))
+    return naming.length > 0
+  }
   return {
     folders,
     folderAbove,
@@ -1482,13 +1495,8 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
     kept: (abs) => sure(abs) || byGlobs(abs) || (isAddition(abs) && addersHold(abs)),
     notUpstreams: (abs) => !sure(abs) && noneNames(abs),
     noneAbove: (abs) => !rows(abs) && noneNames(abs),
-    unsure: (abs) => {
-      if (sure(abs)) return false
-      const naming = named.filter((n) => n.holds(abs))
-      if (naming.length > 0 && !naming.every((n) => leftBy(n.d)(abs))) return false
-      if (isAddition(abs)) return !addersHold(abs)
-      return naming.length > 0
-    },
+    unsure: (abs) => mayLeave(abs, false),
+    left: (abs) => mayLeave(abs, true),
   }
 }
 
@@ -1729,7 +1737,7 @@ function strays(
   const upstream = heldFor(args)?.kept
   if (upstream === undefined) return none
   const once = lays ? entriesHold(args, args.node, false) : () => false
-  const unsure = upstreamUnsure(args)
+  const left = heldFor(args)?.left
   const added = addedLast(args)
   const above = notUpstreams(args)
   const gone = (abs: string): boolean => once(abs) && above?.(abs) === true
@@ -1738,7 +1746,7 @@ function strays(
     return rels.filter((r) => {
       const abs = path.join(root, r)
       if (own.has(r)) return false
-      if (!upstream(abs) || (unsure?.(abs) === true && added(abs))) return true
+      if (!upstream(abs) || (left?.(abs) === true && added(abs))) return true
       if (!gone(abs)) return false
       // The dependant's too, where both write one path: its tool starts anew.
       tookFiles(args)
