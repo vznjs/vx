@@ -123,6 +123,7 @@ import {
   lastUnknown,
   noteAddedFiles,
   noteHere,
+  sameAdded,
   allNamed,
   noteAllNamed,
   noteUnknown,
@@ -156,6 +157,7 @@ import {
   upstreamOwns,
   upstreamRows,
   upstreamUnsure,
+  noteBeside,
 } from './hit-restore.js'
 import {
   additionsTaken,
@@ -956,7 +958,7 @@ export class OutputGuard {
       if (ctimeMs !== endedMs || stampGrainMs(ctimeMs) === 0 || left?.has(f) !== false) return false
       noted ??= adders.map((a) => lastAdded(run.workspaceRoot, a.id))
       const st = noted.some((n) => n.has(f)) ? heldStat(f) : undefined
-      return st !== undefined && noted.some((n) => n.get(f) === addedAs(f, st))
+      return st !== undefined && noted.some((n) => n.has(f) && sameAdded(n.get(f)!, f, st))
     }
     const ended = (f: string): boolean => {
       const at = lstatOrAbsent(f)?.ctimeMs ?? 0
@@ -1122,15 +1124,20 @@ export class OutputGuard {
       return // As in `noteOwn`.
     }
     const added = new Map<string, string>()
+    noteBeside(
+      this.args,
+      now.filter((f) => !wrote(f)),
+    )
     for (const f of now) {
       const st = heldStat(f)
       if (st === undefined) continue
-      const id = addedAs(f, st)
       // One it found and wrote again is the other task's, which may lay it anew.
       const own = before.has(f) || !found(f)
       // One killed since that note was taken may have written it, and none said so.
       const killed = this.killedSince && this.notedBeside.has(f)
-      if ((own && wrote(f)) || before.get(f) === id || killed) added.set(f, id)
+      const was = before.get(f)
+      if ((own && wrote(f)) || (was !== undefined && sameAdded(was, f, st)) || killed)
+        added.set(f, addedAs(f, st, was))
     }
     const namedBefore = allNamed(run.workspaceRoot, node.id)
     noteAddedFiles(run.workspaceRoot, node.id, added)
@@ -1972,7 +1979,7 @@ export class OutputGuard {
       const noted = addedMayGo(run.workspaceRoot, w.id) ? lastAdded(run.workspaceRoot, w.id) : []
       for (const [abs, was] of noted) {
         const st = heldStat(abs)
-        if (st === undefined || addedAs(abs, st) !== was) continue
+        if (st === undefined || !sameAdded(was, abs, st)) continue
         // One beside the folder they share: no other task writes there.
         if (!shared.some((names) => names(abs))) continue
         if (inProject(abs)) mine.add(relPosix(w.projectDir, abs))

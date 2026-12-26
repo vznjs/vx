@@ -1754,6 +1754,19 @@ function foldedIdentities(
   return proven
 }
 
+/** Whether `abs` held a task's result, and no person's edit, when the run first looked: keys name what that started from. */
+export function heldAtStart(
+  run: GitFilesCache,
+  memo: CacheLayer['memo'],
+  workspaceRoot: string,
+  abs: string,
+): boolean {
+  const prefix = `${relPosix(workspaceRoot, abs)}\0`
+  for (const id of foldedIdentities(run, memo, workspaceRoot).keys())
+    if (id.startsWith(prefix)) return true
+  return false
+}
+
 /**
  * Hash the resolved task config: every config-time decision folds into the key,
  * imported values included (the loader baked them in). Every load path refuses

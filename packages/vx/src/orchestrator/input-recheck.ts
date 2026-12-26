@@ -48,7 +48,7 @@ import {
 import { warnOf } from '../report/index.js'
 import { addedBefore, leftAsFound } from './pre-run.js'
 import { followNote } from './committed-notes.js'
-import { addedAs, followAdded } from './added-notes.js'
+import { followAdded, type AddedStat } from './added-notes.js'
 import type { ExecuteArgs } from './execute-task.js'
 import type { KeyedTasks } from './upstream-inputs.js'
 import type { Described } from './miss-inputs.js'
@@ -515,7 +515,7 @@ export async function backdateOutputs(
   const behind = (args.run.overlapping?.get(node.id) ?? []).map((w) => w.id)
   // A page of a task this one adds to stays that one's (`addedLast`), its own its own.
   const noted = [...beside, ...(beside.length > 0 ? [node.id] : []), ...behind]
-  const dated = new Map<string, string>()
+  const dated = new Map<string, AddedStat>()
   // Of a run that went first though it asked later: dated by that one, and not this task's.
   // Written since this run's keys, it may be older than an edit.
   const asFound = leftAsFound(args)
@@ -526,7 +526,7 @@ export async function backdateOutputs(
         const st = await lstat(f).catch(() => undefined)
         if (st === undefined || st.mtimeMs <= startedMs) return
         if (st.mtimeMs < keysFrom && asFound(f)) return
-        if (noted.length > 0) dated.set(f, addedAs(f, st))
+        if (noted.length > 0) dated.set(f, st)
         await lutimes(f, at, at).catch(() => {})
         followNote(args.run.workspaceRoot, f, st)
       }),
