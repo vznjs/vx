@@ -8,12 +8,10 @@
 import path from 'node:path'
 import { isLocalExecutor } from './local-executor.js'
 import {
-  chmodSync,
   copyFileSync,
   existsSync,
   lstatSync,
   lutimesSync,
-  mkdirSync,
   readdirSync,
   rmSync,
   type Stats,
@@ -670,7 +668,7 @@ export class OutputGuard {
         this.wsCommittedBefore,
       )
     }
-    if (attempt > 1) this.putRightsBack()
+    if (attempt > 1) this.found.putRightsBack()
     if (attempt === 1) {
       this.starts = await this.committedStarts(clean, held, laid)
       noteRunning(args.run.workspaceRoot, node.id, this.starts)
@@ -1670,13 +1668,6 @@ export class OutputGuard {
   /** Before a retry: each found file and folder the failed attempt changed or removed, as it was. */
   private putBackFound(): void {
     this.found.putWaysBack()
-    const folders = [...this.foldersBefore].sort(([a], [b]) => a.length - b.length)
-    for (const [d] of folders) {
-      mkdirSync(d, { recursive: true })
-      // One the attempt closed takes its files back; `putRightsBack` sets the rest.
-      const { mode } = lstatSync(d)
-      if ((mode & 0o700) !== 0o700) chmodSync(d, (mode & 0o777) | 0o700)
-    }
     // One a task before this one laid too: a cache hit lays pages nobody but a user writes (`madeAbove`).
     const theirs = (abs: string): boolean =>
       this.cleanArgs.committed(abs) || this.wsCleanArgs.committed(abs)
@@ -1692,14 +1683,6 @@ export class OutputGuard {
     this.wsStampedBefore = back(this.wsStampedBefore)
     this.committedBefore = back(this.committedBefore)
     this.wsCommittedBefore = back(this.wsCommittedBefore)
-  }
-
-  /** After its files, and deepest first: a folder may have been found read-only. */
-  private putRightsBack(): void {
-    for (const [d, mode] of [...this.foldersBefore].sort(([a], [b]) => b.length - a.length)) {
-      const st = lstatOrAbsent(d)
-      if (st?.isDirectory() === true && (st.mode & 0o777) !== mode) chmodSync(d, mode)
-    }
   }
 
   /**

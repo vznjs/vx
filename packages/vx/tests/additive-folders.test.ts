@@ -290,20 +290,25 @@ it.each([
   ['a file', 'chmod 755 dist/a; rm -r dist/a; echo f > dist/a'],
   ['a file in the empty one', 'chmod 755 dist/a; rmdir dist/a/b; echo f > dist/a/b'],
   ['nothing', 'chmod 755 dist/a; rmdir dist/a/b; echo f > dist/a/new'],
+  ['nothing it may look at', 'chmod 000 dist/a'],
+  [
+    'a file in one it closed',
+    'chmod 755 dist/a; rmdir dist/a/b; echo f > dist/a/b; chmod 555 dist/a',
+  ],
 ])(
   'a retry finds an empty folder where the failed try left %s',
   async (_, fails) => {
     await pair(
       `if [ -e tried ]; then ls -R dist > seen; echo x > dist/x; exit 0; fi; touch tried; ${fails}; exit 1`,
       'retries: 1',
-      'mkdir -p dist/a/b; chmod 555 dist/a',
+      'mkdir -p dist/a/b; chmod 2555 dist/a',
     )
     await go()
     expect(readFileSync(path.join(app, 'seen'), 'utf8')).toBe(
       'dist:\na\n\ndist/a:\nb\n\ndist/a/b:\n',
     )
     expect(readdirSync(path.join(app, 'src'))).toEqual(['a'])
-    expect(lstatSync(path.join(app, 'dist/a')).mode & 0o777).toBe(0o555)
+    expect(lstatSync(path.join(app, 'dist/a')).mode & 0o7777).toBe(0o2555)
     chmodSync(path.join(app, 'dist/a'), 0o755)
   },
   TIMEOUT,
