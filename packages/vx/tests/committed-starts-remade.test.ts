@@ -74,6 +74,35 @@ it(
 )
 
 it(
+  'an edit put back to the text of the build before, while the task waits, is not laid over by a hit',
+  async () => {
+    await adder()
+    await Bun.write(
+      at('vx.config.mjs'),
+      `export default { tasks: {
+         slow: { exec: { command: '[ ! -f .tback ] || { rm .tback; echo A > out/list; }' }, inputs: { files: ['lib/**'] }, outputs: { files: [] }, cache: true },
+         build: { dependsOn: ['slow'], exec: { command: 'cat src/a.txt >> out/list' },
+           inputs: { files: ['src/**'], tasks: [] }, outputs: { files: ['out/**'] }, cache: true } } }`,
+    )
+    await Bun.write(at('lib/a'), 'a')
+    await writeLocalWorkspace(root)
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'waits')
+    for (const text of ['B', 'A']) {
+      await Bun.write(at('out/list'), `${text}\n`)
+      build()
+      expect(await list()).toBe(`${text} a`)
+    }
+    await Bun.write(at('out/list'), 'B\n')
+    await Bun.write(at('.tback'), '')
+    await Bun.write(at('lib/a'), 'b')
+    build()
+    expect(await list()).toBe('A a')
+  },
+  TIMEOUT,
+)
+
+it(
   'text saved beside the command’s own write is in one of the versions vx wrote over',
   async () => {
     await adder('', '[ ! -e .tsave ] || echo mine >> out/list; cat src/a.txt >> out/list')

@@ -75,6 +75,7 @@ import {
 } from './committed-notes.js'
 import {
   addedAs,
+  allNamed,
   lastAdded,
   lastUnknown,
   lastTheirs,
@@ -100,6 +101,7 @@ import {
   goneOutputs,
   goneSources,
   heldStarts,
+  heldAtStart,
   heldStat,
   keepsOutputs,
   asFirstSeen,
@@ -946,7 +948,7 @@ export function addedLast(args: ExecuteArgs): (abs: string) => boolean {
     last ??= lastAdded(args.run.workspaceRoot, args.node.id)
     const was = last.get(abs)
     const st = was === undefined ? undefined : heldStat(abs)
-    return st !== undefined && sameAdded(was!, addedAs(abs, st))
+    return st !== undefined && sameAdded(was!, abs, st)
   }
 }
 
@@ -1115,7 +1117,7 @@ function changedSince(args: ExecuteArgs, files: readonly string[]): string | und
           !maybeTheirs(st))) &&
       !theirs(st) &&
       savedSince(workspaceRoot, abs) &&
-      !holdsStart(workspaceRoot, abs)
+      !(heldAtStart(git, args.run.cache.memo, workspaceRoot, abs) && holdsStart(workspaceRoot, abs))
     )
   })
   if (again !== undefined) return again
@@ -1506,9 +1508,13 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
   const addersProve = (abs: string): boolean => {
     proofs ??= (args.run.overlapping?.get(node.id) ?? []).map((a) => {
       if (a.config.cache === true) return entriesHold(args, a)
-      if (ranElsewhere(args.run.workspaceRoot, a.id)) return () => true
-      const noted = lastAdded(args.run.workspaceRoot, a.id)
-      return (f) => noted.has(f)
+      if (!ranElsewhere(args.run.workspaceRoot, a.id)) {
+        const noted = lastAdded(args.run.workspaceRoot, a.id)
+        return (f) => noted.has(f)
+      }
+      // What it sent is in no note: it may be any file, once this task's own have names.
+      if (!allNamed(args.run.workspaceRoot, node.id)) return () => false
+      return globsHold(a.projectDir, args.run.workspaceRoot, a.config.outputs)
     })
     return proofs.some((holds) => holds(abs))
   }
@@ -1527,7 +1533,7 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
     theirs ??= lastTheirs(args.run.workspaceRoot, node.id)
     const was = theirs.get(abs)
     const st = was === undefined ? undefined : heldStat(abs)
-    if (st === undefined || !sameAdded(was!, addedAs(abs, st))) return true
+    if (st === undefined || !sameAdded(was!, abs, st)) return true
     ownEntries ??= entriesHold(args, node, false)
     return ownEntries(abs)
   }
@@ -1583,10 +1589,12 @@ export function noteTakenFrom(args: ExecuteArgs, files: readonly string[]): void
 export function noteBeside(args: ExecuteArgs, found: readonly string[]): void {
   const held = heldFor(args)
   if (held === undefined) return
+  const before = lastTheirs(args.run.workspaceRoot, args.node.id)
   const theirs = new Map<string, string>()
   for (const f of found) {
-    const st = held.unsure(f) ? undefined : heldStat(f)
-    if (st !== undefined) theirs.set(f, addedAs(f, st))
+    // Named by no other task, it is this one's.
+    const st = !held.held(f) || held.unsure(f) ? undefined : heldStat(f)
+    if (st !== undefined) theirs.set(f, addedAs(f, st, before.get(f)))
   }
   noteTheirs(args.run.workspaceRoot, args.node.id, theirs)
 }

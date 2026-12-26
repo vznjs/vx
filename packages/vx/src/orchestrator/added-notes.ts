@@ -19,29 +19,42 @@ export function writeNote(file: string, words: readonly (string | number)[]): vo
   }
 }
 
-/** What a note says of `abs`, now `st`: its bytes too where a write in the same whole second would keep its stamp. */
-export const addedAs = (
-  abs: string,
-  st: { ino: number; ctimeMs: number; size: number; mtimeMs: number },
-): string => {
-  const digest = stampGrainMs(st.ctimeMs) === 0 ? '' : (digestOf(abs) ?? '')
-  return `${identityOf(st)}:${digest}:${st.size}:${st.mtimeMs}`
+export interface AddedStat {
+  readonly ino: number
+  readonly ctimeMs: number
+  readonly size: number
+  readonly mtimeMs: number
 }
 
 /**
- * Whether `now` is the file `was` tells of (each an `addedAs`), unwritten since. In a copied
- * or unpacked checkout each has a new inode and change time: its size and write time tell,
- * the latter in whole seconds out of a `tar`.
+ * What a note says of `abs`, now `st`: its bytes too where a write in the same whole second
+ * would keep its stamp, or where its write time is one a tool gave it. `was`, an earlier
+ * note's word of it, says them still where its change time does.
  */
-export function sameAdded(was: string, now: string): boolean {
+export const addedAs = (abs: string, st: AddedStat, was?: string): string => {
+  const whole = stampGrainMs(st.ctimeMs) !== 0
+  if (was !== undefined && !whole && was.startsWith(`${identityOf(st)}:`)) return was
+  const bytes = whole || Math.abs(st.ctimeMs - st.mtimeMs) > 1000 ? digestOf(abs) : undefined
+  return wordOf(st, bytes ?? '')
+}
+
+const wordOf = (st: AddedStat, digest: string): string =>
+  `${identityOf(st)}:${digest}:${st.size}:${st.mtimeMs}`
+
+/**
+ * Whether `abs`, now `st`, is the file `was` tells of (an `addedAs`), unwritten since. In a
+ * copied or unpacked checkout each has a new inode and change time: its size and write time
+ * tell, the latter in whole seconds out of a `tar`.
+ */
+export function sameAdded(was: string, abs: string, st: AddedStat): boolean {
   const [ino, ctime, digest, size, mtime] = was.split(':')
-  const [nowIno, nowCtime, nowDigest, nowSize, nowMtime] = now.split(':')
-  if (digest && nowDigest && digest !== nowDigest) return false
-  if (ino === nowIno && ctime === nowCtime) return true
-  if (size === undefined || size !== nowSize) return false
+  const alike = (): boolean => !digest || digest === digestOf(abs)
+  if (`${ino}:${ctime}` === identityOf(st)) return stampGrainMs(st.ctimeMs) === 0 || alike()
+  if (size === undefined || Number(size) !== st.size) return false
   // Some copies keep the write time to the millisecond.
-  const [at, nowAt] = [Number(mtime), Number(nowMtime)]
-  return Math.abs(at - nowAt) <= 1 || Math.floor(at / 1000) * 1000 === nowAt
+  const at = Number(mtime)
+  const dated = Math.abs(at - st.mtimeMs) <= 1 || Math.floor(at / 1000) * 1000 === st.mtimeMs
+  return dated && alike()
 }
 
 const addedOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.added`
@@ -171,20 +184,20 @@ export function noteHere(root: string, taskId: string): void {
   rmSync(elsewhereOf(root, taskId), { force: true })
 }
 
-/** After vx dated files anew, each by how it was before (`addedAs`): the task's notes of them go along. */
+/** After vx dated files anew, each by how it was before: the task's notes of them go along. */
 export function followAdded(
   root: string,
   taskId: string,
-  dated: ReadonlyMap<string, string>,
+  dated: ReadonlyMap<string, AddedStat>,
 ): void {
   for (const note of [addedOf(root, taskId), theirsOf(root, taskId)]) {
     const files = new Map(filesOf(root, note))
     let moved = false
     for (const [f, was] of files) {
       const at = dated.get(f)
-      const st = at !== undefined && sameAdded(was, at) ? lstatOrAbsent(f) : undefined
+      const st = at !== undefined && sameAdded(was, f, at) ? lstatOrAbsent(f) : undefined
       if (st === undefined) continue
-      files.set(f, addedAs(f, st))
+      files.set(f, wordOf(st, was.split(':')[2] ?? ''))
       moved = true
     }
     if (moved) writeFiles(root, note, files)

@@ -17,6 +17,7 @@ import {
   TIMEOUT,
 } from './helpers/kept-shared-dist.js'
 import { BIN, vx } from './helpers/vx.js'
+import { addedAs, sameAdded } from '../src/orchestrator/added-notes.js'
 import { acquireRunLock } from '../src/orchestrator/index.js'
 
 removeEach()
@@ -738,6 +739,27 @@ it(
   TIMEOUT,
 )
 
+// `build` runs on another machine from here on.
+async function buildElsewhere(): Promise<void> {
+  await writeFile(
+    path.join(root, '.vx/elsewhere.mjs'),
+    `import { definePlugin } from '${path.resolve(import.meta.dir, '../src/index.ts')}'
+export default definePlugin({ dir: '${root}', dirname: '${root}' }, { executor: () => ({
+  name: 'elsewhere',
+  accepts: (task) => task.taskId.endsWith('#build'),
+  async execute(req) {
+    const p = Bun.spawn(['sh', '-c', req.command], { cwd: req.cwd, env: req.env, stdout: 'ignore' })
+    return { exitCode: await p.exited, durationMs: 1, stdout: '', stderr: '', violations: [] }
+  },
+}) })`,
+  )
+  await writeFile(
+    path.join(root, '.vx/workspace.mjs'),
+    `import elsewhere from './elsewhere.mjs'
+export default { plugins: [elsewhere], run: { rules: { exclusiveOutputs: false } } }`,
+  )
+}
+
 it(
   'what a step not cached made on another machine stays when the step before it runs alone',
   async () => {
@@ -747,22 +769,7 @@ it(
       build: ${step('if [ -e far ]; then echo > dist/new; else echo > dist/old; fi', "dependsOn: ['first']")} }`)
     await run()
     await writeFile(path.join(app, 'far'), '')
-    await writeFile(
-      path.join(root, '.vx/elsewhere.mjs'),
-      `import { definePlugin } from '${path.resolve(import.meta.dir, '../src/index.ts')}'
-export default definePlugin({ dir: '${root}', dirname: '${root}' }, { executor: () => ({
-  name: 'elsewhere',
-  async execute(req) {
-    const p = Bun.spawn(['sh', '-c', req.command], { cwd: req.cwd, env: req.env, stdout: 'ignore' })
-    return { exitCode: await p.exited, durationMs: 1, stdout: '', stderr: '', violations: [] }
-  },
-}) })`,
-    )
-    await writeFile(
-      path.join(root, '.vx/workspace.mjs'),
-      `import elsewhere from './elsewhere.mjs'
-export default { plugins: [elsewhere], run: { rules: { exclusiveOutputs: false } } }`,
-    )
+    await buildElsewhere()
     await run()
     expect(dist()).toContain('new')
     const alone = await vx(root, ['run', 'packages/app#first'])
@@ -831,24 +838,27 @@ it(
 )
 
 // Saved so, its entry held no file, and a run after `rm -rf dist` made none.
-it(
-  'a middle step is not saved without its pages after the cache is cleaned beside a kept dist',
-  async () => {
-    await setUp(`{
+for (const where of ['here', 'on another machine'])
+  it(
+    `a middle step is not saved without its pages after the cache is cleaned beside a kept dist, the last run ${where}`,
+    async () => {
+      await setUp(`{
       js: { exec: { command: 'bun inc.mjs js dist/.rec-js' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'], clean: false } },
       mid: { dependsOn: ['js'], exec: { command: 'bun inc.mjs d dist/.rec-d' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'], clean: false }, cache: true },
       build: { dependsOn: ['mid'], exec: { command: 'bun inc.mjs css dist/.rec-css' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'], clean: false } } }`)
-    await run()
-    const all = dist()
-    const clean = await vx(root, ['cache', 'clean'])
-    expect(clean.code, clean.text).toBe(0)
-    await run()
-    await rm(path.join(app, 'dist'), { recursive: true })
-    await run()
-    expect(dist()).toEqual(all)
-  },
-  TIMEOUT,
-)
+      await run()
+      const all = dist()
+      const clean = await vx(root, ['cache', 'clean'])
+      expect(clean.code, clean.text).toBe(0)
+      if (where !== 'here') await buildElsewhere()
+      await run()
+      await run()
+      await rm(path.join(app, 'dist'), { recursive: true })
+      await run()
+      expect(dist()).toEqual(all)
+    },
+    TIMEOUT,
+  )
 
 it(
   "the last step is saved after an edit when its first build came from a colleague's cache",
@@ -864,3 +874,15 @@ it(
   },
   TIMEOUT,
 )
+
+// A tool may give each output one fixed date: size and date do not tell a new version.
+it('a page written again under the same fixed date is not the noted one', async () => {
+  const f = path.join(root, 'page')
+  await writeFile(f, 'a')
+  const st = { ino: 1, ctimeMs: 1.7e12 + 0.5, size: 1, mtimeMs: 1e12 }
+  const was = addedAs(f, st)
+  const copied = { ...st, ino: 2, ctimeMs: st.ctimeMs + 5 }
+  expect(sameAdded(was, f, copied)).toBe(true)
+  await writeFile(f, 'b')
+  expect(sameAdded(was, f, copied)).toBe(false)
+})
