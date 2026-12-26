@@ -85,15 +85,23 @@ export function noteUnknown(root: string, taskId: string, unknown: Unknown): voi
   writeNote(unknownOf(root, taskId), [JSON.stringify(unknown)])
 }
 
-const rewroteOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.rewrote`
+const allNamedOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.named`
 
-/** Before anyone looked for unknown files the task wrote one again that it had found: its tool's record, perhaps. */
-export function noteRewrote(root: string, taskId: string): void {
-  writeNote(rewroteOf(root, taskId), [])
+/**
+ * Before anyone looked for unknown files: whether `lastAdded` names each file the task wrote
+ * since its first note. One it had found and wrote again it does not: its tool's record, perhaps.
+ */
+export function allNamed(root: string, taskId: string): boolean {
+  try {
+    return readFileSync(allNamedOf(root, taskId), 'utf8') === 'yes'
+  } catch {
+    // None yet, or notes an older vx left: only a first one can tell.
+    return !existsSync(addedOf(root, taskId))
+  }
 }
 
-export function lastRewrote(root: string, taskId: string): boolean {
-  return existsSync(rewroteOf(root, taskId))
+export function noteAllNamed(root: string, taskId: string, named: boolean): void {
+  writeNote(allNamedOf(root, taskId), [named ? 'yes' : 'no'])
 }
 
 export function noteAddedFiles(

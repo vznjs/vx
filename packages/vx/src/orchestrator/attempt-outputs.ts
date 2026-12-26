@@ -121,8 +121,8 @@ import {
   addedMayGo,
   lastUnknown,
   noteAddedFiles,
-  lastRewrote,
-  noteRewrote,
+  allNamed,
+  noteAllNamed,
   noteUnknown,
   stillUnknown,
   type Unknown,
@@ -1130,11 +1130,13 @@ export class OutputGuard {
       const killed = this.killedSince && this.notedBeside.has(f)
       if ((own && wrote(f)) || before.get(f) === id || killed) added.set(f, id)
     }
+    const namedBefore = allNamed(run.workspaceRoot, node.id)
     noteAddedFiles(run.workspaceRoot, node.id, added)
     const was = this.unknownBefore
     // Nobody looked, and nothing says so: the next run has to.
     if (!this.lookedBeside && was === undefined) {
-      if (now.some((f) => !added.has(f) && wrote(f))) noteRewrote(run.workspaceRoot, node.id)
+      const unnamed = (f: string): boolean => !added.has(f) && wrote(f)
+      noteAllNamed(run.workspaceRoot, node.id, namedBefore && !now.some(unnamed))
       return
     }
     // Laid by an entry of its own since, it is known.
@@ -2066,7 +2068,7 @@ export class OutputGuard {
     if (!mayGo && additionsTaken(args) && was === undefined) {
       const exact = addedLast(args)
       const asNoted = [...noted.keys()].every((f) => exact(f) || heldStat(f) === undefined)
-      if (asNoted && !lastRewrote(run.workspaceRoot, node.id)) added = exact
+      if (asNoted && allNamed(run.workspaceRoot, node.id)) added = exact
     }
     const nameless = (f: string): boolean => !upstreams(f) && !mine(f) && !named(f) && !added(f)
     const left = unclear && !additionsTaken(args) ? all.find(nameless) : undefined

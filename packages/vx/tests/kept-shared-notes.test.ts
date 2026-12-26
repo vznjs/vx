@@ -487,9 +487,10 @@ it(
   TIMEOUT,
 )
 
-it(
-  'without its notes a last step whose record lies in dist loses no page to a hit before it',
-  async () => {
+// An older vx left no word on files nobody named.
+it.each([false, true])(
+  'without its notes a last step whose record lies in dist loses no page to a hit before it (older vx: %p)',
+  async (older) => {
     const step = (ext: string, from: string, more: string): string =>
       `{ ${more} exec: { command: 'bun inc.mjs ${ext} dist/.rec-${ext} ${from}' }, inputs: { files: ['${from}/**', 'inc.mjs'] },
         outputs: { files: ['dist/**'], clean: false } }`
@@ -510,6 +511,9 @@ it(
     await build('a1', 'x')
     await rm(kept, { recursive: true })
     await build('a1', 'y')
+    if (older)
+      for (const f of (await readdir(kept)).filter((n) => n.endsWith('.named')))
+        await rm(path.join(kept, f))
     await build('b1', 'y')
     await build('a1', 'y')
     expect(pages()).toEqual(['a.d', 'one.js', 'two.js', 'x.css', 'y.css'])
