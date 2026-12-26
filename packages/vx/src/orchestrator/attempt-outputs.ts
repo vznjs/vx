@@ -760,7 +760,8 @@ export class OutputGuard {
     const split =
       before === undefined
         ? undefined
-        : (splitOff(args, () => this.madeByAnother(before)) ?? this.joinedSince(before))
+        : (splitOff(args, () => [...before.made].some(this.madeByEarlier(before))) ??
+          this.joinedSince(before))
     if (before !== undefined && split !== undefined) {
       this.madeBefore = {
         ...before,
@@ -773,6 +774,16 @@ export class OutputGuard {
       // Nor does the note on what it wrote tell of them.
       const laid = [...lastLaid(args.run.workspaceRoot, node.id)].filter(([f]) => !split(f))
       noteLaid(args.run.workspaceRoot, node.id, new Map(laid))
+    }
+    // As one step under the later one's name: what that build added is in no note of this task.
+    const under = before && this.joinedUnder(args.run.overlapping?.get(node.id) ?? [])
+    if (under !== undefined) {
+      const last = this.madeBefore!
+      const now = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
+      const either = now.filter((f) => under(f) && !last.made.has(f))
+      this.madeBefore = { ...last, unknown: new Set([...last.unknown, ...either]) }
+      const mayGo = either.filter((f) => !this.committed(f))
+      noteDoubted(args, [...new Set([...doubtedOwn(args), ...mayGo])])
     }
     if (before !== undefined) stillDoubted(args, (f) => heldStat(f) !== undefined)
     // One that adds to it is new in the config: what lies there is this task's.
@@ -1023,12 +1034,12 @@ export class OutputGuard {
     this.foundAt = new Map(all.map((f) => [f, lstatOrAbsent(f)?.ctimeMs]))
     // Nor does a later run know them for its own: while they lie there it saves nothing.
     let doubted = doubtedOwn(args)
-    const split = splitOff(args, () => this.lastWasAnother()) ?? this.joinedLast(adders)
+    const off = splitOff(args, () => this.lastWasAnother())
+    const split = off ?? this.eithers(adders)
     // One git holds stays there whatever the user deletes.
-    const either =
-      split === undefined
-        ? []
-        : all.filter((f) => split(f) && !cleanArgs.committed(f) && !wsCleanArgs.committed(f))
+    const either = all.filter(
+      (f) => split(f) && !cleanArgs.committed(f) && !wsCleanArgs.committed(f),
+    )
     if (either.length > 0) {
       doubted = new Set([...doubted, ...either])
       noteDoubted(args, [...doubted])
@@ -1041,7 +1052,7 @@ export class OutputGuard {
     // One that never ran here may do now what this task did till now, inside a script perhaps:
     // its first run, later in this one, tells (`doubtFirst`). What this command leaves waits.
     const inRun = adders.filter((a) => run.laterWriters?.node(a.id) !== undefined)
-    const joins = split === undefined ? splitOff(args, () => true, inRun) : undefined
+    const joins = off === undefined ? splitOff(args, () => true, inRun) : undefined
     for (const f of joins === undefined ? [] : all) {
       const st = joins?.(f) === true && !this.committed(f) ? heldStat(f) : undefined
       if (st === undefined || this.lain.has(f)) continue
@@ -1277,16 +1288,15 @@ export class OutputGuard {
       }),
     )
     // What an earlier command made and this run left may be a step's that is yet to be declared.
-    const older =
-      last !== undefined &&
-      now.some((f) => last.made.has(f) && liesAs(f, pre.get(f))) &&
-      this.madeByAnother(last)
+    const earlier = last === undefined ? undefined : this.madeByEarlier(last)
+    const older = new Set([...own].filter((f) => earlier?.(f) === true && liesAs(f, pre.get(f))))
     dropOwnNotes(this.args)
     noteMade(run.workspaceRoot, node.id, {
       made: own,
       unknown: new Set(now.filter((f) => !own.has(f) && told?.has(f) !== false)),
       running: false,
-      by: older ? 'several' : xxh3hex(this.command),
+      by: xxh3hex(this.command),
+      older,
       alone: new Set(
         [...own].filter((f) =>
           liesAs(f, pre.get(f))
@@ -2064,20 +2074,38 @@ export class OutputGuard {
     return last !== undefined && entryCommand(this.args.run.cache, last) !== this.command
   }
 
+  /** Whether a file lies as an entry of another command of `task` left it, saved here or laid by a hit, and no entry of this one. */
+  private byAnother(task: TaskNode): (abs: string) => boolean {
+    const { cache } = this.args.run
+    const command = task.id === this.args.node.id ? this.command : task.config.exec?.command
+    const same = (hash: string): boolean => entryCommand(cache, hash) === command
+    const other = entriesHold(this.args, task, true, (h) => !same(h))
+    const own = entriesHold(this.args, task, true, same)
+    return (abs) => other(abs) && !own(abs)
+  }
+
   /**
-   * Where the last entry that lay here is of another command, as of a branch where this step and a
-   * later one are one: the files that lie as it left them, and that the later one's entries or note name.
+   * As of a branch where this step and a later one are one: the files that lie as an entry of
+   * another command left them, and that the later one's entries or note name.
    */
-  private joinedLast(adders: readonly TaskNode[]): ((abs: string) => boolean) | undefined {
-    if (!this.lastWasAnother()) return undefined
-    const own = entriesHold(this.args, this.args.node)
+  private joinedLast(adders: readonly TaskNode[]): (abs: string) => boolean {
+    const another = this.byAnother(this.args.node)
     // One not cached, now or then, has no entry: the note on its last run here names its files.
     const names = adders.map((a) => {
       const inEntry = entriesHold(this.args, a, false)
-      const added = lastAdded(this.args.run.workspaceRoot, a.id)
-      return (abs: string): boolean => added.has(abs) || inEntry(abs)
+      const { workspaceRoot } = this.args.run
+      const added = lastAdded(workspaceRoot, a.id)
+      // One only its entry names is this task's, written again (a banner).
+      const noted = hasAdded(workspaceRoot, a.id)
+      return (abs: string): boolean => added.has(abs) || (!noted && inEntry(abs))
     })
-    return (abs) => names.some((holds) => holds(abs)) && own(abs)
+    return (abs) => names.some((holds) => holds(abs)) && another(abs)
+  }
+
+  private eithers(adders: readonly TaskNode[]): (abs: string) => boolean {
+    const last = this.joinedLast(adders)
+    const under = this.joinedUnder(adders)
+    return (abs) => last(abs) || under?.(abs) === true
   }
 
   /**
@@ -2087,7 +2115,8 @@ export class OutputGuard {
   private joinedSince(before: Made): ((abs: string) => boolean) | undefined {
     const { node, run } = this.args
     const adders = run.overlapping?.get(node.id) ?? []
-    if (adders.length === 0 || !this.madeByAnother(before)) return undefined
+    const earlier = this.madeByEarlier(before)
+    if (adders.length === 0 || ![...before.made].some(earlier)) return undefined
     const later = adders.map((a) => {
       const theirs = lastTheirs(run.workspaceRoot, a.id)
       const added = lastAdded(run.workspaceRoot, a.id)
@@ -2097,11 +2126,36 @@ export class OutputGuard {
         knows: (abs: string): boolean => theirs.has(abs) || added.has(abs) || inEntry(abs),
       }
     })
-    return (abs) => later.some((a) => a.names(abs)) && !later.some((a) => a.knows(abs))
+    return (abs) =>
+      earlier(abs) && later.some((a) => a.names(abs)) && !later.some((a) => a.knows(abs))
   }
 
-  private madeByAnother({ by }: Made): boolean {
-    return by === undefined ? this.lastWasAnother() : by !== xxh3hex(this.command)
+  /**
+   * As `joinedLast`, where the one step had the later one's name: what that build made, and none
+   * of its runs behind this task ever saw or made.
+   */
+  private joinedUnder(adders: readonly TaskNode[]): ((abs: string) => boolean) | undefined {
+    const { run } = this.args
+    const others = adders.flatMap((a) => {
+      if (!hasAdded(run.workspaceRoot, a.id)) return []
+      const { command } = a.config.exec ?? {}
+      const hashes = taskEntryHashes(run.cache, a.id)
+      if (!hashes.some((h) => entryCommand(run.cache, h) !== command)) return []
+      const added = lastAdded(run.workspaceRoot, a.id)
+      const theirs = lastTheirs(run.workspaceRoot, a.id)
+      const another = this.byAnother(a)
+      return [(f: string): boolean => !added.has(f) && !theirs.has(f) && another(f)]
+    })
+    if (others.length === 0) return undefined
+    // Nor one this task made and the later one wrote again.
+    const mine = lastOwnFiles(this.args)
+    return (abs) => mine?.has(abs) !== true && others.some((o) => o(abs))
+  }
+
+  /** Of what a note says this task made: whether it did under another command than now. */
+  private madeByEarlier({ made, by, older }: Made): (abs: string) => boolean {
+    const another = by === undefined ? this.lastWasAnother() : by !== xxh3hex(this.command)
+    return (abs) => (another ? made : older)?.has(abs) === true
   }
 
   private keepFound(stamps: ReadonlyMap<string, OutputStamp>): void {
@@ -2454,7 +2508,10 @@ export class OutputGuard {
       const left = lastOwnFiles({ ...args, node: up })
       const holds = keptAsOwn(args, up)
       const told = left !== undefined || taskEntryHashes(run.cache, id).length > 0
-      return [{ made: (f) => left?.has(f) ?? holds(f), unknown: () => !told }]
+      // One of a build that did not add to that task (both were one step) may be either's.
+      const alone = hasAdded(run.workspaceRoot, node.id) ? this.byAnother(node) : undefined
+      const unknown = (f: string): boolean => !told || alone?.(f) === true
+      return [{ made: (f) => left?.has(f) ?? holds(f), unknown }]
     })
     const madeAbove = (f: string): boolean => keepers.some((k) => k.made(f))
     // Nobody knows who made it: gone, it may be lost, and with it kept no entry is made.

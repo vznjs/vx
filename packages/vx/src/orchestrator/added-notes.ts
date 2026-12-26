@@ -233,8 +233,10 @@ export interface Made {
   readonly unknown: ReadonlySet<string>
   /** Its command had not ended. */
   readonly running: boolean
-  /** A hash of the command that ran (it may hold a secret), `several` where files of an earlier one lie; undefined in a note taken from another. */
+  /** A hash of the command that ran last (it may hold a secret); undefined in a note taken from another. */
   readonly by?: string
+  /** Of `made`: what an earlier command wrote and that one left. */
+  readonly older?: ReadonlySet<string>
   /** Of `made`: what it wrote while no task that adds to it was in the config. */
   readonly alone?: ReadonlySet<string>
 }
@@ -247,15 +249,17 @@ export function lastMade(root: string, taskId: string): Made | undefined {
       unknown: string[]
       running?: boolean
       by?: string
+      older?: string[]
       alone?: string[]
     }
     const at = (rels: string[]): Set<string> => new Set(rels.map((r) => path.join(root, r)))
-    const { made, unknown, running, by, alone } = note
+    const { made, unknown, running, by, older, alone } = note
     return {
       made: at(made),
       unknown: at(unknown),
       running: running === true,
       ...(by === undefined ? {} : { by }),
+      ...(older === undefined ? {} : { older: at(older) }),
       ...(alone === undefined ? {} : { alone: at(alone) }),
     }
   } catch {
@@ -330,7 +334,7 @@ function dropNote(file: string): void {
 export function noteMade(
   root: string,
   taskId: string,
-  { made, unknown, running, by, alone }: Made,
+  { made, unknown, running, by, older, alone }: Made,
 ): void {
   const rels = (files: ReadonlySet<string>): string[] =>
     [...files].map((f) => path.relative(root, f))
@@ -340,6 +344,7 @@ export function noteMade(
       unknown: rels(unknown),
       ...(running ? { running: true } : {}),
       ...(by === undefined ? {} : { by }),
+      ...(older === undefined || older.size === 0 ? {} : { older: rels(older) }),
       ...(alone === undefined || alone.size === 0 ? {} : { alone: rels(alone) }),
     }),
   ])

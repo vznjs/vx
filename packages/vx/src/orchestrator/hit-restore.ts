@@ -81,6 +81,7 @@ import {
   type Adder,
   lastAdders,
   hasAdded,
+  lastMade,
   lastTheirs,
   noteAdder,
   noteTheirs,
@@ -626,12 +627,28 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         }
       } else {
         leftovers = found ?? ownLeftovers(placeOf(args), hash, heldRels, heldWsRels)
-        const inRows = upstreamRows(args)
-        if (inRows !== undefined)
+        const rowsAbove = upstreamRows(args)
+        // One not cached has no rows: its note names what it made and leaves as it is, though an
+        // entry of this task, of a branch where both are one step, names it too. So does one
+        // nobody knows the maker of (that branch's hit laid it), but for what this task added.
+        const madeAbove = (node.addsToOutputsOf ?? []).flatMap((id) => {
+          const up = args.run.laterWriters?.node(id)
+          if (up === undefined || up.config.cache === true) return []
+          if (!keepsOutputs(up, args.run.cleanOutputs)) return []
+          const last = lastMade(args.run.workspaceRoot, id)
+          return last === undefined ? [] : [last]
+        })
+        const added =
+          madeAbove.length === 0 ? undefined : lastAdded(args.run.workspaceRoot, node.id)
+        const spared = (abs: string): boolean =>
+          madeAbove.some((m) => m.made.has(abs) || (m.unknown.has(abs) && !added!.has(abs)))
+        if (rowsAbove !== undefined || madeAbove.length > 0) {
+          const stays = (abs: string): boolean => rowsAbove?.(abs) === true || spared(abs)
           leftovers = {
-            rels: leftovers.rels.filter((r) => !inRows(path.join(node.projectDir, r))),
-            wsRels: leftovers.wsRels.filter((r) => !inRows(path.join(args.run.workspaceRoot, r))),
+            rels: leftovers.rels.filter((r) => !stays(path.join(node.projectDir, r))),
+            wsRels: leftovers.wsRels.filter((r) => !stays(path.join(args.run.workspaceRoot, r))),
           }
+        }
         empties = [...(walked?.proj.emptyDirs ?? []), ...(walked?.ws.emptyDirs ?? [])]
         beside = [...(walked?.proj.files ?? []), ...(walked?.ws.files ?? [])]
         if (found === undefined && upstreamHeld(args) !== undefined) {
@@ -657,6 +674,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
               },
               { rels: heldRels, wsRels: heldWsRels },
               true,
+              spared,
             ),
           )
         }
@@ -1639,6 +1657,7 @@ export function entriesHold(
   args: ExecuteArgs,
   task: TaskNode,
   asIs = true,
+  of: (hash: string) => boolean = () => true,
 ): (abs: string) => boolean {
   type HeldRow = { root: string; row: OutputFileRow; rel: string }
   let byPath: Map<string, HeldRow[]> | undefined
@@ -1646,7 +1665,7 @@ export function entriesHold(
   const rows = (): Map<string, HeldRow[]> => {
     if (byPath !== undefined) return byPath
     byPath = new Map()
-    const hashes = taskEntryHashes(args.run.cache, task.id)
+    const hashes = taskEntryHashes(args.run.cache, task.id).filter(of)
     for (const entryRows of args.run.cache.memo.loadOutputFilesBatch(hashes).values()) {
       for (const row of entryRows) {
         // A link's row has no inode: its target tells.
@@ -1851,6 +1870,7 @@ function strays(
   found: { rels: readonly string[]; wsRels: readonly string[] },
   held: { rels: readonly string[]; wsRels: readonly string[] },
   lays = false,
+  spared: (abs: string) => boolean = () => false,
 ): Leftovers {
   const none = { rels: [], wsRels: [] }
   if (found.rels.length + found.wsRels.length === 0) return none
@@ -1860,7 +1880,7 @@ function strays(
   const left = heldFor(args)?.left
   const added = addedLast(args)
   const above = notUpstreams(args)
-  const gone = (abs: string): boolean => once(abs) && above?.(abs) === true
+  const gone = (abs: string): boolean => once(abs) && above?.(abs) === true && !spared(abs)
   const pick = (rels: readonly string[], heldRels: readonly string[], root: string): string[] => {
     const own = new Set(heldRels)
     return rels.filter((r) => {

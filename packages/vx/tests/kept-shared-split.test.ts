@@ -351,39 +351,3 @@ it(
   },
   TIMEOUT,
 )
-
-it(
-  'a page added while an uncached step did the later one’s work is not left out of that one’s entry',
-  async () => {
-    const zip =
-      'for f in dist/?; do (echo gz; cat $f) > .t; cmp -s .t $f.gz || cp .t $f.gz; done; rm -f .t'
-    const cached = gz.replace(GZIP, () => zip)
-    const two = `{ ${js(COMPILE)}, ${cached} }`
-    await start(two)
-    await build('gz')
-    const config = path.join(app, 'vx.config.mjs')
-    const was = await readFile(config, 'utf8')
-    const change = async (tasks: string): Promise<void> => {
-      await writeFile(
-        config,
-        was.replace(two, () => tasks),
-      )
-      expect((await vx(root, ['lock'])).code).toBe(0)
-    }
-    await change(`{ ${js(`${COMPILE}; ${zip}`)} }`)
-    await writeFile(path.join(app, 'lib/z'), 'z0\n')
-    await build('js')
-    await change(two)
-    expect(await build('gz')).toContain('1 not saved')
-    for (let i = 0; i < 2; i++) {
-      await rm(path.join(app, 'dist'), { recursive: true })
-      expect(await build('gz')).not.toContain('not saved')
-      expect(dist()).toEqual(['x', 'x.gz', 'y', 'y.gz', 'z', 'z.gz'])
-    }
-    // Another command alone, the later step having seen every page: no doubt.
-    await change(`{ ${js(`${COMPILE}; true`)}, ${cached} }`)
-    await writeFile(path.join(app, 'lib/x'), 'x1\n')
-    expect(await build('gz')).not.toContain('not saved')
-  },
-  TIMEOUT,
-)
