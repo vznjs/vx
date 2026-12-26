@@ -1,7 +1,7 @@
 // Which files the last run of a task left in outputs it shares with the tasks
 // before it: a run that saved no entry has no other list of them.
 
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { lstatOrAbsent, xxh3hex } from '../util/index.js'
 import { stampGrainMs } from '../memo/index.js'
@@ -46,9 +46,11 @@ export interface Unknown {
   readonly files: readonly string[]
   /** One of them it wrote again since: its tool's record, which may name the others. */
   readonly rewrote: boolean
+  /** The task's command had not ended: it may have written any of them. */
+  readonly running?: boolean
 }
 
-/** Undefined where vx forgot, never knew, or was killed under the task's last command. */
+/** Undefined where vx forgot, never knew, or did not look. */
 export function lastUnknown(root: string, taskId: string): Unknown | undefined {
   try {
     return JSON.parse(readFileSync(unknownOf(root, taskId), 'utf8')) as Unknown
@@ -57,18 +59,13 @@ export function lastUnknown(root: string, taskId: string): Unknown | undefined {
   }
 }
 
-/** Before its command, which notes them anew: a run killed under it leaves none. */
-export function dropUnknown(root: string, taskId: string): void {
-  rmSync(unknownOf(root, taskId), { force: true })
-}
-
 /**
  * Whether what `lastAdded` names may go before the task runs. Not where its tool's record
  * may lie there unnamed: cleared in part, that tells of pages that went.
  */
 export function addedMayGo(root: string, taskId: string): boolean {
   const unknown = lastUnknown(root, taskId)
-  if (unknown === undefined) return false
+  if (unknown === undefined || unknown.running === true) return false
   return !unknown.rewrote || !unknown.files.some((f) => existsSync(path.join(root, f)))
 }
 

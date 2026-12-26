@@ -119,7 +119,6 @@ import {
   addedAs,
   lastAdded,
   addedMayGo,
-  dropUnknown,
   lastUnknown,
   noteAddedFiles,
   noteUnknown,
@@ -1011,6 +1010,14 @@ export class OutputGuard {
   /** What lay in the shared outputs before the command and no entry or note names, its upstreams having left it alone. */
   private readonly unknownBeside = new Set<string>()
   private unknownBefore: Unknown | undefined
+  /** Whether the note on what this task added may be older than its last command. */
+  private get killedSince(): boolean {
+    return this.unknownBefore === undefined || this.unknownBefore.running === true
+  }
+  /** `unknownBeside` was asked: a step that keeps its files mostly is not. */
+  private lookedBeside = false
+  /** What the last note says this task added, and none above claims since. */
+  private readonly notedBeside = new Set<string>()
 
   /** The outputs `unknownFound` met, by change time. */
   private foundAt: ReadonlyMap<string, number | undefined> | undefined
@@ -1052,7 +1059,7 @@ export class OutputGuard {
     // No longer once it went, though a dependant makes it again, or this task wrote it.
     const was = doubtedOwn(args)
     const doubted = this.unknown
-      ? new Set(now.filter((f) => kept(f) && !wrote(f)))
+      ? new Set(now.filter((f) => this.lain.has(f) && kept(f) && !wrote(f)))
       : stillDoubted(args, (f) => foundAt.has(f) && !wrote(f))
     if (this.unknown) noteDoubted(args, [...doubted])
     noteOwnFiles(
@@ -1098,10 +1105,14 @@ export class OutputGuard {
       const id = addedAs(f, st)
       // One it found and wrote again is the other task's, which may lay it anew.
       const own = before.has(f) || !found(f)
-      if ((own && wrote(f)) || before.get(f) === id) added.set(f, id)
+      // One killed since that note was taken may have written it, and none said so.
+      const killed = this.killedSince && this.notedBeside.has(f)
+      if ((own && wrote(f)) || before.get(f) === id || killed) added.set(f, id)
     }
     noteAddedFiles(run.workspaceRoot, node.id, added)
-    const was = this.unknownBefore
+    const was = this.unknownBefore ?? lastUnknown(run.workspaceRoot, node.id)
+    // Nobody looked, and nothing says so: the next run has to.
+    if (!this.lookedBeside && was === undefined) return
     const there = new Set(now)
     const files = (
       was?.files.map((f) => path.join(run.workspaceRoot, f)) ?? [...this.unknownBeside]
@@ -1109,8 +1120,7 @@ export class OutputGuard {
     noteUnknown(run.workspaceRoot, node.id, {
       files: files.map((f) => relPosix(run.workspaceRoot, f)),
       rewrote:
-        files.length > 0 &&
-        (was?.rewrote === true || files.some((f) => this.unknownBeside.has(f) && wrote(f))),
+        files.length > 0 && (was?.rewrote === true || was?.running === true || files.some(wrote)),
     })
   }
 
@@ -1974,14 +1984,20 @@ export class OutputGuard {
     const above = notUpstreams(args)
     this.unknownBefore = lastUnknown(run.workspaceRoot, node.id)
     const added = addedMayGo(run.workspaceRoot, node.id) ? addedLast(args) : () => false
-    dropUnknown(run.workspaceRoot, node.id)
+    // Until its command ended and noted them anew.
+    if (this.unknownBefore !== undefined)
+      noteUnknown(run.workspaceRoot, node.id, { ...this.unknownBefore, running: true })
     // A task above that kept it without writing it cannot tell either.
     const doubted = (node.addsToOutputsOf ?? []).flatMap((id) => {
       const up = run.laterWriters?.node(id)
       return up === undefined ? [] : [doubtedOwn({ ...args, node: up })]
     })
-    const isUnknown = (f: string): boolean =>
-      (unsure?.(f) === true || doubted.some((d) => d.has(f))) && !mine(f) && !named(f) && !added(f)
+    const noted = lastAdded(run.workspaceRoot, node.id)
+    const look = (f: string): void => {
+      if (unsure?.(f) !== true && !doubted.some((d) => d.has(f))) return
+      if (noted.has(f)) this.notedBeside.add(f)
+      else if (!mine(f) && !named(f)) this.unknownBeside.add(f)
+    }
     const owned = (f: string): boolean =>
       upstreams(f) &&
       !(unsure?.(f) === true && mine(f)) &&
@@ -1992,6 +2008,7 @@ export class OutputGuard {
       const found = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
       if (found.some((f) => unsure?.(f) === true && !mine(f))) return
     }
+    this.lookedBeside = true
     // An empty folder is an earlier run's too, but for one a task above made.
     const keep = upstreamFolders(args)
     const aboveIs = folderAbove(args)
@@ -1999,7 +2016,7 @@ export class OutputGuard {
       dirs.filter((d) => aboveIs?.(d) === false).map((d) => relPosix(root, d))
     if (outputs.length > 0) {
       const tree = await resolveOutputTree(cleanArgs)
-      for (const f of tree.files) if (isUnknown(f)) this.unknownBeside.add(f)
+      for (const f of tree.files) look(f)
       const rels = tree.files
         .filter((f) => !owned(f) && !spared(f))
         .map((f) => relPosix(node.projectDir, f))
@@ -2017,7 +2034,7 @@ export class OutputGuard {
     }
     if (wsOutputs.length > 0) {
       const tree = await resolveWorkspaceOutputTree(wsCleanArgs)
-      for (const f of tree.files) if (isUnknown(f)) this.unknownBeside.add(f)
+      for (const f of tree.files) look(f)
       const rels = tree.files
         .filter((f) => !owned(f) && !spared(f))
         .map((f) => relPosix(run.workspaceRoot, f))

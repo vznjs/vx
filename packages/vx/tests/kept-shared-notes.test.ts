@@ -1,7 +1,7 @@
 // Two steps fill one `dist` and the first keeps its files. What the second left
 // there and no entry holds (a run that saved nothing, an emptied cache) is
 // known from vx's notes alone.
-import { mkdir, rm, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, rm, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
 import {
@@ -152,6 +152,76 @@ it(
       expect(r.code, r.text).toBe(0)
     }
     expect(pages()).toEqual(['c.d', 'd.d', 'one.js', 'two.js', 'z'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a file no other step may write is the step’s own after a cache clean',
+  async () => {
+    const own = 'mkdir -p dist gen; [ -e gen/x ] || echo x > gen/x; cat src/* > dist/all.js'
+    await setUp(
+      RECORDS(true)
+        .replace('bun inc.mjs js dist/.rec-js', own)
+        .replace("['dist/**']", "['dist/**', 'gen/**']"),
+    )
+    await more('a1')
+    await run()
+    expect((await vx(root, ['cache', 'clean'])).code).toBe(0)
+    for (const f of ['a.d', '.rec-d']) await rm(path.join(app, 'dist', f))
+    await run()
+    await src('one', 'v2')
+    expect(await run()).not.toContain('not saved')
+  },
+  TIMEOUT,
+)
+
+for (const [how, left] of [
+  ['a run killed under its command', '{"files":[],"rewrote":false,"running":true}'],
+  ['an older vx', undefined],
+] as const)
+  it(
+    `old pages go again in the second run after ${how}`,
+    async () => {
+      // Its record is new each time, and it takes no old page away.
+      const second = 'for f in more/*; do cp $f dist/$(basename $f).d; done; ls more > dist/.rec-d'
+      await setUp(RECORDS(false, second))
+      const forced = async (next: string): Promise<void> => {
+        await more(next)
+        const r = await vx(root, ['run', 'packages/app#build', '--no-cache'])
+        expect(r.code, r.text).toBe(0)
+      }
+      await forced('a1 b1')
+      const kept = path.join(root, '.vx/cache/kept')
+      const [name] = (await readdir(kept)).filter((f) => f.endsWith('.unknown'))
+      const note = path.join(kept, name!)
+      await (left === undefined ? rm(note) : writeFile(note, left))
+      // As its command had left it: written since the note on it.
+      await writeFile(path.join(app, 'dist/.rec-d'), 'b')
+      for (const next of ['c1', 'd1']) await forced(next)
+      expect(pages()).toEqual(['d.d', 'one.js', 'two.js'])
+    },
+    TIMEOUT,
+  )
+
+it(
+  'a step told to clean from now on leaves no record of pages that went',
+  async () => {
+    await setUp(RECORDS(false).replace("['dist/**'] }", "['dist/**'], clean: false }"))
+    await more('a1 b1')
+    await run()
+    expect((await vx(root, ['cache', 'clean'])).code).toBe(0)
+    await more('a1 b1 c1')
+    await run()
+    const config = path.join(app, 'vx.config.mjs')
+    const text = await Bun.file(config).text()
+    await writeFile(
+      config,
+      text.replace('clean: false }, cache: true', 'clean: true }, cache: true'),
+    )
+    await more('a1 b1 c1 d1')
+    await run()
+    expect(pages()).toEqual(['a.d', 'b.d', 'c.d', 'd.d', 'one.js', 'two.js'])
   },
   TIMEOUT,
 )
