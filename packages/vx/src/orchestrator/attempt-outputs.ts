@@ -150,6 +150,7 @@ import {
   notUpstreams,
   ranAbove,
   heldByAdders,
+  heldByAwayAdders,
   leftForAdders,
   ownLeftovers,
   sweptAway,
@@ -577,6 +578,7 @@ export class OutputGuard {
         ])
     }
     if (attempt === 1 && cleans) await this.clearLaterWriters()
+    if (attempt === 1 && cleans && keepOutputs && !this.unknown) await this.clearAway()
     if (stamps && attempt === 1) await this.clearEarlierRun(held, spared?.page)
     if (stamps && outputs.length > 0) {
       const endStamp = span('miss: stamp outputs')
@@ -2004,6 +2006,51 @@ export class OutputGuard {
       const rel = relPosix(args.run.workspaceRoot, abs)
       return left.length === 0 || !left.every((l) => l?.has(rel) === true)
     }
+  }
+
+  /**
+   * Before a cached keeper's first attempt: removes the pages of a task that added here and is
+   * out of the config now (on this branch). Kept, its entry would hold them, and lay them old
+   * over that task's; left out of it, pages this command makes itself by now would be missing.
+   */
+  private async clearAway(): Promise<void> {
+    const { args, cleanArgs, wsCleanArgs } = this
+    const { node, run } = args
+    if (node.config.cache !== true) return
+    const away = heldByAwayAdders(args)
+    if (away === undefined) return
+    const before = lastOwnFiles(args)
+    const inEntry = entriesHold(args, node, false)
+    // One that adds to others finds theirs too, which that task may have written again.
+    const above = upstreamOwns(args)
+    const theirs = (f: string): boolean =>
+      before?.has(f) !== true && !inEntry(f) && above?.(f) !== true && away(f)
+    const files = (await this.outputsNow()).filter((f) => !cleanArgs.committed(f) && theirs(f))
+    const wsFiles = (await this.wsOutputsNow()).filter(
+      (f) => !wsCleanArgs.committed(f) && theirs(f),
+    )
+    if (files.length + wsFiles.length === 0) return
+    // First: a run stopped half way has taken some.
+    noteTakenFrom(args, [...files, ...wsFiles])
+    const keep = upstreamFolders(args)
+    const rels = files.map((f) => relPosix(node.projectDir, f))
+    const wsRels = wsFiles.map((f) => relPosix(run.workspaceRoot, f))
+    await cleanOutputPaths({
+      projectDir: node.projectDir,
+      rels,
+      outputs: this.policy.outputs,
+      committed: cleanArgs.committed,
+      keep,
+    })
+    await cleanOutputPaths({
+      projectDir: run.workspaceRoot,
+      rels: wsRels,
+      outputs: this.policy.wsOutputs,
+      committed: wsCleanArgs.committed,
+      keep,
+    })
+    run.gitFilesCache?.markOutputsChanged(node.projectDir, rels)
+    run.gitFilesCache?.markWorkspaceOutputsChanged(run.workspaceRoot, wsRels)
   }
 
   /**

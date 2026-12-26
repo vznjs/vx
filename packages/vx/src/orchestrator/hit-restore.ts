@@ -78,7 +78,10 @@ import {
   allNamed,
   lastAdded,
   lastUnknown,
+  type Adder,
+  lastAdders,
   lastTheirs,
+  noteAdder,
   noteTheirs,
   lastLaid,
   ranElsewhere,
@@ -902,6 +905,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
     }
   }
   if (!skipRestore && anyOutputs) takenMadeGood(args)
+  noteAsAdder(args)
   // What lies here is this entry's now, not the last command's.
   if (!skipRestore && anyOutputs) dropMade(args)
   if (!skipRestore && anyOutputs && taskPolicy(args).keepOutputs) {
@@ -1576,7 +1580,8 @@ export function keptAsOwn(args: ExecuteArgs, task: TaskNode): (abs: string) => b
 export function noteTakenFrom(args: ExecuteArgs, files: readonly string[]): void {
   if (files.length === 0) return
   const { workspaceRoot, overlapping } = args.run
-  for (const w of overlapping?.get(args.node.id) ?? []) {
+  const away = awayAdders(args).map((a) => asNode(args, a))
+  for (const w of [...(overlapping?.get(args.node.id) ?? []), ...away]) {
     const unknown = lastUnknown(workspaceRoot, w.id)
     const added = lastAdded(workspaceRoot, w.id)
     const named = entriesHold(args, w, false)
@@ -1707,6 +1712,49 @@ export function heldByAdders(args: ExecuteArgs): ((abs: string) => boolean) | un
   if (adders.length === 0) return undefined
   const holds = adders.map((a) => entriesHold(args, a))
   return (abs) => holds.some((h) => h(abs))
+}
+
+/** The tasks that added to this one's outputs here and are out of the config now, as on another branch. */
+function awayAdders(args: ExecuteArgs): readonly Adder[] {
+  const here = new Set((args.run.overlapping?.get(args.node.id) ?? []).map((a) => a.id))
+  return lastAdders(args.run, args.run.workspaceRoot, args.node.id).filter((a) => !here.has(a.id))
+}
+
+const asNode = (args: ExecuteArgs, { id, projectDir }: Adder): TaskNode => ({
+  ...args.node,
+  id,
+  projectDir,
+})
+
+/**
+ * Whether a file lies as a task left it that added to this one's outputs here and is out of
+ * the config now; undefined where none is.
+ */
+export function heldByAwayAdders(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
+  const { workspaceRoot } = args.run
+  const away = awayAdders(args)
+  if (away.length === 0) return undefined
+  const holds = away.map((a) => entriesHold(args, asNode(args, a)))
+  const notes = away.flatMap(({ id }) => [
+    lastAdded(workspaceRoot, id),
+    lastLaid(workspaceRoot, id),
+  ])
+  return (abs) => {
+    const st = heldStat(abs)
+    if (st === undefined) return false
+    return (
+      holds.some((h) => h(abs)) ||
+      notes.some((n) => {
+        const was = n.get(abs)
+        return was !== undefined && sameAdded(was, abs, st)
+      })
+    )
+  }
+}
+
+/** Leaves word with each task this one adds to that it ran or was laid here. */
+export function noteAsAdder({ node, run }: ExecuteArgs): void {
+  for (const id of node.addsToOutputsOf ?? []) noteAdder(run.workspaceRoot, id, node)
 }
 
 /**

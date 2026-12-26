@@ -32,7 +32,7 @@ import { OutputGuard } from './attempt-outputs.js'
 import { upstreamOutputsHere } from './attempt-request.js'
 import { GivenBack, runAttempts } from './attempt.js'
 import { forgetLaid } from './laid-rows.js'
-import { restoreHit, sweepLanded } from './hit-restore.js'
+import { noteAsAdder, restoreHit, sweepLanded } from './hit-restore.js'
 import {
   addedInputOf,
   backdateUnsaved,
@@ -445,6 +445,7 @@ async function runMiss(
           .then(() => (policy.save ? undefined : backdateUnsaved(m)))
       : undefined
   if (landed === undefined && farAway) m.guard.writing(false)
+  noteAsAdder(args)
   if (farAway && node.addsToOutputsOf !== undefined && node.config.cache !== true)
     noteElsewhere(args.run.workspaceRoot, node.id)
   if (landed === undefined) await m.guard.noteLeft(passed)

@@ -410,3 +410,167 @@ it(
   },
   TIMEOUT,
 )
+
+for (const cached of [true, false])
+  it(
+    `a compiler built on a branch without the ${cached ? 'cached' : 'uncached'} step behind it does not save that step's pages`,
+    async () => {
+      const js = `js: { exec: { command: 'mkdir -p dist; for f in lib/*; do cmp -s $f dist/$(basename $f) || cp $f dist/; done' },
+        inputs: { files: ['lib/**'] }, outputs: { files: ['dist/**'], clean: false }, cache: true }`
+      const both = `{ ${js}, build: { dependsOn: ['js'], exec: { command: 'for f in dist/?; do [ $f.gz -nt $f -a $f.gz -nt src/one ] || cat $f src/one > $f.gz; done' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }${cached ? ', cache: true' : ''} } }`
+      await setUp(both)
+      await mkdir(path.join(app, 'lib'))
+      const lib = (text: string) => writeFile(path.join(app, 'lib/x'), text)
+      await lib('x0\n')
+      await src('one', 'b0')
+      await run()
+      const config = path.join(app, 'vx.config.mjs')
+      const was = await readFile(config, 'utf8')
+      await writeFile(
+        config,
+        was.replace(both, () => `{ ${js} }`),
+      )
+      expect((await vx(root, ['lock'])).code).toBe(0)
+      await lib('x1\n')
+      expect((await vx(root, ['run', 'packages/app#js'])).code).toBe(0)
+      // What the entry of that build holds is what a clean checkout gets.
+      await rm(path.join(app, 'dist'), { recursive: true })
+      expect((await vx(root, ['run', 'packages/app#js'])).code).toBe(0)
+      expect(dist()).toEqual(['x'])
+      await writeFile(config, was)
+      expect((await vx(root, ['lock'])).code).toBe(0)
+      await src('one', 'b1')
+      for (let i = 0; i < 2; i++) {
+        await run()
+        expect(dist()).toEqual(['x', 'x.gz'])
+        expect(await page('x.gz')).toBe('x1 b1')
+      }
+    },
+    TIMEOUT,
+  )
+
+const COMPILE =
+  'mkdir -p dist; for f in lib/*; do cmp -s $f dist/$(basename $f) || cp $f dist/; done'
+const GZIP = 'for f in dist/?; do [ $f.gz -nt $f ] || cat $f src/one > $f.gz; done'
+const compiler = (command: string): string => `js: { exec: { command: '${command}' },
+  inputs: { files: ['lib/**', 'src/**'] }, outputs: { files: ['dist/**'], clean: false }, cache: true }`
+
+/** Builds with a second step, then has a config without it. */
+async function stepAway(step: string, js: string, hit = false): Promise<() => Promise<void>> {
+  const both = `{ ${compiler(COMPILE)}, build: { dependsOn: ['js'], ${step} } }`
+  await setUp(both)
+  await mkdir(path.join(app, 'lib'))
+  await writeFile(path.join(app, 'lib/x'), 'x0\n')
+  await src('one', 'b0')
+  await run()
+  // Laid by a hit, its pages are known by its entry alone.
+  if (hit) await rm(path.join(app, 'dist'), { recursive: true })
+  await run()
+  const config = path.join(app, 'vx.config.mjs')
+  const was = await readFile(config, 'utf8')
+  const lock = async (text: string): Promise<void> => {
+    await writeFile(config, text)
+    expect((await vx(root, ['lock'])).code).toBe(0)
+  }
+  await lock(was.replace(both, () => `{ ${js} }`))
+  return () => lock(was)
+}
+const alone = async (): Promise<string> => {
+  const r = await vx(root, ['run', 'packages/app#js'])
+  expect(r.code, r.text).toBe(0)
+  return r.text
+}
+
+it(
+  'a compiler that took the step behind it over makes its pages and is saved with them',
+  async () => {
+    await stepAway(
+      `exec: { command: '${GZIP}' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true`,
+      compiler(`${COMPILE}; ${GZIP}`),
+    )
+    expect(await alone()).not.toContain('not saved')
+    expect(dist()).toEqual(['x', 'x.gz'])
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await alone()
+    expect(dist()).toEqual(['x', 'x.gz'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a step whose pages a branch without it took away makes them again',
+  async () => {
+    const back = await stepAway(
+      `exec: { command: '[ -e .rec-d ] || for f in dist/?; do cp $f $f.d; done; touch .rec-d' },
+       inputs: { files: ['src/**'] }, outputs: { files: ['dist/**', '.rec-d'], clean: false }`,
+      compiler(COMPILE),
+    )
+    await writeFile(path.join(app, 'lib/x'), 'x1\n')
+    await alone()
+    await rm(path.join(app, 'dist/x'))
+    await alone()
+    await back()
+    await run()
+    expect(dist()).toEqual(['x', 'x.d'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'in a moved checkout too, a page of a step that is away is not the compiler’s',
+  async () => {
+    await stepAway(
+      `exec: { command: '${GZIP}' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true`,
+      compiler(COMPILE),
+      true,
+    )
+    const moved = `${root}-moved`
+    await rename(root, moved)
+    try {
+      const there = path.join(moved, 'packages/app')
+      await writeFile(path.join(there, 'lib/x'), 'x1\n')
+      for (let i = 0; i < 2; i++) {
+        const r = await vx(moved, ['run', 'packages/app#js'])
+        expect(r.code, r.text).toBe(0)
+        if (i === 0) await rm(path.join(there, 'dist'), { recursive: true })
+      }
+    } finally {
+      await rename(moved, root)
+    }
+    expect(dist()).toEqual(['x'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a step between keeps the page of the compiler that a step now away wrote into, and no empty folder',
+  async () => {
+    const js = `js: { exec: { command: 'mkdir -p dist; for f in lib/*; do [ dist/$(basename $f) -nt $f ] || cp $f dist/; done' },
+      inputs: { files: ['lib/**'] }, outputs: { files: ['dist/**'], clean: false }, cache: true }`
+    const types = `build: { dependsOn: ['js'], exec: { command: 'cat src/one > dist/own' },
+      inputs: { files: ['src/one'] }, outputs: { files: ['dist/**'], clean: false }, cache: true }`
+    const banner = `banner: { dependsOn: ['build'], exec: { command: 'cat src/two >> dist/x; mkdir -p dist/gz; cat dist/x > dist/gz/x' },
+      inputs: { files: ['src/two'] }, outputs: { files: ['dist/**'] }, cache: true }`
+    const all = `{ ${js}, ${types}, ${banner} }`
+    await setUp(all)
+    await mkdir(path.join(app, 'lib'))
+    await writeFile(path.join(app, 'lib/x'), 'x0\n')
+    await src('one', 'b0')
+    await src('two', 'c0')
+    const r = await vx(root, ['run', 'packages/app#banner'])
+    expect(r.code, r.text).toBe(0)
+    const config = path.join(app, 'vx.config.mjs')
+    const was = await readFile(config, 'utf8')
+    await writeFile(
+      config,
+      was.replace(all, () => `{ ${js}, ${types} }`),
+    )
+    expect((await vx(root, ['lock'])).code).toBe(0)
+    await src('one', 'b1')
+    const again = await vx(root, ['run', 'packages/app#build', '--force'])
+    expect(again.code, again.text).toBe(0)
+    expect(dist()).toEqual(['own', 'x'])
+  },
+  TIMEOUT,
+)
