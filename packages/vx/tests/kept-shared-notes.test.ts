@@ -520,3 +520,19 @@ it.each([false, true])(
   },
   TIMEOUT,
 )
+
+// The second run waits for the first, and dates what that one laid as its own.
+it(
+  'a page of a build started twice at once goes with the next edit',
+  async () => {
+    await setUp(RECORDS(false))
+    await more('a1')
+    await run()
+    await more('b1')
+    await Promise.all([run(), run()])
+    await more('c1')
+    await run()
+    expect(pages()).toEqual(['c.d', 'one.js', 'two.js'])
+  },
+  TIMEOUT,
+)

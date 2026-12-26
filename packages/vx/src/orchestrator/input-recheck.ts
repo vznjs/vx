@@ -510,19 +510,21 @@ export async function backdateOutputs(
       wsOutputs.length > 0 ? 'workspace' : 'project',
     ) ?? (() => {})
   const beside = node.addsToOutputsOf ?? []
+  // Those that add to this one too: a run that waited for another finds that one's pages new.
+  const behind = (args.run.overlapping?.get(node.id) ?? []).map((w) => w.id)
+  // A page of a task this one adds to stays that one's (`addedLast`), its own its own.
+  const noted = [...beside, ...(beside.length > 0 ? [node.id] : []), ...behind]
   const dated = new Map<string, string>()
   try {
     await Promise.all(
       files.map(async (f) => {
         const st = await lstat(f).catch(() => undefined)
         if (st === undefined || st.mtimeMs <= startedMs) return
-        if (beside.length > 0) dated.set(f, addedAs(f, st))
+        if (noted.length > 0) dated.set(f, addedAs(f, st))
         await lutimes(f, at, at).catch(() => {})
         followNote(args.run.workspaceRoot, f, st)
       }),
     )
-    // A page of a task this one adds to stays that one's (`addedLast`), its own its own.
-    const noted = beside.length > 0 ? [...beside, node.id] : []
     for (const id of noted) followAdded(args.run.workspaceRoot, id, dated)
   } finally {
     closeWindow()
