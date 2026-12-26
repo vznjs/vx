@@ -129,3 +129,61 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'an uncached step made two uncached ones: what is built on an old page is not saved',
+  async () => {
+    const one = `{ ${js(`${COMPILE}; ${GZIP}`)}, ${use.replace("'gz'", "'js'")} }`
+    await start(one)
+    await build('use')
+    const config = path.join(app, 'vx.config.mjs')
+    const was = await readFile(config, 'utf8')
+    await writeFile(
+      config,
+      was.replace(one, () => `{ ${js(COMPILE)}, ${gz.replace(', cache: true', '')}, ${use} }`),
+    )
+    expect((await vx(root, ['lock'])).code).toBe(0)
+    await rm(path.join(app, 'lib/y'))
+    for (const text of ['b0', 'b1']) {
+      await src('one', text)
+      expect(await build('use')).toContain('nothing built on it is saved')
+    }
+    await rm(path.join(app, 'dist'), { recursive: true })
+    for (const text of ['b0', 'b1', 'b2']) {
+      await src('one', text)
+      expect(await build('use')).not.toContain('saved')
+      expect(await readFile(path.join(app, 'out/all'), 'utf8')).toBe('x\nx.gz\n')
+    }
+  },
+  TIMEOUT,
+)
+
+it(
+  'an uncached step made two inside the script it runs, its command line unchanged',
+  async () => {
+    const first = js('sh build.sh')
+    await start(`{ ${first} }`)
+    const script = path.join(app, 'build.sh')
+    await writeFile(script, `${COMPILE}; ${GZIP}`)
+    await build('js')
+    await build('js')
+    const config = path.join(app, 'vx.config.mjs')
+    const was = await readFile(config, 'utf8')
+    await writeFile(
+      config,
+      was.replace(`{ ${first} }`, () => `{ ${first}, ${gz} }`),
+    )
+    expect((await vx(root, ['lock'])).code).toBe(0)
+    await writeFile(script, COMPILE)
+    await src('one', 'b1')
+    expect(await build('gz')).toContain('1 not saved')
+    await rm(path.join(app, 'lib/y'))
+    expect(await build('gz')).toContain('1 not saved')
+    await rm(path.join(app, 'dist'), { recursive: true })
+    for (let i = 0; i < 2; i++) {
+      expect(await build('gz')).not.toContain('not saved')
+      expect(dist()).toEqual(['x', 'x.gz'])
+    }
+  },
+  TIMEOUT,
+)

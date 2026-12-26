@@ -289,12 +289,17 @@ export function noteAlone(root: string, taskId: string, command: string): void {
   if (was !== by && was !== 'several') writeNote(note, [was === undefined ? by : 'several'])
 }
 
-/** Whether it did till now, by this command; asked once: what is noted from then on tells more. */
-export function wasAlone(root: string, taskId: string, command: string): boolean {
+/** Whose command did till now; asked once: what is noted from then on tells more. */
+export function wasAlone(
+  root: string,
+  taskId: string,
+  command: string,
+): 'same' | 'another' | undefined {
   const note = aloneOf(root, taskId)
   const was = readAlone(note)
-  if (was !== undefined) dropNote(note)
-  return was === xxh3hex(command)
+  if (was === undefined) return undefined
+  dropNote(note)
+  return was === xxh3hex(command) ? 'same' : 'another'
 }
 
 function readAlone(note: string): string | undefined {

@@ -660,7 +660,7 @@ for (const how of [
       await writeFile(path.join(app, 'lib/x'), 'x1\n')
       const said = await run()
       if (how.includes('between')) {
-        expect(said).toContain('no entry tells whose it is')
+        expect(said).toContain('nothing tells which task made')
         return
       }
       expect(said).not.toContain('not saved')
