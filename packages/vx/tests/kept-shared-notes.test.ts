@@ -634,3 +634,27 @@ it(
   },
   TIMEOUT,
 )
+
+// Each writes its page while the other's command runs.
+for (const cached of [true, false])
+  it(
+    `two steps side by side after an uncached one that keeps dist are saved, one ${cached ? 'cached' : 'uncached'}`,
+    async () => {
+      const step = (ext: string, waits: number, cache: boolean): string =>
+        `{ dependsOn: ['js'], exec: { command: 'sleep 0.${waits}; cat src/* > dist/all.${ext}; sleep 0.3' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['dist/*.${ext}'] }, cache: ${cache} }`
+      await setUp(`{
+        js: { exec: { command: 'mkdir -p dist; cp src/* dist' }, inputs: { files: ['src/**'] },
+          outputs: { files: ['dist/**'], clean: false } },
+        css: ${step('css', 1, cached)},
+        min: ${step('min', 2, true)},
+        build: { dependsOn: ['css', 'min'] } }`)
+      await run()
+      await src('one', 'v2')
+      expect(await run()).not.toContain('changed while it ran')
+      expect(await run()).toMatch(cached ? / 2[↓✓]/ : / 1[↓✓]/)
+      expect(dist()).toEqual(['all.css', 'all.min', 'one', 'two'])
+      expect(holds('all.min')).toBe('v2\nv1')
+    },
+    TIMEOUT,
+  )

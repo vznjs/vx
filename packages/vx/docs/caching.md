@@ -1698,6 +1698,9 @@ dependant's. What only an uncached dependant's globs name goes before the
 upstream runs, so its entry never holds that task's files. A file it cannot
 place starts it clean.
 
+What dependants added in the run before is not an uncached upstream's output
+either: two dependants side by side that write theirs again are both saved.
+
 The upstream keeps strict ownership of its glob — a miss or a restore
 wipes the whole tree, the dependant's additions included, and the
 dependant restores or runs after — and its "already current" check

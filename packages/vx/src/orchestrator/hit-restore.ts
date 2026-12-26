@@ -1620,13 +1620,17 @@ export function heldByAdders(args: ExecuteArgs): ((abs: string) => boolean) | un
 
 /**
  * Whether a file an entry of a task adding to this one's outputs names lies as
- * it did before the command (git, a stash or a restore laid it since).
+ * it did before the command (git, a stash or a restore laid it since). For an
+ * uncached task, what the note of an uncached one names too.
  */
-export function leftForAdders(args: ExecuteArgs): (abs: string) => boolean {
+export function leftForAdders(args: ExecuteArgs, uncached = false): (abs: string) => boolean {
   const pre = preRunOf(args, args.node.id)
-  const names = (args.run.overlapping?.get(args.node.id) ?? [])
-    .filter((a) => a.config.cache === true)
-    .map((a) => entriesHold(args, a, false))
+  const names = (args.run.overlapping?.get(args.node.id) ?? []).flatMap((a) => {
+    if (a.config.cache === true) return [entriesHold(args, a, false)]
+    if (!uncached) return []
+    const last = lastAdded(args.run.workspaceRoot, a.id)
+    return [(abs: string) => last.has(abs)]
+  })
   if (pre === undefined || names.length === 0) return () => false
   return (abs) => liesAs(abs, pre.get(abs)) && names.some((holds) => holds(abs))
 }

@@ -13,6 +13,7 @@ import {
   upstreamInputsHeld,
   upstreamOutputsHeld,
 } from './input-recheck.js'
+import { leftForAdders } from './hit-restore.js'
 import { markUnsaved, markWrittenOutputs, saveMiss, unsavedOutputBytes } from './miss-save.js'
 import type { MissRun } from './miss-run.js'
 import { forgetUndeclaredWrites } from './task-process.js'
@@ -303,6 +304,7 @@ export async function applySave(
             gitFilesCache: args.run.gitFilesCache,
             outputs,
             wsOutputs,
+            added: policy.keepOutputs ? leftForAdders(args, true) : () => false,
           })
           if (args.run.kept !== undefined) noteLeft(node, marked.files)
           if (marked.thin && outputsGone(m, ran)) check.unkeyed = true
