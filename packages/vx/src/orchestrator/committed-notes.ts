@@ -797,6 +797,14 @@ export function keepUnsure(
   return out
 }
 
+/** Another copy, where the file holds other bytes than `last` by now. */
+export function keepAgain(root: string, last: Unsure): Unsure | undefined {
+  // Gone by now, or a folder in its place: nothing to copy.
+  const now = digestOf(last.abs)
+  if (now === undefined || now === digestOf(path.join(root, last.kept))) return undefined
+  return { ...last, kept: keepReplaced(root, last.abs) }
+}
+
 /** Whether `abs` was saved over since the key was taken: no longer the bytes noted as a task's, and no killed run's. */
 export function savedSince(root: string, abs: string): boolean {
   const st = lstatOrAbsent(abs)

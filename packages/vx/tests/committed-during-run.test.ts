@@ -11,7 +11,7 @@ import type { Logger } from '../src/report/index.js'
 import { at, freshEach, HIT, root, TIMEOUT } from './helpers/committed-adder.js'
 import { workspaceWith, writeLocalWorkspace } from './helpers/local-workspace.js'
 import { run } from './helpers/orchestrator.js'
-import { vxSync } from './helpers/vx.js'
+import { BIN, vxSync } from './helpers/vx.js'
 import { git } from './helpers/workspace.js'
 
 const nullLogger: Logger = { status() {}, taskStdout() {}, taskStderr() {}, taskComplete() {} }
@@ -432,3 +432,42 @@ it('a file is replaced only while it is the one last looked at', async () => {
   )
   expect([n, readFileSync(page, 'utf8'), existsSync(temp)]).toEqual([4, 'laid', false])
 })
+
+it(
+  'a line saved between the copy of a page and its start laid after a kill is kept',
+  async () => {
+    await setUp(
+      `{ exec: { command: 'cat src/a > out/list; [ ! -e .thang ] || { touch .tup; exec sleep 30; }' },
+         inputs: { files: ['src/**'] }, outputs: { files: ['out/**'] }, cache: true }`,
+      { 'src/a': 'a\n', 'out/list': 'a\n', 'out/page': 'page\n' },
+    )
+    vxSync(root, ['lock'], { bin: BIN })
+    await Bun.write(at('.thang'), '')
+    const vx = Bun.spawn([process.execPath, BIN, 'run', 'build'], {
+      cwd: root,
+      env: { ...process.env, HOME: at('.thome') },
+      stdio: ['ignore', 'ignore', 'ignore'],
+    })
+    while (!existsSync(at('.tup'))) await Bun.sleep(5)
+    vx.kill('SIGKILL')
+    await vx.exited
+    await rm(at('.thang'))
+    await appendFile(at('out/page'), 'one\n')
+    const copies = at('.vx/cache/committed/replaced/out')
+    // Private: what the guard asks right after it made its copies.
+    const guard = OutputGuard.prototype as unknown as { wipedNow(): unknown }
+    const { wipedNow } = guard
+    const spy = spyOn(guard, 'wipedNow').mockImplementation(function (this: OutputGuard) {
+      if (existsSync(copies)) fs.appendFileSync(at('out/page'), 'two\n')
+      return wipedNow.call(this)
+    })
+    try {
+      await run({ cwd: root, tasks: ['build'], log: nullLogger })
+    } finally {
+      spy.mockRestore()
+    }
+    const texts = readdirSync(copies).map((f) => readFileSync(`${copies}/${f}`, 'utf8'))
+    expect(texts).toContain('page\none\ntwo\n')
+  },
+  TIMEOUT,
+)
