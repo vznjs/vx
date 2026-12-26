@@ -496,7 +496,7 @@ export async function backdateOutputs(
   // (a watch cycle starts soon after the last).
   // On the wall clock: the monotonic one stands still while a laptop sleeps,
   // and the date it gave was after an edit made mid-run.
-  const startedMs = onSourceDisk(sinceMs ?? args.run.runStartedAtMs) - 1
+  const startedMs = (sinceMs ?? onSourceDisk(args.run.runStartedAtMs)) - 1
   const at = new Date(startedMs)
   // Back, never forward: a file the command left alone (it failed first) is
   // older than an edit made before the run, and dated later it read as
