@@ -1556,6 +1556,9 @@ that vx wrote over of each such file are kept under
 `.vx/cache/committed/overwritten/`: look there for a lost line. It keeps up to
 200 versions, 1 MB of a file, or five where the task writes over 20 committed files.
 
+A line saved in the instant vx lays such a file, before a rebuild or a retry, stays in
+the file: vx looks at the file it takes away, and puts back one it had not seen.
+
 After a run that was killed (`kill -9`, out of memory), what such a file held is kept under
 `.vx/cache/committed/replaced/`, and the next run names it.
 
