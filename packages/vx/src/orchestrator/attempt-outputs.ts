@@ -125,6 +125,9 @@ import {
   lastLaid,
   lastTheirs,
   noteLaid,
+  lastMade,
+  noteMade,
+  type Made,
   noteHere,
   sameAdded,
   allNamed,
@@ -735,6 +738,11 @@ export class OutputGuard {
           ? undefined
           : (this.wsStampedBefore ?? (await stampWorkspaceOutputs(wsCleanArgs)))
       notePreRun(args, new Map([...(proj ?? []), ...(ws ?? [])]))
+      if (this.policy.keepOutputs && node.config.cache !== true && isLocalExecutor(args.executor)) {
+        this.madeBefore = lastMade(args.run.workspaceRoot, node.id)
+        if (this.madeBefore !== undefined)
+          noteMade(args.run.workspaceRoot, node.id, { ...this.madeBefore, running: true })
+      }
     }
   }
 
@@ -1108,6 +1116,8 @@ export class OutputGuard {
     )
   }
 
+  private madeBefore: Made | undefined
+
   /** After an uncached keeper's command, where others add to its folder: what it wrote, now or before. */
   private async noteUncached(): Promise<void> {
     const { run, node } = this.args
@@ -1146,6 +1156,16 @@ export class OutputGuard {
         laid.set(f, addedAs(f, st, was, true))
     }
     noteLaid(run.workspaceRoot, node.id, laid)
+    // By path alone: a later task may write each of them again.
+    const last = this.madeBefore
+    const made = now.filter((f) => pre.get(f) === undefined || last?.made.has(f) === true)
+    const own = new Set(made)
+    const told = last?.running === false ? last.unknown : undefined
+    noteMade(run.workspaceRoot, node.id, {
+      made: own,
+      unknown: new Set(now.filter((f) => !own.has(f) && told?.has(f) !== false)),
+      running: false,
+    })
   }
 
   /**
@@ -2110,10 +2130,32 @@ export class OutputGuard {
       if (noted.has(f)) this.notedBeside.add(f)
       else if (was === undefined && !mine(f) && !named(f)) this.unknownBeside.add(f)
     }
-    const owned = (f: string): boolean =>
-      upstreams(f) &&
-      !(unsure?.(f) === true && mine(f)) &&
-      !((named(f) || added(f)) && above?.(f) === true)
+    // An entry of this task holds each page it wrote again too. One a task above made stays:
+    // that one's record says it is done, and nobody would write it again.
+    const keepers = (node.addsToOutputsOf ?? []).flatMap((id) => {
+      const up = run.laterWriters?.node(id)
+      if (up === undefined || up.config.cache === true) return []
+      return keepsOutputs(up, run.cleanOutputs) ? [lastMade(run.workspaceRoot, id)] : []
+    })
+    const madeAbove = (f: string): boolean => keepers.some((k) => k?.made.has(f) === true)
+    // Nobody knows who made it: gone, it may be lost, and with it kept no entry is made.
+    const anyones = (f: string): boolean =>
+      unsure?.(f) === true &&
+      (mine(f) || named(f)) &&
+      !noted.has(f) &&
+      keepers.some((k) => k === undefined || k.running || k.unknown.has(f))
+    const owned = (f: string): boolean => {
+      if (madeAbove(f)) return true
+      if (anyones(f)) {
+        this.unsure ??= f
+        return true
+      }
+      return (
+        upstreams(f) &&
+        !(unsure?.(f) === true && mine(f)) &&
+        !((named(f) || added(f)) && above?.(f) === true)
+      )
+    }
     // Cleared in part, a tool's state file stays and tells of files that went.
     if (keepOutputs) {
       if (await this.strayRecord(held)) return

@@ -1702,6 +1702,9 @@ A task that finds a file no entry or note places is not saved until the
 folder is deleted: after `vx cache clean`, say, with the folder kept. Files
 it once knew as another's stay so, in a copied checkout too.
 
+A page an uncached upstream with `clean: false` made stays, also once this
+task wrote into it: that tool may never write it again.
+
 An uncached upstream finds what its dependants added in the run before. Two
 of them side by side that write theirs again are both saved. A task that adds
 nothing there but reads the folder while one of them writes is not.

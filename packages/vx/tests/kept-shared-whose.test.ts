@@ -247,3 +247,54 @@ it('a page written again under the same fixed date is not the noted one', async 
   await writeFile(f, 'b')
   expect(sameAdded(was, f, copied)).toBe(false)
 })
+
+// The first step goes by its own record, so a page cleared is a page lost.
+const BANNER = `{
+  js: { exec: { command: 'mkdir -p dist; for f in lib/*; do n=$(basename $f); [ .rec-$n -nt $f ] || { cat $f > dist/$n; touch .rec-$n; }; done' },
+    inputs: { files: ['lib/**'] }, outputs: { files: ['dist/**'], clean: false } },
+  build: { dependsOn: ['js'], exec: { command: 'for f in dist/*; do t=$(head -n 1 $f); { echo $t; cat src/one; } > $f; done' },
+    inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true } }`
+const page = async (name: string): Promise<string> =>
+  (await readFile(path.join(app, 'dist', name), 'utf8')).trim().split('\n').join(' ')
+
+for (const edit of ['the last step', 'the first step'])
+  it(
+    `the pages the first step made stay after an edit of ${edit}, which writes them again`,
+    async () => {
+      await setUp(BANNER)
+      await mkdir(path.join(app, 'lib'))
+      for (const f of ['x', 'y']) await writeFile(path.join(app, 'lib', f), `${f}0\n`)
+      await src('one', 'b0')
+      await run()
+      await run()
+      const first = edit.includes('first')
+      if (first) await writeFile(path.join(app, 'lib/x'), 'x1\n')
+      else await src('one', 'b1')
+      for (let i = 0; i < 3; i++) {
+        expect(await run()).not.toContain('not saved')
+        expect(dist()).toEqual(['x', 'y'])
+        expect(await page('x')).toBe(first ? 'x1 b0' : 'x0 b1')
+        expect(await page('y')).toBe(first ? 'y0 b0' : 'y0 b1')
+      }
+    },
+    TIMEOUT,
+  )
+
+it(
+  'a page no note tells the maker of stays, and the step that writes it again is not saved',
+  async () => {
+    await setUp(BANNER)
+    await mkdir(path.join(app, 'lib'))
+    for (const f of ['x', 'y']) await writeFile(path.join(app, 'lib', f), `${f}0\n`)
+    await src('one', 'b0')
+    await run()
+    await rm(path.join(root, '.vx/cache/kept'), { recursive: true })
+    await src('one', 'b1')
+    for (let i = 0; i < 2; i++) {
+      expect(await run()).toContain('not saved')
+      expect(await page('x')).toBe('x0 b1')
+      expect(await page('y')).toBe('y0 b1')
+    }
+  },
+  TIMEOUT,
+)
