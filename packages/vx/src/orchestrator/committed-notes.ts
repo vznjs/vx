@@ -799,8 +799,9 @@ export function keepUnsure(
 
 /** Another copy, where the file holds other bytes than `last` by now. */
 export function keepAgain(root: string, last: Unsure): Unsure | undefined {
-  if (lstatOrAbsent(last.abs) === undefined) return undefined
-  if (bytesOf(last.abs) === bytesOf(path.join(root, last.kept))) return undefined
+  // Gone by now, or a folder in its place: nothing to copy.
+  const now = digestOf(last.abs)
+  if (now === undefined || now === digestOf(path.join(root, last.kept))) return undefined
   return { ...last, kept: keepReplaced(root, last.abs) }
 }
 
