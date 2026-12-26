@@ -118,7 +118,9 @@ import type { ExecuteArgs } from './execute-task.js'
 import {
   addedAs,
   lastAdded,
-  takeUnknown,
+  addedMayGo,
+  dropUnknown,
+  lastUnknown,
   noteAddedFiles,
   noteUnknown,
   type Unknown,
@@ -161,6 +163,7 @@ import {
   noteMixed,
   noteOwnFiles,
   noteDoubted,
+  stillDoubted,
   doubtedOwn,
   tookFiles,
 } from './kept-notes.js'
@@ -356,6 +359,8 @@ export class OutputGuard {
   private readonly lain = new Map<string, string>()
   /** Nothing noted who made `lain` (`unknownFound`). */
   private unknown = false
+  /** Whether some of `lain` a run before this one could not tell either (`doubtedOwn`). */
+  private doubts = false
   /** Copies made before the first attempt, unsaid (`Note.unsure`). */
   private asked: Unsure[] = []
   /** Copies of the files found, while `retries` can follow. */
@@ -913,6 +918,13 @@ export class OutputGuard {
     if (adders.length === 0) return false
     const all = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
     this.foundAt = new Map(all.map((f) => [f, lstatOrAbsent(f)?.ctimeMs]))
+    // Nor does a later run know them for its own: while they lie there it saves nothing.
+    const doubted = doubtedOwn(args)
+    for (const f of doubted.size === 0 ? [] : all) {
+      const st = doubted.has(f) ? heldStat(f) : undefined
+      if (st !== undefined) this.lain.set(f, identityOf(st))
+    }
+    this.doubts = this.lain.size > 0
     const own = entriesHold(args, node)
     const theirs = adders.filter((a) => a.config.cache === true).map((a) => entriesHold(args, a))
     const left = lastOwnFiles(args)
@@ -953,8 +965,10 @@ export class OutputGuard {
     // A dependant's page beside a record of its that this task's entry names too
     // (both lay in git): gone alone, its tool takes the page for built.
     const found = [...files, ...wsFiles]
-    // One its last run left is its own, though a dependant wrote it again.
-    if (found.some(added) && found.some((f) => !added(f) && left?.has(f) !== true)) return true
+    // One its last run left is its own, though a dependant wrote it again: not one it
+    // kept unwritten, which may be that record.
+    const mine = (f: string): boolean => left?.has(f) === true && !doubted.has(f)
+    if (found.some(added) && found.some((f) => !added(f) && !mine(f))) return true
     const rels = files.filter(added).map((f) => relPosix(node.projectDir, f))
     const wsRels = wsFiles.filter(added).map((f) => relPosix(run.workspaceRoot, f))
     await cleanOutputPaths({
@@ -1035,21 +1049,19 @@ export class OutputGuard {
           .map((a) => globsHold(a.projectDir, args.run.workspaceRoot, a.config.outputs))
           .filter((names) => made.length > 0 && !made.some(names))
     const kept = (f: string): boolean => this.unknown && !others.some((names) => names(f))
-    if (this.unknown)
-      noteDoubted(
-        args,
-        now.filter((f) => kept(f) && !wrote(f)),
-      )
-    const doubted = doubtedOwn(args)
+    // No longer once it went, though a dependant makes it again, or this task wrote it.
+    const was = doubtedOwn(args)
+    const doubted = this.unknown
+      ? new Set(now.filter((f) => kept(f) && !wrote(f)))
+      : stillDoubted(args, (f) => foundAt.has(f) && !wrote(f))
+    if (this.unknown) noteDoubted(args, [...doubted])
     noteOwnFiles(
       args,
       now.filter(
         (f) =>
           wrote(f) ||
           kept(f) ||
-          (doubted.has(f)
-            ? foundAt.has(f) && before?.has(f) === true
-            : before?.has(f) === true || inEntry(f)),
+          (was.has(f) ? doubted.has(f) && before?.has(f) === true : before?.has(f) || inEntry(f)),
       ),
     )
   }
@@ -1897,7 +1909,8 @@ export class OutputGuard {
       const inProject = globsHold(w.projectDir, w.projectDir, {
         files: w.config.outputs?.files ?? [],
       })
-      for (const [abs, was] of lastAdded(run.workspaceRoot, w.id)) {
+      const noted = addedMayGo(run.workspaceRoot, w.id) ? lastAdded(run.workspaceRoot, w.id) : []
+      for (const [abs, was] of noted) {
         const st = heldStat(abs)
         if (st === undefined || addedAs(abs, st) !== was) continue
         if (inProject(abs)) mine.add(relPosix(w.projectDir, abs))
@@ -1959,16 +1972,16 @@ export class OutputGuard {
     // Also one a dependant wrote again since: its row there lies no longer.
     const named = entriesHold(args, node, false)
     const above = notUpstreams(args)
-    // Cleared in part, a tool's record tells of pages that went, here too: once it
-    // wrote again a file no entry or note knew, it clears for itself.
-    const unknown = (this.unknownBefore = takeUnknown(run.workspaceRoot, node.id))
-    const added =
-      unknown?.rewrote === true &&
-      unknown.files.some((f) => existsSync(path.join(run.workspaceRoot, f)))
-        ? () => false
-        : addedLast(args)
+    this.unknownBefore = lastUnknown(run.workspaceRoot, node.id)
+    const added = addedMayGo(run.workspaceRoot, node.id) ? addedLast(args) : () => false
+    dropUnknown(run.workspaceRoot, node.id)
+    // A task above that kept it without writing it cannot tell either.
+    const doubted = (node.addsToOutputsOf ?? []).flatMap((id) => {
+      const up = run.laterWriters?.node(id)
+      return up === undefined ? [] : [doubtedOwn({ ...args, node: up })]
+    })
     const isUnknown = (f: string): boolean =>
-      unsure?.(f) === true && !mine(f) && !named(f) && !added(f)
+      (unsure?.(f) === true || doubted.some((d) => d.has(f))) && !mine(f) && !named(f) && !added(f)
     const owned = (f: string): boolean =>
       upstreams(f) &&
       !(unsure?.(f) === true && mine(f)) &&
@@ -2047,7 +2060,7 @@ export class OutputGuard {
     const lying = this.leftLying()
     if (lying !== undefined)
       return this.unsaved(
-        `${relPosix(this.args.run.workspaceRoot, lying)} ${this.unknown ? 'was there before vx first built here' : 'is of an earlier build: the next one starts clean'}`,
+        `${relPosix(this.args.run.workspaceRoot, lying)} ${this.unknown || this.doubts ? 'was there before vx first built here' : 'is of an earlier build: the next one starts clean'}`,
       )
     if (this.edited !== undefined)
       return this.unsaved(

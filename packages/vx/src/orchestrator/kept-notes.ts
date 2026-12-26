@@ -10,6 +10,7 @@
 import { readFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { fsClockNow, onSourceDisk, runClockDir } from '../memo/index.js'
+import { lstatOrAbsent } from '../util/index.js'
 import type { TaskOutcome } from '../graph/index.js'
 import type { ExecuteArgs } from './execute-task.js'
 import { noteOf, writeNote } from './added-notes.js'
@@ -131,7 +132,7 @@ const doubtOf = (args: ExecuteArgs): string => `${fileOf(args)}.doubt`
 
 /**
  * What a keeper with nothing noted here kept without writing it, a dependant's files
- * perhaps: its entry of that run names them, and says nothing once they went.
+ * perhaps: an entry that names them says nothing of whose they are.
  */
 export function doubtedOwn(args: ExecuteArgs): ReadonlySet<string> {
   try {
@@ -146,6 +147,17 @@ export function noteDoubted(args: ExecuteArgs, files: readonly string[]): void {
   writeNote(doubtOf(args), [
     JSON.stringify(files.map((f) => path.relative(args.run.workspaceRoot, f))),
   ])
+}
+
+/** Drops those `lies` no longer says so of, for later runs too. */
+export function stillDoubted(
+  args: ExecuteArgs,
+  lies: (abs: string) => boolean,
+): ReadonlySet<string> {
+  const was = doubtedOwn(args)
+  const still = new Set([...was].filter((f) => lies(f) && lstatOrAbsent(f) !== undefined))
+  if (still.size < was.size) noteDoubted(args, [...still])
+  return still
 }
 
 const globsOf = (args: ExecuteArgs): string => `${fileOf(args)}.globs`

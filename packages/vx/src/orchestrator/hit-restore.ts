@@ -75,7 +75,14 @@ import {
   noteGone,
 } from './committed-notes.js'
 import { addedAs, lastAdded } from './added-notes.js'
-import { doubtedOwn, lastOwnFiles, noteKept, noteOwnFiles, tookFiles } from './kept-notes.js'
+import {
+  doubtedOwn,
+  lastOwnFiles,
+  noteKept,
+  noteOwnFiles,
+  stillDoubted,
+  tookFiles,
+} from './kept-notes.js'
 import { laidRows } from './laid-rows.js'
 import { entryHolds, isAddersMark, markAdders } from './miss-save.js'
 import { decodeOutputLog } from './output-log.js'
@@ -866,14 +873,14 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
   if (!skipRestore && anyOutputs && taskPolicy(args).keepOutputs) {
     const { cache, workspaceRoot } = args.run
     const rows = cache.memo.loadOutputFilesBatch([hash]).get(hash) ?? []
-    noteOwnFiles(
-      args,
-      rows.map((r) =>
-        r.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
-          ? path.join(workspaceRoot, r.path.slice(WORKSPACE_OUTPUT_PREFIX.length))
-          : path.join(node.projectDir, r.path),
-      ),
+    const laid = rows.map((r) =>
+      r.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
+        ? path.join(workspaceRoot, r.path.slice(WORKSPACE_OUTPUT_PREFIX.length))
+        : path.join(node.projectDir, r.path),
     )
+    noteOwnFiles(args, laid)
+    const own = new Set(laid)
+    stillDoubted(args, (f) => !own.has(f))
   }
   return hitOutcome(restore, !skipRestore && anyOutputs)
 }
