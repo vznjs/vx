@@ -756,11 +756,7 @@ export class OutputGuard {
     // One step made two: the later one may make now what this one made till then.
     const before = this.madeBefore
     const split =
-      before === undefined
-        ? undefined
-        : splitOff(args, () =>
-            before.by === undefined ? this.lastWasAnother() : before.by !== xxh3hex(this.command),
-          )
+      before === undefined ? undefined : splitOff(args, () => this.madeByAnother(before))
     if (before !== undefined && split !== undefined) {
       this.madeBefore = {
         ...before,
@@ -1252,12 +1248,17 @@ export class OutputGuard {
         return last?.made.has(f) === true || !liesAs(f, pre.get(f))
       }),
     )
+    // What an earlier command made and this run left may be a step's that is yet to be declared.
+    const older =
+      last !== undefined &&
+      now.some((f) => last.made.has(f) && liesAs(f, pre.get(f))) &&
+      this.madeByAnother(last)
     dropOwnNotes(this.args)
     noteMade(run.workspaceRoot, node.id, {
       made: own,
       unknown: new Set(now.filter((f) => !own.has(f) && told?.has(f) !== false)),
       running: false,
-      by: xxh3hex(this.command),
+      by: older ? 'several' : xxh3hex(this.command),
     })
   }
 
@@ -1943,6 +1944,10 @@ export class OutputGuard {
     return last !== undefined && entryCommand(this.args.run.cache, last) !== this.command
   }
 
+  private madeByAnother({ by }: Made): boolean {
+    return by === undefined ? this.lastWasAnother() : by !== xxh3hex(this.command)
+  }
+
   private keepFound(stamps: ReadonlyMap<string, OutputStamp>): void {
     if (this.policy.maxAttempts > 1) this.found.keep(stamps.keys())
   }
@@ -2592,7 +2597,16 @@ export class OutputGuard {
     else if (back === undefined && (this.starts?.size ?? 0) > 0)
       gitLeftAlone(this.args.run.workspaceRoot, this.args.node.id)
     const file = this.edited ?? this.late ?? this.moved
-    if (file === undefined) return true
+    if (file === undefined) {
+      const doubted = this.anyones ?? this.unsure
+      if (doubted === undefined) return true
+      warnOf(this.args.log)(
+        `[vx] ${this.args.node.id}: ` +
+          `nothing tells which task made ${relPosix(this.args.run.workspaceRoot, doubted)}` +
+          ' — the result stands, but nothing built on it is saved until the outputs of both are deleted',
+      )
+      return false
+    }
     warnOf(this.args.log)(
       `[vx] ${this.args.node.id}: ` +
         relPosix(this.args.run.workspaceRoot, file) +

@@ -233,7 +233,7 @@ export interface Made {
   readonly unknown: ReadonlySet<string>
   /** Its command had not ended. */
   readonly running: boolean
-  /** A hash of the command that ran (it may hold a secret); undefined in a note taken from another. */
+  /** A hash of the command that ran (it may hold a secret), `several` where files of an earlier one lie; undefined in a note taken from another. */
   readonly by?: string
 }
 

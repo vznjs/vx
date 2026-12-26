@@ -72,3 +72,60 @@ it(
   },
   TIMEOUT,
 )
+
+const use = `use: { dependsOn: ['gz'], exec: { command: 'mkdir -p out; ls dist > out/all' },
+  inputs: { files: ['src/**'] }, outputs: { files: ['out/**'] }, cache: true }`
+
+it(
+  'nor what is built on them behind an uncached task, and what is built on known ones is',
+  async () => {
+    const inner = `mkdir -p dist/js; for f in lib/*; do cmp -s $f dist/js/$(basename $f) || cp $f dist/js/; done; for f in dist/js/*; do [ -e lib/$(basename $f) ] || rm -f $f; done`
+    const zip = 'for f in dist/js/*; do cat $f src/one > dist/$(basename $f).gz; done'
+    await start(`{ ${js(inner).replace('dist/**', 'dist/js/**')},
+      ${gz.replace(GZIP, () => zip).replace(', cache: true', '')}, ${use} }`)
+    for (const text of ['b1', 'b2', 'b3']) {
+      await src('one', text)
+      expect(await build('use')).not.toContain('not saved')
+    }
+    await rm(path.join(root, '.vx/cache'), { recursive: true })
+    await rm(path.join(app, 'lib/y'))
+    expect(await build('use')).toContain('nothing built on it is saved')
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await build('use')
+    expect(await readFile(path.join(app, 'out/all'), 'utf8')).toBe('js\nx.gz\n')
+  },
+  TIMEOUT,
+)
+
+it(
+  'an uncached step cut short in one build and joined by the second half in the next',
+  async () => {
+    const one = js(`${COMPILE}; ${GZIP}`)
+    const all = (first: string, more: string): string =>
+      `{ ${first}, ${more}last: { dependsOn: ['${more === '' ? 'js' : 'gz'}'], exec: { command: 'cat src/two > dist/index' },
+      inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true } }`
+    await start(all(one, ''))
+    await build('last')
+    const config = path.join(app, 'vx.config.mjs')
+    const was = await readFile(config, 'utf8')
+    const change = async (to: string): Promise<void> => {
+      await writeFile(
+        config,
+        was.replace(all(one, ''), () => to),
+      )
+      expect((await vx(root, ['lock'])).code).toBe(0)
+    }
+    await change(all(js(COMPILE), ''))
+    await build('last')
+    await build('last')
+    await change(all(js(COMPILE), `${gz}, `))
+    await rm(path.join(app, 'lib/y'))
+    expect(await build('last')).toContain('2 not saved')
+    await rm(path.join(app, 'dist'), { recursive: true })
+    for (let i = 0; i < 2; i++) {
+      expect(await build('last')).not.toContain('not saved')
+      expect(dist()).toEqual(['index', 'x', 'x.gz'])
+    }
+  },
+  TIMEOUT,
+)
