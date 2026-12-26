@@ -1508,6 +1508,8 @@ it.each([
     await writeFile(path.join(root, 'pin'), '1')
     commit()
     gitIn(root)('branch', '-M', 'main')
+    // Past the window in which the folders just made read as changed under the step's key.
+    await Bun.sleep(2 * FILE_HASH_RACY_MS)
     const statusOf = async (): Promise<string | undefined> =>
       (await runTask('build')).outcomes.find((o) => o.node.id === 'app#build')?.status
     expect(await statusOf()).toBe('success')
