@@ -672,8 +672,6 @@ export class OutputGuard {
       )
     }
     if (attempt > 1) this.found.putRightsBack()
-    // Told from what this task adds (`noteOwn`), where nothing above stamped them.
-    if (additive && !stamps && attempt === 1) this.foundAt = await this.changeTimes()
     if (attempt === 1) {
       this.starts = await this.committedStarts(clean, held, laid)
       noteRunning(args.run.workspaceRoot, node.id, this.starts)
@@ -903,8 +901,8 @@ export class OutputGuard {
     if ((node.outputsAddedToBy?.length ?? 0) === 0 || node.config.cache !== true) return false
     const adders = run.overlapping?.get(node.id) ?? []
     if (adders.length === 0) return false
-    this.foundAt = await this.changeTimes()
-    const all = [...this.foundAt.keys()]
+    const all = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
+    this.foundAt = new Map(all.map((f) => [f, lstatOrAbsent(f)?.ctimeMs]))
     const own = entriesHold(args, node)
     const theirs = adders.filter((a) => a.config.cache === true).map((a) => entriesHold(args, a))
     const left = lastOwnFiles(args)
@@ -986,13 +984,8 @@ export class OutputGuard {
     })
   }
 
-  /** The outputs the command is to find, by change time, where no stamp holds them. */
+  /** The outputs `unknownFound` met, by change time. */
   private foundAt: ReadonlyMap<string, number | undefined> | undefined
-
-  private async changeTimes(): Promise<Map<string, number | undefined>> {
-    const all = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
-    return new Map(all.map((f) => [f, lstatOrAbsent(f)?.ctimeMs]))
-  }
 
   /** After a keeper's command: the files that are its own, made under it or its own before. */
   async noteOwn(): Promise<void> {
