@@ -66,6 +66,7 @@ import {
   isLiteralPattern,
   LAID_DATE_S,
   literalPath,
+  layWhere,
   lstatOrAbsent,
   normalizeGlob,
   outputExcluded,
@@ -1268,7 +1269,7 @@ export class OutputGuard {
       if (blobs.has(abs)) continue
       // Staged since the key was taken, git's index names another version.
       if (git?.isFiltered(abs) === false && !hasStart(root, abs)) blobs.set(abs, id)
-      else if (mayWrite(abs)) layStart(root, abs)
+      else layWhere(abs, mayWrite, (was) => layStart(root, abs, was))
     }
     writeIndexBlobs(blobs, mayWrite)
     if (attempt > 1) this.found.laidAgain(held.keys())

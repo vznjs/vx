@@ -1,8 +1,18 @@
 import { constants } from 'node:os'
-import { lstatSync, readlinkSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs'
+import {
+  lstatSync,
+  readlinkSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  type Stats,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { lstat, mkdir, open, readFile, rename, rm, unlink } from 'node:fs/promises'
 import path from 'node:path'
 import { UserError } from './errors.js'
+import { lstatOrAbsent } from './real-path.js'
 import { STOP_CODES, startedIgnoring } from './hangup.js'
 import { claimExitForSignal, dieOf } from './settle.js'
 
@@ -361,4 +371,44 @@ export async function renameOver(from: string, to: string): Promise<void> {
     }
   }
   await rename(from, to)
+}
+
+/**
+ * Puts `temp` in the place of `at`, unless `at` is no longer the file `was`
+ * says: false then, and `at` stays as it is. The two are swapped and the one
+ * that came out is looked at: a save between a look and a rename was gone.
+ */
+export function replaceSeen(temp: string, at: string, was: Stats | undefined): boolean {
+  const same = (st: Stats | undefined): boolean =>
+    st?.ino === was?.ino && st?.size === was?.size && st?.mtimeMs === was?.mtimeMs
+  if (was?.isDirectory() === false && exchanged(at, temp)) {
+    if (same(lstatOrAbsent(temp))) {
+      rmSync(temp, { force: true })
+      return true
+    }
+    if (exchanged(at, temp)) rmSync(temp, { force: true })
+    else renameSync(temp, at)
+    return false
+  }
+  if (!same(lstatOrAbsent(at))) {
+    rmSync(temp, { force: true })
+    return false
+  }
+  renameSync(temp, at)
+  return true
+}
+
+/**
+ * Lays a file over `at` where `may` allows it. `lay` answers `replaceSeen`: for
+ * one saved in between `may` is asked again, and says whose it is.
+ */
+export function layWhere(
+  at: string,
+  may: (at: string) => boolean,
+  lay: (was: Stats | undefined) => boolean,
+): void {
+  for (let tries = 3; tries > 0; tries--) {
+    const was = lstatOrAbsent(at)
+    if (!may(at) || lay(was)) return
+  }
 }

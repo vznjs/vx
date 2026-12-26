@@ -215,9 +215,11 @@ export {
   IGNORE_ALL,
   ignoreDir,
   type PendingWrite,
+  layWhere,
   refuseSymlink,
   renameNew,
   renameOver,
+  replaceSeen,
   writeAllOrNone,
   writeNoFollow,
 } from './write-file.js'
