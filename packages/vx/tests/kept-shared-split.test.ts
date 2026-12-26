@@ -3,6 +3,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { app, dist, removeEach, root, setUp, src, TIMEOUT } from './helpers/kept-shared-dist.js'
+import { gitIn } from './helpers/workspace.js'
 import { vx } from './helpers/vx.js'
 
 removeEach()
@@ -135,6 +136,11 @@ it(
   async () => {
     const one = `{ ${js(`${COMPILE}; ${GZIP}`)}, ${use.replace("'gz'", "'js'")} }`
     await start(one)
+    // One git holds is no task's to tell, and stays when the pages are deleted.
+    await mkdir(path.join(app, 'dist'))
+    await writeFile(path.join(app, 'dist/.gitkeep'), '')
+    gitIn(root)('add', '-f', 'packages/app/dist/.gitkeep')
+    gitIn(root)('commit', '-q', '-m', 'keep')
     await build('use')
     const config = path.join(app, 'vx.config.mjs')
     const was = await readFile(config, 'utf8')
@@ -148,7 +154,7 @@ it(
       await src('one', text)
       expect(await build('use')).toContain('nothing built on it is saved')
     }
-    await rm(path.join(app, 'dist'), { recursive: true })
+    for (const f of dist()) if (f !== '.gitkeep') await rm(path.join(app, 'dist', f))
     for (const text of ['b0', 'b1', 'b2']) {
       await src('one', text)
       expect(await build('use')).not.toContain('saved')
@@ -158,9 +164,9 @@ it(
   TIMEOUT,
 )
 
-it(
-  'an uncached step made two inside the script it runs, its command line unchanged',
-  async () => {
+it.each([undefined, 'a page that came at once'])(
+  'an uncached step made two inside the script it runs, its command line unchanged: %s',
+  async (how) => {
     const first = js('sh build.sh')
     await start(`{ ${first} }`)
     const script = path.join(app, 'build.sh')
@@ -175,15 +181,33 @@ it(
     )
     expect((await vx(root, ['lock'])).code).toBe(0)
     await writeFile(script, COMPILE)
-    await src('one', 'b1')
+    // A page that came in the same run: those of the others lie there still, unsaved.
+    if (how !== undefined) await writeFile(path.join(app, 'lib/z'), 'z0\n')
+    else await src('one', 'b1')
     expect(await build('gz')).toContain('1 not saved')
     await rm(path.join(app, 'lib/y'))
     expect(await build('gz')).toContain('1 not saved')
     await rm(path.join(app, 'dist'), { recursive: true })
     for (let i = 0; i < 2; i++) {
       expect(await build('gz')).not.toContain('not saved')
-      expect(dist()).toEqual(['x', 'x.gz'])
+      expect(dist()).toEqual(how === undefined ? ['x', 'x.gz'] : ['x', 'x.gz', 'z', 'z.gz'])
     }
+  },
+  TIMEOUT,
+)
+
+it(
+  'a step behind one that keeps its outputs is saved at once in a fresh checkout',
+  async () => {
+    const own = (name: string, on: string, more: string): string =>
+      `${name}: { dependsOn: ['${on}'], exec: { command: 'cat src/one > dist/${name}' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['dist/**']${more} }`
+    const mid = own('mid', 'js', ', clean: false }')
+    await start(`{ ${js(COMPILE)}, ${mid}, ${own('last', 'mid', ' }, cache: true')} }`)
+    expect(await build('last')).not.toContain('not saved')
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await build('last')
+    expect(dist()).toEqual(['last', 'mid', 'x', 'y'])
   },
   TIMEOUT,
 )

@@ -764,7 +764,8 @@ export class OutputGuard {
         unknown: new Set([...before.unknown, ...[...before.made].filter(split)]),
       }
       // What is built on them is not saved, while they lie there (`outputsAreItsOwn`).
-      noteDoubted(args, [...new Set([...doubtedOwn(args), ...[...before.made].filter(split)])])
+      const either = [...before.made].filter((f) => split(f) && !this.committed(f))
+      noteDoubted(args, [...new Set([...doubtedOwn(args), ...either])])
       // Nor does the note on what it wrote tell of them.
       const laid = [...lastLaid(args.run.workspaceRoot, node.id)].filter(([f]) => !split(f))
       noteLaid(args.run.workspaceRoot, node.id, new Map(laid))
@@ -786,7 +787,10 @@ export class OutputGuard {
       // Of another command: one step made two, as above.
       if (ranAlone === 'another') {
         const either = splitOff(args, () => true)
-        noteDoubted(args, either === undefined ? [] : made.filter(either))
+        noteDoubted(
+          args,
+          either === undefined ? [] : made.filter((f) => either(f) && !this.committed(f)),
+        )
       } else {
         this.madeBefore = { made: new Set(made), unknown: new Set(), running: false }
         const laid = made.flatMap((f): [string, string][] => {
@@ -1948,12 +1952,17 @@ export class OutputGuard {
     )
   }
 
+  /** One git holds stays there whatever the user deletes. */
+  private committed(abs: string): boolean {
+    return this.cleanArgs.committed(abs) || this.wsCleanArgs.committed(abs)
+  }
+
   private firstDoubted: boolean | undefined
   /**
    * After the first run of a task that adds to a keeper's outputs: whether that one may have done
    * this task's work till now (one step made two, inside a script perhaps, where no command tells).
    * Its files lay there before the run, the keeper left them, and this task wrote one of them
-   * again, or found nothing to write at all.
+   * again, or found nothing to write at all. On another machine it finds none of them.
    */
   private async doubtFirst(): Promise<boolean> {
     if (this.firstDoubted !== undefined) return this.firstDoubted
@@ -1962,6 +1971,7 @@ export class OutputGuard {
     const start = new Map([...(this.stampedBefore ?? []), ...(this.wsStampedBefore ?? [])])
     if (
       start.size === 0 ||
+      !isLocalExecutor(this.args.executor) ||
       hasAdded(run.workspaceRoot, node.id) ||
       taskEntryHashes(run.cache, node.id).length > 0
     )
@@ -1973,20 +1983,22 @@ export class OutputGuard {
         ? []
         : [pre]
     })
-    // One git holds stays there whatever the user deletes.
-    const committed = (f: string): boolean =>
-      this.cleanArgs.committed(f) || this.wsCleanArgs.committed(f)
-    const old = [...start].filter(
+    const found = [...start].filter(([f]) => !this.committed(f))
+    const startedMs = onSourceDisk(run.runStartedAtMs)
+    const old = found.filter(
       ([f, st]) =>
-        !committed(f) &&
+        // Not one a task above made, or a hit laid, in this run.
+        st.ctimeMs + stampGrainMs(st.ctimeMs) < startedMs &&
         lay.some((pre) => {
           const was = pre.get(f)
           return was !== undefined && was.ino === st.ino && was.ctimeMs === st.ctimeMs
         }),
     )
-    if (old.length === 0) return false
+    if (lay.length === 0 || old.length === 0) return false
     const over = old.find(([f, st]) => !liesAs(f, st))
-    if (over === undefined) {
+    // A new file tells of new work only where the keeper wrote nothing: else it may be of a
+    // page that came now, with those of the others left as the keeper made them.
+    if (over === undefined && old.length === found.length) {
       const now = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
       if (now.some((f) => !start.has(f) || !liesAs(f, start.get(f)))) return false
     }
