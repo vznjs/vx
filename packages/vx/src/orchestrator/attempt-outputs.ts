@@ -47,6 +47,7 @@ import {
 } from '../cache/index.js'
 import {
   fsClockNow,
+  onSourceDisk,
   runClockDir,
   stampGrainMs,
   LINK_MODE,
@@ -1287,9 +1288,10 @@ export class OutputGuard {
     const { node, run } = this.args
     const { gitFilesCache: git, keyedTasks, workspaceRoot } = run
     // What an uncached task's dependants fold of it was taken as the run began.
-    const keyedMs =
+    const keyedMs = onSourceDisk(
       (node.config.cache === true ? keyedTasks?.keyedMs(node.id) : keyedTasks?.keysFromMs) ??
-      Infinity
+        Infinity,
+    )
     const since =
       Math.max(st.mtimeMs, st.birthtimeMs) >= keyedMs ||
       // Both whole: a copy that keeps its date has a whole one anywhere.
@@ -1364,7 +1366,7 @@ export class OutputGuard {
       const back =
         keyed === undefined &&
         laid?.(abs) !== true &&
-        st.ctimeMs + stampGrainMs(st.ctimeMs) >= run.runStartedAtMs &&
+        st.ctimeMs + stampGrainMs(st.ctimeMs) >= onSourceDisk(run.runStartedAtMs) &&
         noteAt(run.workspaceRoot, abs, st) === undefined
           ? noteOfBytes(
               run.workspaceRoot,
@@ -1742,7 +1744,7 @@ export class OutputGuard {
         group.was,
         group.found,
         repo === workspaceRoot ? moved : () => true,
-        runStartedAtMs,
+        onSourceDisk(runStartedAtMs),
       ),
     )
   }
@@ -2244,7 +2246,7 @@ export class OutputGuard {
       const oid = oids.get(abs) ?? (await cache.memo.hashFile(abs).catch(() => undefined))
       if (oid !== undefined) oids.set(abs, oid)
     }
-    return [...ofACommit(workspaceRoot, oids, runStartedAtMs)]
+    return [...ofACommit(workspaceRoot, oids, onSourceDisk(runStartedAtMs))]
   }
 
   /**
@@ -2339,7 +2341,7 @@ export class OutputGuard {
       const theirs = ofACommit(
         run.workspaceRoot,
         new Map([...staged].map((abs) => [abs, added.get(abs)!])),
-        run.runStartedAtMs,
+        onSourceDisk(run.runStartedAtMs),
       )
       for (const abs of staged) if (!theirs.has(abs)) out.delete(abs)
     }
@@ -2375,7 +2377,7 @@ export class OutputGuard {
     if (sure.length === 0) return new Set()
     const recorded = await recordedByGit(workspaceRoot, sure)
     const oids = new Map([...recorded].map(([abs, { oid }]) => [abs, oid]))
-    return ofACommit(workspaceRoot, oids, runStartedAtMs)
+    return ofACommit(workspaceRoot, oids, onSourceDisk(runStartedAtMs))
   }
 
   private watchIndex(): void {

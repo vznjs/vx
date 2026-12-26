@@ -188,3 +188,63 @@ describe('racyWindowMs', () => {
     expect(racyWindowMs(1_700_000_000_007, 50)).toBe(50)
   })
 })
+
+// What a run's own moments (its start, its keys) are held to is the disk's date of a save.
+describe('a disk whose clock is behind', () => {
+  it(
+    'a page saved again while its cached build waits is kept',
+    async () => {
+      const page = path.join(root, 'packages/lib/dist/page.md')
+      await addProject(root, 'a', {
+        config: `export default { tasks: { build: { inputs: { files: ['none'] },
+          exec: { command: 'touch ../../on; until [ -e ../../go ]; do sleep 0.02; done' } } } }`,
+      })
+      await addProject(root, 'lib', {
+        files: { src: '1\n', 'dist/page.md': 'page\n', 'dist/out': '1\n' },
+        config: `export default { tasks: { build: { exec: { command: 'cp src dist/out' },
+          inputs: { files: ['src'] }, outputs: { files: ['dist/**'] }, cache: true } } }`,
+      })
+      await writeFile(path.join(root, '.gitignore'), '.vx/cache\non\ngo\n')
+      gitIn(root)('add', '-A')
+      gitIn(root)('commit', '-q', '-m', 'fixture')
+      lagBy(LAG_MS)
+      const build = (): Promise<RunSummary> =>
+        run({ cwd: root, tasks: ['a#build', 'lib#build'], concurrency: 1, log: logger })
+      await writeFile(page, 'page\nfirst\n')
+      await writeFile(path.join(root, 'go'), '')
+      await build()
+      expect(statusOf(await build(), 'lib#build')).toBe('cache-hit')
+      await rm(path.join(root, 'go'))
+      await rm(path.join(root, 'on'))
+      const waiting = build()
+      await reached(path.join(root, 'on'))
+      await writeFile(page, 'page\nfirst\nsecond\n')
+      await writeFile(path.join(root, 'go'), '')
+      await waiting
+      expect(await readFile(page, 'utf8')).toBe('page\nfirst\nsecond\n')
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'a tool that goes by dates builds an edit made right after a hit',
+    async () => {
+      const dir = await addProject(root, 'app', {
+        files: { src: '1\n', '.gitignore': 'dist\n' },
+        config: `export default { tasks: { build: {
+          exec: { command: 'mkdir -p dist; if [ ! dist/out -nt src ]; then cp src dist/out; fi' },
+          inputs: { files: ['src'] }, outputs: { files: ['dist/**'], clean: false }, cache: true } } }`,
+      })
+      gitIn(root)('add', '-A')
+      gitIn(root)('commit', '-q', '-m', 'fixture')
+      lagBy(LAG_MS)
+      await runTask('build')
+      await rm(path.join(dir, 'dist'), { recursive: true })
+      expect(statusOf(await runTask('build'), 'app#build')).toBe('cache-hit')
+      await writeFile(path.join(dir, 'src'), '2\n')
+      await runTask('build')
+      expect(await readFile(path.join(dir, 'dist/out'), 'utf8')).toBe('2\n')
+    },
+    TIMEOUT,
+  )
+})

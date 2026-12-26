@@ -17,6 +17,7 @@ export {
   fsClockNow,
   measureFsClockLag,
   noticeClockStep,
+  onSourceDisk,
   writtenSince,
   racyWindowMs,
   stampGrainMs,

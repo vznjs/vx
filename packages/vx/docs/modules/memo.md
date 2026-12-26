@@ -212,6 +212,10 @@ export function racyWindowMs(stampMs: number, windowMs: number): number
 // a test to simulate a lagging file system.
 export function measureFsClockLag(dir: string, workspaceDir?: string): void
 export function setFsClockLag(lagMs: number): void
+// A moment of this process as the sources' disk dates a write made then, by how
+// far apart the two clocks were at the measure: when the run began, when a key was
+// taken, and the date a hit's files get are held to file times through it.
+export function onSourceDisk(ms: number): number
 // Before each re-check: a machine clock set back since the measure (NTP, a VM
 // resumed) widens every window by the step, so the bytes decide.
 export function noticeClockStep(): void

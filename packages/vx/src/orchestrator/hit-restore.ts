@@ -31,6 +31,7 @@ import {
   type OutputFileRow,
   WORKSPACE_OUTPUT_PREFIX,
   stampGrainMs,
+  onSourceDisk,
   FS_CLOCK_TICK_MS,
 } from '../memo/index.js'
 import {
@@ -1008,7 +1009,8 @@ interface RanBefore {
  */
 export function ranBefore(args: ExecuteArgs): RanBefore[] {
   const out: RanBefore[] = []
-  const toWall = (ns: bigint): number => args.run.runStartedAtMs + Number(ns) / 1e6
+  const from = onSourceDisk(args.run.runStartedAtMs)
+  const toWall = (ns: bigint): number => from + Number(ns) / 1e6
   const seen = new Set<string>()
   const visit = (outcomes: readonly TaskOutcome[]): void => {
     for (const o of outcomes) {
@@ -1062,14 +1064,15 @@ function changedSince(args: ExecuteArgs, files: readonly string[]): string | und
   const theirs = wroteBefore(args)
   const maybeTheirs = wroteBefore(args, true)
   // Edited before the run and saved once more since: the key names the first edit.
+  const startedMs = onSourceDisk(args.run.runStartedAtMs)
   const again = files.find((abs) => {
     if (git.cleanAtListing(abs) !== undefined) return false
     const st = heldStat(abs)
     return (
       st !== undefined &&
-      (st.ctimeMs >= args.run.runStartedAtMs ||
+      (st.ctimeMs >= startedMs ||
         // Of the run's first second: saved before it, or since.
-        (st.ctimeMs + stampGrainMs(st.ctimeMs) >= args.run.runStartedAtMs &&
+        (st.ctimeMs + stampGrainMs(st.ctimeMs) >= startedMs &&
           !asFirstSeen(git, workspaceRoot, abs) &&
           !maybeTheirs(st))) &&
       !theirs(st) &&
@@ -1154,7 +1157,7 @@ function datedAt(args: ExecuteArgs): { datedAt?: number } {
       (keyedTasks?.keysFromMs ?? Infinity) - 1,
       (gitFilesCache?.enumeratedAtMs ?? Infinity) - 1,
     )
-    datesOf.set(args.run, (dates = { at, late: new Set() }))
+    datesOf.set(args.run, (dates = { at: onSourceDisk(at), late: new Set() }))
   }
   const { at, late } = dates
   // A hit restored before its dependencies ended has none of them yet.

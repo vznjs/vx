@@ -29,6 +29,8 @@ import { timesMayMove } from './share-bytes.js'
 export const FS_CLOCK_TICK_MS = 20
 
 let lagMs = 0
+/** How far the clock of the sources' disk is from this process's, either way (`onSourceDisk`). */
+let sourceOffsetMs = 0
 /** When the lag was measured, on both clocks (`noticeClockStep`). */
 let base: { wall: number; mono: number } | undefined
 
@@ -185,14 +187,20 @@ export function measureFsClockLag(dir: string, workspaceDir?: string): void {
   } catch {
     // unmeasured below: no lag, as before
   }
-  const at = stampIn(dir)
-  if (at !== undefined) ms = behind(at)
+  const measure = (at: string): void => {
+    const from = Date.now()
+    const stamp = stampIn(at)
+    sourceOffsetMs = 0
+    if (stamp === undefined) return
+    ms = Math.max(ms, behind(stamp))
+    // Outside the moment it took, however long a busy machine made that.
+    const off = stamp - Math.min(Math.max(stamp, from), Date.now())
+    sourceOffsetMs = Math.abs(off) > FS_CLOCK_TICK_MS + stampGrainMs(stamp) ? off : 0
+  }
+  measure(dir)
   // A cache dir on another file system (`cache.dir`, `VX_CACHE_DIR`) says
   // nothing of the clock that stamps the sources: ask theirs too.
-  if (workspaceDir !== undefined && otherDevice(dir, workspaceDir)) {
-    const there = stampIn(workspaceDir)
-    if (there !== undefined) ms = Math.max(ms, behind(there))
-  }
+  if (workspaceDir !== undefined && otherDevice(dir, workspaceDir)) measure(workspaceDir)
   setFsClockLag(ms)
   stamps.clear()
   base = { wall: Date.now(), mono: performance.now() }
@@ -207,6 +215,13 @@ function behind(at: number): number {
   const ms = Date.now() - at
   return ms - stampGrainMs(at) > FS_CLOCK_TICK_MS ? ms : 0
 }
+
+/**
+ * A moment of this process as the sources' disk dates a write made then, by how
+ * far the two clocks were apart as the run began: on a network share a few seconds
+ * behind, a page saved during a run read as older than the run.
+ */
+export const onSourceDisk = (ms: number): number => ms + sourceOffsetMs
 
 function otherDevice(a: string, b: string): boolean {
   try {
