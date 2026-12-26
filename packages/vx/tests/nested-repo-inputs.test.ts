@@ -18,11 +18,14 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { GitFilesCache, populateGitFilesCache } from '../src/cache/git-inputs.js'
 import { addedInput, resolveInputs } from '../src/cache/inputs.js'
+import type { Logger } from '../src/report/index.js'
 import { writeLocalWorkspace } from './helpers/local-workspace.js'
 import { BIN } from './helpers/vx.js'
-import { git, gitInit } from './helpers/workspace.js'
+import { run } from './helpers/orchestrator.js'
+import { addProject, git, gitInit, gitInitCommit, makeWorkspace } from './helpers/workspace.js'
 
 const TIMEOUT = 60_000
+const silent = new Proxy({}, { get: () => () => undefined }) as Logger
 const CLI = path.join(import.meta.dir, 'helpers', 'vx-locked.ts')
 
 function initRepo(dir: string): void {
@@ -418,3 +421,58 @@ it.each([
   },
   TIMEOUT,
 )
+
+// A step that fetches a repository into the package ended before the build's key was
+// taken, but git was asked what moved since the run began: never saved on a fresh
+// CI checkout.
+describe('a build behind a step that checks out a repository', () => {
+  let root: string
+  let vendor: string
+  beforeEach(async () => {
+    root = await makeWorkspace({ prefix: 'vx-fetched-repo-' })
+    vendor = path.join(root, 'packages/app/vendor')
+  })
+  afterEach(() => rm(root, { recursive: true, force: true }))
+
+  async function builds(command: string): Promise<(string | undefined)[]> {
+    const dir = await addProject(root, 'app', {
+      config: `export default { tasks: {
+        get: { exec: { command: 'git -C vendor checkout -q v2; sleep 0.1' }, inputs: { files: ['src'] } },
+        build: { dependsOn: ['get'], cache: true, exec: { command: ${JSON.stringify(command)} },
+          inputs: { files: ['vendor/**'] }, outputs: { files: ['dist/**'] } } } }`,
+      files: { src: '1', '.gitignore': 'dist\n', 'vendor/f': 'v1\n' },
+    })
+    gitInit(vendor)
+    git(vendor, 'add', '-A')
+    git(vendor, 'commit', '-qm', 'v1')
+    git(vendor, 'tag', 'v1')
+    await Bun.write(path.join(vendor, 'g'), 'v2\n')
+    git(vendor, 'add', '-A')
+    git(vendor, 'commit', '-qm', 'v2')
+    git(vendor, 'tag', 'v2')
+    git(vendor, 'checkout', '-q', 'v1')
+    await gitInitCommit(root)
+    const statuses = []
+    for (let i = 0; i < 2; i++) {
+      const r = await run({ cwd: root, tasks: ['build'], log: silent, handleSignals: false })
+      expect(r.ok).toBe(true)
+      statuses.push(r.outcomes.find((o) => o.node.id === 'app#build')?.status)
+      expect(await readFile(path.join(dir, 'dist/o'), 'utf8')).toBe('v1\nv2\n')
+      // As a fresh checkout has it.
+      git(vendor, 'checkout', '-q', 'v1')
+    }
+    return statuses
+  }
+
+  it('is saved in the run that checks it out', async () => {
+    expect(await builds('mkdir -p dist; cat vendor/* > dist/o')).toEqual(['success', 'cache-hit'])
+  })
+
+  it('is not saved when git switches there and back during it', async () => {
+    const away = 'git -C vendor checkout -q v1; git -C vendor checkout -q v2'
+    expect(await builds(`mkdir -p dist; ${away}; cat vendor/* > dist/o`)).toEqual([
+      'success',
+      'success',
+    ])
+  })
+})

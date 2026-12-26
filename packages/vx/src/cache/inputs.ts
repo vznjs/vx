@@ -4275,6 +4275,7 @@ export interface InputListing {
         | 'knownNew'
         | 'noteNew'
         | 'switchedSince'
+        | 'switchedSinceKey'
         | 'submoduleSwitchedSince'
       >
     | undefined
@@ -4419,9 +4420,11 @@ export function addedInput(
   skip: (abs: string) => boolean = () => false,
   /** A folder that moved just now is named, though nothing in it is new. */
   anyMove = false,
+  /** When the key was taken, where the listing is older. */
+  keyedAt = listedAt,
 ): string | undefined {
   for (const l of listings) {
-    const found = addedTo(l, keyFiles, listedAt, quick, skip, anyMove)
+    const found = addedTo(l, keyFiles, listedAt, quick, skip, anyMove, keyedAt)
     if (found !== undefined) return found
   }
   return undefined
@@ -4461,6 +4464,7 @@ function addedTo(
   quick: boolean,
   skip: (abs: string) => boolean,
   anyMove: boolean,
+  keyedAt: number,
 ): string | undefined {
   const candidates: string[] = []
   for (const lit of l.literals) {
@@ -4549,7 +4553,7 @@ function addedTo(
   // A name that came and went: a tool's own temp file as a rule, but a file
   // of the other branch when git switched there and back.
   const cameAndWent = (): string | undefined =>
-    goneFrom ?? movedDirs.find((dir) => l.git?.switchedSince(listedAt, dir) === true)
+    goneFrom ?? movedDirs.find((dir) => l.git?.switchedSinceKey(listedAt, dir, keyedAt) === true)
   if (!candidates.some((c) => mayHoldNew(l, c, keyFiles, skip))) return cameAndWent()
   const added = (rel: string): string | undefined => {
     if (isInstalledPath(rel) || l.nested(rel)) return undefined

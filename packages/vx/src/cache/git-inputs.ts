@@ -1261,10 +1261,19 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    * ctime. `HEAD`'s log has a line for every move; a commit's writes no file.
    */
   switchedSince(sinceMs: number, dir: string): boolean {
+    return this.switchedSinceKey(sinceMs, dir, sinceMs)
+  }
+
+  /**
+   * `switchedSince`, for a key taken at `keyedMs`: a repository of its own at
+   * `dir` is asked since then. A task before may have cloned it or checked it
+   * out, and the key was taken of what that left.
+   */
+  switchedSinceKey(sinceMs: number, dir: string, keyedMs: number): boolean {
     const { marks } = this
     if (marks === undefined) return false
     const nested = nestedRepoOf(dir, marks.root)
-    if (nested !== undefined && headMovedIn(nested, sinceMs)) return true
+    if (nested !== undefined && headMovedIn(nested, keyedMs)) return true
     const size = marks.tables ? -1 : sizeOf(marks.log)
     let at: number | string = size
     if (marks.size < 0 || size < marks.size) {
