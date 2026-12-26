@@ -13,7 +13,7 @@ import { fsClockNow, onSourceDisk, runClockDir } from '../memo/index.js'
 import { lstatOrAbsent } from '../util/index.js'
 import type { TaskOutcome } from '../graph/index.js'
 import type { ExecuteArgs } from './execute-task.js'
-import { lastMade, noteOf, writeNote } from './added-notes.js'
+import { forgetMade, lastMade, noteOf, writeNote } from './added-notes.js'
 import { backdateOutputs } from './input-recheck.js'
 import { laidRows } from './laid-rows.js'
 import { taskPolicy } from './task-policy.js'
@@ -128,6 +128,11 @@ function madeUncached(args: ExecuteArgs): ReadonlySet<string> | undefined {
   return last === undefined || last.running || last.unknown.size > 0 ? undefined : last.made
 }
 
+/** After a run or hit of a task that is cached or cleans: what it made since is not in the note of its uncached ones. */
+export function dropMade(args: ExecuteArgs): void {
+  forgetMade(args.run.workspaceRoot, args.node.id)
+}
+
 /** After a keeper's run that was not cached: the notes of its last cached one tell of older files. */
 export function dropOwnNotes(args: ExecuteArgs): void {
   for (const note of [ownOf(args), endOf(args)]) rmSync(note, { force: true })
@@ -137,6 +142,7 @@ export function noteOwnFiles(args: ExecuteArgs, files: readonly string[]): void 
   writeNote(ownOf(args), [
     JSON.stringify(files.map((f) => path.relative(args.run.workspaceRoot, f))),
   ])
+  dropMade(args)
 }
 
 const doubtOf = (args: ExecuteArgs): string => `${fileOf(args)}.doubt`

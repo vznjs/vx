@@ -207,6 +207,10 @@ export function lastMade(root: string, taskId: string): Made | undefined {
   }
 }
 
+export function forgetMade(root: string, taskId: string): void {
+  rmSync(madeOf(root, taskId), { force: true })
+}
+
 export function noteMade(root: string, taskId: string, { made, unknown, running }: Made): void {
   const rels = (files: ReadonlySet<string>): string[] =>
     [...files].map((f) => path.relative(root, f))
