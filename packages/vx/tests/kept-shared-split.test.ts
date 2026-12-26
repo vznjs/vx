@@ -293,3 +293,60 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'an old page of a cached step that did the later one’s work for a while',
+  async () => {
+    const clean = `${GZIP}; for f in dist/*.gz; do [ -e \${f%.gz} ] || rm -f $f; done`
+    const cached = (command: string): string => js(command).replace(/ }$/, ', cache: true }')
+    const two = `{ ${cached(COMPILE)}, ${gz.replace(GZIP, () => clean)} }`
+    await start(two)
+    await build('gz')
+    const config = path.join(app, 'vx.config.mjs')
+    const was = await readFile(config, 'utf8')
+    const change = async (text: string): Promise<void> => {
+      await writeFile(config, text)
+      expect((await vx(root, ['lock'])).code).toBe(0)
+    }
+    await change(was.replace(two, () => `{ ${cached(`${COMPILE}; ${clean}`)} }`))
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await build('js')
+    await change(was)
+    await rm(path.join(app, 'lib/y'))
+    expect(await build('gz')).toContain('2 not saved')
+    await rm(path.join(app, 'dist'), { recursive: true })
+    for (let i = 0; i < 3; i++) {
+      expect(await build('gz')).not.toContain('not saved')
+      expect(dist()).toEqual(['x', 'x.gz'])
+    }
+  },
+  TIMEOUT,
+)
+
+it(
+  'a new step whose first run fails leaves no doubt on the cached one before it',
+  async () => {
+    const first = js(COMPILE).replace(/ }$/, ', cache: true }')
+    await start(`{ ${first} }`)
+    await build('js')
+    const config = path.join(app, 'vx.config.mjs')
+    const was = await readFile(config, 'utf8')
+    const change = async (command: string): Promise<void> => {
+      const own = `own: { dependsOn: ['js'], exec: { command: '${command}' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true }`
+      await writeFile(
+        config,
+        was.replace(`{ ${first} }`, () => `{ ${first}, ${own} }`),
+      )
+      expect((await vx(root, ['lock'])).code).toBe(0)
+    }
+    await change('exit 3')
+    await writeFile(path.join(app, 'lib/x'), 'x1\n')
+    expect((await vx(root, ['run', 'packages/app#own'])).code).toBe(1)
+    await change('cat src/one > dist/own')
+    await build('own')
+    await writeFile(path.join(app, 'lib/x'), 'x2\n')
+    expect(await build('own')).not.toContain('not saved')
+  },
+  TIMEOUT,
+)
