@@ -522,6 +522,8 @@ export async function findWorkspaceRoot(
 ): Promise<string>
 == function fix (src/ui/components.ts)
 export function fix(action: Inline): Block
+== function fsClockNow (src/memo/fs-clock.ts)
+export function fsClockNow(dir: string): number
 == function fsRefusal (src/util/errors.ts)
 export function fsRefusal(err: unknown): UserError | undefined
 == function gap (src/ui/components.ts)

@@ -29,6 +29,7 @@ import {
   type TaskArtifacts,
   type TreeUsage,
 } from '@vzn/vx'
+import { diskNow } from './disk-clock.js'
 import { childrenCpuMs, describeCpu, readPs, topBetween } from './cpu-account.js'
 import {
   bytesOf,
@@ -892,7 +893,10 @@ async function serve(
     const under = await outputFiles(opts.root, m.project, m.outputs)
     const git = trackedPastLinks(opts.root, tracked)
     const { held } = leftUnder(under, git, m.nested, upstream, m.outputs.workspaceFiles)
-    const is = await stamps(held.map((f) => path.join(opts.root, f)))
+    const is = await stamps(
+      opts.root,
+      held.map((f) => path.join(opts.root, f)),
+    )
     const changed = new Set(
       [...found]
         .filter(([f, was]) => !sameStamp(was, is.get(f)))
@@ -1079,7 +1083,10 @@ async function serve(
     // An upstream's file it leaves as it found it is not its entry's: one
     // saved there replayed the upstream's old bytes over its new ones on a
     // hit that did not fold the upstream's key.
-    const found = await stamps(upstreams.map((f) => path.join(opts.root, f)))
+    const found = await stamps(
+      opts.root,
+      upstreams.map((f) => path.join(opts.root, f)),
+    )
     // A committed file under its outputs it deletes is gone here, not there:
     // no restore removes one. Nor one laid below for its start alone: the run lays it too.
     // Nor one the run's machine sent for its start.
@@ -1207,8 +1214,7 @@ async function serve(
     noteWrites(command.writes, m.task)
     for (const sv of m.servers ?? []) noteWrites(sv.cwd, sv.task)
     undo.set(m.task, () => undone(m, upstream, found, folders))
-    // A write's ctime is the kernel's last tick, up to 10 ms back.
-    const ranFrom = Date.now() - 10
+    const ranFrom = diskNow(opts.root, 10)
     ui.print('out', ui.status('info', m.task, ui.dim('running')))
     const crowd = load.mark()
     const {
@@ -1461,7 +1467,7 @@ async function serve(
         if (!raw.has(f) && !rebuilt.has(f) && keyedFiles.input(m, f, git(f))) other.add(f)
     }
     changed.push(...other)
-    const now = await stamps([...found.keys(), ...mine])
+    const now = await stamps(opts.root, [...found.keys(), ...mine])
     const others = unchanged(found, now)
     // A link where its folder was leads to another file: this one went.
     const removed = [...found.keys(), ...mine]
@@ -1996,27 +2002,28 @@ type Stamp = {
   mtimeMs: number
   ino: number
   ctimeMs: number
-  /** When its bytes were last written (core's `writtenMs`), and when it was read. */
+  /** When its bytes were last written (core's `writtenMs`), and when it was read, by its disk's clock. */
   writtenMs: number
   at: number
 }
 
-const stampOf = (file: string, st: Stats): Stamp => ({
+const stampOf = (file: string, st: Stats, at: number): Stamp => ({
   size: st.size,
   mtimeMs: st.mtimeMs,
   ino: st.ino,
   ctimeMs: st.ctimeMs,
   writtenMs: writtenMs(file, st),
-  at: Date.now(),
+  at,
 })
 
 /** Each file's stat, by absolute path. */
-async function stamps(files: readonly string[]): Promise<Map<string, Stamp>> {
+async function stamps(root: string, files: readonly string[]): Promise<Map<string, Stamp>> {
   const out = new Map<string, Stamp>()
+  const at = diskNow(root)
   for (const f of files) {
     // quiet: a file gone is one with no stamp
     const st = await lstat(f).catch(() => undefined)
-    if (st !== undefined) out.set(f, stampOf(f, st))
+    if (st !== undefined) out.set(f, stampOf(f, st, at))
   }
   return out
 }
@@ -2026,15 +2033,17 @@ const sameStamp = (was: Stamp, is: Stamp | undefined): boolean =>
   is.size === was.size &&
   is.mtimeMs === was.mtimeMs &&
   is.ino === was.ino &&
-  // A hard link made of it moves its ctime alone: its bytes are older than the look.
-  (is.ctimeMs === was.ctimeMs || (is.writtenMs < is.ctimeMs && is.writtenMs < was.at))
+  // A hard link made of it moves its ctime alone: its bytes are older than the look,
+  // or of the look's own second on a disk that keeps whole ones.
+  (is.ctimeMs === was.ctimeMs || (is.writtenMs < is.ctimeMs && is.writtenMs <= was.at))
 
 /** `lstat` stamps by workspace-relative file, those gone left out. Sync: a dependency's thousands of files took seconds one await each. */
 function stampsOf(root: string, files: Iterable<string>): Map<string, Stamp> {
   const out = new Map<string, Stamp>()
+  const at = diskNow(root)
   for (const f of files) {
     const st = statAt(path.join(root, f))
-    if (st !== undefined) out.set(f, stampOf(path.join(root, f), st))
+    if (st !== undefined) out.set(f, stampOf(path.join(root, f), st, at))
   }
   return out
 }

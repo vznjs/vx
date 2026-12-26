@@ -51,6 +51,7 @@ import {
   type WiredResult,
 } from './messages.js'
 import { ANY, filesOf, grouped, mayMeet, outright, mayRead, type TaskFiles } from './declared.js'
+import { diskNow } from './disk-clock.js'
 import { Usage } from './usage.js'
 import {
   FEWEST_CORES,
@@ -535,7 +536,7 @@ export class Orchestrator extends RunReport<Worker> {
   private async take(asked: ExecuteRequest): Promise<ExecuteResult> {
     const calledAt = performance.now()
     // Past this millisecond: core's own writes before it are dated within it.
-    const takenAt = Date.now() + 1
+    const takenAt = diskNow(this.o.root) + 1
     let req = asked
     // Walked once here, for every later read: walked again on the way in,
     // sharing, placing and sending, a run of 8000 tasks spent 17 s of this
