@@ -8,9 +8,17 @@ import * as fs from 'node:fs'
 import { rmSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it, spyOn } from 'bun:test'
+import { GitFilesCache } from '../src/cache/git-inputs.js'
+import {
+  measureFsClockLag,
+  runClockDir,
+  runClockNow,
+  setFsClockLag,
+  writtenSince,
+} from '../src/memo/fs-clock.js'
 import type { Logger } from '../src/report/index.js'
 import { run } from './helpers/orchestrator.js'
-import { addProject, gitInitCommit, makeWorkspace } from './helpers/workspace.js'
+import { addProject, gitIn, gitInitCommit, makeWorkspace } from './helpers/workspace.js'
 
 const silent = new Proxy({}, { get: () => () => undefined }) as Logger
 const real = { stat: fs.statSync, fstat: fs.fstatSync, open: fs.openSync }
@@ -87,4 +95,54 @@ it('an app behind a library is saved in the run that builds it with the cache di
   await gitInitCommit(root)
   expect(await build()).toEqual(['success', 'success'])
   expect(await build()).toEqual(['cache-hit', 'cache-hit'])
+})
+
+// The whole workspace on such a disk: what git wrote before a key read as written
+// after it, so a build behind a step that runs git was never saved.
+it.each([3000, -3000])(
+  'git before a key is told from git after it on a disk %d ms off',
+  async (skew) => {
+    for (const s of spies.splice(0)) s.mockRestore()
+    await addProject(root, 'app', { files: { src: '1\n' } })
+    await gitInitCommit(root)
+    const git = new GitFilesCache()
+    await git.noteGitMarks(root)
+    const lstat = fs.lstatSync
+    spies.push(
+      spyOn(fs, 'lstatSync').mockImplementation(((p: fs.PathLike, o?: fs.StatOptions) => {
+        const st = lstat(p, o as never) as fs.Stats | undefined
+        return st && Object.assign(st, { ctimeMs: st.ctimeMs + skew })
+      }) as typeof fs.lstatSync),
+      spyOn(fs, 'fstatSync').mockImplementation(((fd: number) => {
+        const st = real.fstat(fd)
+        return Object.assign(st, { mtimeMs: st.mtimeMs + skew })
+      }) as typeof fs.fstatSync),
+    )
+    const own = path.join(root, '.vx')
+    measureFsClockLag(own)
+    runClockDir(own, root)
+    const from = Date.now()
+    await Bun.sleep(50)
+    gitIn(root)('reset', '-q', '--hard')
+    await Bun.sleep(10)
+    const keyed = runClockNow()!
+    expect(git.switchedSince(from, root)).toBe(true)
+    expect(git.switchedSinceKey(from, root, keyed)).toBe(false)
+    expect(git.awayStill(keyed)).toBe(false)
+    gitIn(root)('reset', '-q', '--hard')
+    expect(git.switchedSinceKey(from, root, keyed)).toBe(true)
+    expect(git.awayStill(keyed)).toBe(true)
+    setFsClockLag(0)
+  },
+)
+
+it('a file on another disk than the run is held to the moment as this clock read then', () => {
+  runClockDir(cacheDir, root)
+  const at = runClockNow()!
+  const { dev } = fs.lstatSync(root)
+  // Within the tick a disk's clock may lag, on another disk alone.
+  expect(writtenSince({ dev, ctimeMs: at - 5 }, at, 20)).toBe(false)
+  expect(writtenSince({ dev, ctimeMs: at }, at, 20)).toBe(true)
+  expect(writtenSince({ dev: -1, ctimeMs: Date.now() - 5.5 }, at, 20)).toBe(true)
+  expect(writtenSince({ dev: -1, ctimeMs: Date.now() - 500.5 }, at, 20)).toBe(false)
 })

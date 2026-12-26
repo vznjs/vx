@@ -129,6 +129,8 @@ interface Keyed {
   atMs: number
   /** When its key was taken (ms epoch): `atMs`, but for a miss that ended since. */
   takenMs: number
+  /** The same as `at` dates it. */
+  takenAt: number
   /** A miss's keyed facts, judged as its own re-check judges them. */
   facts?: readonly InputFact[]
   /**
@@ -446,6 +448,7 @@ export class KeyedTasks {
       at: this.keysFrom,
       atMs: this.keysFromMs,
       takenMs: this.keysFromMs,
+      takenAt: this.keysFrom,
     })
     const i = this.index.get(id)
     if (i !== undefined) this.keyedBit[i] = 1
@@ -487,6 +490,7 @@ export class KeyedTasks {
     if (k === undefined) return
     Object.assign(k, bothClocksNow(clockDirOf(args.run)))
     k.takenMs = k.atMs
+    k.takenAt = k.at
     // Asked of a task that ran no command: a no-op, or a hit. One that ran is judged by its own re-check.
     k.listedMs = args.run.gitFilesCache?.droppedAtMs(args.node.projectDir)
     this.mark(args.node.id)
@@ -504,6 +508,7 @@ export class KeyedTasks {
     k.at = at
     k.atMs = atMs
     k.takenMs = atMs
+    k.takenAt = at
     k.listedMs = listedMs
     this.mark(args.node.id)
   }
@@ -584,7 +589,7 @@ export class KeyedTasks {
         continue
       }
       lists.push(
-        (k.files ??= ownInputs(k.args, k.atMs)).then((own) => {
+        (k.files ??= ownInputs(k.args, k.atMs, k.at)).then((own) => {
           if (!here) return
           let file: string | undefined
           // Those that settle in one turn share theirs.
@@ -636,7 +641,7 @@ export class KeyedTasks {
       const k = this.keyed.get(id)
       if (k === undefined || !this.isFolded(id)) continue
       const { at } = k
-      k.files ??= ownInputs(k.args, k.atMs)
+      k.files ??= ownInputs(k.args, k.atMs, k.at)
       const its = (await k.files).files.filter((f) => writes(relPosix(node.projectDir, f)))
       if (its.length === 0) continue
       // Moved before this task began: no later bytes answer for that.
@@ -1405,7 +1410,9 @@ export class KeyedTasks {
           if (at < away.from || since > away.to) return false
           // A task before this one's key may have been the one that did it: a
           // `git reset --hard` has no known end.
-          return run.gitFilesCache!.awayStill(since)
+          return run.gitFilesCache!.awayStill(
+            this.keyed.get(args.node.id)?.takenAt ?? this.keysFrom,
+          )
         })
         .map((s) => s.args.node.id),
     )
@@ -1773,7 +1780,7 @@ async function movedFile(
     (k.ran !== true || k.unchecked === true) && indexedAtMs !== undefined && indexedAtMs < k.atMs
       ? k.at - (k.atMs - indexedAtMs)
       : k.at
-  k.files ??= ownInputs(k.args, k.atMs)
+  k.files ??= ownInputs(k.args, k.atMs, k.at)
   const own = await k.files
   const { files, added } = own
   const { projectDir } = k.args.node
@@ -2074,12 +2081,16 @@ function changedAfter(dir: string, at: number): boolean {
 }
 
 /** A hit's input files less its own outputs, which its restore writes. */
-async function ownInputs(args: ExecuteArgs, keyedAtMs: number): Promise<OwnInputs> {
+async function ownInputs(
+  args: ExecuteArgs,
+  keyedAtMs: number,
+  keyedAt: number,
+): Promise<OwnInputs> {
   const end = span('miss: list upstream inputs')
   const { node, run } = args
   let listing: Awaited<ReturnType<typeof inputListingOf>>
   try {
-    listing = await inputListingOf(hashArgsOf(args), keyedAtMs)
+    listing = await inputListingOf(hashArgsOf(args), keyedAtMs, keyedAt)
   } catch {
     // Unlisted (git cannot answer): moved, so no dependant's save trusts it.
     end()

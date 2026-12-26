@@ -62,7 +62,13 @@ import {
   UserError,
   xxh3hex,
 } from '../util/index.js'
-import { FILE_HASH_RACY_MS, fileIdentity, FS_CLOCK_TICK_MS, racyWindowMs } from '../memo/index.js'
+import {
+  FILE_HASH_RACY_MS,
+  fileIdentity,
+  FS_CLOCK_TICK_MS,
+  racyWindowMs,
+  writtenSince,
+} from '../memo/index.js'
 
 /** A name no ignore rule names, standing for a file a task may create. */
 const FRESH_NAME = '__vx_probe__'
@@ -1285,32 +1291,41 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    * ctime. `HEAD`'s log has a line for every move; a commit's writes no file.
    */
   switchedSince(sinceMs: number, dir: string): boolean {
-    return this.switchedSinceKey(sinceMs, dir, sinceMs)
+    return this.switched(dir, (files, windowMs) => movedLately(files, sinceMs, windowMs))
   }
 
   /**
-   * `switchedSince`, for a key taken at `keyedMs`: nothing where git has not
-   * moved `HEAD` since then. A task before may have cloned, merged or reset,
-   * and the key was taken of what that left.
+   * `switchedSince`, for a key taken at `keyedMs` on the clock of the run's disk
+   * (`runClockNow`): nothing where git has not moved `HEAD` since then. A task
+   * before may have cloned, merged or reset, and the key was taken of what that left.
    */
   switchedSinceKey(sinceMs: number, dir: string, keyedMs: number): boolean {
+    if (keyedMs === sinceMs) return this.switchedSince(sinceMs, dir)
+    return this.switched(dir, (files, windowMs) => movedAfter(files, keyedMs, windowMs), true)
+  }
+
+  private switched(
+    dir: string,
+    written: (files: readonly string[], windowMs?: number) => boolean,
+    /** The moment is a key's: what git wrote before it is in the key. */
+    keyed = false,
+  ): boolean {
     const { marks } = this
     if (marks === undefined) return false
     const nested = nestedRepoOf(dir, marks.root)
-    if (nested !== undefined && headMovedIn(nested, keyedMs)) return true
+    if (nested !== undefined && written(headFilesOf(nested))) return true
     const size = marks.tables ? -1 : sizeOf(marks.log)
     let at: number | string = size
     if (marks.size < 0 || size < marks.size) {
       const now = marks.paths.map(markOf)
-      const moved = now.some((mark, i) => {
-        const ms = Number(mark.split(' ')[0])
-        return mark !== marks.were[i] && ms >= keyedMs - racyWindowMs(ms, FILE_HASH_RACY_MS)
-      })
+      const moved = now.some(
+        (mark, i) => mark !== marks.were[i] && written([marks.paths[i]!], FILE_HASH_RACY_MS),
+      )
       if (!moved || !marks.tables) return moved
       at = now.join('\0')
     }
     if (size === marks.size && !marks.tables) return false
-    if (keyedMs > sinceMs && !movedLately([marks.log, ...marks.paths], keyedMs)) return false
+    if (keyed && !written([marks.log, ...marks.paths])) return false
     if (this.touched?.at !== at) {
       const moves = marks.tables
         ? movesInTables(marks.root, marks.logged)
@@ -1325,19 +1340,20 @@ export class GitFilesCache extends Map<string, readonly string[]> {
 
   /** The same of any submodule, wherever it lies. */
   submoduleSwitchedSince(sinceMs: number): boolean {
-    for (const link of this.gitlinks) if (headMovedIn(link, sinceMs)) return true
+    for (const link of this.gitlinks) if (movedLately(headFilesOf(link), sinceMs)) return true
     return false
   }
 
   /**
-   * Whether files `awaySince` tells of may still have been away at `sinceMs`:
+   * Whether files `awaySince` tells of may still have been away at `sinceMs`, a
+   * moment on the clock of the run's disk (`runClockNow`):
    * git moved `HEAD` since, or the newest stash is not the one of the run's
    * start, as `git stash apply` brings its files back and moves nothing.
    */
   awayStill(sinceMs: number): boolean {
     const { marks } = this
     if (marks === undefined) return false
-    if (movedLately([marks.log, ...marks.paths], sinceMs)) return true
+    if (movedAfter([marks.log, ...marks.paths], sinceMs)) return true
     const { root, commonDir, stash } = marks
     const now = marks.tables
       ? Bun.spawnSync({ ...stashAsked(root), stderr: 'ignore' }).stdout.toString()
@@ -3103,25 +3119,34 @@ function nestedRepoOf(dir: string, workspaceRoot: string): string | undefined {
 }
 
 /**
- * Whether git may have written files since in the repository at `repo`, one
+ * What git writes as it brings other files into the repository at `repo`, one
  * nested in the workspace's. Without a log of `HEAD`, a switch still writes
  * `HEAD`, a stash its ref and a reset `ORIG_HEAD`. A commit counts too. One
  * just before counts only where the clock cannot tell: the files listed are its own.
  */
-function headMovedIn(repo: string, sinceMs: number): boolean {
+function headFilesOf(repo: string): string[] {
   const at = gitFolderOf(repo)
   const files = ['logs/HEAD', 'reftable/tables.list', 'HEAD', 'refs/stash', 'ORIG_HEAD']
-  return movedLately(
-    files.map((file) => path.join(at, file)),
-    sinceMs,
-  )
+  return files.map((file) => path.join(at, file))
 }
 
-/** Whether one of git's files was written since `sinceMs`. */
-function movedLately(files: readonly string[], sinceMs: number): boolean {
+/** Whether one of git's files was written since `sinceMs`, on this process's clock. */
+function movedLately(
+  files: readonly string[],
+  sinceMs: number,
+  windowMs = FS_CLOCK_TICK_MS,
+): boolean {
   return files.some((file) => {
     const ms = lstatOrAbsent(file)?.ctimeMs
-    return ms !== undefined && ms >= sinceMs - racyWindowMs(ms, FS_CLOCK_TICK_MS)
+    return ms !== undefined && ms >= sinceMs - racyWindowMs(ms, windowMs)
+  })
+}
+
+/** The same since `at`, on the clock of the run's disk. */
+function movedAfter(files: readonly string[], at: number, windowMs = FS_CLOCK_TICK_MS): boolean {
+  return files.some((file) => {
+    const st = lstatOrAbsent(file)
+    return st !== undefined && writtenSince(st, at, windowMs)
   })
 }
 

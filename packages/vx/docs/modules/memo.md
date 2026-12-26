@@ -234,6 +234,9 @@ export function clockDir(cacheDir: string, workspaceRoot: string): string
 // `runClockDir`, which looks the devices up once.
 export function sourceClockDir(cacheDir: string, workspaceRoot: string): string
 export function runClockDir(cacheDir: string | undefined, workspaceRoot: string): string
+export const runClockNow = (): number | undefined // "now" on that disk's clock, once a run asked it
+// A file written at or after a moment `runClockNow` gave: exact on that disk, within `windowMs` on another.
+export function writtenSince(st: { dev: number; ctimeMs: number }, at: number, windowMs: number): boolean
 // The wall clock less a clock nothing sets, kept beside a moment; `onClockNow`
 // moves the moment back by what the wall clock was set back since.
 export function clockOffset(): number

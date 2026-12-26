@@ -4420,7 +4420,7 @@ export function addedInput(
   skip: (abs: string) => boolean = () => false,
   /** A folder that moved just now is named, though nothing in it is new. */
   anyMove = false,
-  /** When the key was taken, where the listing is older. */
+  /** When the key was taken, on the clock of the run's disk, where the listing is older. */
   keyedAt = listedAt,
 ): string | undefined {
   for (const l of listings) {

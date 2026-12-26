@@ -12,10 +12,12 @@ export {
   clockOffset,
   onClockNow,
   runClockDir,
+  runClockNow,
   sourceClockDir,
   fsClockNow,
   measureFsClockLag,
   noticeClockStep,
+  writtenSince,
   racyWindowMs,
   stampGrainMs,
 } from './fs-clock.js'

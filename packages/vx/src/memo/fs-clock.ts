@@ -28,6 +28,8 @@ import path from 'node:path'
 export const FS_CLOCK_TICK_MS = 20
 
 let lagMs = 0
+/** How far the clock was set back since the run measured its lag. */
+let steppedMs = 0
 /** When the lag was measured, on both clocks (`noticeClockStep`). */
 let base: { wall: number; mono: number } | undefined
 
@@ -147,6 +149,7 @@ export function measureFsClockLag(dir: string, workspaceDir?: string): void {
     if (there !== undefined) ms = Math.max(ms, behind(there))
   }
   setFsClockLag(ms)
+  steppedMs = 0
   base = { wall: Date.now(), mono: performance.now() }
 }
 
@@ -178,6 +181,7 @@ export function noticeClockStep(): void {
   const back = performance.now() - base.mono - (Date.now() - base.wall)
   if (back <= FS_CLOCK_TICK_MS) return
   setFsClockLag(lagMs + back)
+  steppedMs += back
   base = { wall: Date.now(), mono: performance.now() }
 }
 
@@ -209,11 +213,32 @@ export function runClockDir(cacheDir: string | undefined, workspaceRoot: string)
   if (cacheDir === undefined) return path.join(workspaceRoot, '.vx')
   if (asked?.cacheDir === cacheDir && asked.workspaceRoot === workspaceRoot) return asked.dir
   const dir = sourceClockDir(cacheDir, workspaceRoot)
-  if (existsSync(cacheDir)) asked = { cacheDir, workspaceRoot, dir }
+  if (existsSync(cacheDir)) asked = { cacheDir, workspaceRoot, dir, dev: statSync(dir).dev }
   return dir
 }
 
-let asked: { cacheDir: string; workspaceRoot: string; dir: string } | undefined
+let asked: { cacheDir: string; workspaceRoot: string; dir: string; dev: number } | undefined
+
+/** "Now" on the clock of the run's disk (`runClockDir`); undefined before a run asked it. */
+export const runClockNow = (): number | undefined =>
+  asked === undefined ? undefined : fsClockNow(asked.dir)
+
+/**
+ * Whether a file was written at or after `at`, a moment on the clock of the run's
+ * disk. On that disk both are its stamps, so no window is needed: 20 ms of it took
+ * what a step wrote just before a key for a write after it. A file on another disk
+ * is held to `at` as this process's clock read then, within `windowMs`.
+ */
+export function writtenSince(
+  st: { dev: number; ctimeMs: number },
+  at: number,
+  windowMs: number,
+): boolean {
+  noticeClockStep()
+  if (st.dev === asked?.dev) return st.ctimeMs >= at - steppedMs
+  const ms = Date.now() - ((runClockNow() ?? Date.now()) - at)
+  return st.ctimeMs >= ms - racyWindowMs(st.ctimeMs, windowMs)
+}
 
 /** The wall clock against one no process sets: taken beside a moment kept for later (`onClockNow`). */
 export const clockOffset = (): number => Date.now() - performance.now()

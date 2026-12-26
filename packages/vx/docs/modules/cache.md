@@ -1502,7 +1502,7 @@ export function addedInput(
   quick?: boolean, // read only the listed directories that moved: no walk of unlisted ones
   skip?: (abs: string) => boolean, // a file that counts as no input
   anyMove?: boolean, // name a folder that moved, though nothing in it is new
-  keyedAt?: number, // when the key was taken, where the listings are older
+  keyedAt?: number, // when the key was taken on the clock of the run's disk, where the listings are older
 ): string | undefined
 
 // One sweep's folder reads, shared by every addedInput call inside `fn`: each folder stat'd and listed once.
@@ -2245,8 +2245,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   statOf(abs: string): Stats | undefined // a path's lstat, once until a partition moves
   isPlain(abs: string): boolean // a file and no link, asked again only once a command may have written in its project
   switchedSince(sinceMs: number, dir: string): boolean // git may have written files below `dir` since the enumeration
-  switchedSinceKey(sinceMs: number, dir: string, keyedMs: number): boolean // the same, and since a key taken at `keyedMs`
-  awayStill(sinceMs: number): boolean // files `awaySince` tells of may still have been away then
+  switchedSinceKey(sinceMs: number, dir: string, keyedMs: number): boolean // the same, and since a key taken at `keyedMs` (`runClockNow`)
+  awayStill(sinceMs: number): boolean // files `awaySince` tells of may still have been away at that `runClockNow`
   awaySince(sinceMs: number, dir: string): { from: number; to: number } | undefined // when files may have lain there that neither the start nor now has: two moves of HEAD, or a stash
   setGone(absPaths: readonly string[]): void
   goneAtSnapshot(abs: string): boolean // git's status listed it deleted as the run began, and no `statOf` met it since

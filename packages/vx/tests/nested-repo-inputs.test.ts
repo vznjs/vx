@@ -440,7 +440,7 @@ describe.each([
   async function builds(command: string): Promise<(string | undefined)[]> {
     const dir = await addProject(root, 'app', {
       config: `export default { tasks: {
-        get: { exec: { command: 'git -C ${repo} checkout -q v2; sleep 0.1' }, inputs: { files: ['src'] } },
+        get: { exec: { command: 'git -C ${repo} checkout -q v2; sleep 0.01' }, inputs: { files: ['src'] } },
         build: { dependsOn: ['get'], cache: true, exec: { command: ${JSON.stringify(command)} },
           inputs: { files: ['vendor/**'] }, outputs: { files: ['dist/**'] } } } }`,
       files: { src: '1', '.gitignore': 'dist\n', 'vendor/f': 'v1\n' },
