@@ -9,7 +9,7 @@
 
 import { readFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
-import { fsClockNow, runClockDir } from '../memo/index.js'
+import { fsClockNow, onSourceDisk, runClockDir } from '../memo/index.js'
 import type { TaskOutcome } from '../graph/index.js'
 import type { ExecuteArgs } from './execute-task.js'
 import { noteOf, writeNote } from './added-notes.js'
@@ -46,7 +46,7 @@ export async function noteKept(args: ExecuteArgs, hash: string): Promise<void> {
   }
   notes.written.add(file)
   // The run's start: the key was taken before this, and an edit since then is not in it.
-  writeNote(file, [args.run.runStartedAtMs, hash])
+  writeNote(file, [onSourceDisk(args.run.runStartedAtMs), hash])
 }
 
 /** Whether an earlier run left this task's files half way (`noteKept`). */
@@ -84,9 +84,9 @@ export function keepNote(args: ExecuteArgs, hash: string, out: TaskOutcome): voi
     if (laidRows(args.run.cache, args.node.id) === undefined || !taskPolicy(args).keepOutputs)
       return
     if (Number.isFinite(readNote(file)[0])) return
-    writeNote(file, [args.run.runStartedAtMs, hash])
+    writeNote(file, [onSourceDisk(args.run.runStartedAtMs), hash])
   }
-  if (stopped) writeNote(file, [args.run.runStartedAtMs, hash, 'stopped'])
+  if (stopped) writeNote(file, [onSourceDisk(args.run.runStartedAtMs), hash, 'stopped'])
 }
 
 const endOf = (args: ExecuteArgs): string => `${fileOf(args)}.end`

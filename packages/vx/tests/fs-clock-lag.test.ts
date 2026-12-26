@@ -13,10 +13,17 @@
 // child processes and the kernel's stamps never see.
 
 import { existsSync } from 'node:fs'
-import { readFile, rm, writeFile } from 'node:fs/promises'
+import { readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { racyWindowMs, setFsClockLag } from '../src/memo/fs-clock.js'
+import {
+  measureFsClockLag,
+  momentNow,
+  onSourceDisk,
+  racyWindowMs,
+  runClockDir,
+  setFsClockLag,
+} from '../src/memo/fs-clock.js'
 import type { RunSummary } from '../src/orchestrator/index.js'
 import type { Logger } from '../src/report/index.js'
 import { run } from './helpers/orchestrator.js'
@@ -247,4 +254,59 @@ describe('a disk whose clock is behind', () => {
     },
     TIMEOUT,
   )
+
+  it(
+    'a hit behind a task that ran is dated as the disk dates it',
+    async () => {
+      const dir = await addProject(root, 'app', {
+        files: { src: '1\n', '.gitignore': 'dist\n' },
+        config: `export default { tasks: {
+          gen: { exec: { command: 'cp src made' }, inputs: { files: ['src'] }, outputs: { files: ['made'] } },
+          build: { dependsOn: ['gen'], exec: { command: 'mkdir -p dist; head -c 3000000 /dev/urandom > dist/out' },
+            inputs: { files: ['made'], tasks: [] }, outputs: { files: ['dist/**'] }, cache: true } } }`,
+      })
+      gitIn(root)('add', '-A')
+      gitIn(root)('commit', '-q', '-m', 'fixture')
+      lagBy(LAG_MS)
+      // Large, as a small one is written now, by the disk's own clock.
+      await runTask('build')
+      await rm(path.join(dir, 'dist'), { recursive: true })
+      expect(statusOf(await runTask('build'), 'app#build')).toBe('cache-hit')
+      expect((await stat(path.join(dir, 'dist/out'))).mtimeMs).toBeLessThanOrEqual(realNow())
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'a stopped build is noted with its start as the disk dates it',
+    async () => {
+      const task = `exec: { command: 'mkdir -p dist; kill -9 $$' }, inputs: { files: ['src'] }`
+      await addProject(root, 'app', {
+        files: { src: '1\n', '.gitignore': 'dist\n' },
+        config: `export default { tasks: { build: { ${task},
+          outputs: { files: ['dist/**'], clean: false }, cache: true } } }`,
+      })
+      gitIn(root)('add', '-A')
+      gitIn(root)('commit', '-q', '-m', 'fixture')
+      lagBy(LAG_MS)
+      expect((await run({ cwd: root, tasks: ['build'], log: logger })).ok).toBe(false)
+      const kept = path.join(root, '.vx/cache/kept')
+      const [note] = (await readdir(kept)).filter((f) => !f.includes('.'))
+      const since = Number.parseFloat(await readFile(path.join(kept, note!), 'utf8'))
+      expect(since).toBeLessThanOrEqual(realNow())
+    },
+    TIMEOUT,
+  )
+
+  it('a moment after the clock was set right goes by its own stamp', () => {
+    const dir = path.join(root, '.vx')
+    lagBy(LAG_MS)
+    measureFsClockLag(dir)
+    runClockDir(dir, root)
+    const before = Date.now()
+    expect(onSourceDisk(before)).toBeLessThan(realNow() + 20)
+    lagBy(0)
+    const keyed = momentNow()
+    expect(onSourceDisk(keyed)).toBe(keyed)
+  })
 })

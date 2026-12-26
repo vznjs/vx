@@ -77,6 +77,7 @@ import {
   type OutputFileRow,
   timesMayMove,
   WORKSPACE_OUTPUT_PREFIX,
+  onSourceDisk,
 } from '../memo/index.js'
 import {
   TarFormatError,
@@ -2008,7 +2009,7 @@ class Extractor {
     // A restore dates each file it writes itself, never by its saved mtime: a
     // make-style dependant would take a changed upstream as older than its own
     // output. One clock for the restore.
-    const now = dated === undefined ? undefined : (dated.at ?? Date.now())
+    const now = dated === undefined ? undefined : (dated.at ?? onSourceDisk(Date.now()))
     // One stat per directory, shared by the filesystem check and the group.
     const dirStats = new Map<string, Stats>()
     const statDir = (dir: string): Stats => {

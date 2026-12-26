@@ -194,8 +194,7 @@ export function measureFsClockLag(dir: string, workspaceDir?: string): void {
     if (stamp === undefined) return
     ms = Math.max(ms, behind(stamp))
     // Outside the moment it took, however long a busy machine made that.
-    const off = stamp - Math.min(Math.max(stamp, from), Date.now())
-    sourceOffsetMs = Math.abs(off) > FS_CLOCK_TICK_MS + stampGrainMs(stamp) ? off : 0
+    sourceOffsetMs = apart(stamp, stamp - Math.min(Math.max(stamp, from), Date.now()))
   }
   measure(dir)
   // A cache dir on another file system (`cache.dir`, `VX_CACHE_DIR`) says
@@ -217,11 +216,19 @@ function behind(at: number): number {
 }
 
 /**
- * A moment of this process as the sources' disk dates a write made then, by how
- * far the two clocks were apart as the run began: on a network share a few seconds
- * behind, a page saved during a run read as older than the run.
+ * A moment of this process as the sources' disk dates a write made then: on a
+ * network share a few seconds behind, a page saved during a run read as older than
+ * the run. By the stamp taken beside the moment, else by how far the two clocks
+ * were apart as the run began, which a clock corrected since makes wrong.
  */
-export const onSourceDisk = (ms: number): number => ms + sourceOffsetMs
+export function onSourceDisk(ms: number): number {
+  const at = stamps.get(ms)?.at
+  return ms + (at === undefined ? sourceOffsetMs : apart(at, at - ms))
+}
+
+/** `offMs` between a stamp and this process's clock, where a tick and what the stamp hides leave any. */
+const apart = (stamp: number, offMs: number): number =>
+  Math.abs(offMs) > FS_CLOCK_TICK_MS + stampGrainMs(stamp) ? offMs : 0
 
 function otherDevice(a: string, b: string): boolean {
   try {
