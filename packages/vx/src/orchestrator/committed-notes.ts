@@ -819,6 +819,12 @@ export function savedSince(root: string, abs: string): boolean {
   )
 }
 
+/** Whether `abs` holds the version its note's build started from: what a key names, laid again as a task before it cleared. */
+export function holdsStart(root: string, abs: string): boolean {
+  const kept = read(root, relPosix(root, abs))?.start?.kept
+  return kept !== undefined && kept === bytesOf(abs)
+}
+
 /**
  * Whether a task before this one took what lies at `abs` for a user's edit and
  * left it alone: this one's key, `keyed`, was taken before that was known.

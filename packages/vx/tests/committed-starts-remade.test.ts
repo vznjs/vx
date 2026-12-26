@@ -44,6 +44,36 @@ for (const second of ['cat src/s > out/stamp', 'cat src/s >> out/list'])
   )
 
 it(
+  'a page a task before it lays as git holds it is no edit of a person',
+  async () => {
+    await Bun.write(at('src/s'), 's\n')
+    await adder()
+    await Bun.write(
+      at('.vx/workspace.mjs'),
+      `export default { plugins: [], run: { rules: { exclusiveOutputs: false } } }`,
+    )
+    const out = `outputs: { files: ['out/**'] }`
+    await Bun.write(
+      at('vx.config.mjs'),
+      `export default { tasks: {
+         first: { exec: { command: 'cat src/a.txt > out/a' }, inputs: { files: ['src/a.txt'] }, ${out} },
+         build: { dependsOn: ['first'], exec: { command: 'cat src/s > out/s' }, inputs: { files: ['src/s'] }, ${out}, cache: true } } }`,
+    )
+    expect(vxSync(root, ['lock']).code).toBe(0)
+    build()
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'two')
+    await Bun.write(at('src/s'), 't\n')
+    build()
+    for (let i = 0; i < 4; i++) {
+      expect(build()).not.toContain('changed since')
+      expect(await readFile(at('out/s'), 'utf8')).toBe('t\n')
+    }
+  },
+  TIMEOUT,
+)
+
+it(
   'text saved beside the command’s own write is in one of the versions vx wrote over',
   async () => {
     await adder('', '[ ! -e .tsave ] || echo mine >> out/list; cat src/a.txt >> out/list')

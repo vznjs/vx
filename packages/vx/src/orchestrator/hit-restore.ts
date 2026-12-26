@@ -58,6 +58,7 @@ import type { ExecuteArgs } from './execute-task.js'
 import {
   identityOf,
   savedSince,
+  holdsStart,
   isFileOrLink,
   keepUnsure,
   cleanStill,
@@ -1113,7 +1114,8 @@ function changedSince(args: ExecuteArgs, files: readonly string[]): string | und
           !asFirstSeen(git, workspaceRoot, abs) &&
           !maybeTheirs(st))) &&
       !theirs(st) &&
-      savedSince(workspaceRoot, abs)
+      savedSince(workspaceRoot, abs) &&
+      !holdsStart(workspaceRoot, abs)
     )
   })
   if (again !== undefined) return again
