@@ -72,7 +72,15 @@ import {
   noteWiped,
   noteGone,
 } from './committed-notes.js'
-import { addedAs, lastAdded, lastUnknown, ranElsewhere } from './added-notes.js'
+import {
+  addedAs,
+  lastAdded,
+  lastUnknown,
+  lastTheirs,
+  noteTheirs,
+  ranElsewhere,
+  sameAdded,
+} from './added-notes.js'
 import { liesAs, preRunOf } from './pre-run.js'
 import {
   doubtedOwn,
@@ -506,6 +514,8 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
           .map((r) => path.join(args.run.workspaceRoot, r.slice(0, -1))),
       ])
     let empties: readonly string[] = []
+    // What lay there before an additive task's restore.
+    let beside: readonly string[] | undefined
     const clearLeft = async ({ rels, wsRels }: Leftovers): Promise<void> => {
       const { committed } = cleanArgs
       if (rels.length > 0)
@@ -614,6 +624,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
             wsRels: leftovers.wsRels.filter((r) => !inRows(path.join(args.run.workspaceRoot, r))),
           }
         empties = [...(walked?.proj.emptyDirs ?? []), ...(walked?.ws.emptyDirs ?? [])]
+        beside = [...(walked?.proj.files ?? []), ...(walked?.ws.files ?? [])]
         if (found === undefined && upstreamHeld(args) !== undefined) {
           const proj =
             walked?.proj ??
@@ -626,6 +637,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
               ? await resolveWorkspaceOutputTree({ ...walkArgs, ...wsCleanArgs })
               : undefined)
           empties = [...(proj?.emptyDirs ?? []), ...(ws?.emptyDirs ?? [])]
+          beside = [...(proj?.files ?? []), ...(ws?.files ?? [])]
           leftovers = joined(
             leftovers,
             strays(
@@ -873,6 +885,16 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         ...(leftovers?.wsRels ?? []),
       ])
     }
+    if (beside !== undefined) {
+      const own = new Set([
+        ...heldRels.map((r) => path.join(node.projectDir, stripTrailingSlash(r))),
+        ...heldWsRels.map((r) => path.join(args.run.workspaceRoot, stripTrailingSlash(r))),
+      ])
+      noteBeside(
+        args,
+        beside.filter((f) => !own.has(f)),
+      )
+    }
   }
   if (!skipRestore && anyOutputs) takenMadeGood(args)
   // What lies here is this entry's now, not the last command's.
@@ -923,7 +945,7 @@ export function addedLast(args: ExecuteArgs): (abs: string) => boolean {
     last ??= lastAdded(args.run.workspaceRoot, args.node.id)
     const was = last.get(abs)
     const st = was === undefined ? undefined : heldStat(abs)
-    return st !== undefined && addedAs(abs, st) === was
+    return st !== undefined && sameAdded(was!, addedAs(abs, st))
   }
 }
 
@@ -1475,12 +1497,37 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
   }
   const rows = (abs: string): boolean =>
     namesOf(abs).length > 0 || dirs.some((d) => abs.startsWith(d))
+  // An uncached dependant's globs name this task's own files too. Nothing noted (a cache
+  // cleaned beside a kept folder), they are no proof: saved as that one's, an entry of this
+  // task held none of its files.
+  let proofs: ((abs: string) => boolean)[] | undefined
+  const addersProve = (abs: string): boolean => {
+    proofs ??= (args.run.overlapping?.get(node.id) ?? []).map((a) => {
+      if (a.config.cache === true) return entriesHold(args, a)
+      if (ranElsewhere(args.run.workspaceRoot, a.id)) return () => true
+      const noted = lastAdded(args.run.workspaceRoot, a.id)
+      return (f) => noted.has(f)
+    })
+    return proofs.some((holds) => holds(abs))
+  }
+  let ownEntries: ((abs: string) => boolean) | undefined
+  let theirs: ReadonlyMap<string, string> | undefined
   const mayLeave = (abs: string, byNote: boolean): boolean => {
     if (sure(abs)) return false
     const naming = named.filter((n) => n.holds(abs))
     if (naming.length > 0 && !naming.every((n) => leftBy(n.d)(abs))) return false
-    if (isAddition(abs)) return !addersHold(abs) || (byNote && leftOwn(abs))
-    return naming.length > 0
+    if (isAddition(abs)) {
+      if (byNote && leftOwn(abs)) return true
+      // One this task's last note names was its own, written again by a dependant since.
+      if (addersProve(abs) || (addersHold(abs) && leftOwn(abs))) return false
+    } else if (naming.length === 0) return false
+    // Known for another's since a run before, and not written since, where no entry says otherwise.
+    theirs ??= lastTheirs(args.run.workspaceRoot, node.id)
+    const was = theirs.get(abs)
+    const st = was === undefined ? undefined : heldStat(abs)
+    if (st === undefined || !sameAdded(was!, addedAs(abs, st))) return true
+    ownEntries ??= entriesHold(args, node, false)
+    return ownEntries(abs)
   }
   return {
     folders,
@@ -1528,6 +1575,18 @@ export function noteTakenFrom(args: ExecuteArgs, files: readonly string[]): void
       named(f)
     if (unknown === undefined || files.some(lost)) noteTaken(workspaceRoot, w.id)
   }
+}
+
+/** Notes which of the files a task found beside its own, and did not write, are another's for sure. */
+export function noteBeside(args: ExecuteArgs, found: readonly string[]): void {
+  const held = heldFor(args)
+  if (held === undefined) return
+  const theirs = new Map<string, string>()
+  for (const f of found) {
+    const st = held.unsure(f) ? undefined : heldStat(f)
+    if (st !== undefined) theirs.set(f, addedAs(f, st))
+  }
+  noteTheirs(args.run.workspaceRoot, args.node.id, theirs)
 }
 
 /** Whether `d`, which ran here, found a file before it ran and left it, with no entry of its own holding it. */

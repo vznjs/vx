@@ -20,8 +20,29 @@ export function writeNote(file: string, words: readonly (string | number)[]): vo
 }
 
 /** What a note says of `abs`, now `st`: its bytes too where a write in the same whole second would keep its stamp. */
-export const addedAs = (abs: string, st: { ino: number; ctimeMs: number }): string =>
-  stampGrainMs(st.ctimeMs) === 0 ? identityOf(st) : `${identityOf(st)}:${digestOf(abs) ?? ''}`
+export const addedAs = (
+  abs: string,
+  st: { ino: number; ctimeMs: number; size: number; mtimeMs: number },
+): string => {
+  const digest = stampGrainMs(st.ctimeMs) === 0 ? '' : (digestOf(abs) ?? '')
+  return `${identityOf(st)}:${digest}:${st.size}:${st.mtimeMs}`
+}
+
+/**
+ * Whether `now` is the file `was` tells of (each an `addedAs`), unwritten since. In a copied
+ * or unpacked checkout each has a new inode and change time: its size and write time tell,
+ * the latter in whole seconds out of a `tar`.
+ */
+export function sameAdded(was: string, now: string): boolean {
+  const [ino, ctime, digest, size, mtime] = was.split(':')
+  const [nowIno, nowCtime, nowDigest, nowSize, nowMtime] = now.split(':')
+  if (digest && nowDigest && digest !== nowDigest) return false
+  if (ino === nowIno && ctime === nowCtime) return true
+  if (size === undefined || size !== nowSize) return false
+  // Some copies keep the write time to the millisecond.
+  const [at, nowAt] = [Number(mtime), Number(nowMtime)]
+  return Math.abs(at - nowAt) <= 1 || Math.floor(at / 1000) * 1000 === nowAt
+}
 
 const addedOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.added`
 
@@ -30,12 +51,21 @@ const addedOf = (root: string, taskId: string): string => `${noteOf(root, taskId
  * outputs, each file (absolute) as it was then (`addedAs`).
  */
 export function lastAdded(root: string, taskId: string): ReadonlyMap<string, string> {
+  return filesOf(root, addedOf(root, taskId))
+}
+
+function filesOf(root: string, note: string): ReadonlyMap<string, string> {
   try {
-    const rows = JSON.parse(readFileSync(addedOf(root, taskId), 'utf8')) as [string, string][]
+    const rows = JSON.parse(readFileSync(note, 'utf8')) as [string, string][]
     return new Map(rows.map(([rel, id]) => [path.join(root, rel), id]))
   } catch {
     return new Map()
   }
+}
+
+function writeFiles(root: string, note: string, files: ReadonlyMap<string, string>): void {
+  const rows = [...files].map(([abs, id]) => [path.relative(root, abs), id])
+  writeNote(note, [JSON.stringify(rows)])
 }
 
 const elsewhereOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.elsewhere`
@@ -110,6 +140,20 @@ export function allNamed(root: string, taskId: string): boolean {
   }
 }
 
+const theirsOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.theirs`
+
+/**
+ * The files beside a task's own that were another's for sure when it last ran or was laid
+ * here: made while it was not running. Each as it was then (`addedAs`).
+ */
+export function lastTheirs(root: string, taskId: string): ReadonlyMap<string, string> {
+  return filesOf(root, theirsOf(root, taskId))
+}
+
+export function noteTheirs(root: string, taskId: string, files: ReadonlyMap<string, string>): void {
+  writeFiles(root, theirsOf(root, taskId), files)
+}
+
 export function noteAllNamed(root: string, taskId: string, named: boolean): void {
   writeNote(allNamedOf(root, taskId), [named ? 'yes' : 'no'])
 }
@@ -119,8 +163,7 @@ export function noteAddedFiles(
   taskId: string,
   files: ReadonlyMap<string, string>,
 ): void {
-  const rows = [...files].map(([abs, id]) => [path.relative(root, abs), id])
-  writeNote(addedOf(root, taskId), [JSON.stringify(rows)])
+  writeFiles(root, addedOf(root, taskId), files)
 }
 
 /** The task ran here: its note is its last run's again. */
@@ -128,19 +171,22 @@ export function noteHere(root: string, taskId: string): void {
   rmSync(elsewhereOf(root, taskId), { force: true })
 }
 
-/** After vx dated files anew, each by how it was before (`addedAs`): the task's note of them goes along. */
+/** After vx dated files anew, each by how it was before (`addedAs`): the task's notes of them go along. */
 export function followAdded(
   root: string,
   taskId: string,
   dated: ReadonlyMap<string, string>,
 ): void {
-  const files = new Map(lastAdded(root, taskId))
-  let moved = false
-  for (const [f, was] of files) {
-    const st = dated.get(f) === was ? lstatOrAbsent(f) : undefined
-    if (st === undefined) continue
-    files.set(f, addedAs(f, st))
-    moved = true
+  for (const note of [addedOf(root, taskId), theirsOf(root, taskId)]) {
+    const files = new Map(filesOf(root, note))
+    let moved = false
+    for (const [f, was] of files) {
+      const at = dated.get(f)
+      const st = at !== undefined && sameAdded(was, at) ? lstatOrAbsent(f) : undefined
+      if (st === undefined) continue
+      files.set(f, addedAs(f, st))
+      moved = true
+    }
+    if (moved) writeFiles(root, note, files)
   }
-  if (moved) noteAddedFiles(root, taskId, files)
 }
