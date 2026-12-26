@@ -74,13 +74,14 @@ import {
   noteWiped,
   noteGone,
 } from './committed-notes.js'
-import { addedAs, lastAdded } from './added-notes.js'
+import { addedAs, lastAdded, lastUnknown } from './added-notes.js'
 import {
   doubtedOwn,
   lastOwnFiles,
   noteKept,
   noteOwnFiles,
   stillDoubted,
+  noteTaken,
   takenMadeGood,
   tookFiles,
 } from './kept-notes.js'
@@ -790,6 +791,10 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
       }
       if (staleRels.length + staleDirs.length + staleWsRels.length + staleWsDirs.length > 0)
         tookFiles(args)
+      noteTakenFrom(args, [
+        ...staleRels.map((r) => path.join(node.projectDir, r)),
+        ...staleWsRels.map((r) => path.join(args.run.workspaceRoot, r)),
+      ])
       if (staleRels.length > 0 || staleDirs.length > 0) {
         await cleanOutputPaths({
           projectDir: node.projectDir,
@@ -1499,6 +1504,26 @@ export function keptAsOwn(args: ExecuteArgs, task: TaskNode): (abs: string) => b
   return (abs) => (doubted.has(abs) ? noted?.has(abs) === true : named(abs))
 }
 
+/**
+ * Leaves word for each task that adds to this one's outputs and lost some of `files`, as far
+ * as its entries and notes tell: one outside this run, or that it never gets to, starts its
+ * next one clean.
+ */
+export function noteTakenFrom(args: ExecuteArgs, files: readonly string[]): void {
+  if (files.length === 0) return
+  const { workspaceRoot, overlapping } = args.run
+  for (const w of overlapping?.get(args.node.id) ?? []) {
+    const unknown = lastUnknown(workspaceRoot, w.id)
+    const added = lastAdded(workspaceRoot, w.id)
+    const named = entriesHold(args, w, false)
+    const lost = (f: string): boolean =>
+      added.has(f) ||
+      unknown?.files.some(([rel]) => path.join(workspaceRoot, rel) === f) === true ||
+      named(f)
+    if (unknown === undefined || files.some(lost)) noteTaken(workspaceRoot, w.id)
+  }
+}
+
 /** Whether `d`, which ran here, found a file before it ran and left it, with no entry of its own holding it. */
 function leftAloneBy(args: ExecuteArgs, d: TaskOutcome): (abs: string) => boolean {
   const pre = preRunOf.get(args.run)?.get(d.node.id)
@@ -1717,6 +1742,7 @@ function strays(
       if (!gone(abs)) return false
       // The dependant's too, where both write one path: its tool starts anew.
       tookFiles(args)
+      noteTakenFrom(args, [abs])
       return true
     })
   }

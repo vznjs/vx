@@ -199,9 +199,6 @@ export function tookFiles(args: ExecuteArgs): void {
   const took = tookOf.get(args.run)
   if (took === undefined) tookOf.set(args.run, new Set([args.node.id]))
   else took.add(args.node.id)
-  // One outside this run, or that this one never gets to, learns of it in its next.
-  for (const w of args.run.overlapping?.get(args.node.id) ?? [])
-    noteTaken(args.run.workspaceRoot, w.id)
 }
 
 /** For the next run of a task that lost files to one before it. */
@@ -223,8 +220,12 @@ export function additionsTaken(args: ExecuteArgs): boolean {
 
 /** Once the task starts clean, or an entry of its lies there whole. */
 export function takenMadeGood(args: ExecuteArgs): void {
-  if ((args.node.addsToOutputsOf?.length ?? 0) > 0)
+  if ((args.node.addsToOutputsOf?.length ?? 0) === 0) return
+  try {
     rmSync(takenOf(args.run.workspaceRoot, args.node.id), { force: true })
+  } catch {
+    // Another user's note: the next run starts clean once more.
+  }
 }
 
 /** The run ended and dated what it had to: its notes go. */

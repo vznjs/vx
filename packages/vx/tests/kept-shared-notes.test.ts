@@ -365,3 +365,46 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'an old file beside the folder is in no entry while nothing says whose the folder’s files are',
+  async () => {
+    await setUp(`{
+      gen: { exec: { command: 'mkdir -p dist; for f in src/*; do cp $f dist/$(basename $f).js; done' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'], clean: false } },
+      build: { dependsOn: ['gen'], exec: { command: 'mkdir -p gen; cat more/* > dist/all.d; cp more/* gen/' },
+        inputs: { files: ['more/**'] }, outputs: { files: ['dist/**', 'gen/**'] }, cache: true } }`)
+    await more('a1 b1')
+    await run()
+    expect((await vx(root, ['cache', 'clean'])).code).toBe(0)
+    await more('a1')
+    await run()
+    for (const f of ['dist', 'gen']) await rm(path.join(app, f), { recursive: true })
+    await run()
+    expect((await readdir(path.join(app, 'gen'))).toSorted()).toEqual(['a'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'the first step taking a page of its own alone leaves the second its record',
+  async () => {
+    const seen = beside("'gen'", 'd', 'more', true, false).replace(
+      'bun inc.mjs',
+      '[ ! -e .rec-d ] || touch seen; bun inc.mjs',
+    )
+    await setUp(`{ gen: ${beside('', 'js', 'src', true, false)}, build: ${seen} }`)
+    await more('a1')
+    await run()
+    await src('new', 'v1')
+    await run()
+    await unlink(path.join(app, 'src/new'))
+    expect((await go('packages/app#gen')).code).toBe(0)
+    expect(pages()).toEqual(['a.d', 'one.js', 'two.js'])
+    await rm(path.join(app, 'seen'), { force: true })
+    await more('a2')
+    await run()
+    expect(await Bun.file(path.join(app, 'seen')).exists()).toBe(true)
+  },
+  TIMEOUT,
+)

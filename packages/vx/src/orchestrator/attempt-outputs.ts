@@ -128,6 +128,7 @@ import {
 import { FoundOutputs, renamed } from './found-outputs.js'
 import {
   entriesHold,
+  noteTakenFrom,
   keptAsOwn,
   heldAbove,
   indexTaken,
@@ -603,6 +604,10 @@ export class OutputGuard {
       watch.say()
       args.run.gitFilesCache?.markOutputsChanged(node.projectDir, cleanedRels)
       if (cleanedRels.length > 0 && spared === undefined) tookFiles(args)
+      noteTakenFrom(
+        args,
+        cleanedRels.map((r) => path.join(node.projectDir, r)),
+      )
       this.committedBefore = this.checkCommitted(
         node.projectDir,
         cleanedRels,
@@ -670,6 +675,10 @@ export class OutputGuard {
       }
       args.run.gitFilesCache?.markWorkspaceOutputsChanged(args.run.workspaceRoot, cleanedWsRels)
       if (cleanedWsRels.length > 0 && spared === undefined) tookFiles(args)
+      noteTakenFrom(
+        args,
+        cleanedWsRels.map((r) => path.join(args.run.workspaceRoot, r)),
+      )
       this.wsCommittedBefore = this.checkCommitted(
         args.run.workspaceRoot,
         cleanedWsRels,
@@ -988,6 +997,7 @@ export class OutputGuard {
     run.gitFilesCache?.markOutputsChanged(node.projectDir, rels)
     run.gitFilesCache?.markWorkspaceOutputsChanged(run.workspaceRoot, wsRels)
     if (rels.length + wsRels.length > 0) tookFiles(args)
+    noteTakenFrom(args, [...files, ...wsFiles].filter(added))
     return false
   }
 
@@ -1975,7 +1985,7 @@ export class OutputGuard {
     const { outputs, wsOutputs, keepOutputs } = this.policy
     const mayGo = addedMayGo(run.workspaceRoot, node.id)
     const was = (this.unknownBefore = lastUnknown(run.workspaceRoot, node.id))
-    if (was !== undefined) {
+    if (was !== undefined && isLocalExecutor(args.executor)) {
       for (const f of stillUnknown(run.workspaceRoot, was)) this.unknownBeside.add(f)
       // Until its command ended and noted them anew.
       noteUnknown(run.workspaceRoot, node.id, { ...was, running: true })
@@ -2037,12 +2047,15 @@ export class OutputGuard {
     const all = [...(tree?.files ?? []), ...(wsTree?.files ?? [])]
     for (const f of all) look(f)
     const nameless = (f: string): boolean => !upstreams(f) && !mine(f) && !named(f) && !added(f)
-    if (unclear && !additionsTaken(args) && all.some(nameless)) return
+    const left = unclear && !additionsTaken(args) ? all.find(nameless) : undefined
+    if (left !== undefined) {
+      // Of an earlier build perhaps: no entry is made of it.
+      this.unsure ??= left
+      return
+    }
     // Pages of a task that adds to this one go too: its next run is told.
     const going = new Set(all.filter((f) => !owned(f) && !spared(f)))
-    for (const w of going.size === 0 ? [] : (run.overlapping?.get(node.id) ?? []))
-      if ([...lastAdded(run.workspaceRoot, w.id).keys()].some((f) => going.has(f)))
-        noteTaken(run.workspaceRoot, w.id)
+    noteTakenFrom(args, [...going])
     if (tree !== undefined) {
       const rels = tree.files.filter((f) => going.has(f)).map((f) => relPosix(node.projectDir, f))
       const emptyDirs = emptyOf(node.projectDir, tree.emptyDirs)
