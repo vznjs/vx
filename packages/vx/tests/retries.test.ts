@@ -3,6 +3,7 @@
 // final outcome (and the cached artifact) is the last attempt's. The
 // CLI default never touches cache keys.
 
+import * as fs from 'node:fs'
 import {
   lstatSync,
   mkdirSync,
@@ -16,7 +17,7 @@ import {
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { addProject, gitIn, makeWorkspace as makeWorkspaceRoot } from './helpers/workspace.js'
 import { type OutputStamp, stampFound } from '../src/cache/index.js'
 import { FoundOutputs } from '../src/orchestrator/found-outputs.js'
@@ -122,6 +123,43 @@ describe('exec.retries — e2e', () => {
       found.putBack(before)
       expect(page('real/c')).toBe('page')
     } finally {
+      found.drop()
+    }
+  })
+
+  it.each([
+    ['is moved away', 'renameSync'],
+    ['is laid again', 'linkSync'],
+  ] as const)('a line saved as a committed page %s for a retry is kept', (_, step) => {
+    const page = path.join(fixture.root, 'page')
+    writeFileSync(page, 'page')
+    const found = new FoundOutputs(fixture.root)
+    found.keep([page])
+    const before = new Map([[page, stampFound(page)!]])
+    writeFileSync(page, 'written')
+    const editor = fs.openSync(page, 'a')
+    const real = fs[step]
+    const spy = spyOn(fs, step).mockImplementation((from, to) => {
+      if (step === 'linkSync') writeFileSync(page, 'by hand')
+      real(from, to)
+      if (step === 'renameSync') fs.writeSync(editor, ' by hand')
+    })
+    const kept: string[] = []
+    try {
+      found.putBack(
+        before,
+        () => true,
+        (_f, copy) => kept.push(readFileSync(copy, 'utf8')),
+      )
+      expect(spy).toHaveBeenCalledTimes(1)
+      const late = step === 'linkSync'
+      expect(kept).toEqual([late ? 'written' : 'written by hand'])
+      expect(readFileSync(page, 'utf8')).toBe(late ? 'by hand' : 'page')
+      expect(found.savedSince()).toBe(late ? page : undefined)
+      expect(fs.readdirSync(fixture.root).filter((f) => f.startsWith('.vx-tmp'))).toEqual([])
+    } finally {
+      spy.mockRestore()
+      fs.closeSync(editor)
       found.drop()
     }
   })

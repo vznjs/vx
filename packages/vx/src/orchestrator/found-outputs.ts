@@ -10,10 +10,12 @@ import {
   chmodSync,
   constants,
   copyFileSync,
+  linkSync,
   mkdirSync,
   readFileSync,
   readlinkSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   lutimesSync,
@@ -26,6 +28,7 @@ import {
   type OutputStamp,
   removeStage,
   rewrittenYoung,
+  siblingTemp,
   stampFound,
   stampOf,
 } from '../cache/index.js'
@@ -126,7 +129,7 @@ export class FoundOutputs {
   putBack(
     before: ReadonlyMap<string, OutputStamp>,
     theirs: (file: string) => boolean = () => false,
-    keep?: (file: string) => void,
+    keep?: (file: string, copy: string) => void,
   ): ReadonlyMap<string, OutputStamp> {
     // First: a page the attempt left alone is reached no more once its link goes.
     this.putWaysBack()
@@ -136,23 +139,27 @@ export class FoundOutputs {
     for (const f of moved) {
       const copy = this.copies.get(f)
       if (copy === undefined) continue
-      const kept =
-        theirs(f) && lstatOrAbsent(f)?.isFile() === true && !sameBytes(f, copy)
-          ? path.join(this.stage(), `replaced-${String(this.asides++)}`)
-          : undefined
-      if (kept !== undefined) {
-        copyFileSync(f, kept, constants.COPYFILE_FICLONE)
-        keep?.(f)
+      let kept: string | undefined
+      let away = false
+      if (theirs(f) && lstatOrAbsent(f)?.isFile() === true) {
+        kept = path.join(this.stage(), `replaced-${String(this.asides++)}`)
+        // Moved, not copied: an editor that has it open writes to what is kept.
+        try {
+          renameSync(f, kept)
+          away = true
+        } catch {
+          copyFileSync(f, kept, constants.COPYFILE_FICLONE)
+        }
+        if (sameBytes(kept, copy)) kept = undefined
+        else keep?.(f, kept)
       }
-      rmSync(f, { recursive: true, force: true })
+      if (!away) rmSync(f, { recursive: true, force: true })
       mkdirSync(path.dirname(f), { recursive: true })
       if (copy.link !== undefined) {
         symlinkSync(copy.link, f)
         lutimesSync(f, copy.atime, copy.mtime)
       } else {
-        copyFileSync(copy.at!, f, constants.COPYFILE_FICLONE)
-        chmodSync(f, copy.mode & 0o7777)
-        utimesSync(f, copy.atime, copy.mtime)
+        layWhole(copy, f)
       }
       const now = stampFound(f)
       if (now !== undefined) out.set(f, now)
@@ -254,5 +261,33 @@ export class FoundOutputs {
       holdStage(this.dir)
     }
     return this.dir
+  }
+}
+
+/**
+ * Lays `copy` at `f`, there whole or not at all: an editor that opened a page
+ * half copied saved a line, and the rest of the copy went over it. One saved
+ * there meanwhile stays, and `savedSince` finds it.
+ */
+function layWhole(copy: Copy, f: string): void {
+  const lay = (at: string): void => {
+    copyFileSync(copy.at!, at, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL)
+    chmodSync(at, copy.mode & 0o7777)
+    utimesSync(at, copy.atime, copy.mtime)
+  }
+  const there = (e: unknown): boolean => (e as NodeJS.ErrnoException).code === 'EEXIST'
+  const aside = siblingTemp(f)
+  try {
+    lay(aside)
+    try {
+      linkSync(aside, f)
+    } catch (e) {
+      // A disk without hard links.
+      if (!there(e)) lay(f)
+    }
+  } catch (e) {
+    if (!there(e)) throw e
+  } finally {
+    rmSync(aside, { force: true })
   }
 }
