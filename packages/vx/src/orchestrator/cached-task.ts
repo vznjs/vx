@@ -450,10 +450,9 @@ async function runMiss(
   if (landed === undefined && farAway) m.guard.writing(false)
   // In doubt it stays new here: the task before it is told apart from it no sooner.
   if (!policy.additive || !(await m.guard.doubtFirst(passed))) noteAsAdder(args)
-  if (farAway && node.addsToOutputsOf !== undefined) {
-    if (node.config.cache === true) noteLaidBeside(args.run.workspaceRoot, node.id, hash)
-    else noteElsewhere(args.run.workspaceRoot, node.id)
-  }
+  if (node.config.cache === true) noteLaidBeside(args, hash)
+  else if (farAway && node.addsToOutputsOf !== undefined)
+    noteElsewhere(args.run.workspaceRoot, node.id)
   if (landed === undefined) await m.guard.noteLeft(passed)
   // A throw before anything waits for it is said by its waiter, not by the process.
   landed?.catch(() => {})

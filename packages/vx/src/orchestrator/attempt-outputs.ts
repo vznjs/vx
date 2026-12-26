@@ -2110,14 +2110,18 @@ export class OutputGuard {
    */
   private joinedLast(adders: readonly TaskNode[]): (abs: string) => boolean {
     const another = this.byAnother()
-    const { workspaceRoot } = this.args.run
+    const { node, run } = this.args
+    const { workspaceRoot } = run
+    // One an entry of this task names that was made with the later one there is this task's,
+    // which that one wrote again (a banner).
+    const beside = laidBeside(workspaceRoot, node.id)
+    const mine = entriesHold(this.args, node, false, (h) => beside.has(h))
     // One not cached, now or then, has no entry: the note on its last run here names its files.
     const names = adders.map((a) => {
       const inEntry = entriesHold(this.args, a, false)
       const added = lastAdded(workspaceRoot, a.id)
-      // One only its entry names is this task's, written again (a banner).
-      const noted = hasAdded(workspaceRoot, a.id)
-      return (abs: string): boolean => added.has(abs) || (!noted && inEntry(abs))
+      const noted = beside.size === 0 && hasAdded(workspaceRoot, a.id)
+      return (abs: string): boolean => added.has(abs) || (!noted && inEntry(abs) && !mine(abs))
     })
     return (abs) => names.some((holds) => holds(abs)) && another(abs)
   }

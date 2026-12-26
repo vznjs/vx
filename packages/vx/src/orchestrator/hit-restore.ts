@@ -84,6 +84,7 @@ import {
   lastMade,
   lastTheirs,
   noteAdder,
+  laidBeside,
   noteLaidBeside,
   noteTheirs,
   lastLaid,
@@ -631,7 +632,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         const rowsAbove = upstreamRows(args)
         // One not cached has no rows: its note names what it made and leaves as it is, though an
         // entry of this task, of a branch where both are one step, names it too. So does one
-        // nobody knows the maker of (that branch's hit laid it), but for what this task added.
+        // nobody knows the maker of (that branch's hit laid it), but for what this task made.
         const madeAbove = (node.addsToOutputsOf ?? []).flatMap((id) => {
           const up = args.run.laterWriters?.node(id)
           if (up === undefined || up.config.cache === true) return []
@@ -639,10 +640,14 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
           const last = lastMade(args.run.workspaceRoot, id)
           return last === undefined ? [] : [last]
         })
-        const added =
-          madeAbove.length === 0 ? undefined : lastAdded(args.run.workspaceRoot, node.id)
+        const { workspaceRoot } = args.run
+        const added = madeAbove.length === 0 ? undefined : lastAdded(workspaceRoot, node.id)
+        const shared = added === undefined ? undefined : laidBeside(workspaceRoot, node.id)
+        const named = entriesHold(args, node, false, (h) => shared?.has(h) === true)
         const spared = (abs: string): boolean =>
-          madeAbove.some((m) => m.made.has(abs) || (m.unknown.has(abs) && !added!.has(abs)))
+          madeAbove.some((m) => m.made.has(abs) || m.unknown.has(abs)) &&
+          !added!.has(abs) &&
+          !named(abs)
         if (rowsAbove !== undefined || madeAbove.length > 0) {
           const stays = (abs: string): boolean => rowsAbove?.(abs) === true || spared(abs)
           leftovers = {
@@ -926,8 +931,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
   }
   if (!skipRestore && anyOutputs) takenMadeGood(args)
   noteAsAdder(args)
-  if (anyOutputs && node.addsToOutputsOf !== undefined)
-    noteLaidBeside(args.run.workspaceRoot, node.id, hash)
+  if (anyOutputs) noteLaidBeside(args, hash)
   // What lies here is this entry's now, not the last command's.
   if (!skipRestore && anyOutputs) dropMade(args)
   if (!skipRestore && anyOutputs && taskPolicy(args).keepOutputs) {

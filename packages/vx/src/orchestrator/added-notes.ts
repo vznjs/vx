@@ -126,9 +126,20 @@ export function noteAdder(root: string, taskId: string, adder: Adder): void {
   writeNote(addersOf(root, taskId), [JSON.stringify(rows)])
 }
 
+interface BesideArgs {
+  readonly node: { readonly id: string; readonly addsToOutputsOf?: readonly string[] }
+  readonly run: {
+    readonly workspaceRoot: string
+    readonly overlapping?: { has(id: string): boolean }
+  }
+}
+
 const besideOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.beside`
 
-/** The entries of `taskId` laid here while it added to another's outputs: `lastAdded` tells of its runs only. */
+/**
+ * The entries of `taskId` saved or laid here while it shared its outputs with a later or an
+ * earlier step: one that is not among them may be of a branch where both are one step.
+ */
 export function laidBeside(root: string, taskId: string): ReadonlySet<string> {
   try {
     return new Set(readFileSync(besideOf(root, taskId), 'utf8').split('\n'))
@@ -137,7 +148,10 @@ export function laidBeside(root: string, taskId: string): ReadonlySet<string> {
   }
 }
 
-export function noteLaidBeside(root: string, taskId: string, hash: string): void {
+export function noteLaidBeside({ node, run }: BesideArgs, hash: string): void {
+  if (node.addsToOutputsOf === undefined && run.overlapping?.has(node.id) !== true) return
+  const { id: taskId } = node
+  const root = run.workspaceRoot
   const was = laidBeside(root, taskId)
   // The newest last: a file lies as one of the last few left it.
   if (!was.has(hash)) writeNote(besideOf(root, taskId), [[...was, hash].slice(-100).join('\n')])

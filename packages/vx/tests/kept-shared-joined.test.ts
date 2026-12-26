@@ -188,11 +188,68 @@ it(
   async () => {
     const two = `${js(COMPILE, true)}, ${gz()}`
     await zByHit(two)
-    await change(js(`${COMPILE}; ${GZIP}`, true))
+    const clean = 'for f in dist/*.gz; do [ -e ${f%.gz} ] || rm -f $f; done'
+    await change(js(`${COMPILE}; ${GZIP}; ${clean}`, true))
+    for (const f of ['x', 'y']) await rm(path.join(app, 'lib', f))
     await build('js')
     await change(two)
+    await refusedOnce(2, ['z', 'z.gz'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page the first step made for a while goes with its source at a hit of the last one',
+  async () => {
+    const later = gz().replace("['src/**']", "['src/**', 'lib/**']")
+    const two = `${js(COMPILE)}, ${later}`
+    await start(two)
+    await rm(path.join(app, 'lib/x'))
+    await build('gz')
+    await lib('x')
+    await build('gz')
+    await change(js(`${COMPILE}; ${GZIP}`))
     await lib('x', 'x1')
-    await refusedOnce(2, [...both, 'z', 'z.gz'])
+    await build('js')
+    await change(two)
+    await build('gz')
+    await rm(path.join(app, 'lib/x'))
+    expect(await build('gz')).toContain('1↓')
+    expect(dist()).toEqual(['y', 'y.gz'])
+  },
+  TIMEOUT,
+)
+
+it.each([true, false])(
+  'after hits only, a written page and then a new command leave no doubt (first step cached: %p)',
+  async (cached) => {
+    await start(`${js(COMPILE, cached)}, ${gz()}`)
+    await build('gz')
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await rm(path.join(root, '.vx/cache/kept'), { recursive: true })
+    await build('gz')
+    await lib('x', 'x1')
+    await src('one', 'b1')
+    expect(await build('gz')).not.toContain('not saved')
+    await change(`${js(COMPILE, cached)}, ${gz(`${GZIP}; true`)}`)
+    await lib('x', 'x2')
+    expect(await build('gz')).not.toContain('not saved')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page of the last step the first one wrote again as both is not left out of its entry',
+  async () => {
+    const two = `${js(COMPILE)}, ${gz()}`
+    await start(two)
+    await build('gz')
+    await change(js(`${COMPILE}; ${GZIP}`))
+    await lib('x', 'x1')
+    await build('js')
+    await change(two)
+    await src('one', 'b1')
+    await refusedOnce(1, both)
   },
   TIMEOUT,
 )
