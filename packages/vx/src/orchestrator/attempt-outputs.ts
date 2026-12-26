@@ -81,6 +81,7 @@ import {
   statOrAbsent,
   stripTrailingSlash,
   taskGlob,
+  xxh3hex,
 } from '../util/index.js'
 import {
   identityOf,
@@ -752,6 +753,24 @@ export class OutputGuard {
     // holds is kept up.
     if (attempt === 1 && this.policy.keepOutputs && node.config.cache !== true)
       this.madeBefore = lastMade(args.run.workspaceRoot, node.id) ?? cachedBefore(args)
+    // One step made two: the later one may make now what this one made till then.
+    const before = this.madeBefore
+    const split =
+      before === undefined
+        ? undefined
+        : splitOff(args, () =>
+            before.by === undefined ? this.lastWasAnother() : before.by !== xxh3hex(this.command),
+          )
+    if (before !== undefined && split !== undefined) {
+      this.madeBefore = {
+        ...before,
+        made: new Set([...before.made].filter((f) => !split(f))),
+        unknown: new Set([...before.unknown, ...[...before.made].filter(split)]),
+      }
+      // Nor does the note on what it wrote tell of them.
+      const laid = [...lastLaid(args.run.workspaceRoot, node.id)].filter(([f]) => !split(f))
+      noteLaid(args.run.workspaceRoot, node.id, new Map(laid))
+    }
     // One that adds to it is new in the config: what lies there is this task's.
     if (
       attempt === 1 &&
@@ -992,10 +1011,7 @@ export class OutputGuard {
     this.foundAt = new Map(all.map((f) => [f, lstatOrAbsent(f)?.ctimeMs]))
     // Nor does a later run know them for its own: while they lie there it saves nothing.
     let doubted = doubtedOwn(args)
-    const split = splitOff(args, () => {
-      const last = lastHere(args)[0]
-      return last !== undefined && entryCommand(run.cache, last) !== this.command
-    })
+    const split = splitOff(args, () => this.lastWasAnother())
     // One git holds stays there whatever the user deletes.
     const either =
       split === undefined
@@ -1241,6 +1257,7 @@ export class OutputGuard {
       made: own,
       unknown: new Set(now.filter((f) => !own.has(f) && told?.has(f) !== false)),
       running: false,
+      by: xxh3hex(this.command),
     })
   }
 
@@ -1913,8 +1930,17 @@ export class OutputGuard {
       this.late !== undefined ||
       this.deleted !== undefined ||
       this.moved !== undefined ||
-      this.leftLying() !== undefined
+      this.leftLying() !== undefined ||
+      // Nothing tells whose one of them is, maybe of a source that is gone: till they are deleted.
+      this.anyones !== undefined ||
+      this.unsure !== undefined
     )
+  }
+
+  /** Whether the last entry that lay here is of another command. */
+  private lastWasAnother(): boolean {
+    const last = lastHere(this.args)[0]
+    return last !== undefined && entryCommand(this.args.run.cache, last) !== this.command
   }
 
   private keepFound(stamps: ReadonlyMap<string, OutputStamp>): void {
