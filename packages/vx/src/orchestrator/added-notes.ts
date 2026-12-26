@@ -1,7 +1,7 @@
 // Which files the last run of a task left in outputs it shares with the tasks
 // before it: a run that saved no entry has no other list of them.
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { lstatOrAbsent, xxh3hex } from '../util/index.js'
 import { stampGrainMs } from '../memo/index.js'
@@ -83,6 +83,17 @@ export function addedMayGo(root: string, taskId: string): boolean {
 
 export function noteUnknown(root: string, taskId: string, unknown: Unknown): void {
   writeNote(unknownOf(root, taskId), [JSON.stringify(unknown)])
+}
+
+const rewroteOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.rewrote`
+
+/** Before anyone looked for unknown files the task wrote one again that it had found: its tool's record, perhaps. */
+export function noteRewrote(root: string, taskId: string): void {
+  writeNote(rewroteOf(root, taskId), [])
+}
+
+export function lastRewrote(root: string, taskId: string): boolean {
+  return existsSync(rewroteOf(root, taskId))
 }
 
 export function noteAddedFiles(

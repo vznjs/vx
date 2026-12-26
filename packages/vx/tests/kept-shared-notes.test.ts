@@ -453,3 +453,66 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  "the last step's old page goes with its record once a hit before it took files",
+  async () => {
+    const step = (ext: string, from: string, more: string): string =>
+      `{ ${more} exec: { command: 'bun inc.mjs ${ext} .rec-${ext} ${from}' }, inputs: { files: ['${from}/**', 'inc.mjs'] },
+        outputs: { files: ['dist/**', '.rec-${ext}'], clean: false } }`
+    await setUp(`{ first: ${step('js', 'src', '')},
+      middle: ${step('d', 'more', "cache: true, dependsOn: ['first'],")},
+      build: ${step('css', 'last', "dependsOn: ['middle'],")} }`)
+    const last = path.join(app, 'last')
+    let fresh = true
+    for (const [next, page] of [
+      ['b1', 'x'],
+      ['a1', 'x'],
+      ['b1', 'x'],
+      ['a1', 'y'],
+    ] as const) {
+      await more(next)
+      await rm(last, { recursive: true, force: true })
+      await mkdir(last)
+      await writeFile(path.join(last, page), '1')
+      await run()
+      // As a new checkout beside the same store: nothing built, no note, the entry there.
+      if (fresh)
+        for (const f of ['dist', '.rec-js', '.rec-d', '.rec-css', '../../.vx/cache/kept'])
+          await rm(path.join(app, f), { recursive: true, force: true })
+      fresh = false
+    }
+    expect(pages()).toEqual(['a.d', 'one.js', 'two.js', 'y.css'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'without its notes a last step whose record lies in dist loses no page to a hit before it',
+  async () => {
+    const step = (ext: string, from: string, more: string): string =>
+      `{ ${more} exec: { command: 'bun inc.mjs ${ext} dist/.rec-${ext} ${from}' }, inputs: { files: ['${from}/**', 'inc.mjs'] },
+        outputs: { files: ['dist/**'], clean: false } }`
+    await setUp(`{ first: ${step('js', 'src', '')},
+      middle: ${step('d', 'more', "cache: true, dependsOn: ['first'],")},
+      build: ${step('css', 'last', "dependsOn: ['middle'],")} }`)
+    const last = path.join(app, 'last')
+    const kept = path.join(root, '.vx/cache/kept')
+    await mkdir(last)
+    const build = async (next: string, page: string): Promise<void> => {
+      await more(next)
+      await writeFile(path.join(last, page), '1')
+      await run()
+    }
+    await build('b1', 'x')
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await rm(kept, { recursive: true })
+    await build('a1', 'x')
+    await rm(kept, { recursive: true })
+    await build('a1', 'y')
+    await build('b1', 'y')
+    await build('a1', 'y')
+    expect(pages()).toEqual(['a.d', 'one.js', 'two.js', 'x.css', 'y.css'])
+  },
+  TIMEOUT,
+)

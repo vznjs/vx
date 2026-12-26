@@ -121,6 +121,8 @@ import {
   addedMayGo,
   lastUnknown,
   noteAddedFiles,
+  lastRewrote,
+  noteRewrote,
   noteUnknown,
   stillUnknown,
   type Unknown,
@@ -1131,7 +1133,10 @@ export class OutputGuard {
     noteAddedFiles(run.workspaceRoot, node.id, added)
     const was = this.unknownBefore
     // Nobody looked, and nothing says so: the next run has to.
-    if (!this.lookedBeside && was === undefined) return
+    if (!this.lookedBeside && was === undefined) {
+      if (now.some((f) => !added.has(f) && wrote(f))) noteRewrote(run.workspaceRoot, node.id)
+      return
+    }
     // Laid by an entry of its own since, it is known.
     const files = [...this.unknownBeside].filter((f) => found(f) && !this.namedBeside.has(f))
     const rows = files.flatMap((f): [string, number][] => {
@@ -2019,7 +2024,7 @@ export class OutputGuard {
     // Also one a dependant wrote again since: its row there lies no longer.
     const named = entriesHold(args, node, false)
     const above = notUpstreams(args)
-    const added = mayGo ? addedLast(args) : () => false
+    let added = mayGo ? addedLast(args) : () => false
     // A task above that kept it without writing it cannot tell either.
     const doubted = (node.addsToOutputsOf ?? []).flatMap((id) => {
       const up = run.laterWriters?.node(id)
@@ -2056,6 +2061,13 @@ export class OutputGuard {
     const wsTree = wsOutputs.length > 0 ? await resolveWorkspaceOutputTree(wsCleanArgs) : undefined
     const all = [...(tree?.files ?? []), ...(wsTree?.files ?? [])]
     for (const f of all) look(f)
+    // A task above took some, so a record beside the folder goes: this one's pages go with it,
+    // but where one of the files in it may be the record.
+    if (!mayGo && additionsTaken(args) && was === undefined) {
+      const exact = addedLast(args)
+      const asNoted = [...noted.keys()].every((f) => exact(f) || heldStat(f) === undefined)
+      if (asNoted && !lastRewrote(run.workspaceRoot, node.id)) added = exact
+    }
     const nameless = (f: string): boolean => !upstreams(f) && !mine(f) && !named(f) && !added(f)
     const left = unclear && !additionsTaken(args) ? all.find(nameless) : undefined
     if (left !== undefined) {
