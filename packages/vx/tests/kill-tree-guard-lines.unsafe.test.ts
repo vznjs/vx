@@ -90,3 +90,44 @@ it.skipIf(process.platform !== 'linux' || strace === null)(
   },
   30_000,
 )
+
+it.skipIf(process.platform !== 'linux' || strace === null)(
+  "an empty group's strike goes with the next listing, or alone once none comes",
+  async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'vx-strikes-'))
+    try {
+      const log = path.join(dir, 'strace.log')
+      const script = `
+        const { writeSync } = await import('node:fs')
+        const { groupListed, listGroup, releaseEmptyGroup, spawnGuarded } = await import(${JSON.stringify(KILL_TREE)})
+        await spawnGuarded((g) => Bun.spawn(['true'], { stdio: ['ignore', 'ignore', 'ignore', g] })).exited
+        releaseEmptyGroup({ pid: 4_000_001 })
+        for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r))
+        listGroup(4_000_002)
+        // On the list before its child is handed any work.
+        groupListed(4_000_002)
+        writeSync(1, 'handed')
+        releaseEmptyGroup({ pid: 4_000_002 })
+        // Nothing of it waits to be listed: the strike is left to its timer.
+        groupListed(4_000_002)
+        writeSync(1, 'again')
+        await Bun.sleep(300)
+        writeSync(1, 'waited')
+      `
+      const proc = Bun.spawn(
+        [strace!, '-f', '-e', 'trace=write', '-s', '64', '-o', log, process.execPath, '-e', script],
+        { stdout: 'ignore', stderr: 'pipe' },
+      )
+      expect(await proc.exited).toBe(0)
+      const writes = readFileSync(log, 'utf8')
+        .split('\n')
+        .flatMap(
+          (l) => /write\(\d+, "([-+]400000[12][^"]*|handed|again|waited)"/.exec(l)?.[1] ?? [],
+        )
+      expect(writes).toEqual(['-4000001\\n+4000002\\n', 'handed', 'again', '-4000002\\n', 'waited'])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  },
+  20_000,
+)

@@ -29,6 +29,7 @@ import {
   holdGroups,
   killTree,
   markTree,
+  releaseEmptyGroup,
   releaseGroup,
   releaseServerGroup,
   sweepDeadShell,
@@ -1537,7 +1538,8 @@ export async function runCommand(opts: RunOptions): Promise<RunResult> {
   await late
   const left = cut || (await groupOutlives(proc, POST_EXIT_DRAIN_MS))
   opts.liveChildren?.delete(proc)
-  releaseGroup(proc)
+  if (left) releaseGroup(proc)
+  else releaseEmptyGroup(proc)
   if (readFailed !== undefined) throw readFailed.err
   const exited = proc.exitCode ?? (proc.signalCode ? signalExitCode(proc.signalCode) : 1)
   // The spare's `cd` failed: the task never ran, as a spawn into a missing

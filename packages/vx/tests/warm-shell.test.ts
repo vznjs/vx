@@ -199,4 +199,25 @@ describe.skipIf(!linux)('a task runs in a shell started before it', () => {
       spy.mockRestore()
     }
   })
+
+  // Each start wakes the spawning thread, the helper and the guard.
+  it('starts the spares of a large pool three at a time', async () => {
+    primeSpares(9)
+    await runCommand({ command: 'true', cwd, env })
+    await new Promise((r) => setTimeout(r, 300))
+    // How full the refill left the pool is the tests' before: count from a start.
+    const spy = spyOn(spawnOffModule, 'spawnOff')
+    try {
+      const started: number[] = []
+      for (let i = 0; i < 9; i++) {
+        const before = spy.mock.calls.length
+        await runCommand({ command: 'true', cwd, env })
+        await new Promise((r) => setTimeout(r, 20))
+        started.push(spy.mock.calls.length - before)
+      }
+      expect(started.filter((n) => n > 0)).toEqual([3, 3, 3])
+    } finally {
+      spy.mockRestore()
+    }
+  })
 })

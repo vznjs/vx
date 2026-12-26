@@ -38,8 +38,8 @@ const writerLeft = async (fd) => {
   }
   return hup === null ? true : hup(fd)
 }
-self.onmessage = async (e) => {
-  const m = e.data
+self.onmessage = (e) => { for (const m of e.data) void on(m) }
+const on = async (m) => {
   if (m.probe !== undefined) { const l = live.get(m.probe); postMessage({ asked: m.ask, left: l === undefined ? false : await writerLeft(l.fd) }); return }
   if (m.more !== undefined) { const l = live.get(m.more); if (l) { l.credit++; wake(l) } return }
   if (m.cancel !== undefined) { const l = live.get(m.cancel); if (l) { l.r.cancel().catch(() => {}); l.credit = Infinity; wake(l) } return }
@@ -83,6 +83,8 @@ let worker: Worker | undefined
 let nextId = 0
 interface Open {
   c: ReadableStreamDefaultController<Uint8Array>
+  /** No chunk of it is here yet. */
+  waits: boolean
   /** Set by a cancel: the stream is over once the thread let go of the descriptor. */
   cancelled?: () => void
 }
@@ -109,6 +111,7 @@ function thread(): Worker {
     const o = open.get(m.id)
     if (o === undefined) return
     if (m.chunk !== undefined) {
+      o.waits = false
       if (o.cancelled === undefined) o.c.enqueue(m.chunk)
       return
     }
@@ -124,6 +127,20 @@ function thread(): Worker {
   w.unref()
   worker = w
   return w
+}
+
+/**
+ * What the thread is told in one turn goes as one message: a task's two
+ * streams told it four times, and each woke it (3 % of a cold run's main thread).
+ */
+let told: object[] = []
+function tell(w: Worker, message: object): void {
+  if (told.push(message) > 1) return
+  queueMicrotask(() => {
+    const all = told
+    told = []
+    w.postMessage(all)
+  })
 }
 
 const ids = new WeakMap<ReadableStream<Uint8Array>, number>()
@@ -144,7 +161,7 @@ export function writerLeft(stream: ReadableStream<Uint8Array>): Promise<boolean>
   const w = worker
   return new Promise((resolve) => {
     asks.set(ask, resolve)
-    w.postMessage({ probe: id, ask })
+    tell(w, { probe: id, ask })
   })
 }
 
@@ -159,18 +176,19 @@ export function readOff(fd: number): ReadableStream<Uint8Array> {
   const stream = new ReadableStream<Uint8Array>(
     {
       start(c) {
-        open.set(id, { c })
+        open.set(id, { c, waits: true })
         // An open stream holds the run, as a pipe read here does.
         w.ref()
-        w.postMessage({ id, fd })
+        tell(w, { id, fd })
       },
       pull() {
-        w.postMessage({ more: id })
+        // Until a chunk is here, the credit the thread starts with brings one.
+        if (open.get(id)?.waits !== true) tell(w, { more: id })
       },
       cancel() {
         const o = open.get(id)
         if (o === undefined) return
-        w.postMessage({ cancel: id })
+        tell(w, { cancel: id })
         return new Promise<void>((resolve) => (o.cancelled = resolve))
       },
     },

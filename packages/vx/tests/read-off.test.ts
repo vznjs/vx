@@ -2,7 +2,7 @@ import { closeSync, fstatSync, writeSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { heldPipe } from '../src/exec/pipes.js'
 import { readOff } from '../src/exec/read-off.js'
 import { runCommand } from '../src/exec/runner.js'
@@ -51,6 +51,29 @@ describe("a task's output is read off the scheduler thread", () => {
       expect(seen.join('')).toBe('one\n')
     },
   )
+
+  // Four messages a task, each waking the thread: 3 % of a cold run's main thread.
+  it.skipIf(!linux)("a task's two streams are handed over in one message", async () => {
+    // The thread runs already.
+    const [r0, w0] = heldPipe()!
+    closeSync(w0!)
+    await new Response(readOff(r0!)).text()
+    const pipes = [heldPipe()!, heldPipe()!]
+    const posts = spyOn(Worker.prototype, 'postMessage')
+    try {
+      const texts = pipes.map(([r]) => new Response(readOff(r!)).text())
+      await Promise.resolve()
+      await Bun.sleep(0)
+      expect(posts).toHaveBeenCalledTimes(1)
+      pipes.forEach(([, w], i) => {
+        writeSync(w!, `out ${i}`)
+        closeSync(w!)
+      })
+      expect(await Promise.all(texts)).toEqual(['out 0', 'out 1'])
+    } finally {
+      posts.mockRestore()
+    }
+  })
 
   // A read end closed before the thread's first pull is reused by the next
   // pipe and read as this one: a cancel settles only once the thread let go.

@@ -10,7 +10,7 @@
 
 import { closeSync, writeSync } from 'node:fs'
 import { taskShell } from '../util/index.js'
-import { flushGuard, listGroup } from './kill-tree.js'
+import { groupListed, listGroup } from './kill-tree.js'
 import { heldPipe, TaskPipes } from './pipes.js'
 import { measureHelper, measureHelperNow } from './measure-helper.js'
 import { type OffChild, spawnOff } from './spawn-off.js'
@@ -87,9 +87,15 @@ function start(): Spare | undefined {
 
 let refilling: ReturnType<typeof setImmediate> | undefined
 
+/**
+ * A large pool is filled again three at a time: their spawns, and their lines
+ * to the guard, each wake a thread or a process once instead of three times.
+ */
+const REFILL = 3
+
 function refill(): void {
   refilling = undefined
-  topUp()
+  if (spares.length <= pool - (pool >= 2 * SPARES ? REFILL : 1)) topUp()
 }
 
 /**
@@ -146,8 +152,9 @@ export function takeSpare(): Spare | undefined {
   return taken
 }
 
-/** Once every spare started so far has spawned or failed to: the descriptors the pool holds are then its settled set. */
+/** The pool full, each spare spawned or failed to: the descriptors it holds are then its settled set. */
 export async function sparesSettled(): Promise<void> {
+  topUp()
   await Promise.allSettled(spares.map((s) => s.child))
 }
 
@@ -216,7 +223,7 @@ export async function runOnSpare(spare: Spare, script: string): Promise<OffChild
   }
   try {
     // Its group listed before it runs a line of the task.
-    flushGuard()
+    groupListed(child.pid)
     writeSync(spare.script, script)
   } catch {
     child.kill('SIGKILL')

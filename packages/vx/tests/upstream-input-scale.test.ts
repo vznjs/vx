@@ -678,3 +678,48 @@ it('a look at the outputs under the saves lets the scheduler in between', async 
   expect(turnsAt.length).toBe(UNDER)
   expect(new Set(turnsAt).size).toBeGreaterThanOrEqual(UNDER - 1)
 })
+
+// The build, the checks and the tests of a package each walked the whole
+// graph below it, at the start and at the save: 6 % of a cold run's main thread.
+it('what lies below tasks that fold the same ones is walked once', () => {
+  const nodes = new Map<string, TaskNode>()
+  const add = (id: string, deps: string[], inputs?: object) =>
+    nodes.set(id, {
+      id,
+      projectName: id,
+      projectDir: `/ws/${id}`,
+      config: inputs === undefined ? {} : { exec: { command: 'true' }, inputs },
+      deps,
+    } as unknown as TaskNode)
+  const LAYERS = 1_500
+  let below: string[] = []
+  for (let l = 0; l < LAYERS; l++) {
+    // A group between them, as `installDeps` is.
+    add(`g${l}`, below)
+    for (const t of ['build', 'lint']) add(`${t}${l}`, [`g${l}`], { files: [] })
+    add(`types${l}`, below, { files: [] })
+    below = [`build${l}`, `types${l}`]
+  }
+  const keyed = new KeyedTasks(nodes, 0, 0) as unknown as {
+    dispatched(args: unknown): void
+    drop(id: string): void
+    dirtyUnder(node: TaskNode): string[]
+    walkOver(ids: Int32Array): Int32Array
+    closuresHeld: number
+  }
+  for (const node of nodes.values()) keyed.dispatched({ node, run: {}, executor: {} })
+  const walks = spyOn(keyed, 'walkOver')
+  const top = 20
+  for (const t of ['build', 'lint', 'types', 'build'])
+    expect(keyed.dirtyUnder(nodes.get(`${t}${top}`)!).filter((id) => !id.startsWith('g'))).toEqual(
+      Array.from({ length: top }, (_, i) => [`build${top - 1 - i}`, `types${top - 1 - i}`]).flat(),
+    )
+  expect(walks).toHaveBeenCalledTimes(1)
+  // The list is what may be dirty, not what is.
+  keyed.drop('types3')
+  expect(keyed.dirtyUnder(nodes.get(`build${top}`)!)).not.toContain('types3')
+  // Every list of a long chain would be tasks² of memory: 2.2 million here.
+  for (let l = 1; l < LAYERS; l++) keyed.dirtyUnder(nodes.get(`build${l}`)!)
+  expect(keyed.closuresHeld).toBeLessThanOrEqual(1 << 20)
+  expect(keyed.closuresHeld).toBeGreaterThan(1 << 19)
+})

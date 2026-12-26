@@ -348,16 +348,23 @@ function guardWrite(line: string): void {
  */
 let pending = ''
 let pendingTimer: ReturnType<typeof setImmediate> | undefined
+/** The groups `pending` lists. */
+const unlisted = new Set<number>()
 
-function queueLine(line: string): void {
-  pending += line
-  pendingTimer ??= setImmediate(flushGuard)
-}
+/**
+ * How long an empty group's strike waits for a listing to go with: its number
+ * comes back only once pids went round, and each write wakes the guard (8,800 on 8,000
+ * tasks, 3 % of the run's main thread).
+ */
+const STRIKE_WAIT_MS = 50
+let strikeTimer: ReturnType<typeof setTimeout> | undefined
 
-/** Write the lines this turn queued now: before a listed child is handed its work. */
-export function flushGuard(): void {
+/** Write the lines queued so far now. */
+function flushGuard(): void {
   if (pendingTimer !== undefined) clearImmediate(pendingTimer)
-  pendingTimer = undefined
+  if (strikeTimer !== undefined) clearTimeout(strikeTimer)
+  pendingTimer = strikeTimer = undefined
+  unlisted.clear()
   const lines = pending
   pending = ''
   if (lines !== '') guardWrite(lines)
@@ -371,7 +378,15 @@ export function flushGuard(): void {
  */
 export function listGroup(pid: number): void {
   startGuard()
-  if (typeof guardFd === 'number' && pid > 0) queueLine(`+${pid}\n`)
+  if (typeof guardFd !== 'number' || !(pid > 0)) return
+  pending += `+${pid}\n`
+  unlisted.add(pid)
+  pendingTimer ??= setImmediate(flushGuard)
+}
+
+/** `pid`'s group is on the guard's list from here: before the child is handed its work. */
+export function groupListed(pid: number): void {
+  if (unlisted.has(pid)) flushGuard()
 }
 
 /**
@@ -430,10 +445,27 @@ export function guardLine(fd: number): string {
  * releases it.
  */
 export function releaseGroup(child: Child): void {
-  if (!(child.pid > 0)) return
+  // What it left running is no task's of a vx killed from here on.
+  if (strike(child)) pendingTimer ??= setImmediate(flushGuard)
+}
+
+/** `releaseGroup` of a group nothing runs in: its strike waits for others. */
+export function releaseEmptyGroup(child: Child): void {
+  if (!strike(child)) return
+  strikeTimer ??= setTimeout(flushGuard, STRIKE_WAIT_MS)
+  strikeTimer.unref()
+}
+
+/** Whether a line of it now waits in `pending`. */
+function strike(child: Child): boolean {
+  if (!(child.pid > 0)) return false
   const hold = holds.get(child.pid)
-  if (hold !== undefined) hold.released = true
-  else queueLine(`-${child.pid}\n`)
+  if (hold !== undefined) {
+    hold.released = true
+    return false
+  }
+  pending += `-${child.pid}\n`
+  return true
 }
 
 /**
