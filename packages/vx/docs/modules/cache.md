@@ -1724,7 +1724,7 @@ export interface OutputStamp {
   mtimeMs: number
   ino: number
   ctimeMs: number
-  young?: number | bigint // a hash of what it held, on a disk of whole seconds: a later write in that second keeps the rest
+  young?: string // its mode and a hash of its bytes, on a disk of whole seconds: a later write or chmod in that second keeps the rest
 }
 // Whether a file that stands as `was` stamped it was written since, within that second.
 export function rewrittenYoung(file: string, was: OutputStamp): boolean

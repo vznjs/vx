@@ -2439,21 +2439,21 @@ export interface OutputStamp {
   mtimeMs: number
   ino: number
   ctimeMs: number
-  /** What it held, where its second was not over: a write after bears the same stamp. */
-  young?: number | bigint
+  /** What it was, where its second was not over: a write or chmod after bears the same stamp. */
+  young?: string
 }
 
 /** Whether a file that stands as `was` stamped it was written since, within the second its disk keeps. */
 export function rewrittenYoung(file: string, was: OutputStamp): boolean {
-  return was.young !== undefined && bytesOf(file) !== was.young
+  return was.young !== undefined && stateOf(file) !== was.young
 }
 
-function bytesOf(file: string): number | bigint | undefined {
+/** Its mode and bytes: a chmod in that second leaves the stamp as it is too. */
+function stateOf(file: string): string | undefined {
   try {
+    const st = lstatSync(file)
     // A link is what it says, not what lies behind it.
-    return Bun.hash.xxHash3(
-      lstatSync(file).isSymbolicLink() ? readlinkSync(file) : readFileSync(file),
-    )
+    return `${st.mode}:${Bun.hash.xxHash3(st.isSymbolicLink() ? readlinkSync(file) : readFileSync(file))}`
   } catch {
     return undefined
   }
@@ -2522,7 +2522,7 @@ export function stampFound(file: string): OutputStamp | undefined {
     stamp.ctimeMs < Date.now() - racyWindowMs(stamp.ctimeMs, 0)
   )
     return stamp
-  const young = bytesOf(file)
+  const young = stateOf(file)
   return young === undefined ? stamp : { ...stamp, young }
 }
 
