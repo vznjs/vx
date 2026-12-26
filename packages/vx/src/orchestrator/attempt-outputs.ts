@@ -1037,8 +1037,9 @@ export class OutputGuard {
     }
     this.doubts = this.lain.size > 0
     // One that never ran here may do now what this task did till now, inside a script perhaps:
-    // its first run tells (`doubtFirst`). Till then what this command leaves is in no entry.
-    const joins = split === undefined ? splitOff(args, () => true) : undefined
+    // its first run, later in this one, tells (`doubtFirst`). What this command leaves waits.
+    const inRun = adders.filter((a) => run.laterWriters?.node(a.id) !== undefined)
+    const joins = split === undefined ? splitOff(args, () => true, inRun) : undefined
     for (const f of joins === undefined ? [] : all) {
       const st = joins?.(f) === true && !this.committed(f) ? heldStat(f) : undefined
       if (st === undefined || this.lain.has(f)) continue
@@ -1286,7 +1287,10 @@ export class OutputGuard {
       by: older ? 'several' : xxh3hex(this.command),
       alone: new Set(
         [...own].filter((f) =>
-          liesAs(f, pre.get(f)) ? last?.alone?.has(f) === true : later.length === 0,
+          liesAs(f, pre.get(f))
+            ? // Not one a later task wrote again since.
+              last?.alone?.has(f) === true && laid.has(f)
+            : later.length === 0,
         ),
       ),
     })
@@ -2025,11 +2029,18 @@ export class OutputGuard {
     )
     if (lay.length === 0 || old.length === 0) return false
     const over = old.find(([f, st]) => !liesAs(f, st))
-    // A new file tells of new work only where the keeper wrote nothing: else it may be of a
-    // page that came now, with those of the others left as the keeper made them.
-    if (over === undefined && old.length === found.length) {
+    // A new file tells of new work, but where the keeper made one too: it may be of that page,
+    // with those of the others left as the keeper made them.
+    if (over === undefined && found.every(([f]) => lay.some((pre) => pre.has(f)))) {
       const now = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
       if (now.some((f) => !start.has(f) || !liesAs(f, start.get(f)))) return false
+    }
+    // Nor may the keeper save them for its own, run without this task, while they lie there.
+    for (const id of node.addsToOutputsOf ?? []) {
+      const up = run.laterWriters?.node(id)
+      if (up?.config.cache !== true || !keepsOutputs(up, run.cleanOutputs)) continue
+      const at = { ...this.args, node: up }
+      noteDoubted(at, [...new Set([...doubtedOwn(at), ...old.map(([f]) => f)])])
     }
     if (over !== undefined) this.anyones ??= over[0]
     else this.unsure ??= old[0]![0]

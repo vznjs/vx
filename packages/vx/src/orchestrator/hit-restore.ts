@@ -1762,9 +1762,9 @@ export function heldByAwayAdders(args: ExecuteArgs): ((abs: string) => boolean) 
 export function splitOff(
   args: ExecuteArgs,
   otherCommand: () => boolean,
+  adders: readonly TaskNode[] = args.run.overlapping?.get(args.node.id) ?? [],
 ): ((abs: string) => boolean) | undefined {
   const { node, run } = args
-  const adders = run.overlapping?.get(node.id) ?? []
   const known = new Set(lastAdders(run, run.workspaceRoot, node.id).map((a) => a.id))
   const added = adders.filter((a) => !known.has(a.id) && !hasAdded(run.workspaceRoot, a.id))
   if (added.length === 0 || !otherCommand()) return undefined

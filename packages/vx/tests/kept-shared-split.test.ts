@@ -216,7 +216,7 @@ it(
 it(
   'a page of the last step, written while both were one step, is not left out of its entry',
   async () => {
-    const page = '[ -e dist/index ] || cat src/two > dist/index'
+    const page = 'cmp -s src/two dist/index || cp src/two dist/index'
     const first = js(COMPILE)
     const two = `{ ${first}, index: { dependsOn: ['js'], exec: { command: '${page}' },
       inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'], clean: false }, cache: true } }`
@@ -239,6 +239,57 @@ it(
       expect(await build('index')).not.toContain('not saved')
       expect(dist()).toEqual(['index', 'x', 'y'])
     }
+    // Written again by the last step itself, the page is known for its own.
+    await change(was.replace(two, () => `{ ${js(`${COMPILE}; ${page}`)} }`))
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await build('js')
+    await change(was)
+    await src('two', 'c1')
+    expect(await build('index')).not.toContain('not saved')
+    await src('one', 'b2')
+    expect(await build('index')).not.toContain('not saved')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a cached step is saved while the new one behind it is not asked for',
+  async () => {
+    const first = js(COMPILE).replace(/ }$/, ', cache: true }')
+    await start(`{ ${first} }`)
+    await build('js')
+    const config = path.join(app, 'vx.config.mjs')
+    const was = await readFile(config, 'utf8')
+    await writeFile(
+      config,
+      was.replace(`{ ${first} }`, () => `{ ${first}, ${gz} }`),
+    )
+    expect((await vx(root, ['lock'])).code).toBe(0)
+    for (const text of ['b1', 'b2']) {
+      await src('one', text)
+      expect(await build('js')).not.toContain('not saved')
+    }
+  },
+  TIMEOUT,
+)
+
+it(
+  'a new step is saved at once beside an edit of a page that was there',
+  async () => {
+    const first = js(COMPILE)
+    await start(`{ ${first} }`)
+    await build('js')
+    const config = path.join(app, 'vx.config.mjs')
+    const was = await readFile(config, 'utf8')
+    const own = `own: { dependsOn: ['js'], exec: { command: 'cat src/one > dist/own' },
+      inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true }`
+    await writeFile(
+      config,
+      was.replace(`{ ${first} }`, () => `{ ${first}, ${own} }`),
+    )
+    expect((await vx(root, ['lock'])).code).toBe(0)
+    await writeFile(path.join(app, 'lib/x'), 'x1\n')
+    expect(await build('own')).not.toContain('not saved')
   },
   TIMEOUT,
 )
