@@ -19,6 +19,7 @@ import {
   writeSync,
 } from 'node:fs'
 import path from 'node:path'
+import { timesMayMove } from './share-bytes.js'
 
 /**
  * A lag at or under this is the kernel's coarse tick, which stamps a write
@@ -84,7 +85,8 @@ export function bothClocksNow(
     const at = stamp ?? now() - lagMs
     const atMs = now()
     if (atMs - before < FS_CLOCK_TICK_MS / 2 || tries === 1) {
-      if (stamp !== undefined) noteStamp(atMs, stamp)
+      // An SMB share dates an open file, as the stamp's is, by this machine's clock.
+      if (stamp !== undefined && !timesMayMove(dir)) noteStamp(atMs, stamp)
       return { at, atMs }
     }
   }

@@ -8,6 +8,7 @@ import { readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { packArtifactBytes, packArtifactStream, planArtifact } from '../src/cache/archive.js'
+import { momentNow, runClockDir, writtenSince } from '../src/memo/index.js'
 import { maySettle, seeBytes } from '../src/memo/share-bytes.js'
 import { OutputGuard } from '../src/orchestrator/attempt-outputs.js'
 import type { Logger } from '../src/report/index.js'
@@ -42,6 +43,15 @@ afterEach(async () => {
 
 // Linux alone names its file system.
 describe.skipIf(process.platform !== 'linux')('on an SMB share', () => {
+  // The stamp's file is held open, so this machine dates it; git's are the server's.
+  it('a write dated a moment before a key still counts as after it', () => {
+    onShare()
+    const dir = path.join(root, '.vx')
+    runClockDir(dir, root)
+    const at = momentNow()
+    expect(writtenSince({ dev: fs.lstatSync(root).dev, ctimeMs: at - 5.5 }, at, 20)).toBe(true)
+  })
+
   it.each<[string, number, 'bytes' | 'stream']>([
     ['small', 10, 'bytes'],
     ['large', 3_000_000, 'bytes'],
