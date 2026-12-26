@@ -10,10 +10,12 @@ import {
   chmodSync,
   constants,
   copyFileSync,
+  linkSync,
   mkdirSync,
   readFileSync,
   readlinkSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   lutimesSync,
@@ -26,6 +28,7 @@ import {
   type OutputStamp,
   removeStage,
   rewrittenYoung,
+  siblingTemp,
   stampFound,
   stampOf,
 } from '../cache/index.js'
@@ -126,7 +129,7 @@ export class FoundOutputs {
   putBack(
     before: ReadonlyMap<string, OutputStamp>,
     theirs: (file: string) => boolean = () => false,
-    keep?: (file: string) => void,
+    keep?: (file: string, copy: string) => void,
   ): ReadonlyMap<string, OutputStamp> {
     // First: a page the attempt left alone is reached no more once its link goes.
     this.putWaysBack()
@@ -136,27 +139,36 @@ export class FoundOutputs {
     for (const f of moved) {
       const copy = this.copies.get(f)
       if (copy === undefined) continue
-      const kept =
-        theirs(f) && lstatOrAbsent(f)?.isFile() === true && !sameBytes(f, copy)
-          ? path.join(this.stage(), `replaced-${String(this.asides++)}`)
-          : undefined
-      if (kept !== undefined) {
-        copyFileSync(f, kept, constants.COPYFILE_FICLONE)
-        keep?.(f)
+      let kept: string | undefined
+      let away = false
+      const st = theirs(f) ? lstatOrAbsent(f) : undefined
+      if (st?.isFile() === true) {
+        kept = path.join(this.stage(), `replaced-${String(this.asides++)}`)
+        // Moved, not copied: an editor that has it open writes to what is kept.
+        try {
+          renameSync(f, kept)
+          away = true
+          // One the attempt closed is read all the same.
+          if ((st.mode & 0o400) === 0) chmodSync(kept, (st.mode & 0o7777) | 0o400)
+        } catch {
+          copyFileSync(f, kept, constants.COPYFILE_FICLONE)
+        }
+        if (sameBytes(kept, copy)) kept = undefined
+        else keep?.(f, kept)
       }
-      rmSync(f, { recursive: true, force: true })
+      if (!away) rmSync(f, { recursive: true, force: true })
       mkdirSync(path.dirname(f), { recursive: true })
+      let laid = true
       if (copy.link !== undefined) {
         symlinkSync(copy.link, f)
         lutimesSync(f, copy.atime, copy.mtime)
       } else {
-        copyFileSync(copy.at!, f, constants.COPYFILE_FICLONE)
-        chmodSync(f, copy.mode & 0o7777)
-        utimesSync(f, copy.atime, copy.mtime)
+        laid = layWhole(copy, f)
       }
       const now = stampFound(f)
       if (now !== undefined) out.set(f, now)
-      if (kept === undefined) this.replaced.delete(f)
+      // A page saved there meanwhile is newer than the one moved aside.
+      if (kept === undefined || !laid) this.replaced.delete(f)
       else this.replaced.set(f, { at: kept, left: now })
     }
     return out
@@ -254,5 +266,44 @@ export class FoundOutputs {
       holdStage(this.dir)
     }
     return this.dir
+  }
+}
+
+/**
+ * Lays `copy` at `f`, there whole or not at all: an editor that opened a page
+ * half copied saved a line, and the rest of the copy went over it. One saved
+ * there meanwhile stays, and `savedSince` finds it: false.
+ */
+function layWhole(copy: Copy, f: string): boolean {
+  const lay = (at: string): void => {
+    copyFileSync(copy.at!, at, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL)
+    chmodSync(at, copy.mode & 0o7777)
+    utimesSync(at, copy.atime, copy.mtime)
+  }
+  const there = (e: unknown): boolean => (e as NodeJS.ErrnoException).code === 'EEXIST'
+  const aside = siblingTemp(f)
+  // A killed run's, where this one has its process id (a container's 1).
+  rmSync(aside, { force: true })
+  try {
+    lay(aside)
+    for (let again = false; ; again = true)
+      try {
+        try {
+          linkSync(aside, f)
+        } catch (e) {
+          if (there(e)) throw e
+          // A disk without hard links.
+          lay(f)
+        }
+        return true
+      } catch (e) {
+        if (!there(e)) throw e
+        if (lstatOrAbsent(f)?.isFile() === true) return false
+        // A folder or a link is no save of a user's.
+        if (again) throw e
+        rmSync(f, { recursive: true, force: true })
+      }
+  } finally {
+    rmSync(aside, { force: true })
   }
 }

@@ -190,6 +190,7 @@ export type SaveArgs = {
   inputComponents?: readonly TaskInputRow[] // entry_inputs rows, written in the save's transaction
 }
 
+export function siblingTemp(target: string): string // a name beside it; one a killed run left is swept
 export class OutputMovedError extends Error {
   readonly file: string // absolute: it changed before its save had it, so nothing built on it is saved either
 }

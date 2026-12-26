@@ -4,7 +4,7 @@
 // and framing are implementation details; the layer CONTRACT is layer.ts,
 // re-exported through cache.ts.
 
-export { OutputMovedError } from './archive.js'
+export { OutputMovedError, siblingTemp } from './archive.js'
 export {
   applyCacheFlags,
   ArtifactVanishedError,
