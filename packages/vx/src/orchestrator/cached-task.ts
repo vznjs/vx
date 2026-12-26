@@ -296,7 +296,10 @@ async function runMiss(
     stream: new AttemptStream(node, args.log),
     signal: new AttemptSignal(args, policy.timeout),
     // The one the attempts before it had: it knows what they found and changed.
-    guard: (back?.soFar?.attempt ?? 0) > 0 ? back!.from.guard : new OutputGuard(args, policy),
+    guard:
+      (back?.soFar?.attempt ?? 0) > 0
+        ? back!.from.guard
+        : new OutputGuard(args, policy, secrets.text(policy.exec.command)),
     sandbox: {
       violations: [],
       made: [],

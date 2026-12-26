@@ -1711,6 +1711,10 @@ branch without it. A page such an upstream wrote again counts as its own.
 Pages of a task that is only in the config of another branch go before a
 cached upstream builds, as with a hit. Back there, that task makes them again.
 
+When one cached `clean: false` task is split into two, pages the old command
+made may belong to either. vx saves nothing over them and says so: delete the
+outputs once, and each task has its own from then on.
+
 An uncached upstream finds what its dependants added in the run before. Two
 of them side by side that write theirs again are both saved. A task that adds
 nothing there but reads the folder while one of them writes is not.

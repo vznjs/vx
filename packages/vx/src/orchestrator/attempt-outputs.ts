@@ -35,6 +35,7 @@ import {
   stampWorkspaceOutputs,
   doubtedSinceBoot,
   taskEntryHashes,
+  entryCommand,
   indexOids,
   writeIndexBlobs,
   broughtByGit,
@@ -126,6 +127,9 @@ import {
   lastTheirs,
   noteLaid,
   lastMade,
+  noteAlone,
+  wasAlone,
+  hasAdded,
   noteMade,
   type Made,
   noteHere,
@@ -151,6 +155,7 @@ import {
   ranAbove,
   heldByAdders,
   heldByAwayAdders,
+  splitOff,
   leftForAdders,
   ownLeftovers,
   sweptAway,
@@ -396,6 +401,8 @@ export class OutputGuard {
   constructor(
     private readonly args: ExecuteArgs,
     private readonly policy: TaskPolicy,
+    /** As an entry of it keeps the command, its secrets masked. */
+    private readonly command: string,
   ) {
     const { node } = args
     this.found = new FoundOutputs(args.run.workspaceRoot)
@@ -745,6 +752,27 @@ export class OutputGuard {
     // holds is kept up.
     if (attempt === 1 && this.policy.keepOutputs && node.config.cache !== true)
       this.madeBefore = lastMade(args.run.workspaceRoot, node.id) ?? cachedBefore(args)
+    // One that adds to it is new in the config: what lies there is this task's.
+    if (
+      attempt === 1 &&
+      this.madeBefore === undefined &&
+      (node.outputsAddedToBy?.length ?? 0) > 0 &&
+      this.policy.keepOutputs &&
+      node.config.cache !== true &&
+      wasAlone(args.run.workspaceRoot, node.id, this.command) &&
+      // One that ran without this task has pages there too.
+      !(args.run.overlapping?.get(node.id) ?? []).some((a) =>
+        hasAdded(args.run.workspaceRoot, a.id),
+      )
+    ) {
+      const made = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
+      this.madeBefore = { made: new Set(made), unknown: new Set(), running: false }
+      const laid = made.flatMap((f): [string, string][] => {
+        const st = heldStat(f)
+        return st === undefined ? [] : [[f, addedAs(f, st, undefined, true)]]
+      })
+      noteLaid(args.run.workspaceRoot, node.id, new Map(laid))
+    }
     if (
       attempt === 1 &&
       ((node.outputsAddedToBy?.length ?? 0) > 0 || this.madeBefore !== undefined)
@@ -963,7 +991,20 @@ export class OutputGuard {
     const all = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
     this.foundAt = new Map(all.map((f) => [f, lstatOrAbsent(f)?.ctimeMs]))
     // Nor does a later run know them for its own: while they lie there it saves nothing.
-    const doubted = doubtedOwn(args)
+    let doubted = doubtedOwn(args)
+    const split = splitOff(args, () => {
+      const last = lastHere(args)[0]
+      return last !== undefined && entryCommand(run.cache, last) !== this.command
+    })
+    // One git holds stays there whatever the user deletes.
+    const either =
+      split === undefined
+        ? []
+        : all.filter((f) => split(f) && !cleanArgs.committed(f) && !wsCleanArgs.committed(f))
+    if (either.length > 0) {
+      doubted = new Set([...doubted, ...either])
+      noteDoubted(args, [...doubted])
+    }
     for (const f of doubted.size === 0 ? [] : all) {
       const st = doubted.has(f) ? heldStat(f) : undefined
       if (st !== undefined) this.lain.set(f, identityOf(st))
@@ -1102,7 +1143,7 @@ export class OutputGuard {
     }
     if (args.node.config.cache !== true) return this.noteUncached()
     const before = lastOwnFiles(args)
-    const inEntry = entriesHold(args, args.node, false)
+    const inEntry = keptAsOwn(args, args.node)
     let now: string[]
     try {
       now = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
@@ -1141,13 +1182,16 @@ export class OutputGuard {
 
   /** Files of another machine that came after the command: the note is taken once they are here. */
   async noteLanded(): Promise<void> {
-    if (this.madeBefore !== undefined) await this.noteUncached()
+    const cached = this.policy.keepOutputs && this.args.node.config.cache === true
+    if (cached && !this.policy.additive) await this.noteOwn()
+    else if (this.madeBefore !== undefined) await this.noteUncached()
   }
 
   /** After an uncached keeper's command, where others add to its folder: what it wrote, now or before. */
   private async noteUncached(): Promise<void> {
     const { run, node } = this.args
-    if (!run.overlapping?.has(node.id) && this.madeBefore === undefined) return
+    if (!run.overlapping?.has(node.id) && this.madeBefore === undefined)
+      return noteAlone(run.workspaceRoot, node.id, this.command)
     const pre = preRunOf(this.args, node.id)
     if (pre === undefined) return
     const before = lastLaid(run.workspaceRoot, node.id)
@@ -2019,12 +2063,10 @@ export class OutputGuard {
     if (node.config.cache !== true) return
     const away = heldByAwayAdders(args)
     if (away === undefined) return
-    const before = lastOwnFiles(args)
-    const inEntry = entriesHold(args, node, false)
+    const own = keptAsOwn(args, node)
     // One that adds to others finds theirs too, which that task may have written again.
     const above = upstreamOwns(args)
-    const theirs = (f: string): boolean =>
-      before?.has(f) !== true && !inEntry(f) && above?.(f) !== true && away(f)
+    const theirs = (f: string): boolean => !own(f) && above?.(f) !== true && away(f)
     const files = (await this.outputsNow()).filter((f) => !cleanArgs.committed(f) && theirs(f))
     const wsFiles = (await this.wsOutputsNow()).filter(
       (f) => !wsCleanArgs.committed(f) && theirs(f),
@@ -2337,7 +2379,7 @@ export class OutputGuard {
     const lying = this.leftLying()
     if (lying !== undefined)
       return this.unsaved(
-        `${relPosix(this.args.run.workspaceRoot, lying)} ${this.unknown || this.doubts ? 'was there before the first cached build here, and no note tells who made it: delete the outputs, with any record their tools keep of them, to save' : 'is of an earlier build: the next one starts clean'}`,
+        `${relPosix(this.args.run.workspaceRoot, lying)} ${this.unknown || this.doubts ? 'was there before this build, and no note tells which task makes it now: delete the outputs, with any record their tools keep of them, to save' : 'is of an earlier build: the next one starts clean'}`,
       )
     if (this.edited !== undefined)
       return this.unsaved(
@@ -2383,7 +2425,7 @@ export class OutputGuard {
     if (theirs !== undefined) {
       const [files, wsFiles] = [await this.outputsNow(), await this.wsOutputsNow()]
       // One a dependant wrote again is still this task's: an entry of its own names it.
-      const ours = entriesHold(this.args, this.args.node, false)
+      const ours = keptAsOwn(this.args, this.args.node)
       // One popped with the record that names it is in step with that.
       const found = this.popped ? () => false : leftForAdders(this.args)
       const added = (f: string): boolean => !ours(f) && (theirs(f) || found(f))

@@ -109,6 +109,11 @@ function addersNoted(root: string, taskId: string): readonly Adder[] {
   }
 }
 
+/** Whether `taskId` ran here before, adding to another's outputs. */
+export function hasAdded(root: string, taskId: string): boolean {
+  return existsSync(addedOf(root, taskId))
+}
+
 /** `adder` ran or was laid here beside what task `taskId` left. */
 export function noteAdder(root: string, taskId: string, adder: Adder): void {
   const adders = addersNoted(root, taskId)
@@ -261,10 +266,44 @@ function anyNote(run: object, root: string, kind: string): boolean {
   return left.has(kind)
 }
 
-export function forgetMade(run: object, root: string, taskId: string): void {
-  if (!anyNote(run, root, '.made')) return
+const aloneOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.alone`
+
+/**
+ * An uncached task that keeps its outputs ran with none that adds to them: all that lies there
+ * is its own, while it is one command (told by a hash: it may hold a secret). Not once another
+ * ran there: what that one made this one may not.
+ */
+export function noteAlone(root: string, taskId: string, command: string): void {
+  const note = aloneOf(root, taskId)
+  const by = xxh3hex(command)
+  const was = readAlone(note)
+  if (was !== by && was !== 'several') writeNote(note, [was === undefined ? by : 'several'])
+}
+
+/** Whether it did till now, by this command; asked once: what is noted from then on tells more. */
+export function wasAlone(root: string, taskId: string, command: string): boolean {
+  const note = aloneOf(root, taskId)
+  const was = readAlone(note)
+  if (was !== undefined) dropNote(note)
+  return was === xxh3hex(command)
+}
+
+function readAlone(note: string): string | undefined {
   try {
-    rmSync(madeOf(root, taskId), { force: true })
+    return readFileSync(note, 'utf8')
+  } catch {
+    return undefined
+  }
+}
+
+export function forgetMade(run: object, root: string, taskId: string): void {
+  if (anyNote(run, root, '.made')) dropNote(madeOf(root, taskId))
+  if (anyNote(run, root, '.alone')) dropNote(aloneOf(root, taskId))
+}
+
+function dropNote(file: string): void {
+  try {
+    rmSync(file, { force: true })
   } catch {
     // A tree vx cannot write: as `writeNote`.
   }

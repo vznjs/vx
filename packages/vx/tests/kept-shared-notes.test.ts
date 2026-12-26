@@ -110,7 +110,7 @@ it(
     await more('a1 b1')
     await run()
     expect((await vx(root, ['cache', 'clean'])).code).toBe(0)
-    expect(await run()).toContain('.rec-d was there before the first cached build here')
+    expect(await run()).toContain('.rec-d was there before this build')
     await rm(path.join(app, 'dist'), { recursive: true })
     expect(await run()).not.toContain('not saved')
     for (const v of ['v2', 'v3']) {

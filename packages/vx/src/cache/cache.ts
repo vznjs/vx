@@ -172,6 +172,17 @@ export function taskEntryHashes(layer: CacheLayer, taskId: string): string[] {
   )
 }
 
+/** The command an entry this machine holds was made by, its secrets masked. */
+export function entryCommand(layer: CacheLayer, hash: string): string | undefined {
+  const local = layer instanceof Cache ? layer : (layer as { local?: unknown }).local
+  if (!(local instanceof Cache)) return undefined
+  const ix = storeIndexOf(local)
+  return guard(ix, () => {
+    const row = ix.db.query('SELECT command FROM entries WHERE hash = ?').get(hash)
+    return (row as { command: string } | null)?.command
+  })
+}
+
 /**
  * The files a store keeps its history in; undefined when it keeps none on disk.
  */
