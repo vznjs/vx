@@ -415,12 +415,16 @@ async function runMiss(
   } catch (err) {
     if (farAway) m.guard.writing(false)
     // The try here after a failed one far away starts from the same copies.
-    if (!(err instanceof GivenBack && (err.soFar?.attempt ?? 0) > 0)) {
-      m.guard.unwatch()
+    if (!(err instanceof GivenBack)) {
       m.guard.dropFound()
       // A command that never began (no sandbox here) was not killed: with its
       // note left, the next run took every save since for that command's work.
+      // Judged under the watch: what git laid meanwhile is no work of it either.
       await m.guard.noteLeft(false).catch(() => {})
+      m.guard.unwatch()
+    } else if ((err.soFar?.attempt ?? 0) === 0) {
+      m.guard.unwatch()
+      m.guard.dropFound()
     }
     throw err
   }
