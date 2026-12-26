@@ -72,8 +72,9 @@ it(
     await build('gz')
     await change(two)
     for (let i = 0; i < 2; i++) {
-      await build('gz')
+      const text = await build('gz')
       expect(dist()).toEqual(both)
+      if (i === 1) expect(text).toContain('1✓')
     }
   },
   TIMEOUT,

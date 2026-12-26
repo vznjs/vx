@@ -16,6 +16,7 @@ import {
   cleanOutputPaths,
   ArtifactVanishedError,
   committedFiles,
+  entryCommand,
   inputsReadBelow,
   storedOids,
   resolveOutputTree,
@@ -351,7 +352,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
               wsRels: new Set(actualWsAbs.map((p) => relPosix(args.run.workspaceRoot, p))),
             },
           )
-          const all = joined(
+          const mayGo = joined(
             left,
             strays(
               args,
@@ -365,6 +366,13 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
               },
             ),
           )
+          const some = mayGo.rels.length + mayGo.wsRels.length > 0
+          const spared = some ? madeAbove(args) : undefined
+          const goes = (root: string) => (r: string) => spared?.(path.join(root, r)) !== true
+          const all = {
+            rels: mayGo.rels.filter(goes(node.projectDir)),
+            wsRels: mayGo.wsRels.filter(goes(args.run.workspaceRoot)),
+          }
           if (all.rels.length + all.wsRels.length > 0) {
             found = all
             skipRestore = false
@@ -630,33 +638,10 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
       } else {
         leftovers = found ?? ownLeftovers(placeOf(args), hash, heldRels, heldWsRels)
         const rowsAbove = upstreamRows(args)
-        // One not cached has no rows: its note names what it made and leaves as it is, though an
-        // entry of this task, of a branch where both are one step, names it too. So does one
-        // nobody knows the maker of (that branch's hit laid it), but for what this task made.
-        const madeAbove = (node.addsToOutputsOf ?? []).flatMap((id) => {
-          const up = args.run.laterWriters?.node(id)
-          if (up === undefined || up.config.cache === true) return []
-          if (!keepsOutputs(up, args.run.cleanOutputs)) return []
-          const last = lastMade(args.run.workspaceRoot, id)
-          if (last === undefined) return []
-          const shared = laidBeside(args.run.workspaceRoot, node.id, id)
-          const named = entriesHold(args, node, false, (h) => shared.has(h))
-          const added = lastAdded(args.run.workspaceRoot, node.id)
-          const laid = lastLaid(args.run.workspaceRoot, id)
-          // One this task wrote again (a banner) is that one's still where its note says so.
-          const left = (f: string): boolean => {
-            const st = laid.has(f) ? heldStat(f) : undefined
-            return st !== undefined && sameAdded(laid.get(f)!, f, st)
-          }
-          return [
-            (f: string) =>
-              (last.made.has(f) || last.unknown.has(f)) &&
-              ((!added.has(f) && !named(f)) || left(f)),
-          ]
-        })
-        const spared = (abs: string): boolean => madeAbove.some((above) => above(abs))
-        if (rowsAbove !== undefined || madeAbove.length > 0) {
-          const stays = (abs: string): boolean => rowsAbove?.(abs) === true || spared(abs)
+        const spared = madeAbove(args)
+        if (rowsAbove !== undefined || spared !== undefined) {
+          const stays = (abs: string): boolean =>
+            rowsAbove?.(abs) === true || spared?.(abs) === true
           leftovers = {
             rels: leftovers.rels.filter((r) => !stays(path.join(node.projectDir, r))),
             wsRels: leftovers.wsRels.filter((r) => !stays(path.join(args.run.workspaceRoot, r))),
@@ -1626,6 +1611,41 @@ export function noteTakenFrom(args: ExecuteArgs, files: readonly string[]): void
       named(f)
     if (unknown === undefined || files.some(lost)) noteTaken(workspaceRoot, w.id)
   }
+}
+
+/**
+ * Whether a file is one of an uncached step above, for a hit of one that adds to it. That step has
+ * no rows: its note names what it made and leaves as it is, though an entry of this task, of a
+ * branch where both are one step, names it too. So does one nobody knows the maker of (that
+ * branch's hit laid it), but for what this task made.
+ */
+function madeAbove(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
+  const { node, run } = args
+  const root = run.workspaceRoot
+  const above = (node.addsToOutputsOf ?? []).flatMap((id) => {
+    const up = run.laterWriters?.node(id)
+    if (up === undefined || up.config.cache === true) return []
+    if (!keepsOutputs(up, run.cleanOutputs)) return []
+    const last = lastMade(root, id)
+    if (last === undefined) return []
+    const shared = laidBeside(root, node.id, id)
+    // One of an older vx is in no note: this command's are this task's.
+    const command = node.config.exec?.command
+    const own = (h: string): boolean => shared.has(h) || entryCommand(run.cache, h) === command
+    const named = entriesHold(args, node, false, own)
+    const added = lastAdded(root, node.id)
+    const laid = lastLaid(root, id)
+    // One this task wrote again (a banner) is that one's still where its note says so.
+    const left = (f: string): boolean => {
+      const st = laid.has(f) ? heldStat(f) : undefined
+      return st !== undefined && sameAdded(laid.get(f)!, f, st)
+    }
+    return [
+      (f: string) =>
+        (last.made.has(f) || last.unknown.has(f)) && ((!added.has(f) && !named(f)) || left(f)),
+    ]
+  })
+  return above.length === 0 ? undefined : (abs) => above.some((made) => made(abs))
 }
 
 /** Notes which of the files a task found beside its own, and did not write, are another's for sure. */

@@ -1269,6 +1269,7 @@ export class OutputGuard {
     if (pre === undefined) return
     const before = lastLaid(run.workspaceRoot, node.id)
     const laid = new Map<string, string>()
+    const still = new Set<string>()
     let now: string[]
     try {
       now = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
@@ -1295,8 +1296,10 @@ export class OutputGuard {
       const was = before.get(f)
       const found = pre.get(f)
       const wrote = !liesAs(f, found) && (found === undefined || was !== undefined || known(f))
+      const same = was !== undefined && sameAdded(was, f, st)
+      if (wrote || same) still.add(f)
       // The very bytes it left are its own, laid again by another branch's build too.
-      if (wrote || (was !== undefined && (sameAdded(was, f, st) || holdsBytesOf(was, f))))
+      if (wrote || same || (was !== undefined && holdsBytesOf(was, f)))
         laid.set(f, addedAs(f, st, was, true))
     }
     // What another machine sent is dated by vx, not by this task's command.
@@ -1324,7 +1327,7 @@ export class OutputGuard {
       const files = [...own].filter((f) =>
         liesAs(f, pre.get(f))
           ? // Not one a later task wrote again since.
-            last?.alone?.get(id)?.has(f) === true && laid.has(f)
+            last?.alone?.get(id)?.has(f) === true && still.has(f)
           : away.includes(id),
       )
       if (files.length > 0) alone.set(id, new Set(files))
@@ -2125,8 +2128,9 @@ export class OutputGuard {
     step: string,
   ): ((abs: string) => boolean) | undefined {
     const { cache, workspaceRoot } = this.args.run
-    if (!hasAdded(workspaceRoot, task.id)) return undefined
     const beside = laidBeside(workspaceRoot, task.id, step)
+    // Never here behind that step, not by a hit either: it is new (`splitOff`).
+    if (beside.size === 0 && !hasAdded(workspaceRoot, task.id)) return undefined
     const apart = (h: string): boolean => {
       if (beside.has(h)) return false
       const ran = entryCommand(cache, h)

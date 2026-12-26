@@ -3,7 +3,7 @@ import { rm } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { both, build, change, COMPILE, gz, GZIP, js, lib, start } from './helpers/joined-steps.js'
-import { app, dist, removeEach, src, TIMEOUT } from './helpers/kept-shared-dist.js'
+import { app, dist, removeEach, root, src, TIMEOUT } from './helpers/kept-shared-dist.js'
 
 removeEach()
 
@@ -100,6 +100,28 @@ it(
     await change(two)
     await build('gz')
     expect(dist()).toEqual(['x', 'y'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page added while two steps were one is lost nowhere where both were only ever laid by hits',
+  async () => {
+    const two = `${js(COMPILE, true)}, ${gz()}`
+    await start(two)
+    await build('gz')
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await rm(path.join(root, '.vx/cache/kept'), { recursive: true })
+    await build('gz')
+    await change(js(`${COMPILE}; ${GZIP}`, true).replace('js:', 'gz:'))
+    await lib('z')
+    await build('gz')
+    await change(two)
+    await build('gz')
+    expect(dist()).toEqual([...both, 'z', 'z.gz'])
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await build('gz')
+    expect(dist()).toEqual([...both, 'z', 'z.gz'])
   },
   TIMEOUT,
 )
