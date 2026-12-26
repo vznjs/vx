@@ -47,8 +47,8 @@ export function noteAddedBefore(args: ExecuteArgs, files: readonly string[]): vo
 }
 
 /** What `noteAddedBefore` noted of a task in this run. */
-export function addedBefore(args: ExecuteArgs, taskId: string): ReadonlySet<string> | undefined {
-  return added.get(args.run)?.get(taskId)
+export function addedBefore(run: object, taskId: string): ReadonlySet<string> | undefined {
+  return added.get(run)?.get(taskId)
 }
 
 /** Whether a file lies as it did before this task's command: another run's page, or an earlier one's. */

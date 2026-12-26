@@ -65,6 +65,7 @@ import { type Logger, warnOf } from '../report/index.js'
 import { hashArgsOf } from './execute-args.js'
 import type { ExecuteArgs, RunContext } from './execute-task.js'
 import type { CommandWindows } from './command-windows.js'
+import { addedBefore } from './pre-run.js'
 import {
   outputsAdded,
   doneAt,
@@ -1189,13 +1190,15 @@ export class KeyedTasks {
     const moved = await this.movedOutputs(run, this.savedHere, (id) => outcomes.get(id))
     end()
     const said = new Map<string, { file: string; ids: string[]; by: string | undefined }>()
-    for (const { id, file, at } of moved) {
+    for (const { id, file, at, beside: left } of moved) {
       const writers = this.writersOf(run, id, file, at)
       const above = this.above(id)
       const spared = new Set(writers.flatMap((w) => [...this.above(w)]))
       for (const { args, hash, at: savedAt } of this.savedHere) {
         const saved = args.node.id
         if (gone.has(hash) || !above.has(saved) || spared.has(saved)) continue
+        // Another adder's, left there from a run before: no output of `id`.
+        if (left === true && args.node.addsToOutputsOf?.includes(id) === true) continue
         // Only a task that started after its save can have written it: it read the file as it was.
         if (at > savedAt && writers.length > 0) {
           const beside = run.commandWindows!.writersDuring(file, savedAt, savedAt)
@@ -1355,6 +1358,7 @@ export class KeyedTasks {
         const cached = this.nodes.get(id)?.config.cache === true
         if (known === undefined && cached) unread?.(id)
         const rows = known ?? []
+        let left = false
         for (const r of rows) {
           // Never stamped here: it ran elsewhere, or its stamp was no proof.
           if (r.path.endsWith('/') || (r.mode !== LINK_MODE && r.ino === undefined)) continue
@@ -1363,7 +1367,14 @@ export class KeyedTasks {
           if (outputHeld(r, abs, st, rows)) continue
           // Rewritten in the very second a whole-second disk stamped it: no time says by whom.
           if (cached && inStampedSecond(r, st)) continue
-          moved.push({ id, file: abs, at: st?.ctimeMs ?? goneAt(abs) })
+          const at = st?.ctimeMs ?? goneAt(abs)
+          if (addedBefore(run, id)?.has(abs) === true) {
+            // One is enough; the task's own file may have moved too.
+            if (!left) moved.push({ id, file: abs, at, beside: true })
+            left = true
+            continue
+          }
+          moved.push({ id, file: abs, at })
           break
         }
         const added = this.addedOutput(run, id, rows, outcomeOf, folders, aheadMs)
@@ -2077,6 +2088,8 @@ interface MovedOutputOf {
   readonly id: string
   readonly file: string
   readonly at: number
+  /** A later task's, left from a run before (`addedBefore`). */
+  readonly beside?: boolean
 }
 
 /** `lstatSync`, or undefined where it cannot be asked. */
