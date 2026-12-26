@@ -16,6 +16,7 @@ import {
   cleanOutputPaths,
   ArtifactVanishedError,
   committedFiles,
+  entryCommand,
   inputsReadBelow,
   storedOids,
   resolveOutputTree,
@@ -81,8 +82,11 @@ import {
   type Adder,
   lastAdders,
   hasAdded,
+  lastMade,
   lastTheirs,
   noteAdder,
+  laidBeside,
+  noteLaidBeside,
   noteTheirs,
   lastLaid,
   ranElsewhere,
@@ -348,7 +352,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
               wsRels: new Set(actualWsAbs.map((p) => relPosix(args.run.workspaceRoot, p))),
             },
           )
-          const all = joined(
+          const mayGo = joined(
             left,
             strays(
               args,
@@ -362,6 +366,13 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
               },
             ),
           )
+          const some = mayGo.rels.length + mayGo.wsRels.length > 0
+          const spared = some ? madeAbove(args) : undefined
+          const goes = (root: string) => (r: string) => spared?.(path.join(root, r)) !== true
+          const all = {
+            rels: mayGo.rels.filter(goes(node.projectDir)),
+            wsRels: mayGo.wsRels.filter(goes(args.run.workspaceRoot)),
+          }
           if (all.rels.length + all.wsRels.length > 0) {
             found = all
             skipRestore = false
@@ -626,12 +637,16 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         }
       } else {
         leftovers = found ?? ownLeftovers(placeOf(args), hash, heldRels, heldWsRels)
-        const inRows = upstreamRows(args)
-        if (inRows !== undefined)
+        const rowsAbove = upstreamRows(args)
+        const spared = madeAbove(args)
+        if (rowsAbove !== undefined || spared !== undefined) {
+          const stays = (abs: string): boolean =>
+            rowsAbove?.(abs) === true || spared?.(abs) === true
           leftovers = {
-            rels: leftovers.rels.filter((r) => !inRows(path.join(node.projectDir, r))),
-            wsRels: leftovers.wsRels.filter((r) => !inRows(path.join(args.run.workspaceRoot, r))),
+            rels: leftovers.rels.filter((r) => !stays(path.join(node.projectDir, r))),
+            wsRels: leftovers.wsRels.filter((r) => !stays(path.join(args.run.workspaceRoot, r))),
           }
+        }
         empties = [...(walked?.proj.emptyDirs ?? []), ...(walked?.ws.emptyDirs ?? [])]
         beside = [...(walked?.proj.files ?? []), ...(walked?.ws.files ?? [])]
         if (found === undefined && upstreamHeld(args) !== undefined) {
@@ -657,6 +672,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
               },
               { rels: heldRels, wsRels: heldWsRels },
               true,
+              spared,
             ),
           )
         }
@@ -907,6 +923,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
   }
   if (!skipRestore && anyOutputs) takenMadeGood(args)
   noteAsAdder(args)
+  if (anyOutputs) noteLaidBeside(args, hash)
   // What lies here is this entry's now, not the last command's.
   if (!skipRestore && anyOutputs) dropMade(args)
   if (!skipRestore && anyOutputs && taskPolicy(args).keepOutputs) {
@@ -1596,10 +1613,48 @@ export function noteTakenFrom(args: ExecuteArgs, files: readonly string[]): void
   }
 }
 
+/**
+ * Whether a file is one of an uncached step above, for a hit of one that adds to it. That step has
+ * no rows: its note names what it made and leaves as it is, though an entry of this task, of a
+ * branch where both are one step, names it too. So does one nobody knows the maker of (that
+ * branch's hit laid it), but for what this task made.
+ */
+function madeAbove(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
+  const { node, run } = args
+  const root = run.workspaceRoot
+  const above = (node.addsToOutputsOf ?? []).flatMap((id) => {
+    const up = run.laterWriters?.node(id)
+    if (up === undefined || up.config.cache === true) return []
+    if (!keepsOutputs(up, run.cleanOutputs)) return []
+    const last = lastMade(root, id)
+    if (last === undefined) return []
+    const shared = laidBeside(root, node.id, id)
+    // One of an older vx is in no note: this command's are this task's.
+    const command = node.config.exec?.command
+    const own = (h: string): boolean => shared.has(h) || entryCommand(run.cache, h) === command
+    const named = entriesHold(args, node, false, own)
+    const added = lastAdded(root, node.id)
+    const laid = lastLaid(root, id)
+    // One this task wrote again (a banner) is that one's still where its note says so.
+    const left = (f: string): boolean => {
+      const st = laid.has(f) ? heldStat(f) : undefined
+      return st !== undefined && sameAdded(laid.get(f)!, f, st)
+    }
+    return [
+      (f: string) =>
+        (last.made.has(f) || last.unknown.has(f)) && ((!added.has(f) && !named(f)) || left(f)),
+    ]
+  })
+  return above.length === 0 ? undefined : (abs) => above.some((made) => made(abs))
+}
+
 /** Notes which of the files a task found beside its own, and did not write, are another's for sure. */
 export function noteBeside(args: ExecuteArgs, found: readonly string[]): void {
   const held = heldFor(args)
   if (held === undefined) return
+  // One left out of this run (`--exclude-dependencies`) says nothing of what is its.
+  const { addsToOutputsOf, excludedUpstream } = args.node
+  if (addsToOutputsOf?.some((id) => excludedUpstream?.some((u) => u.node.id === id))) return
   const before = lastTheirs(args.run.workspaceRoot, args.node.id)
   const theirs = new Map<string, string>()
   for (const f of found) {
@@ -1639,6 +1694,7 @@ export function entriesHold(
   args: ExecuteArgs,
   task: TaskNode,
   asIs = true,
+  of: (hash: string) => boolean = () => true,
 ): (abs: string) => boolean {
   type HeldRow = { root: string; row: OutputFileRow; rel: string }
   let byPath: Map<string, HeldRow[]> | undefined
@@ -1646,7 +1702,7 @@ export function entriesHold(
   const rows = (): Map<string, HeldRow[]> => {
     if (byPath !== undefined) return byPath
     byPath = new Map()
-    const hashes = taskEntryHashes(args.run.cache, task.id)
+    const hashes = taskEntryHashes(args.run.cache, task.id).filter(of)
     for (const entryRows of args.run.cache.memo.loadOutputFilesBatch(hashes).values()) {
       for (const row of entryRows) {
         // A link's row has no inode: its target tells.
@@ -1851,6 +1907,7 @@ function strays(
   found: { rels: readonly string[]; wsRels: readonly string[] },
   held: { rels: readonly string[]; wsRels: readonly string[] },
   lays = false,
+  spared: (abs: string) => boolean = () => false,
 ): Leftovers {
   const none = { rels: [], wsRels: [] }
   if (found.rels.length + found.wsRels.length === 0) return none
@@ -1860,7 +1917,7 @@ function strays(
   const left = heldFor(args)?.left
   const added = addedLast(args)
   const above = notUpstreams(args)
-  const gone = (abs: string): boolean => once(abs) && above?.(abs) === true
+  const gone = (abs: string): boolean => once(abs) && above?.(abs) === true && !spared(abs)
   const pick = (rels: readonly string[], heldRels: readonly string[], root: string): string[] => {
     const own = new Set(heldRels)
     return rels.filter((r) => {
