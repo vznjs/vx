@@ -127,6 +127,27 @@ export function noteOwnFiles(args: ExecuteArgs, files: readonly string[]): void 
   ])
 }
 
+const doubtOf = (args: ExecuteArgs): string => `${fileOf(args)}.doubt`
+
+/**
+ * What a keeper with nothing noted here kept without writing it, a dependant's files
+ * perhaps: its entry of that run names them, and says nothing once they went.
+ */
+export function doubtedOwn(args: ExecuteArgs): ReadonlySet<string> {
+  try {
+    const rels = JSON.parse(readFileSync(doubtOf(args), 'utf8')) as string[]
+    return new Set(rels.map((r) => path.join(args.run.workspaceRoot, r)))
+  } catch {
+    return new Set()
+  }
+}
+
+export function noteDoubted(args: ExecuteArgs, files: readonly string[]): void {
+  writeNote(doubtOf(args), [
+    JSON.stringify(files.map((f) => path.relative(args.run.workspaceRoot, f))),
+  ])
+}
+
 const globsOf = (args: ExecuteArgs): string => `${fileOf(args)}.globs`
 
 /** The output globs the last pass here of an uncached keeper left files under: no entry of it says so. */

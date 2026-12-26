@@ -1,7 +1,7 @@
 // Which files the last run of a task left in outputs it shares with the tasks
 // before it: a run that saved no entry has no other list of them.
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { lstatOrAbsent, xxh3hex } from '../util/index.js'
 import { stampGrainMs } from '../memo/index.js'
@@ -36,6 +36,32 @@ export function lastAdded(root: string, taskId: string): ReadonlyMap<string, str
   } catch {
     return new Map()
   }
+}
+
+const unknownOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.unknown`
+
+/** Files a task's first run here with no note of it found beside another's, that no entry names. */
+export interface Unknown {
+  /** Workspace-relative. */
+  readonly files: readonly string[]
+  /** One of them it wrote again since: its tool's record, which may name the others. */
+  readonly rewrote: boolean
+}
+
+/** Before its command, which writes it anew: undefined where vx forgot, never knew, or was killed under the last one. */
+export function takeUnknown(root: string, taskId: string): Unknown | undefined {
+  try {
+    const file = unknownOf(root, taskId)
+    const was = JSON.parse(readFileSync(file, 'utf8')) as Unknown
+    rmSync(file)
+    return was
+  } catch {
+    return undefined
+  }
+}
+
+export function noteUnknown(root: string, taskId: string, unknown: Unknown): void {
+  writeNote(unknownOf(root, taskId), [JSON.stringify(unknown)])
 }
 
 export function noteAddedFiles(

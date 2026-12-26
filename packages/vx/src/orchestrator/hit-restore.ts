@@ -75,7 +75,7 @@ import {
   noteGone,
 } from './committed-notes.js'
 import { addedAs, lastAdded } from './added-notes.js'
-import { noteKept, noteOwnFiles, tookFiles } from './kept-notes.js'
+import { doubtedOwn, lastOwnFiles, noteKept, noteOwnFiles, tookFiles } from './kept-notes.js'
 import { laidRows } from './laid-rows.js'
 import { entryHolds, isAddersMark, markAdders } from './miss-save.js'
 import { decodeOutputLog } from './output-log.js'
@@ -1478,6 +1478,18 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
   }
 }
 
+/**
+ * Whether a task that keeps its outputs holds a file as its own: by an entry of its, but one
+ * of a run that could not tell its files from a dependant's (`doubtedOwn`), or its last note.
+ */
+export function keptAsOwn(args: ExecuteArgs, task: TaskNode): (abs: string) => boolean {
+  const at = { ...args, node: task }
+  const named = entriesHold(args, task, false)
+  const doubted = doubtedOwn(at)
+  const noted = doubted.size === 0 ? undefined : lastOwnFiles(at)
+  return (abs) => (doubted.has(abs) ? noted?.has(abs) === true : named(abs))
+}
+
 /** Whether `d`, which ran here, found a file before it ran and left it, with no entry of its own holding it. */
 function leftAloneBy(args: ExecuteArgs, d: TaskOutcome): (abs: string) => boolean {
   const pre = preRunOf.get(args.run)?.get(d.node.id)
@@ -1485,7 +1497,7 @@ function leftAloneBy(args: ExecuteArgs, d: TaskOutcome): (abs: string) => boolea
   // One that keeps its folder wrote its files in earlier runs: they stay its
   // own though a dependant wrote them again.
   const keeps = keepsOutputs(d.node, args.run.cleanOutputs)
-  const own = entriesHold(args, d.node, !keeps)
+  const own = keeps ? keptAsOwn(args, d.node) : entriesHold(args, d.node, true)
   return (abs) => {
     const was = pre.get(abs)
     if (was === undefined) return false

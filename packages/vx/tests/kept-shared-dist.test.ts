@@ -515,3 +515,72 @@ for (const [how, args, code] of [
     },
     TIMEOUT,
   )
+
+/** Two tools, each with its record in the one `dist`: the first keeps its files, the second is cleaned. */
+const RECORDS = (cached: boolean, second = 'bun inc.mjs d dist/.rec-d more'): string => `{
+  gen: { exec: { command: 'bun inc.mjs js dist/.rec-js' }, inputs: { files: ['src/**', 'inc.mjs'] },
+    outputs: { files: ['dist/**'], clean: false }, cache: ${cached} },
+  build: { dependsOn: ['gen'], exec: { command: ${JSON.stringify(second)} },
+    inputs: { files: ['more/**', 'inc.mjs'] }, outputs: { files: ['dist/**'] }, cache: true } }`
+/** The second tool's sources, whole: `a1 b1` is `a` holding 1 and `b` holding 1. */
+const more = async (files: string): Promise<void> => {
+  await rm(path.join(app, 'more'), { recursive: true, force: true })
+  await mkdir(path.join(app, 'more'))
+  for (const f of files.split(' ')) await writeFile(path.join(app, 'more', f[0]!), f[1]!)
+}
+const pages = (): string[] => dist().filter((f) => !f.startsWith('.'))
+
+// Cleared in part, a tool's record tells of pages that went, and it writes none of them.
+it(
+  'after `vx cache clean` no page goes without the record that names it',
+  async () => {
+    await setUp(RECORDS(false))
+    await more('a1 b1')
+    await run()
+    expect((await vx(root, ['cache', 'clean'])).code).toBe(0)
+    await run()
+    for (const next of ['a1 c1', 'c1 d1']) {
+      await more(next)
+      await run()
+    }
+    expect(pages()).toEqual(['c.d', 'd.d', 'one.js', 'two.js'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'an entry made of files nobody knew is no word on whose they are once they went',
+  async () => {
+    await setUp(RECORDS(true))
+    await more('a1 b1')
+    await run()
+    expect((await vx(root, ['cache', 'clean'])).code).toBe(0)
+    await run()
+    await src('one', 'v2')
+    await run()
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await src('one', 'v3')
+    await more('a1')
+    await run()
+    await more('c1 d1')
+    await run()
+    const r = await vx(root, ['run', 'packages/app#build', '--no-cache'])
+    expect(r.code, r.text).toBe(0)
+    expect(pages()).toEqual(['c.d', 'd.d', 'one.js', 'two.js'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'old pages still go where the task also writes the first one’s files again',
+  async () => {
+    await setUp(RECORDS(false, `${BANNER}; for f in more/*; do cp $f dist/$(basename $f).d; done`))
+    for (const next of ['a1 b1', 'a1 c1', 'c1 d1']) {
+      await more(next)
+      const r = await vx(root, ['run', 'packages/app#build', '--no-cache'])
+      expect(r.code, r.text).toBe(0)
+    }
+    expect(pages()).toEqual(['c.d', 'd.d', 'one.js', 'two.js', 'z'])
+  },
+  TIMEOUT,
+)

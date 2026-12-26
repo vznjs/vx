@@ -115,10 +115,18 @@ import {
   digestOf,
 } from './committed-notes.js'
 import type { ExecuteArgs } from './execute-task.js'
-import { addedAs, lastAdded, noteAddedFiles } from './added-notes.js'
+import {
+  addedAs,
+  lastAdded,
+  takeUnknown,
+  noteAddedFiles,
+  noteUnknown,
+  type Unknown,
+} from './added-notes.js'
 import { FoundOutputs, renamed } from './found-outputs.js'
 import {
   entriesHold,
+  keptAsOwn,
   heldAbove,
   indexTaken,
   globsHold,
@@ -152,6 +160,8 @@ import {
   noteGlobs,
   noteMixed,
   noteOwnFiles,
+  noteDoubted,
+  doubtedOwn,
   tookFiles,
 } from './kept-notes.js'
 import { IndexWatch } from './index-watch.js'
@@ -923,7 +933,7 @@ export class OutputGuard {
     // A cached one too: under `--no-cache` it ran and saved nothing.
     const adds = adders.map((a) => globsHold(a.projectDir, run.workspaceRoot, a.config.outputs))
     // Named by an entry, or left by a run that saved none (`--no-cache`).
-    const inEntry = entriesHold(args, node, false)
+    const inEntry = keptAsOwn(args, node)
     const ours = (f: string): boolean => inEntry(f) || left?.has(f) === true
     const rewritten = (f: string): boolean => adds.some((names) => names(f))
     const added = (f: string): boolean => rewritten(f) && !ours(f)
@@ -984,6 +994,10 @@ export class OutputGuard {
     })
   }
 
+  /** What lay in the shared outputs before the command and no entry or note names, its upstreams having left it alone. */
+  private readonly unknownBeside = new Set<string>()
+  private unknownBefore: Unknown | undefined
+
   /** The outputs `unknownFound` met, by change time. */
   private foundAt: ReadonlyMap<string, number | undefined> | undefined
 
@@ -1021,9 +1035,22 @@ export class OutputGuard {
           .map((a) => globsHold(a.projectDir, args.run.workspaceRoot, a.config.outputs))
           .filter((names) => made.length > 0 && !made.some(names))
     const kept = (f: string): boolean => this.unknown && !others.some((names) => names(f))
+    if (this.unknown)
+      noteDoubted(
+        args,
+        now.filter((f) => kept(f) && !wrote(f)),
+      )
+    const doubted = doubtedOwn(args)
     noteOwnFiles(
       args,
-      now.filter((f) => before?.has(f) === true || inEntry(f) || wrote(f) || kept(f)),
+      now.filter(
+        (f) =>
+          wrote(f) ||
+          kept(f) ||
+          (doubted.has(f)
+            ? foundAt.has(f) && before?.has(f) === true
+            : before?.has(f) === true || inEntry(f)),
+      ),
     )
   }
 
@@ -1062,6 +1089,17 @@ export class OutputGuard {
       if ((own && wrote(f)) || before.get(f) === id) added.set(f, id)
     }
     noteAddedFiles(run.workspaceRoot, node.id, added)
+    const was = this.unknownBefore
+    const there = new Set(now)
+    const files = (
+      was?.files.map((f) => path.join(run.workspaceRoot, f)) ?? [...this.unknownBeside]
+    ).filter((f) => there.has(f))
+    noteUnknown(run.workspaceRoot, node.id, {
+      files: files.map((f) => relPosix(run.workspaceRoot, f)),
+      rewrote:
+        files.length > 0 &&
+        (was?.rewrote === true || files.some((f) => this.unknownBeside.has(f) && wrote(f))),
+    })
   }
 
   private outputsNow(): Promise<string[]> | [] {
@@ -1836,7 +1874,7 @@ export class OutputGuard {
             keepsOutputs(a, run.cleanOutputs) &&
             w.addsToOutputsOf?.includes(a.id) === true,
         )
-        .map((a) => entriesHold(this.args, a, false))
+        .map((a) => keptAsOwn(this.args, a))
       const stays = (abs: string): boolean =>
         fromAbove(abs) ||
         between.some((holds) => holds(abs)) ||
@@ -1921,7 +1959,16 @@ export class OutputGuard {
     // Also one a dependant wrote again since: its row there lies no longer.
     const named = entriesHold(args, node, false)
     const above = notUpstreams(args)
-    const added = addedLast(args)
+    // Cleared in part, a tool's record tells of pages that went, here too: once it
+    // wrote again a file no entry or note knew, it clears for itself.
+    const unknown = (this.unknownBefore = takeUnknown(run.workspaceRoot, node.id))
+    const added =
+      unknown?.rewrote === true &&
+      unknown.files.some((f) => existsSync(path.join(run.workspaceRoot, f)))
+        ? () => false
+        : addedLast(args)
+    const isUnknown = (f: string): boolean =>
+      unsure?.(f) === true && !mine(f) && !named(f) && !added(f)
     const owned = (f: string): boolean =>
       upstreams(f) &&
       !(unsure?.(f) === true && mine(f)) &&
@@ -1939,6 +1986,7 @@ export class OutputGuard {
       dirs.filter((d) => aboveIs?.(d) === false).map((d) => relPosix(root, d))
     if (outputs.length > 0) {
       const tree = await resolveOutputTree(cleanArgs)
+      for (const f of tree.files) if (isUnknown(f)) this.unknownBeside.add(f)
       const rels = tree.files
         .filter((f) => !owned(f) && !spared(f))
         .map((f) => relPosix(node.projectDir, f))
@@ -1956,6 +2004,7 @@ export class OutputGuard {
     }
     if (wsOutputs.length > 0) {
       const tree = await resolveWorkspaceOutputTree(wsCleanArgs)
+      for (const f of tree.files) if (isUnknown(f)) this.unknownBeside.add(f)
       const rels = tree.files
         .filter((f) => !owned(f) && !spared(f))
         .map((f) => relPosix(run.workspaceRoot, f))
