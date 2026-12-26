@@ -1,5 +1,6 @@
 // Several steps fill one `dist`: whose each file is, once a step left it alone, was copied,
 // ran alone or on another machine.
+import { readdirSync } from 'node:fs'
 import { cp, mkdir, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
@@ -14,6 +15,7 @@ import {
   TIMEOUT,
 } from './helpers/kept-shared-dist.js'
 import { vx } from './helpers/vx.js'
+import { gitIn } from './helpers/workspace.js'
 import { addedAs, sameAdded } from '../src/orchestrator/added-notes.js'
 
 removeEach()
@@ -589,6 +591,10 @@ it(
     await lib('x0\n')
     await src('one', 'b0')
     await alone()
+    // One git holds is no task's to tell, and stays when the pages are deleted.
+    await writeFile(path.join(app, 'dist/.gitkeep'), '')
+    gitIn(root)('add', '-f', 'packages/app/dist/.gitkeep')
+    gitIn(root)('commit', '-q', '-m', 'keep')
     const config = path.join(app, 'vx.config.mjs')
     const was = await readFile(config, 'utf8')
     await writeFile(
@@ -603,7 +609,7 @@ it(
         expect(await page('x.gz')).toBe(`${text} b0`)
       }
     }
-    await rm(path.join(app, 'dist'), { recursive: true })
+    for (const f of ['x', 'x.gz']) await rm(path.join(app, 'dist', f))
     for (const text of ['x2', 'x3', 'x4']) {
       await lib(`${text}\n`)
       for (let i = 0; i < 2; i++) {
@@ -615,30 +621,56 @@ it(
   TIMEOUT,
 )
 
-it(
-  'a step added behind an uncached compiler that has built is saved',
-  async () => {
-    const js = `js: { exec: { command: '${COMPILE}' }, inputs: { files: ['lib/**'] },
-      outputs: { files: ['dist/**'], clean: false } }`
-    await setUp(`{ ${js} }`)
-    await mkdir(path.join(app, 'lib'))
-    await writeFile(path.join(app, 'lib/x'), 'x0\n')
-    await src('one', 'b0')
-    await alone()
-    await alone()
-    const config = path.join(app, 'vx.config.mjs')
-    const was = await readFile(config, 'utf8')
-    const both = `{ ${js}, build: { dependsOn: ['js'], exec: { command: 'cat src/one > dist/own' },
-      inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true } }`
-    await writeFile(
-      config,
-      was.replace(`{ ${js} }`, () => both),
-    )
-    expect((await vx(root, ['lock'])).code).toBe(0)
-    expect(await run()).not.toContain('not saved')
-    await src('one', 'b1')
-    expect(await run()).not.toContain('not saved')
-    expect(dist()).toEqual(['own', 'x'])
-  },
-  TIMEOUT,
-)
+for (const how of [
+  'an uncached compiler',
+  'a cached one whose command holds a secret',
+  'one that ran another command between',
+])
+  it(
+    `a step added behind ${how}`,
+    async () => {
+      const cached = how.includes('secret')
+      const js = `js: { exec: { command: '${COMPILE}; : t0ken-value', env: { define: { T: 't0ken-value' }, secret: ['T'] } },
+        inputs: { files: ['lib/**'] }, outputs: { files: ['dist/**'], clean: false }${cached ? ', cache: true' : ''} }`
+      await setUp(`{ ${js} }`)
+      await mkdir(path.join(app, 'lib'))
+      await writeFile(path.join(app, 'lib/x'), 'x0\n')
+      await writeFile(path.join(app, 'lib/y'), 'y0\n')
+      await src('one', 'b0')
+      const config = path.join(app, 'vx.config.mjs')
+      const was = await readFile(config, 'utf8')
+      const lock = async (text: string): Promise<void> => {
+        await writeFile(config, text)
+        expect((await vx(root, ['lock'])).code).toBe(0)
+      }
+      await alone()
+      if (how.includes('between')) {
+        await lock(was.replace(COMPILE, () => `${COMPILE}; ${GZIP}`))
+        await alone()
+        await lock(was)
+      }
+      await alone()
+      await lock(
+        was.replace(
+          `{ ${js} }`,
+          () => `{ ${js}, build: { dependsOn: ['js'], exec: { command: 'cat src/one > dist/own' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true } }`,
+        ),
+      )
+      await writeFile(path.join(app, 'lib/x'), 'x1\n')
+      const said = await run()
+      if (how.includes('between')) {
+        expect(said).toContain('no entry tells whose it is')
+        return
+      }
+      expect(said).not.toContain('not saved')
+      await src('one', 'b1')
+      expect(await run()).not.toContain('not saved')
+      expect(dist()).toEqual(['own', 'x', 'y'])
+      // No note holds the secret.
+      const kept = path.join(root, '.vx/cache/kept')
+      for (const f of readdirSync(kept))
+        expect(await readFile(path.join(kept, f), 'utf8')).not.toContain('t0ken-value')
+    },
+    TIMEOUT,
+  )

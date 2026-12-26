@@ -172,11 +172,10 @@ export function taskEntryHashes(layer: CacheLayer, taskId: string): string[] {
   )
 }
 
-/** The command of the newest entry this machine holds for the task. */
-export function lastEntryCommand(layer: CacheLayer, taskId: string): string | undefined {
-  const [hash] = taskEntryHashes(layer, taskId)
+/** The command an entry this machine holds was made by, its secrets masked. */
+export function entryCommand(layer: CacheLayer, hash: string): string | undefined {
   const local = layer instanceof Cache ? layer : (layer as { local?: unknown }).local
-  if (hash === undefined || !(local instanceof Cache)) return undefined
+  if (!(local instanceof Cache)) return undefined
   const ix = storeIndexOf(local)
   return guard(ix, () => {
     const row = ix.db.query('SELECT command FROM entries WHERE hash = ?').get(hash)

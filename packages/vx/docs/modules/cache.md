@@ -457,7 +457,7 @@ export function flushMemos(cache: Cache): void
 export function storedLog(blob: Uint8Array | null): string
 export function doubtedSinceBoot(layer: CacheLayer): ((ctimeMs: number) => boolean) | undefined // whether a file of that ctime may have lost its bytes to a power cut (a kept output's then starts clean)
 export function taskEntryHashes(layer: CacheLayer, taskId: string): string[] // every entry this machine holds for the task (an additive miss reads their rows)
-export function lastEntryCommand(layer: CacheLayer, taskId: string): string | undefined // the command of the newest one
+export function entryCommand(layer: CacheLayer, hash: string): string | undefined // the command an entry was made by, secrets masked
 // What vx wrote in a cache dir (index, artifacts, run history, its `*`
 // ignore): all a clear of a dir the user named may delete (item 968).
 // `cache.lock` is last, so a clear deletes it last: a waiting run takes a

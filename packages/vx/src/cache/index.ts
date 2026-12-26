@@ -41,7 +41,7 @@ export {
   storedLog,
   doubtedSinceBoot,
   taskEntryHashes,
-  lastEntryCommand,
+  entryCommand,
   vxCacheEntries,
   makeIgnoredCacheDir,
 } from './cache.js'
