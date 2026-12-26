@@ -1,42 +1,23 @@
 // Two steps that fill one `dist` and are one step on another branch, under either name.
-import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { rm } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
-import { app, dist, removeEach, root, setUp, src, TIMEOUT } from './helpers/kept-shared-dist.js'
-import { vx } from './helpers/vx.js'
+import {
+  both,
+  build,
+  change,
+  COMPILE,
+  gz,
+  GZIP,
+  js,
+  lib,
+  one,
+  start,
+} from './helpers/joined-steps.js'
+import { app, dist, removeEach, root, src, TIMEOUT } from './helpers/kept-shared-dist.js'
 
 removeEach()
 
-const COMPILE =
-  'mkdir -p dist; for f in lib/*; do cmp -s $f dist/$(basename $f) || cp $f dist/; done; for f in dist/?; do [ -e lib/$(basename $f) ] || rm -f $f; done'
-const GZIP =
-  'for f in dist/?; do (echo gz; cat $f) > .t; cmp -s .t $f.gz || cp .t $f.gz; done; rm -f .t'
-const js = (command: string, cached = false): string => `js: { exec: { command: '${command}' },
-  inputs: { files: ['lib/**', 'src/**'] }, outputs: { files: ['dist/**'], clean: false }, cache: ${cached} }`
-const gz = (command = GZIP): string => `gz: { dependsOn: ['js'], exec: { command: '${command}' },
-  inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true }`
-/** Both as one step, named as the later one. */
-const one = `gz: { exec: { command: '${COMPILE}; ${GZIP}' },
-  inputs: { files: ['lib/**', 'src/**'] }, outputs: { files: ['dist/**'], clean: false }, cache: true }`
-const both = ['x', 'x.gz', 'y', 'y.gz']
-
-const lib = (name: string, text = `${name}0`): Promise<void> =>
-  writeFile(path.join(app, 'lib', name), `${text}\n`)
-async function start(tasks: string): Promise<void> {
-  await setUp(`{ ${tasks} }`)
-  await mkdir(path.join(app, 'lib'))
-  for (const f of ['x', 'y']) await lib(f)
-  await src('one', 'b0')
-}
-async function change(tasks: string): Promise<void> {
-  await writeFile(path.join(app, 'vx.config.mjs'), `export default { tasks: { ${tasks} } }\n`)
-  expect((await vx(root, ['lock'])).code).toBe(0)
-}
-async function build(task: string, ...flags: string[]): Promise<string> {
-  const r = await vx(root, ['run', `packages/app#${task}`, ...flags])
-  expect(r.code, r.text).toBe(0)
-  return r.text
-}
 /** Not saved now, and right from then on once `dist` is deleted. */
 async function refusedOnce(count: number, files: string[]): Promise<void> {
   expect(await build('gz')).toContain(`${count} not saved`)

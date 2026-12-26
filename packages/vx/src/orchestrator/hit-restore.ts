@@ -638,16 +638,23 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
           if (up === undefined || up.config.cache === true) return []
           if (!keepsOutputs(up, args.run.cleanOutputs)) return []
           const last = lastMade(args.run.workspaceRoot, id)
-          return last === undefined ? [] : [last]
+          if (last === undefined) return []
+          const shared = laidBeside(args.run.workspaceRoot, node.id, id)
+          const named = entriesHold(args, node, false, (h) => shared.has(h))
+          const added = lastAdded(args.run.workspaceRoot, node.id)
+          const laid = lastLaid(args.run.workspaceRoot, id)
+          // One this task wrote again (a banner) is that one's still where its note says so.
+          const left = (f: string): boolean => {
+            const st = laid.has(f) ? heldStat(f) : undefined
+            return st !== undefined && sameAdded(laid.get(f)!, f, st)
+          }
+          return [
+            (f: string) =>
+              (last.made.has(f) || last.unknown.has(f)) &&
+              ((!added.has(f) && !named(f)) || left(f)),
+          ]
         })
-        const { workspaceRoot } = args.run
-        const added = madeAbove.length === 0 ? undefined : lastAdded(workspaceRoot, node.id)
-        const shared = added === undefined ? undefined : laidBeside(workspaceRoot, node.id)
-        const named = entriesHold(args, node, false, (h) => shared?.has(h) === true)
-        const spared = (abs: string): boolean =>
-          madeAbove.some((m) => m.made.has(abs) || m.unknown.has(abs)) &&
-          !added!.has(abs) &&
-          !named(abs)
+        const spared = (abs: string): boolean => madeAbove.some((above) => above(abs))
         if (rowsAbove !== undefined || madeAbove.length > 0) {
           const stays = (abs: string): boolean => rowsAbove?.(abs) === true || spared(abs)
           leftovers = {

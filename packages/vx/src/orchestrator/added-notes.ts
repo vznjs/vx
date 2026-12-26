@@ -59,6 +59,12 @@ export function sameAdded(was: string, abs: string, st: AddedStat): boolean {
   return dated && alike()
 }
 
+/** Whether `abs` holds the bytes `was` tells of, whoever wrote them last. */
+export function holdsBytesOf(was: string, abs: string): boolean {
+  const digest = was.split(':')[2]
+  return digest !== undefined && digest !== '' && digest === digestOf(abs)
+}
+
 const addedOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.added`
 
 /**
@@ -130,31 +136,40 @@ interface BesideArgs {
   readonly node: { readonly id: string; readonly addsToOutputsOf?: readonly string[] }
   readonly run: {
     readonly workspaceRoot: string
-    readonly overlapping?: { has(id: string): boolean }
+    readonly overlapping?: ReadonlyMap<string, readonly { readonly id: string }[]>
   }
 }
 
 const besideOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.beside`
 
-/**
- * The entries of `taskId` saved or laid here while it shared its outputs with a later or an
- * earlier step: one that is not among them may be of a branch where both are one step.
- */
-export function laidBeside(root: string, taskId: string): ReadonlySet<string> {
+/** Each entry of the task with the steps it shared its outputs with then, the one laid last at the end. */
+function besideRows(root: string, taskId: string): [hash: string, steps: string[]][] {
   try {
-    return new Set(readFileSync(besideOf(root, taskId), 'utf8').split('\n'))
+    return JSON.parse(readFileSync(besideOf(root, taskId), 'utf8')) as [string, string[]][]
   } catch {
-    return new Set()
+    return []
   }
 }
 
+/**
+ * The entries of `taskId` saved or laid here while it shared its outputs with `step`: one that
+ * is not among them may be of a branch where both are one step.
+ */
+export function laidBeside(root: string, taskId: string, step: string): ReadonlySet<string> {
+  const rows = besideRows(root, taskId).filter(([, steps]) => steps.includes(step))
+  return new Set(rows.map(([hash]) => hash))
+}
+
 export function noteLaidBeside({ node, run }: BesideArgs, hash: string): void {
-  if (node.addsToOutputsOf === undefined && run.overlapping?.has(node.id) !== true) return
-  const { id: taskId } = node
-  const root = run.workspaceRoot
-  const was = laidBeside(root, taskId)
-  // The newest last: a file lies as one of the last few left it.
-  if (!was.has(hash)) writeNote(besideOf(root, taskId), [[...was, hash].slice(-100).join('\n')])
+  const later = run.overlapping?.get(node.id) ?? []
+  const steps = [...(node.addsToOutputsOf ?? []), ...later.map((a) => a.id)]
+  if (steps.length === 0) return
+  const rows = besideRows(run.workspaceRoot, node.id)
+  const last = rows.at(-1)
+  if (last?.[0] === hash && steps.every((s) => last[1].includes(s))) return
+  const now: [string, string[]] = [hash, steps]
+  const others = rows.filter(([h]) => h !== hash).slice(-99)
+  writeNote(besideOf(run.workspaceRoot, node.id), [JSON.stringify([...others, now])])
 }
 
 const elsewhereOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.elsewhere`
@@ -268,8 +283,8 @@ export interface Made {
   readonly by?: string
   /** Of `made`: what an earlier command wrote and that one left. */
   readonly older?: ReadonlySet<string>
-  /** Of `made`: what it wrote while no task that adds to it was in the config. */
-  readonly alone?: ReadonlySet<string>
+  /** Of `made`: what it wrote while a task that adds to it was not in the config, by that one's id; `*`: while none was. */
+  readonly alone?: ReadonlyMap<string, ReadonlySet<string>>
 }
 
 /** Undefined where vx forgot, or never knew. */
@@ -281,7 +296,7 @@ export function lastMade(root: string, taskId: string): Made | undefined {
       running?: boolean
       by?: string
       older?: string[]
-      alone?: string[]
+      alone?: Record<string, string[]>
     }
     const at = (rels: string[]): Set<string> => new Set(rels.map((r) => path.join(root, r)))
     const { made, unknown, running, by, older, alone } = note
@@ -291,12 +306,18 @@ export function lastMade(root: string, taskId: string): Made | undefined {
       running: running === true,
       ...(by === undefined ? {} : { by }),
       ...(older === undefined ? {} : { older: at(older) }),
-      ...(alone === undefined ? {} : { alone: at(alone) }),
+      ...(alone === undefined
+        ? {}
+        : { alone: new Map(Object.entries(alone).map(([id, f]) => [id, at(f)])) }),
     }
   } catch {
     return undefined
   }
 }
+
+/** The files a task wrote while `step`, which adds to it, was not in the config. */
+export const madeWithout = (last: Made | undefined, step: string): ReadonlySet<string> =>
+  new Set([...(last?.alone?.get('*') ?? []), ...(last?.alone?.get(step) ?? [])])
 
 const kinds = new WeakMap<object, ReadonlySet<string>>()
 
@@ -376,7 +397,9 @@ export function noteMade(
       ...(running ? { running: true } : {}),
       ...(by === undefined ? {} : { by }),
       ...(older === undefined || older.size === 0 ? {} : { older: rels(older) }),
-      ...(alone === undefined || alone.size === 0 ? {} : { alone: rels(alone) }),
+      ...(alone === undefined || alone.size === 0
+        ? {}
+        : { alone: Object.fromEntries([...alone].map(([id, f]) => [id, rels(f)])) }),
     }),
   ])
 }
