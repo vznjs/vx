@@ -373,26 +373,33 @@ export async function renameOver(from: string, to: string): Promise<void> {
   await rename(from, to)
 }
 
+/** A file as it was last looked at: nothing there, or `'any'` for whatever stands there now. */
+export type Seen = Stats | undefined | 'any'
+
 /**
  * Puts `temp` in the place of `at`, unless `at` is no longer the file `was`
  * says: false then, and `at` stays as it is. The two are swapped and the one
  * that came out is looked at: a save between a look and a rename was gone.
  */
-export function replaceSeen(temp: string, at: string, was: Stats | undefined): boolean {
-  const same = (st: Stats | undefined): boolean =>
-    st?.ino === was?.ino && st?.size === was?.size && st?.mtimeMs === was?.mtimeMs
-  if (was?.isDirectory() === false && exchanged(at, temp)) {
-    if (same(lstatOrAbsent(temp))) {
-      rmSync(temp, { force: true })
-      return true
+export function replaceSeen(temp: string, at: string, was: Seen): boolean {
+  const same = (a: Stats | undefined, b: Stats | undefined): boolean =>
+    a?.ino === b?.ino && a?.size === b?.size && a?.mtimeMs === b?.mtimeMs
+  if (was !== 'any') {
+    const laid = lstatOrAbsent(temp)
+    if (was?.isDirectory() === false && exchanged(at, temp)) {
+      if (same(lstatOrAbsent(temp), was)) {
+        rmSync(temp, { force: true })
+        return true
+      }
+      // Back, but for one saved over the laid file since: that is the newest.
+      if (exchanged(at, temp) && same(lstatOrAbsent(temp), laid)) rmSync(temp, { force: true })
+      else renameSync(temp, at)
+      return false
     }
-    if (exchanged(at, temp)) rmSync(temp, { force: true })
-    else renameSync(temp, at)
-    return false
-  }
-  if (!same(lstatOrAbsent(at))) {
-    rmSync(temp, { force: true })
-    return false
+    if (!same(lstatOrAbsent(at), was)) {
+      rmSync(temp, { force: true })
+      return false
+    }
   }
   renameSync(temp, at)
   return true
@@ -400,15 +407,16 @@ export function replaceSeen(temp: string, at: string, was: Stats | undefined): b
 
 /**
  * Lays a file over `at` where `may` allows it. `lay` answers `replaceSeen`: for
- * one saved in between `may` is asked again, and says whose it is.
+ * one saved in between `may` is asked again, and says whose it is. One that
+ * moves on and on and is no user's is written over.
  */
 export function layWhere(
   at: string,
   may: (at: string) => boolean,
-  lay: (was: Stats | undefined) => boolean,
+  lay: (was: Seen) => boolean,
 ): void {
-  for (let tries = 3; tries > 0; tries--) {
-    const was = lstatOrAbsent(at)
+  for (let tries = 3; ; tries--) {
+    const was = tries === 0 ? 'any' : lstatOrAbsent(at)
     if (!may(at) || lay(was)) return
   }
 }

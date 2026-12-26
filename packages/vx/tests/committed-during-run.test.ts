@@ -6,7 +6,7 @@ import * as fs from 'node:fs'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { expect, it, spyOn } from 'bun:test'
 import { OutputGuard } from '../src/orchestrator/attempt-outputs.js'
-import { lstatOrAbsent, replaceSeen } from '../src/util/index.js'
+import { layWhere, lstatOrAbsent, replaceSeen } from '../src/util/index.js'
 import type { Logger } from '../src/report/index.js'
 import { at, freshEach, HIT, root, TIMEOUT } from './helpers/committed-adder.js'
 import { workspaceWith, writeLocalWorkspace } from './helpers/local-workspace.js'
@@ -419,4 +419,16 @@ it('a file is replaced only while it is the one last looked at', async () => {
   expect(await put('old', undefined)).toEqual([false, undefined, false])
   expect(await put(undefined, undefined)).toEqual([true, 'laid', false])
   expect(await put(undefined, 'by hand')).toEqual([false, 'by hand', false])
+  // Written over and over by something that is no user: laid all the same.
+  let n = 0
+  layWhere(
+    page,
+    () => true,
+    (was) => {
+      fs.writeFileSync(page, `busy ${String(n++)}`)
+      fs.writeFileSync(temp, 'laid')
+      return replaceSeen(temp, page, was)
+    },
+  )
+  expect([n, readFileSync(page, 'utf8'), existsSync(temp)]).toEqual([4, 'laid', false])
 })

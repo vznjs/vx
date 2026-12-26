@@ -50,6 +50,7 @@ import {
   lstatOrAbsent,
   layWhere,
   replaceSeen,
+  type Seen,
   mayWriteIn,
   notAWorkTree,
   parseCheckAttrOutput,
@@ -4948,10 +4949,7 @@ export function writeBlobsTo(
   files: ReadonlyMap<string, string>,
   to: (abs: string) => string,
 ): void {
-  eachBlob(files, (b, bytes) => {
-    const abs = to(b.abs)
-    writeIndexBlob({ ...b, abs }, bytes, lstatOrAbsent(abs))
-  })
+  eachBlob(files, (b, bytes) => writeIndexBlob({ ...b, abs: to(b.abs) }, bytes, 'any'))
 }
 
 function eachBlob(
@@ -5372,7 +5370,7 @@ function filteredBlobs(cwd: string, blobs: readonly IndexBlob[]): Uint8Array[] {
  * Beside it and renamed over: a read-only output is replaced, not opened, and
  * a hard link's other name keeps its bytes.
  */
-function writeIndexBlob(b: IndexBlob, bytes: Uint8Array, was: Stats | undefined): boolean {
+function writeIndexBlob(b: IndexBlob, bytes: Uint8Array, was: Seen): boolean {
   // The mode a checkout gives it: the index's, under the umask.
   const want = (b.held.startsWith('100755:') ? 0o777 : 0o666) & ~peekUmask()
   const temp = `${b.abs}.vx-${process.pid}-${Date.now().toString(36)}`

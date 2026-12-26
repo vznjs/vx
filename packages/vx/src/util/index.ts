@@ -220,6 +220,7 @@ export {
   renameNew,
   renameOver,
   replaceSeen,
+  type Seen,
   writeAllOrNone,
   writeNoFollow,
 } from './write-file.js'

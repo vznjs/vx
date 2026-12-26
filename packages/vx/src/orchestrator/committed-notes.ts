@@ -40,6 +40,7 @@ import {
   lstatOrAbsent,
   relPosix,
   replaceSeen,
+  type Seen,
   xxh3hex,
 } from '../util/index.js'
 import type { ExecuteArgs } from './execute-task.js'
@@ -732,7 +733,7 @@ function keepStart(root: string, abs: string): void {
  * Lays the start kept for `abs` over what the task left, dated before every
  * input: `make` judges by file times, and a start written now read as built.
  */
-export function layStart(root: string, abs: string, was: Stats | undefined): boolean {
+export function layStart(root: string, abs: string, was: Seen): boolean {
   const from = copyOf(root, relPosix(root, abs))
   const temp = `${abs}.vx-${process.pid}-${Date.now().toString(36)}`
   try {
