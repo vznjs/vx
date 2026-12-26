@@ -1580,6 +1580,10 @@ export async function resolveOutputs(args: {
   inputs?: OwnInputs | undefined
 }): Promise<string[]>
 
+// Whether an entry of the task's `inputs` can match a path under `dir`: a hit
+// lays no file through a link that leads there.
+export function inputsReadBelow(dir: string, inputs: OwnInputs): boolean
+
 // Whether resolveOutputs takes `rel`, without the walk: a directory
 // snapshot's file list is held to the entry's rows through it.
 export function outputWalkTakes(

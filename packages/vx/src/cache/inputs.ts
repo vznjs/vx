@@ -1960,24 +1960,7 @@ function refuseDirLinkedOut(
  * lexical twin `outputs: ['src/generated/**']` is allowed beside it.
  */
 function refuseLinkedIntoInputs(at: string, real: string, inputs: OwnInputs): void {
-  const holds = (anchor: string, globs: readonly string[] | undefined): boolean => {
-    const { positive, negative } = splitNegations(globs ?? [])
-    if (positive.length === 0) return false
-    const realAnchor = realOr(anchor)
-    const rel = relPosix(realAnchor, real)
-    if (rel === '..' || rel.startsWith('../')) return isInside(real, realAnchor)
-    const takenBack = negative
-      .flatMap((g) => wholeSubtreePrefixes([g]) ?? [])
-      .some((d) => rel === d || rel.startsWith(`${d}/`))
-    if (takenBack) return false
-    const dir = rel === '' ? [] : rel.split('/')
-    return asTrees(positive).some((g) => reachesBelow(g.split('/'), dir))
-  }
-  if (
-    !holds(inputs.projectDir, inputs.declared?.files) &&
-    !holds(inputs.workspaceRoot, inputs.declared?.workspaceFiles)
-  )
-    return
+  if (!inputsReadBelow(real, inputs)) return
   // A git-ignored build folder an input `**` reaches is no source, and the
   // negation is the fix: the refusal named only the link and the outputs.
   const rel = relPosix(realOr(inputs.projectDir), real)
@@ -1985,7 +1968,7 @@ function refuseLinkedIntoInputs(at: string, real: string, inputs: OwnInputs): vo
     rel === '' ||
     rel === '..' ||
     rel.startsWith('../') ||
-    !holds(inputs.projectDir, inputs.declared?.files)
+    !globsReadBelow(real, inputs.projectDir, inputs.declared?.files)
       ? ''
       : `, or, if no source lives there, take it out of the inputs: '!${taskGlobOf(rel)}/**'`
   throw new UserError(
@@ -1994,6 +1977,33 @@ function refuseLinkedIntoInputs(at: string, real: string, inputs: OwnInputs): vo
       `link and re-run, stop declaring outputs under it${negate}.`,
     'VX_E_INPUT_IS_OUTPUT',
   )
+}
+
+/** Whether an entry of `inputs` can match a path under the directory `dir`. */
+export function inputsReadBelow(dir: string, inputs: OwnInputs): boolean {
+  const real = realOr(dir)
+  return (
+    globsReadBelow(real, inputs.projectDir, inputs.declared?.files) ||
+    globsReadBelow(real, inputs.workspaceRoot, inputs.declared?.workspaceFiles)
+  )
+}
+
+function globsReadBelow(
+  real: string,
+  anchor: string,
+  globs: readonly string[] | undefined,
+): boolean {
+  const { positive, negative } = splitNegations(globs ?? [])
+  if (positive.length === 0) return false
+  const realAnchor = realOr(anchor)
+  const rel = relPosix(realAnchor, real)
+  if (rel === '..' || rel.startsWith('../')) return isInside(real, realAnchor)
+  const takenBack = negative
+    .flatMap((g) => wholeSubtreePrefixes([g]) ?? [])
+    .some((d) => rel === d || rel.startsWith(`${d}/`))
+  if (takenBack) return false
+  const dir = rel === '' ? [] : rel.split('/')
+  return asTrees(positive).some((g) => reachesBelow(g.split('/'), dir))
 }
 
 /**

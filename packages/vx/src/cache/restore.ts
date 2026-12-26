@@ -1086,7 +1086,7 @@ function clearFolderPlaces(
     if (st === undefined) return false
     if (st.isDirectory()) return true
     if (!accept(ws ? WORKSPACE_OUTPUT_PREFIX + rel : `outputs/${rel}`))
-      if (!st.isSymbolicLink() || !intoOutputs(rel, ws)) return true
+      if (!st.isSymbolicLink() || (!intoOutputs(rel, ws) && !intoSources(rel, ws))) return true
     // A link that is the declared output folder itself is the user's: followed.
     // Not one into the task's other outputs (`current -> rel/2`): its build made it.
     const declared = ws ? outputs.workspaceFiles : outputs.files
@@ -1100,6 +1100,17 @@ function clearFolderPlaces(
     renameSync(at, to)
     aside.set(at, to)
     return false
+  }
+
+  /**
+   * Whether the link leads into what the task reads: `dist/**\/*.css` names
+   * no folder, and its files went through `dist/assets -> ../src/assets` onto
+   * the sources.
+   */
+  function intoSources(rel: string, ws: boolean): boolean {
+    if (outputs.readsBelow === undefined) return false
+    const target = linkTarget(path.join(ws ? workspaceRoot! : projectDir, rel))
+    return target !== undefined && outputs.readsBelow(target)
   }
 
   /** Whether a file of this entry below the link would land on another output of the task. */

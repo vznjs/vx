@@ -101,3 +101,18 @@ it('CONTROL: a link inside the project at a glob parent is written through, as t
   expect((await lstat(path.join(app, 'dist', 'a'))).isSymbolicLink()).toBe(true)
   expect(await readdir(path.join(app, 'other'))).toEqual(['x.js'])
 })
+
+// `dist/**/*.css` names no folder, so the link stayed and the built page went over the source.
+it("a link into the task's sources below a wildcard is no way for its files", async () => {
+  await mkdir(path.join(app, 'src/assets'))
+  const source = path.join(app, 'src/assets/a.css')
+  await writeFile(source, 'source')
+  await config('mkdir -p dist/assets && echo built > dist/assets/a.css', ['dist/**/*.css'])
+  expect((await build()).ok).toBe(true)
+  await rm(path.join(app, 'dist/assets'), { recursive: true })
+  await symlink('../src/assets', path.join(app, 'dist/assets'))
+  expect(await build()).toMatchObject({ ok: true, restored: true })
+  expect(await readFile(source, 'utf8')).toBe('source')
+  expect((await lstat(path.join(app, 'dist/assets'))).isDirectory()).toBe(true)
+  expect(await readFile(path.join(app, 'dist/assets/a.css'), 'utf8')).toBe('built\n')
+})
