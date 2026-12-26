@@ -124,6 +124,7 @@ import {
   noteAddedFiles,
   lastLaid,
   lastTheirs,
+  noteAdder,
   noteLaid,
   lastMade,
   noteMade,
@@ -150,6 +151,7 @@ import {
   notUpstreams,
   ranAbove,
   heldByAdders,
+  heldByAwayAdders,
   leftForAdders,
   ownLeftovers,
   sweptAway,
@@ -1107,6 +1109,11 @@ export class OutputGuard {
     } catch {
       return // The save refuses such outputs in its own words; a failed run keeps its own exit.
     }
+    // Where no other task adds to it here nothing was stamped, so `wrote` cannot tell.
+    const away = this.unknown ? undefined : heldByAwayAdders(args)
+    if (away !== undefined)
+      for (const f of now) if (before?.has(f) !== true && !inEntry(f) && away(f)) this.away.add(f)
+    now = now.filter((f) => !this.away.has(f))
     const made = now.filter(wrote)
     // Kept, with nothing noted: its own too, but for what only a dependant writes, one
     // whose outputs name nothing this command wrote (`dist/*.html` beside pages in `.js`).
@@ -1134,6 +1141,8 @@ export class OutputGuard {
   }
 
   private madeBefore: Made | undefined
+  /** Pages of a task that adds to this one on another branch: none of its entry. */
+  private readonly away = new Set<string>()
   /** One this task wrote into and a task above may have made (`clearEarlierRun`). */
   private anyones: string | undefined
 
@@ -1235,6 +1244,7 @@ export class OutputGuard {
     }
     const namedBefore = allNamed(run.workspaceRoot, node.id)
     noteAddedFiles(run.workspaceRoot, node.id, added)
+    noteAdder(run.workspaceRoot, node.addsToOutputsOf ?? [], node.id, node.projectDir)
     noteHere(run.workspaceRoot, node.id)
     const was = this.unknownBefore
     // Nobody looked, and nothing says so: the next run has to.
@@ -2339,7 +2349,8 @@ export class OutputGuard {
       const ours = entriesHold(this.args, this.args.node, false)
       // One popped with the record that names it is in step with that.
       const found = this.popped ? () => false : leftForAdders(this.args)
-      const added = (f: string): boolean => !ours(f) && (theirs(f) || found(f))
+      const added = (f: string): boolean =>
+        this.away.has(f) || (!ours(f) && (theirs(f) || found(f)))
       const below = addersFolders(this.args, () => false)
       const named = foldersNamed(this.args)
       const folders = (dirs: readonly string[]): string[] =>
@@ -2357,9 +2368,9 @@ export class OutputGuard {
       return mine
     }
     // Nor is a page its clean spared for a dependant its own.
-    if (this.spared.size > 0) {
+    if (this.spared.size > 0 || (this.away.size > 0 && !this.policy.additive)) {
       const spared = (f: string): boolean =>
-        this.spared.has(f) && this.spared.get(f) === heldStat(f)?.ctimeMs
+        this.away.has(f) || (this.spared.has(f) && this.spared.get(f) === heldStat(f)?.ctimeMs)
       // Set for the side that holds one alone: the save checks the other as a whole.
       const [files, wsFiles] = [await this.outputsNow(), await this.wsOutputsNow()]
       if (files.some(spared)) {

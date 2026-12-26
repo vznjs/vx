@@ -78,7 +78,9 @@ import {
   allNamed,
   lastAdded,
   lastUnknown,
+  lastAdders,
   lastTheirs,
+  noteAdder,
   noteTheirs,
   lastLaid,
   ranElsewhere,
@@ -902,6 +904,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
     }
   }
   if (!skipRestore && anyOutputs) takenMadeGood(args)
+  noteAdder(args.run.workspaceRoot, node.addsToOutputsOf ?? [], node.id, node.projectDir)
   // What lies here is this entry's now, not the last command's.
   if (!skipRestore && anyOutputs) dropMade(args)
   if (!skipRestore && anyOutputs && taskPolicy(args).keepOutputs) {
@@ -1707,6 +1710,30 @@ export function heldByAdders(args: ExecuteArgs): ((abs: string) => boolean) | un
   if (adders.length === 0) return undefined
   const holds = adders.map((a) => entriesHold(args, a))
   return (abs) => holds.some((h) => h(abs))
+}
+
+/**
+ * Whether a file lies as a task left it that added to this one's outputs here and is out of
+ * the config now (on this branch); undefined where none is.
+ */
+export function heldByAwayAdders(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
+  const { workspaceRoot } = args.run
+  const here = new Set((args.run.overlapping?.get(args.node.id) ?? []).map((a) => a.id))
+  const away = [...lastAdders(workspaceRoot, args.node.id)].filter(([id]) => !here.has(id))
+  if (away.length === 0) return undefined
+  const holds = away.map(([id, projectDir]) => entriesHold(args, { ...args.node, id, projectDir }))
+  const notes = away.flatMap(([id]) => [lastAdded(workspaceRoot, id), lastLaid(workspaceRoot, id)])
+  return (abs) => {
+    if (holds.some((h) => h(abs))) return true
+    const st = heldStat(abs)
+    return (
+      st !== undefined &&
+      notes.some((n) => {
+        const was = n.get(abs)
+        return was !== undefined && sameAdded(was, abs, st)
+      })
+    )
+  }
 }
 
 /**

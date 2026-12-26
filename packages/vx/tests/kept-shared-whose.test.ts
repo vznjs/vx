@@ -410,3 +410,42 @@ it(
   },
   TIMEOUT,
 )
+
+for (const cached of [true, false])
+  it(
+    `a compiler built on a branch without the ${cached ? 'cached' : 'uncached'} step behind it does not save that step's pages`,
+    async () => {
+      const js = `js: { exec: { command: 'mkdir -p dist; for f in lib/*; do cmp -s $f dist/$(basename $f) || cp $f dist/; done' },
+        inputs: { files: ['lib/**'] }, outputs: { files: ['dist/**'], clean: false }, cache: true }`
+      const both = `{ ${js}, build: { dependsOn: ['js'], exec: { command: 'for f in dist/?; do [ $f.gz -nt $f -a $f.gz -nt src/one ] || cat $f src/one > $f.gz; done' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }${cached ? ', cache: true' : ''} } }`
+      await setUp(both)
+      await mkdir(path.join(app, 'lib'))
+      const lib = (text: string) => writeFile(path.join(app, 'lib/x'), text)
+      await lib('x0\n')
+      await src('one', 'b0')
+      await run()
+      const config = path.join(app, 'vx.config.mjs')
+      const was = await readFile(config, 'utf8')
+      await writeFile(
+        config,
+        was.replace(both, () => `{ ${js} }`),
+      )
+      expect((await vx(root, ['lock'])).code).toBe(0)
+      await lib('x1\n')
+      expect((await vx(root, ['run', 'packages/app#js'])).code).toBe(0)
+      // What the entry of that build holds is what a clean checkout gets.
+      await rm(path.join(app, 'dist'), { recursive: true })
+      expect((await vx(root, ['run', 'packages/app#js'])).code).toBe(0)
+      expect(dist()).toEqual(['x'])
+      await writeFile(config, was)
+      expect((await vx(root, ['lock'])).code).toBe(0)
+      await src('one', 'b1')
+      for (let i = 0; i < 2; i++) {
+        await run()
+        expect(dist()).toEqual(['x', 'x.gz'])
+        expect(await page('x.gz')).toBe('x1 b1')
+      }
+    },
+    TIMEOUT,
+  )
