@@ -62,7 +62,13 @@ import {
   UserError,
   xxh3hex,
 } from '../util/index.js'
-import { FILE_HASH_RACY_MS, fileIdentity, FS_CLOCK_TICK_MS, racyWindowMs } from '../memo/index.js'
+import {
+  FILE_HASH_RACY_MS,
+  fileIdentity,
+  FS_CLOCK_TICK_MS,
+  racyWindowMs,
+  writtenSince,
+} from '../memo/index.js'
 
 /** A name no ignore rule names, standing for a file a task may create. */
 const FRESH_NAME = '__vx_probe__'
@@ -1302,10 +1308,10 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     let at: number | string = size
     if (marks.size < 0 || size < marks.size) {
       const now = marks.paths.map(markOf)
-      const moved = now.some((mark, i) => {
-        const ms = Number(mark.split(' ')[0])
-        return mark !== marks.were[i] && ms >= keyedMs - racyWindowMs(ms, FILE_HASH_RACY_MS)
-      })
+      const moved = now.some(
+        (mark, i) =>
+          mark !== marks.were[i] && movedLately([marks.paths[i]!], keyedMs, FILE_HASH_RACY_MS),
+      )
       if (!moved || !marks.tables) return moved
       at = now.join('\0')
     }
@@ -3118,10 +3124,14 @@ function headMovedIn(repo: string, sinceMs: number): boolean {
 }
 
 /** Whether one of git's files was written since `sinceMs`. */
-function movedLately(files: readonly string[], sinceMs: number): boolean {
+function movedLately(
+  files: readonly string[],
+  sinceMs: number,
+  windowMs = FS_CLOCK_TICK_MS,
+): boolean {
   return files.some((file) => {
-    const ms = lstatOrAbsent(file)?.ctimeMs
-    return ms !== undefined && ms >= sinceMs - racyWindowMs(ms, FS_CLOCK_TICK_MS)
+    const st = lstatOrAbsent(file)
+    return st !== undefined && writtenSince(st, sinceMs, windowMs)
   })
 }
 

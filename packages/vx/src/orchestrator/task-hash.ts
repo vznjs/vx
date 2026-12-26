@@ -19,6 +19,7 @@ import {
   FILE_HASH_RACY_MS,
   FileLooks,
   maySettle,
+  momentNow,
   noticeClockStep,
   racyWindowMs,
   type StampProbe,
@@ -561,7 +562,7 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
    */
   held?: ReadonlyMap<string, string>
 }> {
-  const hashedAt = Date.now()
+  const hashedAt = args.gitFilesCache === undefined ? Date.now() : momentNow()
   const { input, listings, held } = await resolveKeyInput(args)
   const known = (f: string): string | undefined => input.fileHashes?.get(f)
   // Resolved files arrive in order: sorting them again was 170 ms of a

@@ -67,6 +67,7 @@ import {
   LINK_MODE,
   rowAncestors,
   wideDirMode,
+  onSourceDisk,
 } from '../memo/index.js'
 import { linkTarget } from './inputs.js'
 import { tarEntries } from './tar-stream.js'
@@ -856,7 +857,7 @@ async function copyTree(
   const landed: string[] = []
   let landing = false
   // Every file here is written, so each is dated (see `Dated`).
-  const now = dated.at ?? Date.now()
+  const now = dated.at ?? onSourceDisk(Date.now())
   const nowDate = new Date(now)
   try {
     const dirs = new Set<string>()

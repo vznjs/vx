@@ -1488,8 +1488,8 @@ it.each([
   TIMEOUT,
 )
 
-// A step that ended before the build's key was taken: a reset has no known end, so
-// the build was dropped in every run.
+// A step that ended before the build's key was taken, by a tick of the disk's clock: a
+// reset has no known end, so the build was dropped in every run.
 it.each([
   ['resets', 'git reset -q --hard'],
   ['stashes and pops', 'echo 3 > pin && git stash -q && git stash pop -q && git checkout -q pin'],
@@ -1499,7 +1499,7 @@ it.each([
     await addProject(root, 'app', {
       files: { 'src/a': 'a' },
       config: `export default { tasks: {
-        step: { exec: { command: 'cd ../.. && ${command} && sleep 0.1' }, inputs: { files: ['src/**'] } },
+        step: { exec: { command: 'cd ../.. && ${command} && sleep 0.01' }, inputs: { files: ['src/**'] } },
         build: { dependsOn: ['step'], exec: { command: 'cp ../../pin out' },
           inputs: { files: ['src/**'], workspaceRuntime: ['cat pin'] },
           outputs: { files: ['out'] }, cache: true } } }`,
@@ -1508,6 +1508,8 @@ it.each([
     await writeFile(path.join(root, 'pin'), '1')
     commit()
     gitIn(root)('branch', '-M', 'main')
+    // Past the window in which the folders just made read as changed under the step's key.
+    await Bun.sleep(2 * FILE_HASH_RACY_MS)
     const statusOf = async (): Promise<string | undefined> =>
       (await runTask('build')).outcomes.find((o) => o.node.id === 'app#build')?.status
     expect(await statusOf()).toBe('success')

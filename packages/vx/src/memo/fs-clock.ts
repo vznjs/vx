@@ -19,6 +19,7 @@ import {
   writeSync,
 } from 'node:fs'
 import path from 'node:path'
+import { timesMayMove } from './share-bytes.js'
 
 /**
  * A lag at or under this is the kernel's coarse tick, which stamps a write
@@ -28,6 +29,8 @@ import path from 'node:path'
 export const FS_CLOCK_TICK_MS = 20
 
 let lagMs = 0
+/** How far the clock of the sources' disk is from this process's, either way (`onSourceDisk`). */
+let sourceOffsetMs = 0
 /** When the lag was measured, on both clocks (`noticeClockStep`). */
 let base: { wall: number; mono: number } | undefined
 
@@ -80,14 +83,60 @@ export function bothClocksNow(
 ): { at: number; atMs: number } {
   for (let tries = 3; ; tries--) {
     const before = now()
-    const at = fsClockNow(dir)
+    const stamp = stampIn(dir)
+    const at = stamp ?? now() - lagMs
     const atMs = now()
-    if (atMs - before < FS_CLOCK_TICK_MS / 2 || tries === 1) return { at, atMs }
+    if (atMs - before < FS_CLOCK_TICK_MS / 2 || tries === 1) {
+      // An SMB share dates an open file, as the stamp's is, by this machine's clock.
+      if (stamp !== undefined && !timesMayMove(dir)) noteStamp(atMs, stamp)
+      return { at, atMs }
+    }
   }
 }
 
-/** The file `stampIn` writes: open, already unlinked, in `dir`. */
-let held: { dir: string; fd: number } | undefined
+/** The disk's own stamp beside a moment of `Date.now()`, for `writtenSince`. */
+interface Stamped {
+  at: number
+  devs: readonly number[]
+  offset: number
+}
+/** By moment, of this run: of two in one millisecond the earlier, which hides no write. */
+const stamps = new Map<number, Stamped>()
+
+function noteStamp(atMs: number, at: number): void {
+  const had = stamps.get(atMs)
+  if (had === undefined || at < had.at)
+    stamps.set(atMs, { at, devs: held!.devs, offset: clockOffset() })
+}
+
+/** `Date.now()`, with the stamp of the run's disk beside it (`runClockDir`), where one can be taken. */
+export function momentNow(): number {
+  return asked === undefined ? Date.now() : bothClocksNow(asked.dir).atMs
+}
+
+/**
+ * Whether a file was written since `sinceMs`, a moment on this process's clock.
+ * With the file's disk's own stamp beside the moment the two compare as they are:
+ * in `windowMs`, what a step wrote just before a key read as written after it, and
+ * on a disk whose clock is ahead all that it wrote in the lead.
+ */
+export function writtenSince(
+  st: { dev: number; ctimeMs: number },
+  sinceMs: number,
+  windowMs: number,
+): boolean {
+  const stamp = stamps.get(sinceMs)
+  if (stamp === undefined || !stamp.devs.includes(st.dev))
+    return st.ctimeMs >= sinceMs - racyWindowMs(st.ctimeMs, windowMs)
+  // The clock set back since, by however little.
+  return st.ctimeMs >= stamp.at - Math.max(0, stamp.offset - clockOffset())
+}
+
+/**
+ * The file `stampIn` writes: open, already unlinked, in `dir`. `devs`: its
+ * device and its folder's, which overlayfs (a container) numbers apart.
+ */
+let held: { dir: string; fd: number; devs: readonly number[] } | undefined
 const BYTE = new Uint8Array(1)
 
 /**
@@ -111,12 +160,12 @@ function stampIn(dir: string): number | undefined {
       if (was !== undefined) closeSync(was.fd)
       const name = path.join(dir, `.vx-clock-${process.pid}`)
       const fd = openSync(name, 'w')
-      held = { dir, fd }
+      held = { dir, fd, devs: [] }
       unlinkSync(name)
       // Read its times before its first stamp, or that stamp is coarse: the
       // tick of a write just before, so a lock renamed in a moment earlier
       // read as written after `vx watch` started (49 of 50 tight pairs).
-      fstatSync(fd)
+      held.devs = [fstatSync(fd).dev, statSync(dir).dev]
     }
     writeSync(held.fd, BYTE, 0, 1, 0)
     return fstatSync(held.fd).mtimeMs
@@ -138,15 +187,21 @@ export function measureFsClockLag(dir: string, workspaceDir?: string): void {
   } catch {
     // unmeasured below: no lag, as before
   }
-  const at = stampIn(dir)
-  if (at !== undefined) ms = behind(at)
+  const measure = (at: string): void => {
+    const from = Date.now()
+    const stamp = stampIn(at)
+    sourceOffsetMs = 0
+    if (stamp === undefined) return
+    ms = Math.max(ms, behind(stamp))
+    // Outside the moment it took, however long a busy machine made that.
+    sourceOffsetMs = apart(stamp, stamp - Math.min(Math.max(stamp, from), Date.now()))
+  }
+  measure(dir)
   // A cache dir on another file system (`cache.dir`, `VX_CACHE_DIR`) says
   // nothing of the clock that stamps the sources: ask theirs too.
-  if (workspaceDir !== undefined && otherDevice(dir, workspaceDir)) {
-    const there = stampIn(workspaceDir)
-    if (there !== undefined) ms = Math.max(ms, behind(there))
-  }
+  if (workspaceDir !== undefined && otherDevice(dir, workspaceDir)) measure(workspaceDir)
   setFsClockLag(ms)
+  stamps.clear()
   base = { wall: Date.now(), mono: performance.now() }
 }
 
@@ -159,6 +214,21 @@ function behind(at: number): number {
   const ms = Date.now() - at
   return ms - stampGrainMs(at) > FS_CLOCK_TICK_MS ? ms : 0
 }
+
+/**
+ * A moment of this process as the sources' disk dates a write made then: on a
+ * network share a few seconds behind, a page saved during a run read as older than
+ * the run. By the stamp taken beside the moment, else by how far the two clocks
+ * were apart as the run began, which a clock corrected since makes wrong.
+ */
+export function onSourceDisk(ms: number): number {
+  const at = stamps.get(ms)?.at
+  return ms + (at === undefined ? sourceOffsetMs : apart(at, at - ms))
+}
+
+/** `offMs` between a stamp and this process's clock, where a tick and what the stamp hides leave any. */
+const apart = (stamp: number, offMs: number): number =>
+  Math.abs(offMs) > FS_CLOCK_TICK_MS + stampGrainMs(stamp) ? offMs : 0
 
 function otherDevice(a: string, b: string): boolean {
   try {
