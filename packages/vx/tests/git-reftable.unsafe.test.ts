@@ -326,6 +326,8 @@ describe.skipIf(!reftable)("a repository in Git 3's defaults (reftable, sha256)"
     async () => {
       const root = await workspace('reftable')
       const git = gitIn(root)
+      await writeFile(path.join(root, 'packages', 'a', 'src', 'x.txt'), 'older')
+      git('stash', '-q')
       const marks = new GitFilesCache()
       await marks.noteGitMarks(root)
       await writeFile(path.join(root, 'packages', 'a', 'src', 'x.txt'), 'a2')
@@ -333,6 +335,10 @@ describe.skipIf(!reftable)("a repository in Git 3's defaults (reftable, sha256)"
       expect(marks.awayStill(Date.now() + 5000)).toBe(true)
       git('stash', 'pop', '-q')
       expect(marks.awayStill(Date.now() + 5000)).toBe(false)
+      // Another in place of the older one: as many as before.
+      git('stash', 'drop', '-q')
+      git('stash', '-q')
+      expect(marks.awayStill(Date.now() + 5000)).toBe(true)
     },
     TIMEOUT,
   )

@@ -1522,6 +1522,8 @@ it('files a stash holds are still away until it is popped', async () => {
   await writeFile(path.join(root, 'pin'), '1')
   commit()
   const git = gitIn(root)
+  await writeFile(path.join(root, 'pin'), 'older')
+  git('stash', '-q')
   const marks = new GitFilesCache()
   await marks.noteGitMarks(root)
   await writeFile(path.join(root, 'pin'), '3')
@@ -1530,4 +1532,8 @@ it('files a stash holds are still away until it is popped', async () => {
   expect(marks.awayStill(Date.now() + 5000)).toBe(true)
   git('stash', 'pop', '-q')
   expect(marks.awayStill(Date.now() + 5000)).toBe(false)
+  // Another in place of the older one: as many as before.
+  git('stash', 'drop', '-q')
+  git('stash', '-q')
+  expect(marks.awayStill(Date.now() + 5000)).toBe(true)
 })

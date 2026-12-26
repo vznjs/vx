@@ -172,9 +172,9 @@ interface GitMarks {
   /** `HEAD`'s log and its size; -1 where no such file is kept. */
   log: string
   size: number
-  /** The stash's log and its size: a line for each one kept. */
-  stash: string
-  stashSize: number
+  /** The newest stash then (`stashIn`); undefined where git moved as it was asked. */
+  stash?: string
+  commonDir: string
   paths: readonly string[]
   were: readonly string[]
   /** `paths` are ref tables: they move at a commit and a fetch too. */
@@ -236,17 +236,21 @@ const tablesLog = (root: string): { cmd: string[]; env: Record<string, string>; 
   cwd: root,
 })
 
-/** Whether a stash is kept; asked of git, where the ref tables hold it. */
-function hasStash(root: string): boolean {
-  const proc = Bun.spawnSync({
-    cmd: [executablePath('git'), 'rev-parse', '--verify', '--quiet', 'refs/stash'],
-    env: gitEnv(),
-    cwd: root,
-    stdout: 'ignore',
-    stderr: 'ignore',
-  })
-  return proc.exitCode !== 1
+/** The newest stash's commit, '' where none lies in a file of its own. */
+function stashIn(root: string, commonDir: string): string {
+  try {
+    return readFileSync(path.resolve(root, commonDir, 'refs', 'stash'), 'utf8')
+  } catch {
+    return ''
+  }
 }
+
+/** The same, asked of git, where the ref tables hold it. */
+const stashAsked = (root: string): { cmd: string[]; env: Record<string, string>; cwd: string } => ({
+  cmd: [executablePath('git'), 'rev-parse', '--verify', '--quiet', 'refs/stash'],
+  env: gitEnv(),
+  cwd: root,
+})
 
 /** How many moves `HEAD`'s log in the ref tables holds; undefined where none is kept. */
 async function movesLogged(root: string): Promise<number | undefined> {
@@ -1247,7 +1251,6 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     const tables = existsSync(lists.at(-1)!)
     const paths = tables ? lists : [path.join(facts.gitDir, 'HEAD'), path.join(common, 'refs')]
     const size = tables ? -1 : sizeOf(log)
-    const stash = path.join(common, 'logs', 'refs', 'stash')
     const rules = [
       path.join(common, 'config'),
       path.join(common, 'info', 'exclude'),
@@ -1257,8 +1260,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
       root,
       log,
       size,
-      stash,
-      stashSize: tables ? -1 : sizeOf(stash),
+      ...(tables ? {} : { stash: stashIn(root, common) }),
+      commonDir: common,
       paths,
       were: paths.map(markOf),
       tables,
@@ -1268,8 +1271,11 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     this.marks = marks
     if (!tables) return undefined
     // One made while they are counted may be in the count.
-    return movesLogged(root).then((n) => {
-      if (paths.every((p, i) => markOf(p) === marks.were[i])) marks.logged = n
+    const proc = Bun.spawn({ ...stashAsked(root), stdin: 'ignore', stderr: 'ignore' })
+    return Promise.all([movesLogged(root), new Response(proc.stdout).text()]).then(([n, stash]) => {
+      if (!paths.every((p, i) => markOf(p) === marks.were[i])) return
+      marks.logged = n
+      marks.stash = stash
     })
   }
 
@@ -1325,14 +1331,18 @@ export class GitFilesCache extends Map<string, readonly string[]> {
 
   /**
    * Whether files `awaySince` tells of may still have been away at `sinceMs`:
-   * git moved `HEAD` since, or a stash is out that was not at the run's start,
-   * as `git stash apply` brings its files back and moves nothing.
+   * git moved `HEAD` since, or the newest stash is not the one of the run's
+   * start, as `git stash apply` brings its files back and moves nothing.
    */
   awayStill(sinceMs: number): boolean {
     const { marks } = this
     if (marks === undefined) return false
     if (movedLately([marks.log, ...marks.paths], sinceMs)) return true
-    return marks.tables ? hasStash(marks.root) : sizeOf(marks.stash) > marks.stashSize
+    const { root, commonDir, stash } = marks
+    const now = marks.tables
+      ? Bun.spawnSync({ ...stashAsked(root), stderr: 'ignore' }).stdout.toString()
+      : stashIn(root, commonDir)
+    return now !== stash
   }
 
   /**
