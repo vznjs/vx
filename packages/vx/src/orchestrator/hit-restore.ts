@@ -1442,6 +1442,10 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
   // dependant has no entries; its globs alone say.
   const addersHold = addedByEntries(args, false)
   const byGlobs = (abs: string): boolean => named.some((n) => n.holds(abs))
+  // An uncached dependant's globs say so of a page this task's last run left too.
+  let last: ReadonlySet<string> | undefined
+  const leftOwn = (abs: string): boolean =>
+    keepsOutputs(node, args.run.cleanOutputs) && (last ??= lastOwnFiles(args) ?? new Set()).has(abs)
   // Unsure of a file only when every such upstream naming it ran here,
   // found it before it ran and left it as it was, and none of its own
   // entries holds it as it is (an incremental `tsc`'s file): one it wrote
@@ -1486,7 +1490,7 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
       if (sure(abs)) return false
       const naming = named.filter((n) => n.holds(abs))
       if (naming.length > 0 && !naming.every((n) => leftBy(n.d)(abs))) return false
-      if (isAddition(abs)) return !addersHold(abs)
+      if (isAddition(abs)) return !addersHold(abs) || leftOwn(abs)
       return naming.length > 0
     },
   }

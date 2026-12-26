@@ -408,3 +408,24 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  "a page of an undone edit goes with the hit, though a later step's globs name it",
+  async () => {
+    const step = (ext: string, from: string, more: string): string =>
+      `{ ${more} exec: { command: 'bun inc.mjs ${ext} dist/.rec-${ext} ${from}' },
+        inputs: { files: ['${from}/**', 'inc.mjs'] }, outputs: { files: ['dist/**'], clean: false } }`
+    await setUp(`{ first: ${step('js', 'src', '')},
+      middle: ${step('d', 'more', "cache: true, dependsOn: ['first'],")},
+      build: ${step('css', 'last', "dependsOn: ['middle'],")} }`)
+    await mkdir(path.join(app, 'last'))
+    await writeFile(path.join(app, 'last/x'), '1')
+    for (const next of ['a1', 'b1', 'a1']) {
+      await more(next)
+      await writeFile(path.join(app, 'last/x'), next)
+      await run()
+    }
+    expect(pages()).toEqual(['a.d', 'one.js', 'two.js', 'x.css'])
+  },
+  TIMEOUT,
+)
