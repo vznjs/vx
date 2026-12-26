@@ -4477,7 +4477,9 @@ function addedTo(
   let goneFrom: string | undefined
   // Git is no command: once it switched, no earlier look answers for another task.
   const looks =
-    (l.missing?.length ?? 0) === 0 && l.git?.switchedSince(listedAt, l.workspaceRoot) !== true
+    sharesLooks(l) &&
+    (l.missing?.length ?? 0) === 0 &&
+    l.git?.switchedSince(listedAt, l.workspaceRoot) !== true
       ? sharedLooks
       : undefined
   const all = looks?.of(l, listedAt)
@@ -4627,6 +4629,12 @@ function madeLast(
 /** Paths one `git ls-files` is asked for by name; past it, the whole folder is listed. */
 const MAX_ASKED_PATHS = 500
 
+/** Whether other tasks may list what `l` lists. */
+const sharesLooks = (
+  l: InputListing,
+): l is InputListing & Required<Pick<InputListing, 'declared' | 'resolved'>> =>
+  l.declared !== undefined && l.resolved !== undefined
+
 /** The folders one `workspaceFiles` list asks, and what the looks at them found. */
 interface LookedFolders {
   readonly asked: readonly AskedDir[]
@@ -4668,7 +4676,7 @@ export class SharedLooks {
   /** What was seen by the tasks that list what `l` lists; undefined when only its own task does. */
   of(l: InputListing, listedAt: number): LookedFolders | undefined {
     // One array of files: the same declaration, over the same listing.
-    if (l.declared === undefined || l.resolved === undefined) return undefined
+    if (!sharesLooks(l)) return undefined
     const list = this.sameList(l.declared, l.resolved, sameNames(l.listed))
     let byList = this.seen.get(list)
     if (byList === undefined) this.seen.set(list, (byList = new Map()))

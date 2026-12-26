@@ -138,6 +138,8 @@ interface Keyed {
   gone?: WeakMap<InputListing, { was: readonly string[]; paths: readonly string[] }>
   /** Its command ran here: `at` is its end and its own re-check covered the command, unless `unchecked`. */
   ran?: boolean
+  /** When its command ended, or its files landed, in the order `saveLooks` goes by. */
+  endedNo?: number
   /**
    * Its command ran here and nothing re-checked it: `at` is still its key.
    * A write since moved the file, unless its `inputs.stability` is not
@@ -341,25 +343,29 @@ export class KeyedTasks {
   }
 
   /**
-   * The looks a save judges its inputs by, none made before this ask. Saves
-   * that ask at the same time share them: where every task names the same
-   * files, each looked at all of them alone (800 tasks: 15 s).
+   * The looks the save of task `id` judges its inputs by, none made before its
+   * command ended: a later write is in nothing it read. Saves of commands that
+   * ended before the last one asked share its looks: where every task names
+   * the same files, each looked at all of them alone (800 tasks: 15 s). None
+   * waits for others to share with: a save that came later left the tasks below
+   * it to be looked at again by every start meanwhile.
    */
-  async saveLooks(): Promise<FileLooks> {
-    const ask = ++this.saveAsks
-    await new Promise<void>((r) => setImmediate(r))
-    if (this.shared === undefined || this.shared.ask < ask) {
-      const made = { ask: this.saveAsks, looks: new FileLooks(this.root()) }
-      this.shared = made
-      // Those that asked before now are answered by then.
-      setImmediate(() => {
-        if (this.shared === made) this.shared = undefined
-      })
-    }
+  saveLooks(id: string): FileLooks {
+    const ended = this.keyed.get(id)?.endedNo
+    if (this.shared === undefined || ended === undefined || this.shared.no < ended)
+      this.shared = { no: ++this.turns, looks: new FileLooks(this.root()) }
     return this.shared.looks
   }
-  private saveAsks = 0
-  private shared: { ask: number; looks: FileLooks } | undefined
+
+  /** The files of task `id`, run on another machine, are here: its save looks again. */
+  landed(id: string): void {
+    const k = this.keyed.get(id)
+    if (k !== undefined) k.endedNo = ++this.turns
+  }
+
+  /** Commands that ended, files that landed and looks made, in their order. */
+  private turns = 0
+  private shared: { no: number; looks: FileLooks } | undefined
 
   private readonly leftToEnd = new Map<string, LookForAdded>()
 
@@ -524,6 +530,7 @@ export class KeyedTasks {
       k.atMs = Date.now()
     } else k.unchecked = true
     k.ran = true
+    k.endedNo = ++this.turns
     if (addedBefore !== undefined) k.addedBefore = addedBefore
     if (described !== undefined && this.isFolded(args.node.id)) {
       k.facts = described.facts
@@ -1170,7 +1177,7 @@ export class KeyedTasks {
     removed: Set<string>,
   ): Promise<void> {
     const end = span('upstream outputs sweep')
-    const moved = this.movedOutputs(run, this.savedHere, (id) => outcomes.get(id))
+    const moved = await this.movedOutputs(run, this.savedHere, (id) => outcomes.get(id))
     end()
     const said = new Map<string, { file: string; ids: string[]; by: string | undefined }>()
     for (const { id, file, at } of moved) {
@@ -1298,13 +1305,16 @@ export class KeyedTasks {
   /**
    * The outputs under `saves` that are not as their task left them, a task's
    * first. `unread`: told each cached task whose files no row names yet.
+   * Beside running tasks each look over 3,000 held the thread for 80 ms, with
+   * every slot whose command ended meanwhile empty: hence `breath`.
    */
-  private movedOutputs(
+  private async movedOutputs(
     run: RunContext,
     saves: readonly Saved[],
     outcomeOf: (id: string) => TaskOutcome | undefined,
     unread?: (id: string) => void,
-  ): MovedOutputOf[] {
+    breath?: () => Promise<void> | undefined,
+  ): Promise<MovedOutputOf[]> {
     const moved: MovedOutputOf[] = []
     const asked: { id: string; hash: string; projectDir: string }[] = []
     for (const id of this.closureOf(saves, (node) => node.deps)) {
@@ -1325,6 +1335,8 @@ export class KeyedTasks {
       // On this thread: nothing else runs now, and the thread pool took as
       // long for twice the CPU (3,600 files: 9 ms).
       for (const { id, hash, projectDir } of batch) {
+        const pause = breath?.()
+        if (pause !== undefined) await pause
         const lost = this.lostOutputs.get(id)
         if (lost !== undefined) {
           moved.push({ id, file: lost, at: lstatNow(lost)?.ctimeMs ?? goneAt(lost) })
@@ -1387,6 +1399,25 @@ export class KeyedTasks {
     )
   }
 
+  /** How long the looks of `unmoved` so far left the thread to others. */
+  pausedMs = 0
+
+  /** Beside the scheduler: a pause to take once the thread was held for `SETTLE_SLICE_MS`. */
+  private breaths(): () => Promise<void> | undefined {
+    let from = performance.now()
+    return () => {
+      const at = performance.now()
+      if (at - from <= SETTLE_SLICE_MS) return undefined
+      return new Promise((resolve) =>
+        setImmediate(() => {
+          from = performance.now()
+          this.pausedMs += from - at
+          resolve()
+        }),
+      )
+    }
+  }
+
   /**
    * Of the entries saved so far, `isIn` the store, those with nothing under
    * them written since their keys: what was built is built, so no later write
@@ -1421,18 +1452,15 @@ export class KeyedTasks {
     for (const id of this.askedWhileAway(run, saves)) left.add(id)
     const ctimeOf = ctimesOnce(this.root())
     const reads = dirReads(new SharedLooks(() => false))
-    let from = performance.now()
+    const breath = this.breaths()
     for (const id of under) {
       const k = this.keyed.get(id)
       if (k === undefined || k.args.node.config.inputs === undefined || left.has(id)) continue
       const sweep = movedSince(k, k.args, ctimeOf, reads)
       if ((typeof sweep === 'object' ? await sweep : sweep) !== undefined) left.add(id)
       else if (k.heldOver !== undefined && this.besideWriters(k).size > 0) left.add(id)
-      // Beside the scheduler: never long on its thread.
-      if (performance.now() - from > SETTLE_SLICE_MS) {
-        await new Promise((resolve) => setImmediate(resolve))
-        from = performance.now()
-      }
+      const pause = breath()
+      if (pause !== undefined) await pause
     }
     // Its own: these ask of a folder that just moved too, which no look above did.
     const looks = new SharedLooks(() => false)
@@ -1443,7 +1471,7 @@ export class KeyedTasks {
     const over = left.size === 0 ? undefined : this.builtOver(left)
     const above = new Set<string>()
     const unread = (id: string): void => this.above(id).forEach((up) => above.add(up))
-    for (const { id } of this.movedOutputs(run, saves, outcomeOf, unread)) unread(id)
+    for (const { id } of await this.movedOutputs(run, saves, outcomeOf, unread, breath)) unread(id)
     return saves.flatMap(({ args: { node }, hash }) =>
       left.has(node.id) || over?.has(node.id) === true || above.has(node.id) ? [] : [hash],
     )

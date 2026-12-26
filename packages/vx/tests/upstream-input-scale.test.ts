@@ -10,8 +10,15 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, spyOn } from 'bun:test'
-import { addedInput, GitFilesCache, type InputListing, resolveInputs } from '../src/cache/index.js'
-import type { TaskNode } from '../src/graph/index.js'
+import {
+  addedInput,
+  GitFilesCache,
+  type InputListing,
+  resolveInputs,
+  SharedLooks,
+  throughLooks,
+} from '../src/cache/index.js'
+import type { TaskNode, TaskOutcome } from '../src/graph/index.js'
 import { commandWindows } from '../src/orchestrator/command-windows.js'
 import type { ExecuteArgs, RunContext } from '../src/orchestrator/execute-task.js'
 import { KeyedTasks } from '../src/orchestrator/upstream-inputs.js'
@@ -572,17 +579,102 @@ it('a run looks at a file every task shares once per save at most, not twice', a
   }
 })
 
-it('saves that ask together share their looks, one that asks later sees a later write', async () => {
+it('a save shares the looks made since its command ended, and no older ones', async () => {
   root = await mkdtemp(path.join(os.tmpdir(), 'vx-scale-'))
   const file = path.join(root, 'a')
   writeFileSync(file, 'A\n')
-  const keyed = new KeyedTasks(new Map(), 0, 0)
-  const [one, two] = await Promise.all([keyed.saveLooks(), keyed.saveLooks()])
-  expect(two).toBe(one)
+  const ids = ['x#t', 'y#t', 'z#t']
+  const node = (id: string) => ({ id, projectDir: root!, deps: [], config: {} })
+  const nodes = new Map(ids.map((id) => [id, node(id) as unknown as TaskNode]))
+  const keyed = new KeyedTasks(nodes, 0, 0)
+  const args = (id: string) =>
+    ({ node: nodes.get(id), run: { workspaceRoot: root }, executor: {} }) as unknown as ExecuteArgs
+  for (const id of ids) keyed.dispatched(args(id))
+  const ended = (id: string) => keyed.ran(args(id), undefined, Date.now())
+  ended('x#t')
+  ended('y#t')
+  const one = keyed.saveLooks('x#t')
   const before = one.at(file)!.ctimeMs
-  const later = keyed.saveLooks()
   await Bun.sleep(20)
+  // Its command had ended by then, however much later its save asks.
+  expect(keyed.saveLooks('y#t')).toBe(one)
+  // It asks again once files from another machine landed: that look is newer.
+  keyed.landed('y#t')
+  const again = keyed.saveLooks('y#t')
+  expect(again).not.toBe(one)
+  again.at(file)
+  await Bun.sleep(20)
+  // The command of this one may have read what was written meanwhile.
   writeFileSync(file, 'B\n')
-  expect((await later).at(file)!.ctimeMs).toBeGreaterThan(before)
-  expect((await keyed.saveLooks()).at(file)!.ctimeMs).toBeGreaterThan(before)
+  ended('z#t')
+  expect(keyed.saveLooks('z#t').at(file)!.ctimeMs).toBeGreaterThan(before)
+})
+
+it("asks git's log only for a list that tasks share", async () => {
+  root = await mkdtemp(path.join(os.tmpdir(), 'vx-scale-'))
+  await mkdir(path.join(root, 'src'))
+  writeFileSync(path.join(root, 'src/a'), 'A\n')
+  Bun.spawnSync(['git', 'init', '-q'], { cwd: root })
+  const { files, listings } = await resolveInputs({
+    projectDir: root,
+    workspaceRoot: root,
+    envSource: {},
+    inputs: { files: ['src/**'] },
+    ownOutputs: [],
+    nestedProjectDirs: [],
+    gitFilesCache: new GitFilesCache(),
+    workspaceFilesCache: new Map(),
+  })
+  let asked = 0
+  const git = { switchedSince: () => (asked++, false) } as unknown as InputListing['git']
+  const own = listings.map((l) => ({ ...l, git }))
+  const looks = new SharedLooks(() => false)
+  const look = () => addedInput(own, new Set(files), Date.now() + 60_000)
+  expect(throughLooks(looks, root, look)).toEqual({ found: undefined, skipped: false })
+  expect(asked).toBe(0)
+})
+
+it('a look at the outputs under the saves lets the scheduler in between', async () => {
+  root = await mkdtemp(path.join(os.tmpdir(), 'vx-scale-'))
+  const UNDER = 20
+  const deps = Array.from({ length: UNDER }, (_, i) => `d${i}#t`)
+  const nodes = new Map(
+    [...deps, 'top#t'].map((id) => {
+      const node = { id, projectDir: root!, deps: id === 'top#t' ? deps : [], config: {} }
+      return [id, node as unknown as TaskNode]
+    }),
+  )
+  let turns = 0
+  const turnsAt: number[] = []
+  // Each task's rows take 6 ms to look at, as a wide `dist` does.
+  const slowRow = {
+    get path() {
+      Bun.sleepSync(6)
+      turnsAt.push(turns)
+      return 'dist/'
+    },
+  }
+  const run = {
+    workspaceRoot: root,
+    runStartedAtMs: Date.now(),
+    cache: {
+      cacheDir: root,
+      memo: { stampedRowsOf: () => [slowRow], loadOutputFilesBatch: () => new Map() },
+    },
+  } as unknown as RunContext
+  const keyed = new KeyedTasks(nodes, 0, 0)
+  keyed.saved({ node: nodes.get('top#t'), run, executor: {} } as unknown as ExecuteArgs, 'h')
+  let over = false
+  const tick = () => {
+    turns++
+    if (!over) setImmediate(tick)
+  }
+  setImmediate(tick)
+  const outcomeOf = (id: string) =>
+    ({ node: nodes.get(id), status: 'success', hash: id }) as unknown as TaskOutcome
+  expect(await keyed.unmoved(run, () => true, outcomeOf)).toEqual(['h'])
+  over = true
+  expect(keyed.pausedMs).toBeGreaterThan(0)
+  expect(turnsAt.length).toBe(UNDER)
+  expect(new Set(turnsAt).size).toBeGreaterThanOrEqual(UNDER - 1)
 })
