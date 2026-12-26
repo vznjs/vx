@@ -657,13 +657,13 @@ for (const how of [
         inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true } }`,
         ),
       )
-      await writeFile(path.join(app, 'lib/x'), 'x1\n')
       const said = await run()
       if (how.includes('between')) {
-        expect(said).toContain('no entry tells whose it is')
+        expect(said).toContain('nothing tells which task made')
         return
       }
       expect(said).not.toContain('not saved')
+      await writeFile(path.join(app, 'lib/x'), 'x1\n')
       await src('one', 'b1')
       expect(await run()).not.toContain('not saved')
       expect(dist()).toEqual(['own', 'x', 'y'])

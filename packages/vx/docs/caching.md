@@ -1702,6 +1702,12 @@ A task that finds a file no entry or note places is not saved until the
 folder is deleted: after `vx cache clean`, say, with the folder kept. Files
 it once knew as another's stay so, in a copied checkout too.
 
+Nor is a task saved that is built on such a folder: it may have read an old
+page. A task made two starts that doubt too, cached or not.
+
+So does a new task that writes again what the one before it left, or finds
+nothing to do: that one may have done its work till now.
+
 A page an uncached upstream with `clean: false` made stays, also once this
 task wrote into it: that tool may never write it again.
 

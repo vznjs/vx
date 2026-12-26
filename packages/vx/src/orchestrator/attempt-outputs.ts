@@ -81,6 +81,7 @@ import {
   statOrAbsent,
   stripTrailingSlash,
   taskGlob,
+  xxh3hex,
 } from '../util/index.js'
 import {
   identityOf,
@@ -752,26 +753,52 @@ export class OutputGuard {
     // holds is kept up.
     if (attempt === 1 && this.policy.keepOutputs && node.config.cache !== true)
       this.madeBefore = lastMade(args.run.workspaceRoot, node.id) ?? cachedBefore(args)
+    // One step made two: the later one may make now what this one made till then.
+    const before = this.madeBefore
+    const split =
+      before === undefined ? undefined : splitOff(args, () => this.madeByAnother(before))
+    if (before !== undefined && split !== undefined) {
+      this.madeBefore = {
+        ...before,
+        made: new Set([...before.made].filter((f) => !split(f))),
+        unknown: new Set([...before.unknown, ...[...before.made].filter(split)]),
+      }
+      // What is built on them is not saved, while they lie there (`outputsAreItsOwn`).
+      const either = [...before.made].filter((f) => split(f) && !this.committed(f))
+      noteDoubted(args, [...new Set([...doubtedOwn(args), ...either])])
+      // Nor does the note on what it wrote tell of them.
+      const laid = [...lastLaid(args.run.workspaceRoot, node.id)].filter(([f]) => !split(f))
+      noteLaid(args.run.workspaceRoot, node.id, new Map(laid))
+    }
+    if (before !== undefined) stillDoubted(args, (f) => heldStat(f) !== undefined)
     // One that adds to it is new in the config: what lies there is this task's.
-    if (
+    const adders = args.run.overlapping?.get(node.id) ?? []
+    const ranAlone =
       attempt === 1 &&
       this.madeBefore === undefined &&
       (node.outputsAddedToBy?.length ?? 0) > 0 &&
       this.policy.keepOutputs &&
-      node.config.cache !== true &&
-      wasAlone(args.run.workspaceRoot, node.id, this.command) &&
-      // One that ran without this task has pages there too.
-      !(args.run.overlapping?.get(node.id) ?? []).some((a) =>
-        hasAdded(args.run.workspaceRoot, a.id),
-      )
-    ) {
+      node.config.cache !== true
+        ? wasAlone(args.run.workspaceRoot, node.id, this.command)
+        : undefined
+    // One that ran without this task has pages there too.
+    if (ranAlone !== undefined && !adders.some((a) => hasAdded(args.run.workspaceRoot, a.id))) {
       const made = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
-      this.madeBefore = { made: new Set(made), unknown: new Set(), running: false }
-      const laid = made.flatMap((f): [string, string][] => {
-        const st = heldStat(f)
-        return st === undefined ? [] : [[f, addedAs(f, st, undefined, true)]]
-      })
-      noteLaid(args.run.workspaceRoot, node.id, new Map(laid))
+      // Of another command: one step made two, as above.
+      if (ranAlone === 'another') {
+        const either = splitOff(args, () => true)
+        noteDoubted(
+          args,
+          either === undefined ? [] : made.filter((f) => either(f) && !this.committed(f)),
+        )
+      } else {
+        this.madeBefore = { made: new Set(made), unknown: new Set(), running: false }
+        const laid = made.flatMap((f): [string, string][] => {
+          const st = heldStat(f)
+          return st === undefined ? [] : [[f, addedAs(f, st, undefined, true)]]
+        })
+        noteLaid(args.run.workspaceRoot, node.id, new Map(laid))
+      }
     }
     if (
       attempt === 1 &&
@@ -992,10 +1019,7 @@ export class OutputGuard {
     this.foundAt = new Map(all.map((f) => [f, lstatOrAbsent(f)?.ctimeMs]))
     // Nor does a later run know them for its own: while they lie there it saves nothing.
     let doubted = doubtedOwn(args)
-    const split = splitOff(args, () => {
-      const last = lastHere(args)[0]
-      return last !== undefined && entryCommand(run.cache, last) !== this.command
-    })
+    const split = splitOff(args, () => this.lastWasAnother())
     // One git holds stays there whatever the user deletes.
     const either =
       split === undefined
@@ -1136,7 +1160,9 @@ export class OutputGuard {
     const wrote = (f: string): boolean => foundAt.get(f) !== lstatOrAbsent(f)?.ctimeMs
     // One that keeps its outputs too: a run of it that saves nothing leaves no entry
     // that names its pages, and the next hit left them there.
-    if (this.policy.additive) await this.noteAdded(wrote, (f) => foundAt.has(f))
+    // Nothing is noted of a step whose first run is in doubt: the next one is judged as a first too.
+    if (this.policy.additive && !(await this.doubtFirst()))
+      await this.noteAdded(wrote, (f) => foundAt.has(f))
     if (!this.policy.keepOutputs) {
       dropMade(args)
       return
@@ -1236,11 +1262,17 @@ export class OutputGuard {
         return last?.made.has(f) === true || !liesAs(f, pre.get(f))
       }),
     )
+    // What an earlier command made and this run left may be a step's that is yet to be declared.
+    const older =
+      last !== undefined &&
+      now.some((f) => last.made.has(f) && liesAs(f, pre.get(f))) &&
+      this.madeByAnother(last)
     dropOwnNotes(this.args)
     noteMade(run.workspaceRoot, node.id, {
       made: own,
       unknown: new Set(now.filter((f) => !own.has(f) && told?.has(f) !== false)),
       running: false,
+      by: older ? 'several' : xxh3hex(this.command),
     })
   }
 
@@ -1913,8 +1945,82 @@ export class OutputGuard {
       this.late !== undefined ||
       this.deleted !== undefined ||
       this.moved !== undefined ||
-      this.leftLying() !== undefined
+      this.leftLying() !== undefined ||
+      // Nothing tells whose one of them is, maybe of a source that is gone: till they are deleted.
+      this.anyones !== undefined ||
+      this.unsure !== undefined
     )
+  }
+
+  /** One git holds stays there whatever the user deletes. */
+  private committed(abs: string): boolean {
+    return this.cleanArgs.committed(abs) || this.wsCleanArgs.committed(abs)
+  }
+
+  private firstDoubted: boolean | undefined
+  /**
+   * After the first run of a task that adds to a keeper's outputs: whether that one may have done
+   * this task's work till now (one step made two, inside a script perhaps, where no command tells).
+   * Its files lay there before the run, the keeper left them, and this task wrote one of them
+   * again, or found nothing to write at all. On another machine it finds none of them.
+   */
+  private async doubtFirst(): Promise<boolean> {
+    if (this.firstDoubted !== undefined) return this.firstDoubted
+    this.firstDoubted = false
+    const { node, run } = this.args
+    const start = new Map([...(this.stampedBefore ?? []), ...(this.wsStampedBefore ?? [])])
+    if (
+      start.size === 0 ||
+      !isLocalExecutor(this.args.executor) ||
+      hasAdded(run.workspaceRoot, node.id) ||
+      taskEntryHashes(run.cache, node.id).length > 0
+    )
+      return false
+    const lay = (node.addsToOutputsOf ?? []).flatMap((id) => {
+      const up = run.laterWriters?.node(id)
+      const pre = preRunOf(this.args, id)
+      return up === undefined || pre === undefined || !keepsOutputs(up, run.cleanOutputs)
+        ? []
+        : [pre]
+    })
+    const found = [...start].filter(([f]) => !this.committed(f))
+    const startedMs = onSourceDisk(run.runStartedAtMs)
+    const old = found.filter(
+      ([f, st]) =>
+        // Not one a task above made, or a hit laid, in this run.
+        st.ctimeMs + stampGrainMs(st.ctimeMs) < startedMs &&
+        lay.some((pre) => {
+          const was = pre.get(f)
+          return was !== undefined && was.ino === st.ino && was.ctimeMs === st.ctimeMs
+        }),
+    )
+    if (lay.length === 0 || old.length === 0) return false
+    const over = old.find(([f, st]) => !liesAs(f, st))
+    // A new file tells of new work only where the keeper wrote nothing: else it may be of a
+    // page that came now, with those of the others left as the keeper made them.
+    if (over === undefined && old.length === found.length) {
+      const now = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
+      if (now.some((f) => !start.has(f) || !liesAs(f, start.get(f)))) return false
+    }
+    this.anyones ??= (over ?? old[0]!)[0]
+    return (this.firstDoubted = true)
+  }
+
+  /** One of an uncached step split in two that its command left as it lay. */
+  private stillAnyones(): string | undefined {
+    const pre = this.policy.keepOutputs ? preRunOf(this.args, this.args.node.id) : undefined
+    if (pre === undefined) return undefined
+    return [...stillDoubted(this.args, (f) => pre.has(f) && liesAs(f, pre.get(f)))][0]
+  }
+
+  /** Whether the last entry that lay here is of another command. */
+  private lastWasAnother(): boolean {
+    const last = lastHere(this.args)[0]
+    return last !== undefined && entryCommand(this.args.run.cache, last) !== this.command
+  }
+
+  private madeByAnother({ by }: Made): boolean {
+    return by === undefined ? this.lastWasAnother() : by !== xxh3hex(this.command)
   }
 
   private keepFound(stamps: ReadonlyMap<string, OutputStamp>): void {
@@ -2503,6 +2609,7 @@ export class OutputGuard {
     if (folder !== undefined) return this.unsaved(folder)
     // Saved without it, the entry would hold too little: a hit over a wiped
     // tree restored none of it, green (2026-12-03).
+    await this.doubtFirst()
     if (this.anyones !== undefined)
       return this.unsaved(
         `it wrote into ${relPosix(this.args.run.workspaceRoot, this.anyones)}, and nothing tells whether a task before it made that file: delete the outputs of both, with any record their tools keep of them, to save`,
@@ -2566,7 +2673,16 @@ export class OutputGuard {
     else if (back === undefined && (this.starts?.size ?? 0) > 0)
       gitLeftAlone(this.args.run.workspaceRoot, this.args.node.id)
     const file = this.edited ?? this.late ?? this.moved
-    if (file === undefined) return true
+    if (file === undefined) {
+      const doubted = this.anyones ?? this.unsure ?? this.stillAnyones()
+      if (doubted === undefined) return true
+      warnOf(this.args.log)(
+        `[vx] ${this.args.node.id}: ` +
+          `nothing tells which task made ${relPosix(this.args.run.workspaceRoot, doubted)}` +
+          ' — the result stands, but nothing built on it is saved: delete the outputs of both to save',
+      )
+      return false
+    }
     warnOf(this.args.log)(
       `[vx] ${this.args.node.id}: ` +
         relPosix(this.args.run.workspaceRoot, file) +

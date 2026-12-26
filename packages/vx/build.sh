@@ -1,0 +1,1 @@
+mkdir -p dist; for f in lib/*; do cmp -s $f dist/$(basename $f) || cp $f dist/; done; for f in dist/?; do [ -e lib/$(basename $f) ] || rm -f $f; done; for f in dist/?; do [ $f.gz -nt $f ] || cat $f src/one > $f.gz; done

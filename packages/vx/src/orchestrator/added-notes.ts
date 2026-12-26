@@ -233,6 +233,8 @@ export interface Made {
   readonly unknown: ReadonlySet<string>
   /** Its command had not ended. */
   readonly running: boolean
+  /** A hash of the command that ran (it may hold a secret), `several` where files of an earlier one lie; undefined in a note taken from another. */
+  readonly by?: string
 }
 
 /** Undefined where vx forgot, or never knew. */
@@ -242,9 +244,16 @@ export function lastMade(root: string, taskId: string): Made | undefined {
       made: string[]
       unknown: string[]
       running?: boolean
+      by?: string
     }
     const at = (rels: string[]): Set<string> => new Set(rels.map((r) => path.join(root, r)))
-    return { made: at(note.made), unknown: at(note.unknown), running: note.running === true }
+    const { made, unknown, running, by } = note
+    return {
+      made: at(made),
+      unknown: at(unknown),
+      running: running === true,
+      ...(by === undefined ? {} : { by }),
+    }
   } catch {
     return undefined
   }
@@ -280,12 +289,17 @@ export function noteAlone(root: string, taskId: string, command: string): void {
   if (was !== by && was !== 'several') writeNote(note, [was === undefined ? by : 'several'])
 }
 
-/** Whether it did till now, by this command; asked once: what is noted from then on tells more. */
-export function wasAlone(root: string, taskId: string, command: string): boolean {
+/** Whose command did till now; asked once: what is noted from then on tells more. */
+export function wasAlone(
+  root: string,
+  taskId: string,
+  command: string,
+): 'same' | 'another' | undefined {
   const note = aloneOf(root, taskId)
   const was = readAlone(note)
-  if (was !== undefined) dropNote(note)
-  return was === xxh3hex(command)
+  if (was === undefined) return undefined
+  dropNote(note)
+  return was === xxh3hex(command) ? 'same' : 'another'
 }
 
 function readAlone(note: string): string | undefined {
@@ -309,7 +323,7 @@ function dropNote(file: string): void {
   }
 }
 
-export function noteMade(root: string, taskId: string, { made, unknown, running }: Made): void {
+export function noteMade(root: string, taskId: string, { made, unknown, running, by }: Made): void {
   const rels = (files: ReadonlySet<string>): string[] =>
     [...files].map((f) => path.relative(root, f))
   writeNote(madeOf(root, taskId), [
@@ -317,6 +331,7 @@ export function noteMade(root: string, taskId: string, { made, unknown, running 
       made: rels(made),
       unknown: rels(unknown),
       ...(running ? { running: true } : {}),
+      ...(by === undefined ? {} : { by }),
     }),
   ])
 }
