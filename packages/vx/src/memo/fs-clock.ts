@@ -95,7 +95,7 @@ export function bothClocksNow(
 /** The disk's own stamp beside a moment of `Date.now()`, for `writtenSince`. */
 interface Stamped {
   at: number
-  dev: number
+  devs: readonly number[]
   offset: number
 }
 /** By moment, of this run: of two in one millisecond the earlier, which hides no write. */
@@ -104,7 +104,7 @@ const stamps = new Map<number, Stamped>()
 function noteStamp(atMs: number, at: number): void {
   const had = stamps.get(atMs)
   if (had === undefined || at < had.at)
-    stamps.set(atMs, { at, dev: held!.dev, offset: clockOffset() })
+    stamps.set(atMs, { at, devs: held!.devs, offset: clockOffset() })
 }
 
 /** `Date.now()`, with the stamp of the run's disk beside it (`runClockDir`), where one can be taken. */
@@ -124,14 +124,17 @@ export function writtenSince(
   windowMs: number,
 ): boolean {
   const stamp = stamps.get(sinceMs)
-  if (stamp === undefined || stamp.dev !== st.dev)
+  if (stamp === undefined || !stamp.devs.includes(st.dev))
     return st.ctimeMs >= sinceMs - racyWindowMs(st.ctimeMs, windowMs)
   // The clock set back since, by however little.
   return st.ctimeMs >= stamp.at - Math.max(0, stamp.offset - clockOffset())
 }
 
-/** The file `stampIn` writes: open, already unlinked, in `dir`. */
-let held: { dir: string; fd: number; dev: number } | undefined
+/**
+ * The file `stampIn` writes: open, already unlinked, in `dir`. `devs`: its
+ * device and its folder's, which overlayfs (a container) numbers apart.
+ */
+let held: { dir: string; fd: number; devs: readonly number[] } | undefined
 const BYTE = new Uint8Array(1)
 
 /**
@@ -155,12 +158,12 @@ function stampIn(dir: string): number | undefined {
       if (was !== undefined) closeSync(was.fd)
       const name = path.join(dir, `.vx-clock-${process.pid}`)
       const fd = openSync(name, 'w')
-      held = { dir, fd, dev: NaN }
+      held = { dir, fd, devs: [] }
       unlinkSync(name)
       // Read its times before its first stamp, or that stamp is coarse: the
       // tick of a write just before, so a lock renamed in a moment earlier
       // read as written after `vx watch` started (49 of 50 tight pairs).
-      held.dev = fstatSync(fd).dev
+      held.devs = [fstatSync(fd).dev, statSync(dir).dev]
     }
     writeSync(held.fd, BYTE, 0, 1, 0)
     return fstatSync(held.fd).mtimeMs

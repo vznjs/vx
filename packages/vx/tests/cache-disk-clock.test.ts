@@ -160,3 +160,18 @@ it('a moment no stamp could be taken beside keeps the window', () => {
   const at = momentNow()
   expect(writtenSince({ dev: fs.lstatSync(root).dev, ctimeMs: at - 5.5 }, at, 20)).toBe(true)
 })
+
+// overlayfs, a container's disk, numbers a folder's device apart from its files':
+// git's `refs` was held to the window, so a build behind a stash was not saved.
+it("a folder counts as on the stamp's disk where its device is another", () => {
+  const dir = path.join(root, '.vx')
+  const { dev } = fs.lstatSync(dir)
+  spies.push(
+    spyOn(fs, 'fstatSync').mockImplementation(((fd: number) =>
+      Object.assign(real.fstat(fd), { dev: -3 })) as typeof fs.fstatSync),
+  )
+  runClockDir(dir, root)
+  const at = momentNow()
+  const since = (of: number): boolean => writtenSince({ dev: of, ctimeMs: at - 5 }, at, 20)
+  expect([since(-3), since(dev), since(-4)]).toEqual([false, false, true])
+})
