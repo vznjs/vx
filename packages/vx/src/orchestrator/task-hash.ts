@@ -19,8 +19,8 @@ import {
   FILE_HASH_RACY_MS,
   FileLooks,
   maySettle,
+  momentNow,
   noticeClockStep,
-  runClockNow,
   racyWindowMs,
   type StampProbe,
   stampGrainMs,
@@ -562,8 +562,7 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
    */
   held?: ReadonlyMap<string, string>
 }> {
-  const hashedAt = Date.now()
-  const keyedAt = args.gitFilesCache === undefined ? undefined : runClockNow()
+  const hashedAt = args.gitFilesCache === undefined ? Date.now() : momentNow()
   const { input, listings, held } = await resolveKeyInput(args)
   const known = (f: string): string | undefined => input.fileHashes?.get(f)
   // Resolved files arrive in order: sorting them again was 170 ms of a
@@ -725,7 +724,7 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
         quick,
         skip,
         anyMove,
-        keyedAt,
+        hashedAt,
       ),
     inputs: {
       files,
@@ -973,8 +972,6 @@ export async function inputListingOf(
   args: ComputeHashArgs,
   /** When the key was taken (ms epoch): with no git listing, files since then are new. */
   keyedAtMs?: number,
-  /** The same on the clock of the run's disk. */
-  keyedAt?: number,
 ): Promise<{
   files: readonly string[]
   added: (quick?: boolean, skip?: (abs: string) => boolean, anyMove?: boolean) => string | undefined
@@ -1001,7 +998,7 @@ export async function inputListingOf(
         quick,
         skip,
         anyMove,
-        keyedAt,
+        keyedAtMs,
       ),
     listings: resolved.listings,
   }

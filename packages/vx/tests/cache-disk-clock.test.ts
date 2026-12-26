@@ -11,8 +11,8 @@ import { afterEach, beforeEach, expect, it, spyOn } from 'bun:test'
 import { GitFilesCache } from '../src/cache/git-inputs.js'
 import {
   measureFsClockLag,
+  momentNow,
   runClockDir,
-  runClockNow,
   setFsClockLag,
   writtenSince,
 } from '../src/memo/fs-clock.js'
@@ -125,7 +125,7 @@ it.each([3000, -3000])(
     await Bun.sleep(50)
     gitIn(root)('reset', '-q', '--hard')
     await Bun.sleep(10)
-    const keyed = runClockNow()!
+    const keyed = momentNow()
     expect(git.switchedSince(from, root)).toBe(true)
     expect(git.switchedSinceKey(from, root, keyed)).toBe(false)
     expect(git.awayStill(keyed)).toBe(false)
@@ -136,13 +136,27 @@ it.each([3000, -3000])(
   },
 )
 
-it('a file on another disk than the run is held to the moment as this clock read then', () => {
+// The stamps answer for the one disk they are of, and for a clock never set back.
+it('a write is held to a moment by its own disk, else within a window', () => {
   runClockDir(cacheDir, root)
-  const at = runClockNow()!
   const { dev } = fs.lstatSync(root)
-  // Within the tick a disk's clock may lag, on another disk alone.
-  expect(writtenSince({ dev, ctimeMs: at - 5 }, at, 20)).toBe(false)
-  expect(writtenSince({ dev, ctimeMs: at }, at, 20)).toBe(true)
-  expect(writtenSince({ dev: -1, ctimeMs: Date.now() - 5.5 }, at, 20)).toBe(true)
-  expect(writtenSince({ dev: -1, ctimeMs: Date.now() - 500.5 }, at, 20)).toBe(false)
+  const at = momentNow()
+  const own = (ctimeMs: number): boolean => writtenSince({ dev, ctimeMs }, at, 20)
+  expect([own(at - 5), own(at + 1)]).toEqual([false, true])
+  const other = (ctimeMs: number): boolean => writtenSince({ dev: -1, ctimeMs }, at, 20)
+  expect([other(at - 5.5), other(at - 30.5)]).toEqual([true, false])
+  const now = Date.now
+  spies.push(spyOn(Date, 'now').mockImplementation(() => now() - 15))
+  expect([own(at - 10), own(at - 40)]).toEqual([true, false])
+})
+
+it('a moment no stamp could be taken beside keeps the window', () => {
+  runClockDir(cacheDir, root)
+  spies.push(
+    spyOn(fs, 'writeSync').mockImplementation(() => {
+      throw new Error('ENOSPC')
+    }),
+  )
+  const at = momentNow()
+  expect(writtenSince({ dev: fs.lstatSync(root).dev, ctimeMs: at - 5.5 }, at, 20)).toBe(true)
 })
