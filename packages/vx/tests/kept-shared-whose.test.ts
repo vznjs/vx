@@ -449,3 +449,96 @@ for (const cached of [true, false])
     },
     TIMEOUT,
   )
+
+const COMPILE =
+  'mkdir -p dist; for f in lib/*; do cmp -s $f dist/$(basename $f) || cp $f dist/; done'
+const GZIP = 'for f in dist/?; do [ $f.gz -nt $f ] || cat $f src/one > $f.gz; done'
+const compiler = (command: string): string => `js: { exec: { command: '${command}' },
+  inputs: { files: ['lib/**', 'src/**'] }, outputs: { files: ['dist/**'], clean: false }, cache: true }`
+
+/** Builds with a second step, then has a config without it. */
+async function stepAway(step: string, js: string, hit = false): Promise<() => Promise<void>> {
+  const both = `{ ${compiler(COMPILE)}, build: { dependsOn: ['js'], ${step} } }`
+  await setUp(both)
+  await mkdir(path.join(app, 'lib'))
+  await writeFile(path.join(app, 'lib/x'), 'x0\n')
+  await src('one', 'b0')
+  await run()
+  // Laid by a hit, its pages are known by its entry alone.
+  if (hit) await rm(path.join(app, 'dist'), { recursive: true })
+  await run()
+  const config = path.join(app, 'vx.config.mjs')
+  const was = await readFile(config, 'utf8')
+  const lock = async (text: string): Promise<void> => {
+    await writeFile(config, text)
+    expect((await vx(root, ['lock'])).code).toBe(0)
+  }
+  await lock(was.replace(both, () => `{ ${js} }`))
+  return () => lock(was)
+}
+const alone = async (): Promise<string> => {
+  const r = await vx(root, ['run', 'packages/app#js'])
+  expect(r.code, r.text).toBe(0)
+  return r.text
+}
+
+it(
+  'a compiler that took the step behind it over makes its pages and is saved with them',
+  async () => {
+    await stepAway(
+      `exec: { command: '${GZIP}' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true`,
+      compiler(`${COMPILE}; ${GZIP}`),
+    )
+    expect(await alone()).not.toContain('not saved')
+    expect(dist()).toEqual(['x', 'x.gz'])
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await alone()
+    expect(dist()).toEqual(['x', 'x.gz'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a step whose pages a branch without it took away makes them again',
+  async () => {
+    const back = await stepAway(
+      `exec: { command: '[ -e .rec-d ] || for f in dist/?; do cp $f $f.d; done; touch .rec-d' },
+       inputs: { files: ['src/**'] }, outputs: { files: ['dist/**', '.rec-d'], clean: false }`,
+      compiler(COMPILE),
+    )
+    await writeFile(path.join(app, 'lib/x'), 'x1\n')
+    await alone()
+    await rm(path.join(app, 'dist/x'))
+    await alone()
+    await back()
+    await run()
+    expect(dist()).toEqual(['x', 'x.d'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'in a moved checkout too, a page of a step that is away is not the compiler’s',
+  async () => {
+    await stepAway(
+      `exec: { command: '${GZIP}' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true`,
+      compiler(COMPILE),
+      true,
+    )
+    const moved = `${root}-moved`
+    await rename(root, moved)
+    try {
+      const there = path.join(moved, 'packages/app')
+      await writeFile(path.join(there, 'lib/x'), 'x1\n')
+      for (let i = 0; i < 2; i++) {
+        const r = await vx(moved, ['run', 'packages/app#js'])
+        expect(r.code, r.text).toBe(0)
+        if (i === 0) await rm(path.join(there, 'dist'), { recursive: true })
+      }
+    } finally {
+      await rename(moved, root)
+    }
+    expect(dist()).toEqual(['x'])
+  },
+  TIMEOUT,
+)

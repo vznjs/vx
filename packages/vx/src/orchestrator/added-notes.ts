@@ -69,14 +69,10 @@ export function lastAdded(root: string, taskId: string): ReadonlyMap<string, str
   return filesOf(root, addedOf(root, taskId))
 }
 
-function filesOf(
-  root: string,
-  note: string,
-  at = (rel: string): string => path.join(root, rel),
-): ReadonlyMap<string, string> {
+function filesOf(root: string, note: string): ReadonlyMap<string, string> {
   try {
     const rows = JSON.parse(readFileSync(note, 'utf8')) as [string, string][]
-    return new Map(rows.map(([rel, id]) => [at(rel), id]))
+    return new Map(rows.map(([rel, id]) => [path.join(root, rel), id]))
   } catch {
     return new Map()
   }
@@ -89,23 +85,40 @@ function writeFiles(root: string, note: string, files: ReadonlyMap<string, strin
 
 const addersOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.adders`
 
-/** The tasks that added to a task's outputs here, by id, each with its project: one may be in the config of another branch only. */
-export function lastAdders(root: string, taskId: string): ReadonlyMap<string, string> {
-  return filesOf(root, addersOf(root, taskId), (id) => id)
+/** A task that added to another's outputs here. */
+export interface Adder {
+  readonly id: string
+  readonly projectDir: string
 }
 
-/** `adder`, whose project lies in `dir`, ran or was laid here beside what each of `taskIds` left. */
-export function noteAdder(
-  root: string,
-  taskIds: readonly string[],
-  adder: string,
-  dir: string,
-): void {
-  for (const id of taskIds) {
-    const adders = lastAdders(root, id)
-    if (adders.get(adder) !== dir)
-      writeNote(addersOf(root, id), [JSON.stringify([...adders, [adder, dir]])])
+/** The tasks that added to a task's outputs here: one may be in the config of another branch only. */
+export function lastAdders(run: object, root: string, taskId: string): readonly Adder[] {
+  if (!anyNote(run, root, '.adders')) return []
+  return addersNoted(root, taskId)
+}
+
+function addersNoted(root: string, taskId: string): readonly Adder[] {
+  try {
+    const rows = JSON.parse(readFileSync(addersOf(root, taskId), 'utf8')) as string[][]
+    return rows.map(([id, dir]) => ({
+      id: id!,
+      projectDir: path.join(root, dir!),
+    }))
+  } catch {
+    return []
   }
+}
+
+/** `adder` ran or was laid here beside what task `taskId` left. */
+export function noteAdder(root: string, taskId: string, adder: Adder): void {
+  const adders = addersNoted(root, taskId)
+  const was = adders.find((a) => a.id === adder.id)
+  if (was?.projectDir === adder.projectDir) return
+  const rows = [...adders.filter((a) => a !== was), adder].map((a) => [
+    a.id,
+    path.relative(root, a.projectDir),
+  ])
+  writeNote(addersOf(root, taskId), [JSON.stringify(rows)])
 }
 
 const elsewhereOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.elsewhere`
@@ -232,15 +245,24 @@ export function lastMade(root: string, taskId: string): Made | undefined {
   }
 }
 
-export function anyMade(root: string): boolean {
-  try {
-    return readdirSync(path.join(root, '.vx', 'cache', 'kept')).some((f) => f.endsWith('.made'))
-  } catch {
-    return false
+const kinds = new WeakMap<object, ReadonlySet<string>>()
+
+/** Whether a run before `run` left a note of this kind at all: asked once a run, a hash per task spared. */
+function anyNote(run: object, root: string, kind: string): boolean {
+  let left = kinds.get(run)
+  if (left === undefined) {
+    try {
+      left = new Set(readdirSync(path.join(root, '.vx', 'cache', 'kept')).map(path.extname))
+    } catch {
+      left = new Set()
+    }
+    kinds.set(run, left)
   }
+  return left.has(kind)
 }
 
-export function forgetMade(root: string, taskId: string): void {
+export function forgetMade(run: object, root: string, taskId: string): void {
+  if (!anyNote(run, root, '.made')) return
   try {
     rmSync(madeOf(root, taskId), { force: true })
   } catch {

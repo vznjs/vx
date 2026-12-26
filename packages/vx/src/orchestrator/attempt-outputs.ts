@@ -124,7 +124,6 @@ import {
   noteAddedFiles,
   lastLaid,
   lastTheirs,
-  noteAdder,
   noteLaid,
   lastMade,
   noteMade,
@@ -579,6 +578,7 @@ export class OutputGuard {
         ])
     }
     if (attempt === 1 && cleans) await this.clearLaterWriters()
+    if (attempt === 1 && keepOutputs && !this.unknown) await this.clearAway()
     if (stamps && attempt === 1) await this.clearEarlierRun(held, spared?.page)
     if (stamps && outputs.length > 0) {
       const endStamp = span('miss: stamp outputs')
@@ -1109,11 +1109,6 @@ export class OutputGuard {
     } catch {
       return // The save refuses such outputs in its own words; a failed run keeps its own exit.
     }
-    // Where no other task adds to it here nothing was stamped, so `wrote` cannot tell.
-    const away = this.unknown ? undefined : heldByAwayAdders(args)
-    if (away !== undefined)
-      for (const f of now) if (before?.has(f) !== true && !inEntry(f) && away(f)) this.away.add(f)
-    now = now.filter((f) => !this.away.has(f))
     const made = now.filter(wrote)
     // Kept, with nothing noted: its own too, but for what only a dependant writes, one
     // whose outputs name nothing this command wrote (`dist/*.html` beside pages in `.js`).
@@ -1141,8 +1136,6 @@ export class OutputGuard {
   }
 
   private madeBefore: Made | undefined
-  /** Pages of a task that adds to this one on another branch: none of its entry. */
-  private readonly away = new Set<string>()
   /** One this task wrote into and a task above may have made (`clearEarlierRun`). */
   private anyones: string | undefined
 
@@ -1244,7 +1237,6 @@ export class OutputGuard {
     }
     const namedBefore = allNamed(run.workspaceRoot, node.id)
     noteAddedFiles(run.workspaceRoot, node.id, added)
-    noteAdder(run.workspaceRoot, node.addsToOutputsOf ?? [], node.id, node.projectDir)
     noteHere(run.workspaceRoot, node.id)
     const was = this.unknownBefore
     // Nobody looked, and nothing says so: the next run has to.
@@ -2017,6 +2009,36 @@ export class OutputGuard {
   }
 
   /**
+   * Before a cached keeper's first attempt: removes the pages of a task that added here and is
+   * out of the config now (on this branch). Kept, its entry would hold them, and lay them old
+   * over that task's; left out of it, pages this command makes itself by now would be missing.
+   */
+  private async clearAway(): Promise<void> {
+    const { args, cleanArgs, wsCleanArgs } = this
+    if (args.node.config.cache !== true) return
+    const away = heldByAwayAdders(args)
+    if (away === undefined) return
+    const before = lastOwnFiles(args)
+    const inEntry = entriesHold(args, args.node, false)
+    const gone = [...(await this.outputsNow()), ...(await this.wsOutputsNow())].filter(
+      (f) =>
+        before?.has(f) !== true &&
+        !cleanArgs.committed(f) &&
+        !wsCleanArgs.committed(f) &&
+        !inEntry(f) &&
+        away(f),
+    )
+    if (gone.length === 0) return
+    const root = args.run.workspaceRoot
+    for (const f of gone) rmSync(f, { force: true })
+    args.run.gitFilesCache?.markWorkspaceOutputsChanged(
+      root,
+      gone.map((f) => relPosix(root, f)),
+    )
+    noteTakenFrom(args, gone)
+  }
+
+  /**
    * Before the first attempt: removes what tasks that run after this one
    * added to an upstream's outputs in an earlier run. The upstream is up to
    * date beside them, and a clean checkout would not hold them yet.
@@ -2349,8 +2371,7 @@ export class OutputGuard {
       const ours = entriesHold(this.args, this.args.node, false)
       // One popped with the record that names it is in step with that.
       const found = this.popped ? () => false : leftForAdders(this.args)
-      const added = (f: string): boolean =>
-        this.away.has(f) || (!ours(f) && (theirs(f) || found(f)))
+      const added = (f: string): boolean => !ours(f) && (theirs(f) || found(f))
       const below = addersFolders(this.args, () => false)
       const named = foldersNamed(this.args)
       const folders = (dirs: readonly string[]): string[] =>
@@ -2368,9 +2389,9 @@ export class OutputGuard {
       return mine
     }
     // Nor is a page its clean spared for a dependant its own.
-    if (this.spared.size > 0 || (this.away.size > 0 && !this.policy.additive)) {
+    if (this.spared.size > 0) {
       const spared = (f: string): boolean =>
-        this.away.has(f) || (this.spared.has(f) && this.spared.get(f) === heldStat(f)?.ctimeMs)
+        this.spared.has(f) && this.spared.get(f) === heldStat(f)?.ctimeMs
       // Set for the side that holds one alone: the save checks the other as a whole.
       const [files, wsFiles] = [await this.outputsNow(), await this.wsOutputsNow()]
       if (files.some(spared)) {

@@ -13,7 +13,7 @@ import { fsClockNow, onSourceDisk, runClockDir } from '../memo/index.js'
 import { lstatOrAbsent } from '../util/index.js'
 import type { TaskOutcome } from '../graph/index.js'
 import type { ExecuteArgs } from './execute-task.js'
-import { type Made, anyMade, forgetMade, lastMade, noteOf, writeNote } from './added-notes.js'
+import { type Made, forgetMade, lastMade, noteOf, writeNote } from './added-notes.js'
 import { backdateOutputs } from './input-recheck.js'
 import { laidRows } from './laid-rows.js'
 import { taskPolicy } from './task-policy.js'
@@ -136,14 +136,8 @@ export function cachedBefore(args: ExecuteArgs): Made | undefined {
 
 /** After a run or hit of a task that is cached or cleans: what it made since is not in the note of its uncached ones. */
 export function dropMade(args: ExecuteArgs): void {
-  const { run, node } = args
-  let any = madeNotes.get(run)
-  if (any === undefined) madeNotes.set(run, (any = anyMade(run.workspaceRoot)))
-  if (any) forgetMade(run.workspaceRoot, node.id)
+  forgetMade(args.run, args.run.workspaceRoot, args.node.id)
 }
-
-/** Whether an earlier run left such a note at all: asked once a run, a hash per task spared. */
-const madeNotes = new WeakMap<object, boolean>()
 
 /** After a keeper's run that was not cached: the notes of its last cached one tell of older files. */
 export function dropOwnNotes(args: ExecuteArgs): void {

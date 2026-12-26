@@ -1708,8 +1708,8 @@ task wrote into it: that tool may never write it again.
 vx keeps that list while the later task is out of the config too, as on a
 branch without it. A page such an upstream wrote again counts as its own.
 
-Pages of a task that is only in the config of another branch are not saved
-as the upstream's either, cached or not.
+Pages of a task that is only in the config of another branch go before a
+cached upstream builds, as with a hit. Back there, that task makes them again.
 
 An uncached upstream finds what its dependants added in the run before. Two
 of them side by side that write theirs again are both saved. A task that adds
