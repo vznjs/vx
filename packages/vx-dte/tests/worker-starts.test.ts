@@ -415,3 +415,72 @@ it('gives a worker the pages behind an output link where they lie, and no ignore
   expect((await sh(['ls', 'app/out'])).trim().split('\n')).toEqual(['x', 'y', 'z'])
   expect(await read('app/out/x')).toBe('x2\n')
 }, 60_000)
+
+/** The folders of `dist`, each with its rights. */
+const LIST = 'for d in $(find dist -type d | sort); do echo $d $(ls -ld $d | cut -c1-10); done'
+
+// An entry holds files: a found folder the second step removed or closed came
+// back from it, on every machine of the run and from every hit (2026-12-26).
+it('leaves the folders a second step removed or closed so on every machine, and saves no entry', async () => {
+  await workspace({
+    '.vx/workspace.mjs': SHARED(
+      `${one('a')}, ${one('b')}`,
+      'run: { rules: { exclusiveOutputs: false } },',
+    ),
+    'app/src/a': 'a',
+    'app/vx.config.mjs': `export default { name: 'app', tasks: {
+      make: { exec: { command: 'umask 022; mkdir -p dist/keys dist/tmp/in dist/shut && echo k > dist/keys/k && echo s > dist/shut/s', worker: 'a' }, ${CACHED} },
+      tidy: { dependsOn: ['make'], exec: { command: 'find dist -type d -empty -delete; rmdir dist/tmp; chmod 700 dist/keys; chmod 555 dist/shut', worker: 'a' }, ${CACHED} },
+      build: { dependsOn: ['make', 'tidy'], exec: { command: 'mkdir -p out && ${LIST} > out/o', worker: 'b' }, inputs: { files: ['src/**'] }, outputs: { files: ['out/**'] }, cache: true } } }`,
+    '.gitignore': 'dist\nout\n.vx/cache\n',
+  })
+  const right = 'dist drwxr-xr-x\ndist/keys drwx------\ndist/shut dr-xr-xr-x\n'
+  const here = async (): Promise<string> => sh(['sh', '-c', `cd app && ${LIST}`])
+  await dte('app#build')
+  expect(await read('app/out/o')).toBe(right)
+  expect(await here()).toBe(right)
+  await sh(['sh', '-c', 'chmod 755 app/dist/shut; rm -r app/dist app/out'])
+  await sh([CORE_BIN, 'run', 'app#build'])
+  expect(await here()).toBe(right)
+  await sh(['chmod', '755', 'app/dist/shut'])
+}, 60_000)
+
+it('starts a retry with the folders the failed try removed or closed', async () => {
+  await withOnce(async (once) => {
+    await workspace({
+      '.vx/workspace.mjs': SHARED(one('linux'), 'run: { rules: { exclusiveOutputs: false } },'),
+      'app/src/a': 'a',
+      'app/add.sh': `${LIST} > seen
+[ -e ${once} ] || { touch ${once}; rm -r dist/e; ln -s ../src dist/e; chmod 700 dist/d; exit 1; }
+mv seen dist/seen
+`,
+      'app/vx.config.mjs': `export default { name: 'app', tasks: {
+        make: ${task('umask 022; mkdir -p dist/d dist/e/f && echo x > dist/d/x', CACHED)},
+        add: { dependsOn: ['make'], exec: { command: 'sh add.sh', retries: 1 }, inputs: { files: ['src/**', 'add.sh'] }, outputs: { files: ['dist/**'] }, cache: true } } }`,
+    })
+    await dte('app#add')
+    const right = 'dist drwxr-xr-x\ndist/d drwxr-xr-x\ndist/e drwxr-xr-x\ndist/e/f drwxr-xr-x\n'
+    expect(await read('app/dist/seen')).toBe(right)
+    expect(await sh(['sh', '-c', `cd app && ${LIST}`])).toBe(right)
+  })
+}, 60_000)
+
+it('saves a second step that closed a folder and wrote into it', async () => {
+  await withOnce(async (ran) => {
+    await workspace({
+      '.vx/workspace.mjs': SHARED(one('linux'), 'run: { rules: { exclusiveOutputs: false } },'),
+      'app/src/a': 'a',
+      'app/vx.config.mjs': `export default { name: 'app', tasks: {
+        make: ${task('umask 022; mkdir -p dist/keys && echo k > dist/keys/k', CACHED)},
+        add: ${task(`echo r >> ${ran}; chmod 700 dist/keys; echo n > dist/keys/n`, `dependsOn: ['make'], ${CACHED}`)} } }`,
+    })
+    for (let i = 0; i < 2; i++) {
+      await rm(path.join(root, 'app/dist'), { recursive: true, force: true })
+      await dte('app#add')
+      expect(await sh(['sh', '-c', `cd app && ${LIST}`])).toBe(
+        'dist drwxr-xr-x\ndist/keys drwx------\n',
+      )
+    }
+    expect(await readFile(ran, 'utf8')).toBe('r\n')
+  })
+}, 60_000)

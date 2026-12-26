@@ -56,6 +56,10 @@ import {
   pruneDirs,
   realOf,
   removeGone,
+  foldersChanged,
+  foldersOf,
+  layFolders,
+  putFoldersBack,
   removeLeft,
   trackedPastLinks,
 } from './outputs.js'
@@ -871,8 +875,8 @@ async function serve(
 
   /**
    * After `m`'s command failed: its committed outputs as the commit has them,
-   * and what it changed of its upstreams' files (`found`, their stamps before
-   * it) taken away with their entries' marks, so each is laid again for the
+   * their folders as it found them (`folders`), and what it changed of its
+   * upstreams' files (`found`, their stamps before it) taken away with their entries' marks, so each is laid again for the
    * next task here. Returns the uncached ones, which must run again: on one
    * machine a retry starts from what the first try did, and so does the next
    * task of a worker whose retry went elsewhere.
@@ -881,7 +885,10 @@ async function serve(
     m: RunOrder,
     upstream: readonly ((file: string) => boolean)[],
     found: ReadonlyMap<string, Stamp>,
+    folders: ReadonlyMap<string, number>,
   ): Promise<string[]> => {
+    // One it closed is not walked.
+    await putFoldersBack(opts.root, folders, true)
     const under = await outputFiles(opts.root, m.project, m.outputs)
     const git = trackedPastLinks(opts.root, tracked)
     const { held } = leftUnder(under, git, m.nested, upstream, m.outputs.workspaceFiles)
@@ -899,6 +906,7 @@ async function serve(
     await pruneDirs(opts.root, m.project, m.outputs, m.nested, here, [], () => false)
     const mine = committedOf(m, upstream)
     await putBack(opts.root, base.commit, (f) => mine(f) || changed.has(f))
+    await putFoldersBack(opts.root, folders)
     if (changed.size === 0) return []
     const theirs = [...changed]
     dropHeld(theirs)
@@ -955,15 +963,18 @@ async function serve(
               await clearFor(d)
               // A committed or upstream's file its run removed: this checkout has
               // it still, and it may stand where the entry holds another kind.
-              if (d.removed !== undefined)
-                await removeGone(opts.root, d.removed, names(d.project, d.outputs))
+              const its = names(d.project, d.outputs)
+              if (d.removed !== undefined) await removeGone(opts.root, d.removed, its)
+              if (d.folders !== undefined) await layFolders(opts.root, d.folders, its, 'before')
             },
           })
-          .then((log) => {
+          .then(async (log) => {
             if (log === null)
               throw new UserError(
                 `${d.task}'s entry ${d.key}, as the run has it, is in no cache this worker reads`,
               )
+            if (d.folders !== undefined)
+              await layFolders(opts.root, d.folders, names(d.project, d.outputs), 'after')
             lay(d.task, d.project, d.outputs)
             goneBy.set(d.task, new Set(d.removed))
             restored.set(d.task, { project: d.project, outputs: d.outputs })
@@ -1095,6 +1106,10 @@ async function serve(
         new Map(Object.entries(m.committed).map(([f, blob]) => [path.join(opts.root, f), blob])),
       )
     if (from.length > 0) await layStarts(opts.root, from)
+    // An entry holds its files and the rights of the folders on the way to them. Another of
+    // an upstream's it removes or closes (`chmod 700 dist/keys`) is in none: saved, every hit
+    // gave it back as the upstream left it (2026-12-26).
+    const folders = await foldersOf(opts.root, upstreams, empty, names(m.project, m.outputs))
     const wasPast = pastLink(opts.root)
     const inPlace = new Set([...found.keys(), ...mine].filter((f) => !wasPast(f)))
     // Built here: the walls, real paths and grants are this machine's.
@@ -1191,7 +1206,7 @@ async function serve(
     commands.add(command)
     noteWrites(command.writes, m.task)
     for (const sv of m.servers ?? []) noteWrites(sv.cwd, sv.task)
-    undo.set(m.task, () => undone(m, upstream, found))
+    undo.set(m.task, () => undone(m, upstream, found, folders))
     // A write's ctime is the kernel's last tick, up to 10 ms back.
     const ranFrom = Date.now() - 10
     ui.print('out', ui.status('info', m.task, ui.dim('running')))
@@ -1453,6 +1468,15 @@ async function serve(
       .filter((f) => !now.has(f) || (inPlace.has(f) && isPast(f)))
       .map((f) => path.relative(opts.root, f))
     goneBy.set(m.task, new Set(removed))
+    const refoldered = await foldersChanged(opts.root, folders)
+    const wrote =
+      refoldered.length === 0
+        ? []
+        : // quiet: one it closed to this user is not listed, and its result not saved
+          (await outputFiles(opts.root, m.project, m.outputs).catch(() => [])).filter(
+            (f) => !others.has(path.join(opts.root, f)),
+          )
+    const unheld = refoldered.some(([d]) => !wrote.some((f) => f.startsWith(`${d}/`)))
     // A committed file reached through a linked output directory (`dist ->
     // build`): no key names it (git lists `build/logo.txt`), so an entry
     // holding it replayed the old bytes over a newer commit. Core saves no
@@ -1512,6 +1536,7 @@ async function serve(
       res.deadServers === undefined &&
       !unkeyed &&
       removed.length === 0 &&
+      !unheld &&
       linked.length === 0 &&
       outputsMissing.length === 0
     const key = clean && m.key !== undefined ? m.key : m.runKey
@@ -1540,6 +1565,7 @@ async function serve(
         ...(cpuShare === undefined ? {} : { cpuShare }),
         ...(told.length === 0 ? {} : { changed: told }),
         ...(removed.length === 0 ? {} : { removed }),
+        ...(refoldered.length === 0 ? {} : { folders: refoldered }),
         ...(outputsMissing.length === 0 ? {} : { outputsMissing, outputsMissingFacts: outputsWhy }),
       },
       false,

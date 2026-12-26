@@ -882,7 +882,10 @@ every task the one it runs depends on.
   removed on this machine too.
 - Unless a link on its path leads elsewhere: that file is kept, with a
   warning.
-- Such a task saves no entry, as core saves none.
+- A folder it found there and removed, or gave other rights (`chmod 700
+dist/keys`), is changed so on this machine and the other workers too.
+- Such a task saves no entry, as core saves none. One that also wrote a file
+  into the folder it closed does: that entry holds the rights.
 - A hit only this machine's cache holds (the remote evicted it, or this run
   does not write the remote) is uploaded for the workers.
 - Under a policy that writes no remote, it goes up under a key of this run

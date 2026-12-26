@@ -3,10 +3,11 @@
 // are not saved as this one's.
 
 import { realpathSync } from 'node:fs'
-import { chmod, lstat, readdir, realpath, rm, rmdir, stat } from 'node:fs/promises'
+import { chmod, lstat, mkdir, readdir, realpath, rm, rmdir, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { clearsDir, outputDirPrefixes, restorableOutput } from '@vzn/vx'
 import { fixedHead } from './declared.js'
+import type { FolderChange } from './messages.js'
 
 /**
  * Undefined for a path that is not there; any other error is thrown. Read as
@@ -215,6 +216,133 @@ export async function removeGone(
         ))
       )
         break
+  }
+}
+
+/**
+ * The rights an entry can say of a folder: wider ones are each machine's umask's.
+ */
+const RIGHTS = 0o755
+
+/** The folders on the way to `files`, and `empty` ones, that `ours` names, each with its rights. */
+export async function foldersOf(
+  root: string,
+  files: Iterable<string>,
+  empty: Iterable<string>,
+  ours: (file: string) => boolean,
+): Promise<Map<string, number>> {
+  const seen = new Set<string>()
+  const note = (dir: string): void => {
+    for (let d = dir; d !== '.' && !seen.has(d); d = path.posix.dirname(d)) seen.add(d)
+  }
+  for (const f of files) note(path.posix.dirname(f))
+  for (const d of empty) note(d)
+  const out = new Map<string, number>()
+  for (const d of seen) {
+    if (!ours(`${d}/x`)) continue
+    const st = await lstat(path.join(root, d)).catch(absent)
+    if (st?.isDirectory() === true) out.set(d, st.mode & RIGHTS)
+  }
+  return out
+}
+
+/** How folder `d`, whose rights were `mode`, changed: undefined for none, or one below a folder closed to this user. */
+async function folderChange(
+  root: string,
+  d: string,
+  mode: number,
+): Promise<FolderChange | undefined> {
+  const st = await lstat(path.join(root, d)).catch((err: NodeJS.ErrnoException) =>
+    err.code === 'EACCES' ? null : absent(err),
+  )
+  if (st === null) return undefined
+  if (st === undefined) return [d, 'gone']
+  return st.isDirectory() && (st.mode & RIGHTS) !== mode ? [d, st.mode & RIGHTS] : undefined
+}
+
+/** Of the folders in `was`, those now gone or with other rights. */
+export async function foldersChanged(
+  root: string,
+  was: ReadonlyMap<string, number>,
+): Promise<FolderChange[]> {
+  const out: FolderChange[] = []
+  for (const [d, mode] of was) {
+    const change = await folderChange(root, d, mode)
+    if (change !== undefined) out.push(change)
+  }
+  return out
+}
+
+/**
+ * Gives the folders in `was` back as they were: a failed run's work, which its
+ * next try is not to find. `open`: only what lets their files be put back
+ * first, for a closed folder takes none.
+ */
+export async function putFoldersBack(
+  root: string,
+  was: ReadonlyMap<string, number>,
+  open = false,
+): Promise<void> {
+  if (was.size === 0) return
+  const base = await realpath(root)
+  const depth = (d: string): number => d.split('/').length
+  const moved: string[] = []
+  // The outermost first: one below is reached only through it.
+  for (const [d, mode] of [...was].toSorted(([a], [b]) => depth(a) - depth(b))) {
+    if ((await folderChange(root, d, mode)) === undefined) continue
+    const up = path.dirname(d)
+    // Never past a link the run made there: it leads to other folders.
+    if ((await realpath(path.join(root, up)).catch(absent)) !== path.join(base, up)) continue
+    const at = path.join(root, d)
+    await opened(at, async () => {
+      await mkdir(at).catch((err: NodeJS.ErrnoException) => {
+        if (err.code !== 'EEXIST') throw err
+      })
+    })
+    const st = await lstat(at)
+    if (!st.isDirectory()) continue
+    await chmod(at, (st.mode & 0o7777) | 0o700)
+    moved.push(d)
+  }
+  if (open) return
+  for (const d of moved.toReversed()) {
+    const at = path.join(root, d)
+    await chmod(at, ((await lstat(at)).mode & 0o7777 & ~RIGHTS) | was.get(d)!)
+  }
+}
+
+/**
+ * Does to the folders under `root` what a task did where it ran (`folders`, as
+ * its worker named them). Those `gone` go before its files are laid, one of
+ * which may stand there; the rights come after, for a closed folder takes no
+ * file. Never past a link, nor one its outputs, `ours`, don't name.
+ */
+export async function layFolders(
+  root: string,
+  folders: readonly unknown[],
+  ours: (file: string) => boolean,
+  when: 'before' | 'after',
+): Promise<void> {
+  const mine = folders.filter(
+    (f): f is FolderChange =>
+      Array.isArray(f) &&
+      typeof f[0] === 'string' &&
+      !f[0].split('/').includes('..') &&
+      ours(`${f[0]}/x`) &&
+      (when === 'before' ? f[1] === 'gone' : Number.isInteger(f[1])),
+  )
+  if (mine.length === 0) return
+  const base = await realpath(root)
+  // The deepest first: one holding another goes once it is empty, and closes last.
+  for (const [d, mode] of mine.toSorted(([a], [b]) => b.split('/').length - a.split('/').length)) {
+    const at = path.join(root, d)
+    if ((await realpath(at).catch(absent)) !== path.join(base, d)) continue
+    const st = await lstat(at)
+    if (!st.isDirectory()) continue
+    if (mode === 'gone')
+      // quiet: one still holding something stays
+      await opened(at, () => rmdir(at)).catch(() => {})
+    else await chmod(at, (st.mode & 0o7777 & ~RIGHTS) | (mode & RIGHTS))
   }
 }
 
