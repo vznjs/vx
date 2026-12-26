@@ -1261,22 +1261,32 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    * ctime. `HEAD`'s log has a line for every move; a commit's writes no file.
    */
   switchedSince(sinceMs: number, dir: string): boolean {
+    return this.switchedSinceKey(sinceMs, dir, sinceMs)
+  }
+
+  /**
+   * `switchedSince`, for a key taken at `keyedMs`: nothing where git has not
+   * moved `HEAD` since then. A task before may have cloned, merged or reset,
+   * and the key was taken of what that left.
+   */
+  switchedSinceKey(sinceMs: number, dir: string, keyedMs: number): boolean {
     const { marks } = this
     if (marks === undefined) return false
     const nested = nestedRepoOf(dir, marks.root)
-    if (nested !== undefined && headMovedIn(nested, sinceMs)) return true
+    if (nested !== undefined && headMovedIn(nested, keyedMs)) return true
     const size = marks.tables ? -1 : sizeOf(marks.log)
     let at: number | string = size
     if (marks.size < 0 || size < marks.size) {
       const now = marks.paths.map(markOf)
       const moved = now.some((mark, i) => {
         const ms = Number(mark.split(' ')[0])
-        return mark !== marks.were[i] && ms >= sinceMs - racyWindowMs(ms, FILE_HASH_RACY_MS)
+        return mark !== marks.were[i] && ms >= keyedMs - racyWindowMs(ms, FILE_HASH_RACY_MS)
       })
       if (!moved || !marks.tables) return moved
       at = now.join('\0')
     }
     if (size === marks.size && !marks.tables) return false
+    if (keyedMs > sinceMs && !movedLately([marks.log, ...marks.paths], keyedMs)) return false
     if (this.touched?.at !== at) {
       const moves = marks.tables
         ? movesInTables(marks.root, marks.logged)
@@ -3060,8 +3070,17 @@ function nestedRepoOf(dir: string, workspaceRoot: string): string | undefined {
  */
 function headMovedIn(repo: string, sinceMs: number): boolean {
   const at = gitFolderOf(repo)
-  return ['logs/HEAD', 'reftable/tables.list', 'HEAD', 'refs/stash', 'ORIG_HEAD'].some((file) => {
-    const ms = lstatOrAbsent(path.join(at, file))?.ctimeMs
+  const files = ['logs/HEAD', 'reftable/tables.list', 'HEAD', 'refs/stash', 'ORIG_HEAD']
+  return movedLately(
+    files.map((file) => path.join(at, file)),
+    sinceMs,
+  )
+}
+
+/** Whether one of git's files was written since `sinceMs`. */
+function movedLately(files: readonly string[], sinceMs: number): boolean {
+  return files.some((file) => {
+    const ms = lstatOrAbsent(file)?.ctimeMs
     return ms !== undefined && ms >= sinceMs - racyWindowMs(ms, FS_CLOCK_TICK_MS)
   })
 }

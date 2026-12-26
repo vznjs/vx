@@ -723,6 +723,7 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
         quick,
         skip,
         anyMove,
+        hashedAt,
       ),
     inputs: {
       files,
@@ -996,6 +997,7 @@ export async function inputListingOf(
         quick,
         skip,
         anyMove,
+        keyedAtMs,
       ),
     listings: resolved.listings,
   }
