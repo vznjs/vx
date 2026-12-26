@@ -1707,6 +1707,7 @@ page. A task made two starts that doubt too, cached or not.
 
 So does a new task that writes again what the one before it left, or finds
 nothing to do: that one may have done its work till now.
+A cached one before it waits a build with its own save, till that is known.
 
 A page an uncached upstream with `clean: false` made stays, also once this
 task wrote into it: that tool may never write it again.

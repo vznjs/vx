@@ -448,7 +448,8 @@ async function runMiss(
           .then(() => (policy.save ? undefined : backdateUnsaved(m)))
       : undefined
   if (landed === undefined && farAway) m.guard.writing(false)
-  noteAsAdder(args)
+  // In doubt it stays new here: the task before it is told apart from it no sooner.
+  if (!policy.additive || !(await m.guard.doubtFirst())) noteAsAdder(args)
   if (farAway && node.addsToOutputsOf !== undefined && node.config.cache !== true)
     noteElsewhere(args.run.workspaceRoot, node.id)
   if (landed === undefined) await m.guard.noteLeft(passed)
