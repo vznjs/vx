@@ -1135,7 +1135,8 @@ export class OutputGuard {
     const was = this.unknownBefore
     // Nobody looked, and nothing says so: the next run has to.
     if (!this.lookedBeside && was === undefined) {
-      const unnamed = (f: string): boolean => !added.has(f) && wrote(f)
+      // Also one of the last note that someone wrote since: the tool, run by hand.
+      const unnamed = (f: string): boolean => !added.has(f) && (wrote(f) || before.has(f))
       noteAllNamed(run.workspaceRoot, node.id, namedBefore && !now.some(unnamed))
       return
     }

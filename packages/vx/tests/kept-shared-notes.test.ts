@@ -536,3 +536,33 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a last step whose tool ran by hand loses no page to a hit before it',
+  async () => {
+    // Writes its record only where something changed.
+    const last = 'cmp -s last/x dist/.rec-css || { cp last/x dist/x.css; cp last/x dist/.rec-css; }'
+    await setUp(`{ first: { exec: { command: 'mkdir -p dist; [ -e dist/z ] || echo > dist/z' }, inputs: { files: ['inc.mjs'] },
+        outputs: { files: ['dist/**'], clean: false } },
+      middle: { cache: true, dependsOn: ['first'], exec: { command: 'bun inc.mjs d dist/.rec-d more' },
+        inputs: { files: ['more/**', 'inc.mjs'] }, outputs: { files: ['dist/**'], clean: false } },
+      build: { dependsOn: ['middle'], exec: { command: '${last}' }, inputs: { files: ['last/**'] },
+        outputs: { files: ['dist/**'], clean: false } } }`)
+    await mkdir(path.join(app, 'last'))
+    await writeFile(path.join(app, 'last/x'), '1')
+    await more('b1')
+    await run()
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await rm(path.join(root, '.vx/cache/kept'), { recursive: true })
+    await more('a1')
+    await run()
+    await writeFile(path.join(app, 'dist/.rec-css'), '1')
+    await run()
+    await more('b1')
+    await run()
+    await more('a1')
+    await run()
+    expect(pages()).toEqual(['a.d', 'x.css', 'z'])
+  },
+  TIMEOUT,
+)
