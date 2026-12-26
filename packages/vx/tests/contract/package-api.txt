@@ -1193,6 +1193,7 @@ export interface DeclaredOutputs {
   datedAt?: number
   savedOver?: (abs: string) => boolean
   laid?: (abs: string) => void
+  readsBelow?: (real: string) => boolean
 }
 == type DependencyReads (src/sandbox/types.ts)
 export interface DependencyReads {

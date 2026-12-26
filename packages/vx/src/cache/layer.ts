@@ -225,6 +225,8 @@ export interface DeclaredOutputs {
   savedOver?: (abs: string) => boolean
   /** Told of each file as it is replaced: a restore tried again finds it so. */
   laid?: (abs: string) => void
+  /** Whether the task's own inputs can match below a real directory: never written through a link. */
+  readsBelow?: (real: string) => boolean
 }
 
 /** Metadata supplied at ingest time — values the artifact does not carry. */

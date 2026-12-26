@@ -1661,7 +1661,9 @@ With the rule off, an edge fixes the order, and the dependant is
 - before a **retry**, what the failed attempt added is removed (an empty
   folder too, or `cp -r src dist/pub` lands one folder deeper) and what
   it changed or removed is put back, so each attempt starts from the same
-  files and a pass is saved;
+  files and a pass is saved. A link it made in a folder's place goes
+  first, and one it repointed leads where it did: no page is laid
+  through it, over a source it leads to;
 - before a **run**, what earlier runs left under its outputs is removed,
   empty folders too, and what the tasks before it hold stays (`outputs.clean: false` keeps
   both, except its own rows when its upstream's clean or restore took files
@@ -2467,7 +2469,9 @@ an entry names (`current`) is stored as the link: followed, a hit wrote one
 version's files into another's folder (until v57; until v58 for the link
 named `current/**`). Where the other entries
 name only part of the target (`rel/*.txt`), the link is followed by the save,
-and a hit lays a folder in its place. One that
+and a hit lays a folder in its place. So does a hit for a link below a
+wildcard (`dist/**/*.css`, `dist/assets -> ../src/assets`) that leads where
+an entry of the task's inputs can match: its files went over the sources. One that
 resolves outside the project refuses the task, naming the link, and
 nothing is deleted through it; so does one, in either scope, that
 resolves into a directory an entry of the task's own `inputs.files` or

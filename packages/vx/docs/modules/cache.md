@@ -1580,6 +1580,10 @@ export async function resolveOutputs(args: {
   inputs?: OwnInputs | undefined
 }): Promise<string[]>
 
+// Whether an entry of the task's `inputs` can match a path under `dir`: a hit
+// lays no file through a link that leads there.
+export function inputsReadBelow(dir: string, inputs: OwnInputs): boolean
+
 // Whether resolveOutputs takes `rel`, without the walk: a directory
 // snapshot's file list is held to the entry's rows through it.
 export function outputWalkTakes(
@@ -1724,7 +1728,7 @@ export interface OutputStamp {
   mtimeMs: number
   ino: number
   ctimeMs: number
-  young?: number | bigint // a hash of what it held, on a disk of whole seconds: a later write in that second keeps the rest
+  young?: string // its mode and a hash of its bytes, on a disk of whole seconds: a later write or chmod in that second keeps the rest
 }
 // Whether a file that stands as `was` stamped it was written since, within that second.
 export function rewrittenYoung(file: string, was: OutputStamp): boolean

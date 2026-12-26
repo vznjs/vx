@@ -90,6 +90,7 @@ export {
   type ResolveInputsArgs,
   resolveOutputTree,
   resolveOutputs,
+  inputsReadBelow,
   outputWalkTakes,
   resolveWorkspaceOutputs,
   resolveWorkspaceOutputTree,

@@ -18,6 +18,7 @@ import {
   rewrittenYoung,
   ArtifactVanishedError,
   committedFiles,
+  inputsReadBelow,
   storedOids,
   resolveOutputTree,
   resolveWorkspaceOutputTree,
@@ -705,6 +706,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         ...(absent !== undefined ? { absent } : {}),
         ...dated,
         savedOver,
+        readsBelow: (real) => inputsReadBelow(real, ownInputs),
         ...(seen.size > 0
           ? { laid: (abs: string) => void (seen.has(abs) && seen.set(abs, idOf(abs))) }
           : {}),

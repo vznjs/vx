@@ -1960,24 +1960,7 @@ function refuseDirLinkedOut(
  * lexical twin `outputs: ['src/generated/**']` is allowed beside it.
  */
 function refuseLinkedIntoInputs(at: string, real: string, inputs: OwnInputs): void {
-  const holds = (anchor: string, globs: readonly string[] | undefined): boolean => {
-    const { positive, negative } = splitNegations(globs ?? [])
-    if (positive.length === 0) return false
-    const realAnchor = realOr(anchor)
-    const rel = relPosix(realAnchor, real)
-    if (rel === '..' || rel.startsWith('../')) return isInside(real, realAnchor)
-    const takenBack = negative
-      .flatMap((g) => wholeSubtreePrefixes([g]) ?? [])
-      .some((d) => rel === d || rel.startsWith(`${d}/`))
-    if (takenBack) return false
-    const dir = rel === '' ? [] : rel.split('/')
-    return asTrees(positive).some((g) => reachesBelow(g.split('/'), dir))
-  }
-  if (
-    !holds(inputs.projectDir, inputs.declared?.files) &&
-    !holds(inputs.workspaceRoot, inputs.declared?.workspaceFiles)
-  )
-    return
+  if (!inputsReadBelow(real, inputs)) return
   // A git-ignored build folder an input `**` reaches is no source, and the
   // negation is the fix: the refusal named only the link and the outputs.
   const rel = relPosix(realOr(inputs.projectDir), real)
@@ -1985,7 +1968,7 @@ function refuseLinkedIntoInputs(at: string, real: string, inputs: OwnInputs): vo
     rel === '' ||
     rel === '..' ||
     rel.startsWith('../') ||
-    !holds(inputs.projectDir, inputs.declared?.files)
+    !globsReadBelow(real, inputs.projectDir, inputs.declared?.files)
       ? ''
       : `, or, if no source lives there, take it out of the inputs: '!${taskGlobOf(rel)}/**'`
   throw new UserError(
@@ -1994,6 +1977,33 @@ function refuseLinkedIntoInputs(at: string, real: string, inputs: OwnInputs): vo
       `link and re-run, stop declaring outputs under it${negate}.`,
     'VX_E_INPUT_IS_OUTPUT',
   )
+}
+
+/** Whether an entry of `inputs` can match a path under the directory `dir`. */
+export function inputsReadBelow(dir: string, inputs: OwnInputs): boolean {
+  const real = realOr(dir)
+  return (
+    globsReadBelow(real, inputs.projectDir, inputs.declared?.files) ||
+    globsReadBelow(real, inputs.workspaceRoot, inputs.declared?.workspaceFiles)
+  )
+}
+
+function globsReadBelow(
+  real: string,
+  anchor: string,
+  globs: readonly string[] | undefined,
+): boolean {
+  const { positive, negative } = splitNegations(globs ?? [])
+  if (positive.length === 0) return false
+  const realAnchor = realOr(anchor)
+  const rel = relPosix(realAnchor, real)
+  if (rel === '..' || rel.startsWith('../')) return isInside(real, realAnchor)
+  const takenBack = negative
+    .flatMap((g) => wholeSubtreePrefixes([g]) ?? [])
+    .some((d) => rel === d || rel.startsWith(`${d}/`))
+  if (takenBack) return false
+  const dir = rel === '' ? [] : rel.split('/')
+  return asTrees(positive).some((g) => reachesBelow(g.split('/'), dir))
 }
 
 /**
@@ -2439,21 +2449,21 @@ export interface OutputStamp {
   mtimeMs: number
   ino: number
   ctimeMs: number
-  /** What it held, where its second was not over: a write after bears the same stamp. */
-  young?: number | bigint
+  /** What it was, where its second was not over: a write or chmod after bears the same stamp. */
+  young?: string
 }
 
 /** Whether a file that stands as `was` stamped it was written since, within the second its disk keeps. */
 export function rewrittenYoung(file: string, was: OutputStamp): boolean {
-  return was.young !== undefined && bytesOf(file) !== was.young
+  return was.young !== undefined && stateOf(file) !== was.young
 }
 
-function bytesOf(file: string): number | bigint | undefined {
+/** Its mode and bytes: a chmod in that second leaves the stamp as it is too. */
+function stateOf(file: string): string | undefined {
   try {
+    const st = lstatSync(file)
     // A link is what it says, not what lies behind it.
-    return Bun.hash.xxHash3(
-      lstatSync(file).isSymbolicLink() ? readlinkSync(file) : readFileSync(file),
-    )
+    return `${st.mode}:${Bun.hash.xxHash3(st.isSymbolicLink() ? readlinkSync(file) : readFileSync(file))}`
   } catch {
     return undefined
   }
@@ -2522,7 +2532,7 @@ export function stampFound(file: string): OutputStamp | undefined {
     stamp.ctimeMs < Date.now() - racyWindowMs(stamp.ctimeMs, 0)
   )
     return stamp
-  const young = bytesOf(file)
+  const young = stateOf(file)
   return young === undefined ? stamp : { ...stamp, young }
 }
 

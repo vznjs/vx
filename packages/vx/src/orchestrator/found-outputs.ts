@@ -13,6 +13,7 @@ import {
   mkdirSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   lutimesSync,
@@ -59,6 +60,9 @@ export class FoundOutputs {
 
   private asides = 0
 
+  /** By folder on the way to a kept file: where it led, for one that was a link. */
+  private readonly ways = new Map<string, string | undefined>()
+
   constructor(private readonly workspaceRoot: string) {}
 
   /**
@@ -83,6 +87,7 @@ export class FoundOutputs {
     for (const f of files) {
       const st = lstatOrAbsent(f)
       if (st === undefined || this.copies.has(f)) continue
+      this.noteWay(path.dirname(f))
       const meta = { mode: st.mode, atime: st.atime, mtime: st.mtime }
       if (st.isSymbolicLink()) {
         this.copies.set(f, { ...meta, link: readlinkSync(f) })
@@ -123,6 +128,8 @@ export class FoundOutputs {
     theirs: (file: string) => boolean = () => false,
     keep?: (file: string) => void,
   ): ReadonlyMap<string, OutputStamp> {
+    // First: a page the attempt left alone is reached no more once its link goes.
+    this.putWaysBack()
     const moved = this.moved(before)
     if (moved.length === 0) return before
     const out = new Map(before)
@@ -137,7 +144,6 @@ export class FoundOutputs {
         copyFileSync(f, kept, constants.COPYFILE_FICLONE)
         keep?.(f)
       }
-      this.makeWay(path.dirname(f))
       rmSync(f, { recursive: true, force: true })
       mkdirSync(path.dirname(f), { recursive: true })
       if (copy.link !== undefined) {
@@ -156,13 +162,32 @@ export class FoundOutputs {
     return out
   }
 
-  /** Removes a file a failed attempt put in the place of `dir`, or of a folder above it. */
-  private makeWay(dir: string): void {
-    for (let at = dir; at.length > this.workspaceRoot.length; at = path.dirname(at)) {
+  private noteWay(dir: string): void {
+    for (
+      let at = dir;
+      at.length > this.workspaceRoot.length && !this.ways.has(at);
+      at = path.dirname(at)
+    )
+      this.ways.set(at, lstatOrAbsent(at)?.isSymbolicLink() === true ? readlinkSync(at) : undefined)
+  }
+
+  /**
+   * Removes a file or a link a failed attempt put in the place of a folder, and
+   * a link that stood there is laid again: a page laid through another went
+   * over what that leads to. A folder in a link's place stays.
+   */
+  private putWaysBack(): void {
+    for (const at of [...this.ways.keys()].sort((a, b) => a.length - b.length)) {
+      const link = this.ways.get(at)
       const st = lstatOrAbsent(at)
-      if (st === undefined) continue
-      if (st.isFile()) rmSync(at)
-      return
+      if (st?.isDirectory() === true) continue
+      if (st !== undefined && !(st.isSymbolicLink() && readlinkSync(at) === link)) rmSync(at)
+      if (link === undefined) continue
+      const dir = path.dirname(at)
+      mkdirSync(dir, { recursive: true })
+      if (lstatOrAbsent(at) === undefined) symlinkSync(link, at)
+      // The folder it leads to may be gone, and no folder is made through a link to none.
+      mkdirSync(path.resolve(realpathSync(dir), link), { recursive: true })
     }
   }
 
@@ -198,6 +223,7 @@ export class FoundOutputs {
     dropStage(this.dir)
     this.dir = undefined
     this.copies.clear()
+    this.ways.clear()
   }
 
   private stage(): string {
