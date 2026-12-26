@@ -517,12 +517,15 @@ export async function backdateOutputs(
   const noted = [...beside, ...(beside.length > 0 ? [node.id] : []), ...behind]
   const dated = new Map<string, string>()
   // Of a run that went first though it asked later: dated by that one, and not this task's.
-  const found = leftAsFound(args)
+  // Written since this run's keys, it may be older than an edit.
+  const asFound = leftAsFound(args)
+  const keysFrom = args.run.keyedTasks?.keysFrom ?? Number.NEGATIVE_INFINITY
   try {
     await Promise.all(
       files.map(async (f) => {
         const st = await lstat(f).catch(() => undefined)
-        if (st === undefined || st.mtimeMs <= startedMs || found(f)) return
+        if (st === undefined || st.mtimeMs <= startedMs) return
+        if (st.mtimeMs < keysFrom && asFound(f)) return
         if (noted.length > 0) dated.set(f, addedAs(f, st))
         await lutimes(f, at, at).catch(() => {})
         followNote(args.run.workspaceRoot, f, st)

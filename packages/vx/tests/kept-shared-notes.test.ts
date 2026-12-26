@@ -7,6 +7,7 @@ import { expect, it } from 'bun:test'
 import {
   app,
   dist,
+  holds,
   removeEach,
   root,
   run,
@@ -613,6 +614,23 @@ it(
     expect(await forced.exited).toBe(0)
     await run()
     expect(pages()).toEqual(['b', 'k', 'one', 'two', 'x'])
+  },
+  TIMEOUT,
+)
+
+// A page written in the run itself, from a source saved again before it was written.
+it(
+  'a page a step before it wrote from a source edited since is built anew by the next run',
+  async () => {
+    await setUp(`{
+      pre: { exec: { command: '[ ! -e edit ] || { cp src/one held; cp edit src/one; rm edit; sleep 0.05; mkdir -p dist; cp held dist/one; }' } },
+      first: { dependsOn: ['pre'], exec: { command: 'mkdir -p dist; [ dist/one -nt src/one ] || cp src/one dist/one' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'], clean: false } },
+      build: { dependsOn: ['first'], exec: { command: 'echo > dist/z' }, inputs: { files: ['inc.mjs'] }, outputs: { files: ['dist/**'] } } }`)
+    await writeFile(path.join(app, 'edit'), 'v3\n')
+    await run()
+    await run()
+    expect(holds('one')).toBe('v3')
   },
   TIMEOUT,
 )
