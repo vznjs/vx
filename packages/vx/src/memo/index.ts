@@ -11,6 +11,7 @@ export {
   clockDir,
   clockOffset,
   onClockNow,
+  runClockDir,
   sourceClockDir,
   fsClockNow,
   measureFsClockLag,

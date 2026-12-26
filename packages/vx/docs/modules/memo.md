@@ -229,9 +229,11 @@ export function bothClocksNow(dir: string, now?: () => number): { at: number; at
 // stamp) stamps in: the cache dir once made, else `.vx`. The stamp file
 // lives an instant, and a `git add -A` in the committed `.vx` failed on it.
 export function clockDir(cacheDir: string, workspaceRoot: string): string
-// Where `vx watch` takes the moments it dates source edits by: `.vx` when the
-// cache dir is on another file system.
+// Where the moments that date source edits are taken: `.vx` when the cache
+// dir is on another file system, whose clock may differ. A run asks through
+// `runClockDir`, which looks the devices up once.
 export function sourceClockDir(cacheDir: string, workspaceRoot: string): string
+export function runClockDir(cacheDir: string | undefined, workspaceRoot: string): string
 // The wall clock less a clock nothing sets, kept beside a moment; `onClockNow`
 // moves the moment back by what the wall clock was set back since.
 export function clockOffset(): number

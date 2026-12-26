@@ -77,6 +77,7 @@
   "cache-dir-in-inputs.test.ts": 1327,
   "cache-dir-in-outputs.test.ts": 847,
   "cache-dir-selection.test.ts": 4490,
+  "cache-disk-clock.test.ts": 700,
   "cache-disk-full.test.ts": 409,
   "cache-get-many.test.ts": 993,
   "cache-gitignore.test.ts": 163,

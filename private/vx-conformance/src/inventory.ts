@@ -301,6 +301,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'watch-unignored-deletion',
     'watch-workspace-file-gone',
     'whole-second-page',
+    'cache-disk-clock',
     'whole-second-stamps',
     'wildcard-depends',
     'workspace-file-broken',

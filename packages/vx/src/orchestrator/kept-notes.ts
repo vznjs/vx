@@ -9,7 +9,7 @@
 
 import { readFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
-import { fsClockNow } from '../memo/index.js'
+import { fsClockNow, runClockDir } from '../memo/index.js'
 import type { TaskOutcome } from '../graph/index.js'
 import type { ExecuteArgs } from './execute-task.js'
 import { noteOf, writeNote } from './added-notes.js'
@@ -106,9 +106,7 @@ export function noteEnded(args: ExecuteArgs): void {
   if (cache !== true || (args.node.outputsAddedToBy?.length ?? 0) === 0) return
   if (!taskPolicy(args).keepOutputs) return
   ended.add(args)
-  writeNote(endOf(args), [
-    fsClockNow(args.run.cacheDir ?? path.join(args.run.workspaceRoot, '.vx')),
-  ])
+  writeNote(endOf(args), [fsClockNow(runClockDir(args.run.cacheDir, args.run.workspaceRoot))])
 }
 
 const ownOf = (args: ExecuteArgs): string => `${fileOf(args)}.own`
