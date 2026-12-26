@@ -2,9 +2,11 @@
 // text unstaged under the command, a retry, a folder deleted between two runs.
 
 import { appendFile, mkdir, readFile, rm } from 'node:fs/promises'
-import { existsSync, readdirSync } from 'node:fs'
+import * as fs from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { expect, it, spyOn } from 'bun:test'
 import { OutputGuard } from '../src/orchestrator/attempt-outputs.js'
+import { layWhere, lstatOrAbsent, replaceSeen } from '../src/util/index.js'
 import type { Logger } from '../src/report/index.js'
 import { at, freshEach, HIT, root, TIMEOUT } from './helpers/committed-adder.js'
 import { workspaceWith, writeLocalWorkspace } from './helpers/local-workspace.js'
@@ -359,3 +361,74 @@ it(
   },
   TIMEOUT,
 )
+
+// It was looked at, then renamed over: a line saved in between was in no file and no copy.
+it.each([
+  ["git's version", false],
+  ['the text it started from', true],
+])(
+  'a line saved as a rebuild lays %s of a committed page is kept',
+  async (_, edited) => {
+    await setUp(
+      `{ cache: true, exec: { command: 'cat src/a >> out/page' },
+         inputs: { files: ['src/**'] }, outputs: { files: ['out/**'] } }`,
+      { 'src/a': 'a\n', 'out/page': 'old text\n' },
+    )
+    if (edited) await appendFile(at('out/page'), 'typed\n')
+    const go = async (): Promise<void> =>
+      expect((await run({ cwd: root, tasks: ['build'], log: nullLogger })).ok).toBe(true)
+    await go()
+    await Bun.write(at('src/a'), 'b\n')
+    const real = fs.lutimesSync
+    let saves = 0
+    // The last step before the page is laid.
+    const spy = spyOn(fs, 'lutimesSync').mockImplementation((f, a, m) => {
+      real(f, a, m)
+      if (String(f).startsWith(at('out/page.vx-')) && saves++ === 0)
+        fs.appendFileSync(at('out/page'), 'by hand\n')
+    })
+    try {
+      await go()
+    } finally {
+      spy.mockRestore()
+    }
+    expect(saves).toBeGreaterThan(0)
+    expect(await text('out/page')).toContain('by hand\n')
+    // Its result holds that line: no entry of this source.
+    const r = await run({ cwd: root, tasks: ['build'], log: nullLogger })
+    expect(r.outcomes[0]?.status).toBe('success')
+    expect(await text('out/page')).toContain('by hand\n')
+  },
+  TIMEOUT,
+)
+
+it('a file is replaced only while it is the one last looked at', async () => {
+  const [page, temp] = [at('page'), at('temp')]
+  const put = async (seen: string | undefined, now: string | undefined): Promise<unknown[]> => {
+    await rm(page, { force: true })
+    if (seen !== undefined) await Bun.write(page, seen)
+    const was = lstatOrAbsent(page)
+    if (now === undefined) await rm(page, { force: true })
+    else if (now !== seen) await Bun.write(page, now)
+    await Bun.write(temp, 'laid')
+    const laid = replaceSeen(temp, page, was)
+    return [laid, existsSync(page) ? readFileSync(page, 'utf8') : undefined, existsSync(temp)]
+  }
+  expect(await put('old', 'old')).toEqual([true, 'laid', false])
+  expect(await put('old', 'by hand')).toEqual([false, 'by hand', false])
+  expect(await put('old', undefined)).toEqual([false, undefined, false])
+  expect(await put(undefined, undefined)).toEqual([true, 'laid', false])
+  expect(await put(undefined, 'by hand')).toEqual([false, 'by hand', false])
+  // Written over and over by something that is no user: laid all the same.
+  let n = 0
+  layWhere(
+    page,
+    () => true,
+    (was) => {
+      fs.writeFileSync(page, `busy ${String(n++)}`)
+      fs.writeFileSync(temp, 'laid')
+      return replaceSeen(temp, page, was)
+    },
+  )
+  expect([n, readFileSync(page, 'utf8'), existsSync(temp)]).toEqual([4, 'laid', false])
+})

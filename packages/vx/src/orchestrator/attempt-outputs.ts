@@ -47,6 +47,7 @@ import {
 } from '../cache/index.js'
 import {
   fsClockNow,
+  runClockDir,
   stampGrainMs,
   LINK_MODE,
   type OutputFileRow,
@@ -65,6 +66,7 @@ import {
   isLiteralPattern,
   LAID_DATE_S,
   literalPath,
+  layWhere,
   lstatOrAbsent,
   normalizeGlob,
   outputExcluded,
@@ -740,7 +742,7 @@ export class OutputGuard {
   /** The command starts, or is over: what it writes in another repository is its output too. */
   writing(on: boolean): void {
     const { run, node } = this.args
-    const now = (): number => fsClockNow(run.cacheDir ?? path.join(run.workspaceRoot, '.vx'))
+    const now = (): number => fsClockNow(runClockDir(run.cacheDir, run.workspaceRoot))
     const note = on ? outputWritesBegin : outputWritesEnded
     note(node.projectDir, this.policy.outputs, now)
     note(run.workspaceRoot, this.policy.wsOutputs, now)
@@ -1267,7 +1269,7 @@ export class OutputGuard {
       if (blobs.has(abs)) continue
       // Staged since the key was taken, git's index names another version.
       if (git?.isFiltered(abs) === false && !hasStart(root, abs)) blobs.set(abs, id)
-      else if (mayWrite(abs)) layStart(root, abs)
+      else layWhere(abs, mayWrite, (was) => layStart(root, abs, was))
     }
     writeIndexBlobs(blobs, mayWrite)
     if (attempt > 1) this.found.laidAgain(held.keys())

@@ -13,7 +13,7 @@
 import { keepNote, noteEnded, noteKept } from './kept-notes.js'
 import { tagged } from '../ui/index.js'
 import path from 'node:path'
-import { bothClocksNow, fsClockNow, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
+import { bothClocksNow, fsClockNow, runClockDir, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
 import {
   ArtifactVanishedError,
   type CacheEntry,
@@ -378,7 +378,7 @@ async function runMiss(
     node.config.inputs !== undefined &&
     node.config.exec?.persistent === undefined &&
     inputs.described === undefined
-      ? fsClockNow(args.run.cacheDir ?? path.join(args.run.workspaceRoot, '.vx'))
+      ? fsClockNow(runClockDir(args.run.cacheDir, args.run.workspaceRoot))
       : undefined
   forgetLaid(args.run.cache, args.node.id)
   // An uncached task's dependants judge the hits it folds by what it finds:
@@ -454,7 +454,7 @@ async function runMiss(
   )
     args.run.keepKeyRows?.(hash, inputs.captured)
   if (keyedTasks !== undefined) {
-    m.endedAt = fsClockNow(args.run.cacheDir ?? path.join(args.run.workspaceRoot, '.vx'))
+    m.endedAt = fsClockNow(runClockDir(args.run.cacheDir, args.run.workspaceRoot))
     const described = inputs.described
     keyedTasks.ran(
       args,
@@ -599,7 +599,7 @@ export function prepareKey(args: ExecuteArgs): void {
     return
   const policy = taskPolicy(args)
   if (!policy.cacheable) return
-  const { at, atMs } = bothClocksNow(args.run.cacheDir ?? path.join(args.run.workspaceRoot, '.vx'))
+  const { at, atMs } = bothClocksNow(runClockDir(args.run.cacheDir, args.run.workspaceRoot))
   const listedMs = args.run.gitFilesCache?.droppedAtMs(args.node.projectDir)
   const taken = earlyKey(args, policy).then(async (hash): Promise<PreparedKey> => {
     if (hash !== undefined) return { key: { hash }, at, atMs, early: true }

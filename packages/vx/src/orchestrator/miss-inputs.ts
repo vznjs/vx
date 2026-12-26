@@ -6,7 +6,7 @@
 
 import path from 'node:path'
 import { type TaskInputComponent } from '../cache/index.js'
-import { fsClockNow } from '../memo/index.js'
+import { fsClockNow, runClockDir } from '../memo/index.js'
 import { type TaskInputs } from '../exec/index.js'
 import { isLocalExecutor } from './local-executor.js'
 import type { InputsConfig } from '../config.js'
@@ -60,9 +60,7 @@ export interface PreDescribed {
 
 /** `MissInputs.commandFrom`, taken now. */
 export function commandStart(args: ExecuteArgs, policy: TaskPolicy): number {
-  return policy.cacheable
-    ? fsClockNow(args.run.cacheDir ?? path.join(args.run.workspaceRoot, '.vx'))
-    : 0
+  return policy.cacheable ? fsClockNow(runClockDir(args.run.cacheDir, args.run.workspaceRoot)) : 0
 }
 
 /** Describe the inputs and build the secret mask its rows' names need. */

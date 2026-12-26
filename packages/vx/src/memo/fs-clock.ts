@@ -192,7 +192,7 @@ export function clockDir(cacheDir: string, workspaceRoot: string): string {
 }
 
 /**
- * Where `vx watch` takes the moments it dates source edits by: `.vx`, on the
+ * Where the moments that date source edits are taken: `.vx`, on the
  * sources' own file system, when the cache dir is on another one, whose clock
  * may differ (a Docker Desktop mount, WSL2's `/mnt/c`).
  */
@@ -200,6 +200,20 @@ export function sourceClockDir(cacheDir: string, workspaceRoot: string): string 
   const own = path.join(workspaceRoot, '.vx')
   return otherDevice(cacheDir, own) ? own : cacheDir
 }
+
+/**
+ * `sourceClockDir` for a run, asked before and after every task: the devices
+ * of its folders are looked up once, when its cache dir is there.
+ */
+export function runClockDir(cacheDir: string | undefined, workspaceRoot: string): string {
+  if (cacheDir === undefined) return path.join(workspaceRoot, '.vx')
+  if (asked?.cacheDir === cacheDir && asked.workspaceRoot === workspaceRoot) return asked.dir
+  const dir = sourceClockDir(cacheDir, workspaceRoot)
+  if (existsSync(cacheDir)) asked = { cacheDir, workspaceRoot, dir }
+  return dir
+}
+
+let asked: { cacheDir: string; workspaceRoot: string; dir: string } | undefined
 
 /** The wall clock against one no process sets: taken beside a moment kept for later (`onClockNow`). */
 export const clockOffset = (): number => Date.now() - performance.now()

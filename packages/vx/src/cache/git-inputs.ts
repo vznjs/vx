@@ -48,6 +48,9 @@ import {
   gitignoreRuleOf,
   isInstalledPath,
   lstatOrAbsent,
+  layWhere,
+  replaceSeen,
+  type Seen,
   mayWriteIn,
   notAWorkTree,
   parseCheckAttrOutput,
@@ -4935,9 +4938,7 @@ export function writeIndexBlobs(
   /** Asked right before each write, once git has given its bytes: false leaves the file. */
   mayWrite: (abs: string) => boolean = () => true,
 ): void {
-  eachBlob(files, (b, bytes) => {
-    if (mayWrite(b.abs)) writeIndexBlob(b, bytes)
-  })
+  eachBlob(files, (b, bytes) => layWhere(b.abs, mayWrite, (was) => writeIndexBlob(b, bytes, was)))
 }
 
 /**
@@ -4948,7 +4949,7 @@ export function writeBlobsTo(
   files: ReadonlyMap<string, string>,
   to: (abs: string) => string,
 ): void {
-  eachBlob(files, (b, bytes) => writeIndexBlob({ ...b, abs: to(b.abs) }, bytes))
+  eachBlob(files, (b, bytes) => writeIndexBlob({ ...b, abs: to(b.abs) }, bytes, 'any'))
 }
 
 function eachBlob(
@@ -5369,7 +5370,7 @@ function filteredBlobs(cwd: string, blobs: readonly IndexBlob[]): Uint8Array[] {
  * Beside it and renamed over: a read-only output is replaced, not opened, and
  * a hard link's other name keeps its bytes.
  */
-function writeIndexBlob(b: IndexBlob, bytes: Uint8Array): void {
+function writeIndexBlob(b: IndexBlob, bytes: Uint8Array, was: Seen): boolean {
   // The mode a checkout gives it: the index's, under the umask.
   const want = (b.held.startsWith('100755:') ? 0o777 : 0o666) & ~peekUmask()
   const temp = `${b.abs}.vx-${process.pid}-${Date.now().toString(36)}`
@@ -5384,7 +5385,7 @@ function writeIndexBlob(b: IndexBlob, bytes: Uint8Array): void {
     // Older than any source: dated now, make or `[ out -nt in ]` took git's
     // bytes for the build of an input edited before the run, and they were saved.
     lutimesSync(temp, LAID_DATE_S, LAID_DATE_S)
-    renameSync(temp, b.abs)
+    return replaceSeen(temp, b.abs, was)
   } catch (err) {
     rmSync(temp, { force: true })
     throw err

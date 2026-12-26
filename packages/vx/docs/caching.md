@@ -1062,7 +1062,8 @@ of its second, an even one of two, in both checks): an input changed and changed
 command ran matched its digest again, and its output, built from the
 edit, was filed under the key and restored over the original (item
 1015). That moment is read off the file system's clock (a one-byte write
-to a file the run holds open, unlinked, in the cache dir, `fsClockNow`), not `Date.now()`: Linux
+to a file the run holds open, unlinked, in the cache dir, or in `.vx` where
+that dir is on another disk, `fsClockNow`), not `Date.now()`: Linux
 before 6.13 stamps from its coarse clock, a tick behind, which dated an
 edit in the command's first tick before it. A coarse clock gives a write
 in that moment's own tick the moment itself, whether an upstream's just
@@ -1554,6 +1555,9 @@ from its work, and the next build writes over it. So the last versions
 that vx wrote over of each such file are kept under
 `.vx/cache/committed/overwritten/`: look there for a lost line. It keeps up to
 200 versions, 1 MB of a file, or five where the task writes over 20 committed files.
+
+A line saved in the instant vx lays such a file, before a rebuild or a retry, stays in
+the file: vx looks at the file it takes away, and puts back one it had not seen.
 
 After a run that was killed (`kill -9`, out of memory), what such a file held is kept under
 `.vx/cache/committed/replaced/`, and the next run names it.

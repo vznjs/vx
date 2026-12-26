@@ -43,6 +43,7 @@ import {
   FILE_HASH_RACY_MS,
   FileLooks,
   bothClocksNow,
+  runClockDir,
   FS_CLOCK_TICK_MS,
   LINK_MODE,
   noticeClockStep,
@@ -1605,7 +1606,7 @@ function goneAt(file: string): number {
   }
 }
 
-const clockDirOf = (run: RunContext): string => run.cacheDir ?? path.join(run.workspaceRoot, '.vx')
+const clockDirOf = (run: RunContext): string => runClockDir(run.cacheDir, run.workspaceRoot)
 
 /** How far the disk's clock is ahead of this process's (behind: negative), past a tick and what a coarse stamp hides. */
 function diskAheadMs(run: RunContext): number {

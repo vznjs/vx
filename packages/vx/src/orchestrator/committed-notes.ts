@@ -34,7 +34,15 @@ import path from 'node:path'
 import { type GitFilesCache, indexOids, storedOids, writeBlobsTo } from '../cache/index.js'
 import { stampGrainMs } from '../memo/index.js'
 import { warnOf } from '../report/index.js'
-import { firstThree, LAID_DATE_S, lstatOrAbsent, relPosix, xxh3hex } from '../util/index.js'
+import {
+  firstThree,
+  LAID_DATE_S,
+  lstatOrAbsent,
+  relPosix,
+  replaceSeen,
+  type Seen,
+  xxh3hex,
+} from '../util/index.js'
 import type { ExecuteArgs } from './execute-task.js'
 
 const dirOf = (root: string): string => path.join(root, '.vx', 'cache', 'committed')
@@ -725,14 +733,14 @@ function keepStart(root: string, abs: string): void {
  * Lays the start kept for `abs` over what the task left, dated before every
  * input: `make` judges by file times, and a start written now read as built.
  */
-export function layStart(root: string, abs: string): void {
+export function layStart(root: string, abs: string, was: Seen): boolean {
   const from = copyOf(root, relPosix(root, abs))
   const temp = `${abs}.vx-${process.pid}-${Date.now().toString(36)}`
   try {
     mkdirSync(path.dirname(abs), { recursive: true })
     copyAs(from, temp)
     lutimesSync(temp, LAID_DATE_S, LAID_DATE_S)
-    renameSync(temp, abs)
+    return replaceSeen(temp, abs, was)
   } catch (err) {
     rmSync(temp, { force: true })
     throw err

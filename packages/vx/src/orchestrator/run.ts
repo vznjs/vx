@@ -13,7 +13,7 @@ import {
 } from '../workspace/index.js'
 import { realpathSync } from 'node:fs'
 import path from 'node:path'
-import { fsClockNow } from '../memo/index.js'
+import { fsClockNow, runClockDir } from '../memo/index.js'
 import {
   indexDb,
   Cache,
@@ -1325,7 +1325,7 @@ async function runOnBus(
     // Before any key: what an up-front key answers for from (upstream-inputs.ts).
     const keyedTasks = new KeyedTasks(
       nodes,
-      fsClockNow(cacheDir ?? path.join(workspaceRoot, '.vx')),
+      fsClockNow(runClockDir(cacheDir, workspaceRoot)),
       Date.now(),
       windows,
       workspaceReadsAt(
