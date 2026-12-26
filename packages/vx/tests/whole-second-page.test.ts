@@ -252,3 +252,38 @@ it('a second task that only makes a page executable within its second has it in 
   expect(await build()).toEqual(['cache-hit', 'cache-hit'])
   expect(fs.statSync(path.join(docs, 'cli.js')).mode & 0o777).toBe(0o755)
 })
+
+it("a second task's page dated in the second the first one ended is not in the first one's entry", async () => {
+  const dir = await addProject(root, 'p', {
+    config: `export default { tasks: {
+      lib: { cache: true, exec: { command: 'mkdir -p docs; [ -e docs/lib ] || echo > docs/lib' }, inputs: { files: ['src/lib'] }, outputs: { files: ['docs/**'], clean: false } },
+      page: { cache: true, dependsOn: ['lib'], exec: { command: 'echo > docs/$(cat src/page)' }, inputs: { files: ['src/page'] }, outputs: { files: ['docs/**'] } } } }`,
+    files: { 'src/lib': '0\n', 'src/page': 'old\n', '.gitignore': 'docs\n' },
+  })
+  writeFileSync(
+    path.join(root, '.vx/workspace.ts'),
+    'export default { plugins: [], run: { rules: { exclusiveOutputs: false } } }',
+  )
+  gitIn(root)('add', '-A')
+  gitIn(root)('commit', '-q', '-m', 'fixture')
+  await sameSecond()
+  const build = async (cache: boolean): Promise<void> => {
+    const { ok } = await run({
+      cwd: root,
+      tasks: ['page'],
+      log: quiet,
+      ...(cache ? {} : { cacheFlags: { noCache: true } }),
+    })
+    expect(ok).toBe(true)
+  }
+  await build(false)
+  // The disk dates the first command's end in that second too.
+  const notes = path.join(root, '.vx/cache/kept')
+  for (const f of fs.readdirSync(notes).filter((n) => n.endsWith('.end')))
+    writeFileSync(path.join(notes, f), `${second}\n`)
+  await build(true)
+  rmSync(docs, { recursive: true })
+  writeFileSync(path.join(dir, 'src/page'), 'new\n')
+  await build(true)
+  expect(fs.readdirSync(docs).toSorted()).toEqual(['lib', 'new'])
+})
