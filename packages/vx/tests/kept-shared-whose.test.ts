@@ -542,3 +542,35 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a step between keeps the page of the compiler that a step now away wrote into, and no empty folder',
+  async () => {
+    const js = `js: { exec: { command: 'mkdir -p dist; for f in lib/*; do [ dist/$(basename $f) -nt $f ] || cp $f dist/; done' },
+      inputs: { files: ['lib/**'] }, outputs: { files: ['dist/**'], clean: false }, cache: true }`
+    const types = `build: { dependsOn: ['js'], exec: { command: 'cat src/one > dist/own' },
+      inputs: { files: ['src/one'] }, outputs: { files: ['dist/**'], clean: false }, cache: true }`
+    const banner = `banner: { dependsOn: ['build'], exec: { command: 'cat src/two >> dist/x; mkdir -p dist/gz; cat dist/x > dist/gz/x' },
+      inputs: { files: ['src/two'] }, outputs: { files: ['dist/**'] }, cache: true }`
+    const all = `{ ${js}, ${types}, ${banner} }`
+    await setUp(all)
+    await mkdir(path.join(app, 'lib'))
+    await writeFile(path.join(app, 'lib/x'), 'x0\n')
+    await src('one', 'b0')
+    await src('two', 'c0')
+    const r = await vx(root, ['run', 'packages/app#banner'])
+    expect(r.code, r.text).toBe(0)
+    const config = path.join(app, 'vx.config.mjs')
+    const was = await readFile(config, 'utf8')
+    await writeFile(
+      config,
+      was.replace(all, () => `{ ${js}, ${types} }`),
+    )
+    expect((await vx(root, ['lock'])).code).toBe(0)
+    await src('one', 'b1')
+    const again = await vx(root, ['run', 'packages/app#build', '--force'])
+    expect(again.code, again.text).toBe(0)
+    expect(dist()).toEqual(['own', 'x'])
+  },
+  TIMEOUT,
+)
