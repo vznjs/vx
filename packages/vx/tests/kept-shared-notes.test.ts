@@ -636,20 +636,27 @@ it(
 )
 
 // Each writes its page while the other's command runs.
-for (const cached of [true, false])
+const waits = (n: number, line: string, more: string): string =>
+  `{ dependsOn: ['js'], exec: { command: 'sleep 0.${n}; ${line}; sleep 0.3' }, inputs: { files: ['src/**'] }, ${more} }`
+const all = (ext: string): string => `outputs: { files: ['dist/*.${ext}'] }`
+const pair = (steps: string, js = 'cp src/* dist'): Promise<void> =>
+  setUp(`{ ${steps},
+    js: { exec: { command: 'mkdir -p dist; ${js}' }, inputs: { files: ['src/**'] },
+      outputs: { files: ['dist/**'], clean: false } },
+    build: { dependsOn: ['css', 'min'] } }`)
+
+for (const [how, cached, first] of [
+  ['both cached', true, []],
+  ['one uncached', false, []],
+  ['first run with --no-cache', true, ['--no-cache']],
+] as const)
   it(
-    `two steps side by side after an uncached one that keeps dist are saved, one ${cached ? 'cached' : 'uncached'}`,
+    `two steps side by side after an uncached one that keeps dist are saved, ${how}`,
     async () => {
-      const step = (ext: string, waits: number, cache: boolean): string =>
-        `{ dependsOn: ['js'], exec: { command: 'sleep 0.${waits}; cat src/* > dist/all.${ext}; sleep 0.3' },
-          inputs: { files: ['src/**'] }, outputs: { files: ['dist/*.${ext}'] }, cache: ${cache} }`
-      await setUp(`{
-        js: { exec: { command: 'mkdir -p dist; cp src/* dist' }, inputs: { files: ['src/**'] },
-          outputs: { files: ['dist/**'], clean: false } },
-        css: ${step('css', 1, cached)},
-        min: ${step('min', 2, true)},
-        build: { dependsOn: ['css', 'min'] } }`)
-      await run()
+      await pair(`css: ${waits(1, 'cat src/* > dist/all.css', `${all('css')}, cache: ${cached}`)},
+        min: ${waits(2, 'cat src/* > dist/all.min', `${all('min')}, cache: true`)}`)
+      const r = await vx(root, ['run', 'packages/app#build', ...first])
+      expect(r.code, r.text).toBe(0)
       await src('one', 'v2')
       expect(await run()).not.toContain('changed while it ran')
       expect(await run()).toMatch(cached ? / 2[↓✓]/ : / 1[↓✓]/)
@@ -658,3 +665,48 @@ for (const cached of [true, false])
     },
     TIMEOUT,
   )
+
+// What it read may be the page of the run before, or half of the new one.
+it(
+  'a task that reads the dist two steps fill is not saved while the second writes there',
+  async () => {
+    await pair(`css: ${waits(2, 'cat src/* > dist/all.css', `${all('css')}, cache: true`)},
+      min: ${waits(1, 'cat dist/* > pack', "outputs: { files: ['pack'] }, cache: true")}`)
+    await run()
+    await src('one', 'v2')
+    expect(await run()).toMatch(/app#min: an output of packages\/app#js changed while it ran/)
+  },
+  TIMEOUT,
+)
+
+it(
+  'a step is not saved while the one beside it writes a file of the first step again',
+  async () => {
+    await pair(
+      `css: ${waits(2, 'echo banner >> dist/one', "outputs: { files: ['dist/one'], clean: false }, cache: true")},
+      min: ${waits(1, 'cat dist/one > dist/all.min', `${all('min')}, cache: true`)}`,
+      '[ src/one -ot dist/one ] || cp src/one dist/one',
+    )
+    await run()
+    await src('two', 'v2')
+    expect(await run()).toMatch(/app#min: an output of packages\/app#js changed while it ran/)
+  },
+  TIMEOUT,
+)
+
+it(
+  'a file no step makes goes with the next run when a step in the middle is not cached',
+  async () => {
+    const step = (n: string, more: string): string =>
+      `{ exec: { command: 'mkdir -p dist; cat src/one > dist/${n}' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, ${more} }`
+    await setUp(`{ first: ${step('a', 'cache: true')}, middle: ${step('b', "dependsOn: ['first']")},
+      build: ${step('c', "dependsOn: ['middle'], cache: true")} }`)
+    await run()
+    await run()
+    await writeFile(path.join(app, 'dist/stray'), 'x')
+    await run()
+    expect(dist()).toEqual(['a', 'b', 'c'])
+    expect(await run()).toContain(' 1∅')
+  },
+  TIMEOUT,
+)

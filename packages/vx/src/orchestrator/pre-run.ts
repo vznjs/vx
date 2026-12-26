@@ -2,6 +2,7 @@
 
 import { type OutputStamp, rewrittenYoung } from '../cache/index.js'
 import { lstatOrAbsent } from '../util/index.js'
+import { lastAdded } from './added-notes.js'
 import type { ExecuteArgs } from './execute-task.js'
 
 /**
@@ -23,6 +24,31 @@ export function preRunOf(
   taskId: string,
 ): ReadonlyMap<string, OutputStamp> | undefined {
   return stamps.get(args.run)?.get(taskId)
+}
+
+const added = new WeakMap<object, Map<string, ReadonlySet<string>>>()
+
+/**
+ * After an uncached task's command: which of `files`, under its outputs, a later
+ * task added in a run before and this command left as they were. Only the later
+ * tasks' notes say so: no entry of this one tells them from its own.
+ */
+export function noteAddedBefore(args: ExecuteArgs, files: readonly string[]): void {
+  const pre = preRunOf(args, args.node.id)
+  if (pre === undefined) return
+  const notes = (args.run.overlapping?.get(args.node.id) ?? []).map((a) =>
+    lastAdded(args.run.workspaceRoot, a.id),
+  )
+  const before = files.filter((f) => notes.some((n) => n.has(f)) && liesAs(f, pre.get(f)))
+  if (before.length === 0) return
+  let byTask = added.get(args.run)
+  if (byTask === undefined) added.set(args.run, (byTask = new Map()))
+  byTask.set(args.node.id, new Set(before))
+}
+
+/** What `noteAddedBefore` noted of a task in this run. */
+export function addedBefore(args: ExecuteArgs, taskId: string): ReadonlySet<string> | undefined {
+  return added.get(args.run)?.get(taskId)
 }
 
 /** Whether a file lies as it did before this task's command: another run's page, or an earlier one's. */

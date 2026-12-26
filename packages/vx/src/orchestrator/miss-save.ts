@@ -799,21 +799,16 @@ function thinOutputs(
  * edited or deleted while it ran, as it sees a cached dependency's.
  */
 export async function markWrittenOutputs(
-  a: UnsavedArgs &
-    Pick<SaveMissArgs, 'hash' | 'cache'> & {
-      /** A file it left as the run before did, which a later task adds here: that one's to judge. */
-      readonly added: (file: string) => boolean
-    },
+  a: UnsavedArgs & Pick<SaveMissArgs, 'hash' | 'cache'>,
 ): Promise<{ thin: boolean; files: string[] }> {
   const { outputFiles, wsOutputFiles } = await resolveUnsaved(a)
   markWritten(a, outputFiles, wsOutputFiles)
-  const own = (files: readonly string[]): string[] => files.filter((f) => !a.added(f))
   const stamped = a.cache.memo.stampUnstored?.(
     a.hash,
     a.node.projectDir,
     a.workspaceRoot,
-    statsOf(own(outputFiles)),
-    statsOf(own(wsOutputFiles)),
+    statsOf(outputFiles),
+    statsOf(wsOutputFiles),
     true,
   )
   if (stamped !== undefined) await stamped

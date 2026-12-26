@@ -46,7 +46,7 @@ import {
   taskGlobOf,
 } from '../util/index.js'
 import { warnOf } from '../report/index.js'
-import { leftAsFound } from './pre-run.js'
+import { addedBefore, leftAsFound } from './pre-run.js'
 import { followNote } from './committed-notes.js'
 import { addedAs, followAdded } from './added-notes.js'
 import type { ExecuteArgs } from './execute-task.js'
@@ -733,7 +733,14 @@ export function movedUpstreamOutput(
   ): { by: TaskOutcome; moved: MovedOutput } | undefined => {
     if (keyedTasks !== undefined)
       outputLooks.set(keyedTasks, (outputLooks.get(keyedTasks) ?? 0) + rows.length)
-    let moved = outputMoved(rows, by.node.projectDir, root, node, rewritten)
+    // A task that adds here too writes beside this one: its file, left from a run
+    // before, is no output of `by`. Any other reader may have read it half written.
+    const beside =
+      node.addsToOutputsOf?.includes(by.node.id) === true
+        ? addedBefore(args, by.node.id)
+        : undefined
+    const notIts = (f: string): boolean => rewritten?.has(f) === true || beside?.has(f) === true
+    let moved = outputMoved(rows, by.node.projectDir, root, node, notIts)
     if (moved === undefined && from !== undefined) {
       for (const { file } of swappedSince(
         rows,
@@ -856,8 +863,8 @@ function outputMoved(
   projectDir: string,
   root: string,
   node: TaskNode,
-  /** The files a later task wrote over: that one's stamp judges them. */
-  rewritten?: ReadonlySet<string>,
+  /** The files a later task wrote (its own stamp judges them) or added in a run before. */
+  notIts: (abs: string) => boolean,
 ): MovedOutput | undefined {
   if (rows.length === 0) return undefined
   const claims = claimsOf(node, root)
@@ -866,7 +873,7 @@ function outputMoved(
     if (r.path.endsWith('/')) continue
     const abs = outputPath(r, projectDir, root)
     if ((near || r.path.startsWith(WORKSPACE_OUTPUT_PREFIX)) && claims?.(abs) === true) continue
-    if (rewritten?.has(abs) === true) continue
+    if (notIts(abs)) continue
     if (r.mode !== LINK_MODE && r.ino === undefined) return { file: abs, ctimeOnly: false }
     const s = r.mode === LINK_MODE ? undefined : lstatOrAbsent(abs)
     if (outputHeld(r, abs, s, rows)) continue

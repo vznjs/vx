@@ -1439,8 +1439,7 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
     wsCommitted(abs)
   // A file a dependant's globs name is its addition only when an entry of
   // that dependant holds it as it is: else it may be one an earlier run of
-  // this task left (the store that held its rows lost them). An uncached
-  // dependant has no entries; its globs alone say.
+  // this task left (the store that held its rows lost them).
   const addersHold = addedByEntries(args, false)
   const byGlobs = (abs: string): boolean => named.some((n) => n.holds(abs))
   // An uncached dependant's globs say so of a page this task's last run left too.
@@ -1587,8 +1586,8 @@ export function entriesHold(
 
 /**
  * Whether a file a dependant's globs name is that dependant's addition: an
- * entry of one holds it as it is. An uncached dependant has no entries; its
- * globs alone say. Else the file may be one an earlier run left (an unsaved
+ * entry of one holds it as it is. An uncached dependant has no entries: the
+ * note of its last run says, or without one its globs alone. Else the file may be one an earlier run left (an unsaved
  * run's, a store that lost its rows): a stray.
  */
 function addedByEntries(
@@ -1599,8 +1598,19 @@ function addedByEntries(
   const adders = args.run.overlapping?.get(args.node.id) ?? []
   // None known (outside the run and unmarked): `unknown` says.
   if (adders.length === 0) return () => unknown
-  if (adders.some((a) => a.config.cache !== true)) return () => true
-  const holds = adders.map((a) => entriesHold(args, a, asIs))
+  const holds: ((abs: string) => boolean)[] = []
+  for (const a of adders) {
+    if (a.config.cache === true) {
+      holds.push(entriesHold(args, a, asIs))
+      continue
+    }
+    // Its tool's record may name a file its note does not: cleared in part, that is never
+    // written again. One that clears first writes all of them anew.
+    if (keepsOutputs(a, args.run.cleanOutputs)) return () => true
+    const last = lastAdded(args.run.workspaceRoot, a.id)
+    if (last.size === 0) return () => true
+    holds.push((abs) => last.has(abs))
+  }
   return (abs) => holds.some((h) => h(abs))
 }
 
@@ -1620,17 +1630,13 @@ export function heldByAdders(args: ExecuteArgs): ((abs: string) => boolean) | un
 
 /**
  * Whether a file an entry of a task adding to this one's outputs names lies as
- * it did before the command (git, a stash or a restore laid it since). For an
- * uncached task, what the note of an uncached one names too.
+ * it did before the command (git, a stash or a restore laid it since).
  */
-export function leftForAdders(args: ExecuteArgs, uncached = false): (abs: string) => boolean {
+export function leftForAdders(args: ExecuteArgs): (abs: string) => boolean {
   const pre = preRunOf(args, args.node.id)
-  const names = (args.run.overlapping?.get(args.node.id) ?? []).flatMap((a) => {
-    if (a.config.cache === true) return [entriesHold(args, a, false)]
-    if (!uncached) return []
-    const last = lastAdded(args.run.workspaceRoot, a.id)
-    return [(abs: string) => last.has(abs)]
-  })
+  const names = (args.run.overlapping?.get(args.node.id) ?? [])
+    .filter((a) => a.config.cache === true)
+    .map((a) => entriesHold(args, a, false))
   if (pre === undefined || names.length === 0) return () => false
   return (abs) => liesAs(abs, pre.get(abs)) && names.some((holds) => holds(abs))
 }
