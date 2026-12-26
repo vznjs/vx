@@ -710,3 +710,37 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'what a step not cached made on another machine stays when the step before it runs alone',
+  async () => {
+    const step = (line: string, more: string): string =>
+      `{ exec: { command: 'mkdir -p dist; ${line}' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, ${more} }`
+    await setUp(`{ first: ${step('echo > dist/a', 'cache: true')},
+      build: ${step('if [ -e far ]; then echo > dist/new; else echo > dist/old; fi', "dependsOn: ['first']")} }`)
+    await run()
+    await writeFile(path.join(app, 'far'), '')
+    await writeFile(
+      path.join(root, '.vx/elsewhere.mjs'),
+      `import { definePlugin } from '${path.resolve(import.meta.dir, '../src/index.ts')}'
+export default definePlugin({ dir: '${root}', dirname: '${root}' }, { executor: () => ({
+  name: 'elsewhere',
+  async execute(req) {
+    const p = Bun.spawn(['sh', '-c', req.command], { cwd: req.cwd, env: req.env, stdout: 'ignore' })
+    return { exitCode: await p.exited, durationMs: 1, stdout: '', stderr: '', violations: [] }
+  },
+}) })`,
+    )
+    await writeFile(
+      path.join(root, '.vx/workspace.mjs'),
+      `import elsewhere from './elsewhere.mjs'
+export default { plugins: [elsewhere], run: { rules: { exclusiveOutputs: false } } }`,
+    )
+    await run()
+    expect(dist()).toContain('new')
+    const alone = await vx(root, ['run', 'packages/app#first'])
+    expect(alone.code, alone.text).toBe(0)
+    expect(dist()).toContain('new')
+  },
+  TIMEOUT,
+)

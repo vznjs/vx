@@ -1,7 +1,7 @@
 // Which files the last run of a task left in outputs it shares with the tasks
 // before it: a run that saved no entry has no other list of them.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { lstatOrAbsent, xxh3hex } from '../util/index.js'
 import { stampGrainMs } from '../memo/index.js'
@@ -37,6 +37,16 @@ export function lastAdded(root: string, taskId: string): ReadonlyMap<string, str
     return new Map()
   }
 }
+
+const elsewhereOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.elsewhere`
+
+/** Another machine ran the task: what it sent is in no note here, and `lastAdded` is an older run's. */
+export function noteElsewhere(root: string, taskId: string): void {
+  writeNote(elsewhereOf(root, taskId), [])
+}
+
+export const ranElsewhere = (root: string, taskId: string): boolean =>
+  existsSync(elsewhereOf(root, taskId))
 
 const unknownOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.unknown`
 
@@ -111,6 +121,11 @@ export function noteAddedFiles(
 ): void {
   const rows = [...files].map(([abs, id]) => [path.relative(root, abs), id])
   writeNote(addedOf(root, taskId), [JSON.stringify(rows)])
+}
+
+/** The task ran here: its note is its last run's again. */
+export function noteHere(root: string, taskId: string): void {
+  rmSync(elsewhereOf(root, taskId), { force: true })
 }
 
 /** After vx dated files anew, each by how it was before (`addedAs`): the task's note of them goes along. */

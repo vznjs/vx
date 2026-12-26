@@ -72,7 +72,7 @@ import {
   noteWiped,
   noteGone,
 } from './committed-notes.js'
-import { addedAs, lastAdded, lastUnknown } from './added-notes.js'
+import { addedAs, lastAdded, lastUnknown, ranElsewhere } from './added-notes.js'
 import { liesAs, preRunOf } from './pre-run.js'
 import {
   doubtedOwn,
@@ -1608,7 +1608,7 @@ function addedByEntries(
     // written again. One that clears first writes all of them anew.
     if (keepsOutputs(a, args.run.cleanOutputs)) return () => true
     const last = lastAdded(args.run.workspaceRoot, a.id)
-    if (last.size === 0) return () => true
+    if (last.size === 0 || ranElsewhere(args.run.workspaceRoot, a.id)) return () => true
     holds.push((abs) => last.has(abs))
   }
   return (abs) => holds.some((h) => h(abs))
