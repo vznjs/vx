@@ -120,6 +120,8 @@ import {
 } from './committed-notes.js'
 import type { ExecuteArgs } from './execute-task.js'
 import {
+  noteTook,
+  dropTook,
   addedAs,
   lastAdded,
   addedMayGo,
@@ -127,6 +129,11 @@ import {
   noteAddedFiles,
   lastLaid,
   lastTheirs,
+  lastTook,
+  noteOver,
+  writesOver,
+  lastStamped,
+  noteStamped,
   noteLaid,
   lastMade,
   noteAlone,
@@ -166,6 +173,7 @@ import {
   heldByAwayAdders,
   splitOff,
   leftForAdders,
+  addedLater,
   ownLeftovers,
   sweptAway,
   upstreamHeld,
@@ -188,6 +196,7 @@ import {
   leftHalfWay,
   noteGlobs,
   noteMixed,
+  noteStartsClean,
   noteOwnFiles,
   dropOwnNotes,
   cachedBefore,
@@ -510,6 +519,7 @@ export class OutputGuard {
         // tells of the last build's, and it would write only what changed.
         (held?.size ?? 0) === 0 &&
         !leftHalfWay(args) &&
+        !this.owesClean &&
         !(this.fileGone() && !((await this.strayRecord(held)) && (await this.recordStays()))) &&
         // All there is since `rm -rf dist` a failed build made: its record may name pages it never wrote.
         !(alone && wipedSince(args.run.workspaceRoot, node.id)) &&
@@ -1214,6 +1224,8 @@ export class OutputGuard {
     // One that keeps its outputs too: a run of it that saves nothing leaves no entry
     // that names its pages, and the next hit left them there.
     // Nothing is noted of a step whose first run is in doubt: the next one is judged as a first too.
+    if (this.policy.keepOutputs) await this.noteWrittenOver()
+    if (this.policy.additive) await this.noteStamps(wrote, foundAt)
     if (this.policy.additive && !(await this.doubtFirst()))
       await this.noteAdded(wrote, (f) => foundAt.has(f))
     if (!this.policy.keepOutputs) {
@@ -1229,6 +1241,8 @@ export class OutputGuard {
     } catch {
       return // The save refuses such outputs in its own words; a failed run keeps its own exit.
     }
+    // A tool that writes into every file it finds takes no page of a later task over.
+    now = now.filter((f) => !this.over.has(f))
     const made = now.filter(wrote)
     // Kept, with nothing noted: its own too, but for what only a dependant writes, one
     // whose outputs name nothing this command wrote (`dist/*.html` beside pages in `.js`).
@@ -1258,6 +1272,54 @@ export class OutputGuard {
   private madeBefore: Made | undefined
   /** One this task wrote into and a task above may have made (`clearEarlierRun`). */
   private anyones: string | undefined
+  /** The later tasks' pages this command wrote into (`noteWrittenOver`), and what it ran without. */
+  private over: ReadonlySet<string> = new Set()
+  private ranWithout: readonly string[] = []
+
+  /**
+   * After a keeper's command: where it wrote into a page a later task made, that page may be this
+   * one's by now (moved here in a script no command line tells of) or that one's still (a banner on
+   * every file it finds). Its next run with that task starts clean, and from then on each runs without them
+   * (`clearAway`): what lies there after it is its own. Till it made such a page itself.
+   */
+  private async noteWrittenOver(): Promise<void> {
+    const { args } = this
+    const { node, run } = args
+    const pre = preRunOf(args, node.id)
+    if (pre === undefined || !run.overlapping?.has(node.id)) return
+    if (this.ranWithout.some((f) => heldStat(f) !== undefined))
+      noteOver(run.workspaceRoot, node.id, undefined)
+    else if (this.owesClean) noteOver(run.workspaceRoot, node.id, 'known')
+    let now: string[]
+    try {
+      now = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
+    } catch {
+      return // As in `noteOwn`.
+    }
+    const theirs = addedLater(args, this.madeBefore ?? null)
+    this.over = new Set(now.filter((f) => pre.has(f) && !liesAs(f, pre.get(f)) && theirs(f)))
+    if (this.over.size === 0) return
+    noteOver(run.workspaceRoot, node.id, 'new')
+  }
+
+  private wroteInto(page: string): string {
+    const rel = relPosix(this.args.run.workspaceRoot, page)
+    return `it wrote into ${rel}, which a task after it made: its next run with that task goes without it`
+  }
+
+  /** Whether this run is to tell whose the pages are: each task whose pages they may be comes after it. */
+  private get owesClean(): boolean {
+    return (this.owes ??=
+      this.wroteOver === 'new' &&
+      !(this.args.node.outsideAdders ?? []).some((a) => a.config.cache === true))
+  }
+  private owes: boolean | undefined
+  private wroteOverBefore: { is: ReturnType<typeof writesOver> } | undefined
+  private get wroteOver(): ReturnType<typeof writesOver> {
+    const { run, node } = this.args
+    if (run.overlapping?.has(node.id) !== true) return undefined
+    return (this.wroteOverBefore ??= { is: writesOver(run.workspaceRoot, node.id) }).is
+  }
 
   /** Files of another machine that came after the command: the note is taken once they are here. */
   async noteLanded(): Promise<void> {
@@ -1321,6 +1383,7 @@ export class OutputGuard {
     const own = new Set(
       now.filter((f) => {
         // One it found and wrote again too, whoever made it: a page too many beats one lost.
+        if (this.over.has(f)) return false
         return last?.made.has(f) === true || !liesAs(f, pre.get(f))
       }),
     )
@@ -1389,6 +1452,16 @@ export class OutputGuard {
       if ((own && wrote(f)) || (was !== undefined && sameAdded(was, f, st)) || killed)
         added.set(f, addedAs(f, st, was))
     }
+    const took = this.tookFromAbove()
+    noteTook(run.workspaceRoot, node.id, took)
+    // Its next run starts clean, and what it made of these is gone: only that step's command,
+    // told that it is not done, writes them again.
+    if (!this.policy.keepOutputs && lastTook(run.workspaceRoot, node.id).size > 0)
+      for (const id of node.addsToOutputsOf ?? []) {
+        const up = run.laterWriters?.node(id)
+        if (up !== undefined && up.config.cache !== true && keepsOutputs(up, run.cleanOutputs))
+          noteStartsClean(this.args, up, true, 'took')
+      }
     const namedBefore = allNamed(run.workspaceRoot, node.id)
     noteAddedFiles(run.workspaceRoot, node.id, added)
     noteHere(run.workspaceRoot, node.id)
@@ -1411,6 +1484,54 @@ export class OutputGuard {
       rewrote:
         rows.length > 0 && (was?.rewrote === true || was?.running === true || files.some(wrote)),
     })
+  }
+
+  private async noteStamps(
+    wrote: (f: string) => boolean,
+    found: { has(f: string): boolean },
+  ): Promise<void> {
+    const { run, node } = this.args
+    if (!isLocalExecutor(this.args.executor)) return
+    const before = lastStamped(run.workspaceRoot, node.id)
+    let now: string[]
+    try {
+      now = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
+    } catch {
+      return // As in `noteOwn`.
+    }
+    const stamped = new Map<string, string>()
+    for (const f of now) {
+      const st = found.has(f) ? heldStat(f) : undefined
+      if (st === undefined) continue
+      // With its bytes: a run that saves nothing dates it back after this.
+      const was = before.get(f)
+      if (wrote(f) || (was !== undefined && holdsBytesOf(was, f)))
+        stamped.set(f, addedAs(f, st, was, true))
+    }
+    noteStamped(run.workspaceRoot, node.id, stamped)
+  }
+
+  /** It ran from nothing and made its files: one a later task removed before, and that is not there, it makes no more. */
+  private tookNoMore(): void {
+    const { run, node } = this.args
+    const pre = preRunOf(this.args, node.id)
+    if (pre === undefined || [...pre.keys()].some((f) => !this.committed(f))) return
+    const names = globsHold(node.projectDir, run.workspaceRoot, node.config.outputs)
+    for (const a of run.overlapping?.get(node.id) ?? []) dropTook(run.workspaceRoot, a.id, names)
+  }
+
+  /** What an uncached task above that keeps its outputs made, and this command removed. */
+  private tookFromAbove(): string[] {
+    const { run, node } = this.args
+    const found = [...(this.stampedBefore?.keys() ?? []), ...(this.wsStampedBefore?.keys() ?? [])]
+    const gone = found.filter((f) => heldStat(f) === undefined)
+    if (gone.length === 0) return gone
+    const made = (node.addsToOutputsOf ?? []).flatMap((id) => {
+      const up = run.laterWriters?.node(id)
+      if (up === undefined || up.config.cache === true) return []
+      return [lastLaid(run.workspaceRoot, id), lastMade(run.workspaceRoot, id)?.made]
+    })
+    return gone.filter((f) => made.some((files) => files?.has(f) === true))
   }
 
   private outputsNow(): Promise<string[]> | [] {
@@ -1806,6 +1927,7 @@ export class OutputGuard {
           this.args,
           some.map((g) => String(g.ws) + g.glob),
         )
+      if (some.length > 0) this.tookNoMore()
     }
     const { starts } = this
     if (starts === undefined || starts.size + this.passedBy.size === 0) return this.unwatch()
@@ -2025,6 +2147,7 @@ export class OutputGuard {
       this.moved !== undefined ||
       this.leftLying() !== undefined ||
       this.forHit?.left === true ||
+      this.over.size > 0 ||
       // Nothing tells whose one of them is, maybe of a source that is gone: till they are deleted.
       this.anyones !== undefined ||
       this.unsure !== undefined
@@ -2410,17 +2533,20 @@ export class OutputGuard {
    * Before a cached keeper's first attempt: removes the pages of a task that added here and is
    * out of the config now (on this branch). Kept, its entry would hold them, and lay them old
    * over that task's; left out of it, pages this command makes itself by now would be missing.
+   * Of one that writes into a later task's pages, those too: that task makes them again.
    */
   private async clearAway(): Promise<void> {
     const { args, cleanArgs, wsCleanArgs } = this
     const { node, run } = args
-    if (node.config.cache !== true) return
-    const away = heldByAwayAdders(args)
-    if (away === undefined) return
+    const away = node.config.cache === true ? heldByAwayAdders(args) : undefined
+    const later =
+      this.wroteOver === 'known' || this.owesClean ? addedLater(args, undefined, true) : undefined
+    if (away === undefined && later === undefined) return
     const own = keptAsOwn(args, node)
     // One that adds to others finds theirs too, which that task may have written again.
     const above = upstreamOwns(args)
-    const theirs = (f: string): boolean => !own(f) && above?.(f) !== true && away(f)
+    const theirs = (f: string): boolean =>
+      later?.(f) === true || (!own(f) && above?.(f) !== true && away?.(f) === true)
     const files = (await this.outputsNow()).filter((f) => !cleanArgs.committed(f) && theirs(f))
     const wsFiles = (await this.wsOutputsNow()).filter(
       (f) => !wsCleanArgs.committed(f) && theirs(f),
@@ -2428,6 +2554,7 @@ export class OutputGuard {
     if (files.length + wsFiles.length === 0) return
     // First: a run stopped half way has taken some.
     noteTakenFrom(args, [...files, ...wsFiles])
+    if (later !== undefined) this.ranWithout = [...files, ...wsFiles].filter(later)
     const keep = upstreamFolders(args)
     const rels = files.map((f) => relPosix(node.projectDir, f))
     const wsRels = wsFiles.map((f) => relPosix(run.workspaceRoot, f))
@@ -2572,6 +2699,7 @@ export class OutputGuard {
       // Git's versions went back (`prepare`).
       (held?.size ?? 0) === 0 &&
       !leftHalfWay(args) &&
+      !this.owesClean &&
       !additionsTaken(args) &&
       !(node.config.cache === true ? this.partGone() : await this.halfGone()) &&
       !(await this.cutShort())
@@ -2627,6 +2755,12 @@ export class OutputGuard {
       return [{ made: (f) => left?.has(f) ?? holds(f), unknown }]
     })
     const madeAbove = (f: string): boolean => keepers.some((k) => k.made(f))
+    // One this task noted as its own, written since (a dependant's stamp), but by none above.
+    const below = (run.overlapping?.get(node.id) ?? [])
+      .filter((a) => a.config.cache === true)
+      .map((a) => entriesHold(args, a))
+    const stamped = (f: string): boolean =>
+      mayGo && noted.has(f) && (unsure?.(f) === true || below.some((left) => left(f)))
     // Nobody knows who made it: gone, it may be lost, and with it kept no entry is made.
     const anyones = (f: string): boolean =>
       unsure?.(f) === true &&
@@ -2642,7 +2776,7 @@ export class OutputGuard {
       return (
         upstreams(f) &&
         !(unsure?.(f) === true && mine(f)) &&
-        !((named(f) || added(f)) && above?.(f) === true)
+        !((named(f) || added(f) || stamped(f)) && above?.(f) === true)
       )
     }
     // Cleared in part, a tool's state file stays and tells of files that went.
@@ -2781,6 +2915,7 @@ export class OutputGuard {
       )
     }
     const mine: OwnOutputs = {}
+    for (const f of this.over) return this.unsaved(this.wroteInto(f))
     // One that keeps its folder finds what a dependant added there last time:
     // the dependant's, or a hit put it back after its source was gone.
     const theirs =
@@ -2864,6 +2999,14 @@ export class OutputGuard {
     }
     const folder = this.folderChanged(mine, isOwn)
     if (folder !== undefined) return this.unsaved(folder)
+    // Once it is one step with those above it, all it leaves is in its own hands.
+    const took = this.policy.additive
+      ? lastTook(this.args.run.workspaceRoot, this.args.node.id).values().next().value
+      : undefined
+    if (took !== undefined)
+      return this.unsaved(
+        `an earlier run of it removed ${relPosix(this.args.run.workspaceRoot, took)}, which a task before it made and no hit takes away: once it makes that no more, delete the outputs of both to save`,
+      )
     // Saved without it, the entry would hold too little: a hit over a wiped
     // tree restored none of it, green (2026-12-03).
     await this.doubtFirst()
@@ -2940,6 +3083,12 @@ export class OutputGuard {
       gitLeftAlone(this.args.run.workspaceRoot, this.args.node.id)
     const file = this.edited ?? this.late ?? this.moved
     if (file === undefined) {
+      for (const f of this.over) {
+        warnOf(this.args.log)(
+          `[vx] ${this.args.node.id}: ${this.wroteInto(f)}, and nothing built on it is saved`,
+        )
+        return false
+      }
       const doubted = this.anyones ?? this.unsure ?? this.stillAnyones()
       if (doubted === undefined) return true
       warnOf(this.args.log)(

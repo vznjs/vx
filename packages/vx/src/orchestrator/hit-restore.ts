@@ -86,6 +86,9 @@ import {
   lastTheirs,
   noteAdder,
   laidBeside,
+  type Made,
+  laidLast,
+  lastStamped,
   noteLaidBeside,
   noteTheirs,
   lastLaid,
@@ -358,6 +361,9 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
               wsRels: new Set(actualWsAbs.map((p) => relPosix(args.run.workspaceRoot, p))),
             },
           )
+          let above: ReturnType<typeof madeAbove> | null = null
+          const spares = (abs: string): boolean =>
+            (above === null ? (above = madeAbove(args)) : above)?.(abs) === true
           const mayGo = joined(
             left,
             strays(
@@ -370,11 +376,11 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
                 rels: projExpected.map((e) => e.path),
                 wsRels: wsExpected.map((e) => e.path),
               },
+              false,
+              spares,
             ),
           )
-          const some = mayGo.rels.length + mayGo.wsRels.length > 0
-          const spared = some ? madeAbove(args) : undefined
-          const goes = (root: string) => (r: string) => spared?.(path.join(root, r)) !== true
+          const goes = (root: string) => (r: string) => !spares(path.join(root, r))
           const all = {
             rels: mayGo.rels.filter(goes(node.projectDir)),
             wsRels: mayGo.wsRels.filter(goes(args.run.workspaceRoot)),
@@ -1659,9 +1665,9 @@ export function takesFromAbove(args: ExecuteArgs, hash: string, hit: CacheEntry)
     ...wsRels.map((r) => path.join(root, r)),
   ])
   // Those of a run that saved nothing (`--no-cache`) are in no entry.
-  const noted = [...lastAdded(root, node.id)].flatMap(([f, was]) => {
+  const noted = [...lastAdded(root, node.id), ...lastStamped(root, node.id)].flatMap(([f, was]) => {
     const st = held.has(f) ? undefined : heldStat(f)
-    return st !== undefined && sameAdded(was, f, st) ? [f] : []
+    return st !== undefined && (sameAdded(was, f, st) || holdsBytesOf(was, f)) ? [f] : []
   })
   const laidAbove = upstreamRows(args)
   const byGit = [node.projectDir, root].map((at) => committedFiles(run.gitFilesCache, at))
@@ -1739,7 +1745,13 @@ function madeAbove(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
     const named = entriesHold(args, node, false, own)
     const added = lastAdded(root, node.id)
     const laid = lastLaid(root, id)
+    const stamps = lastStamped(root, node.id)
     const beside = lastTheirs(root, node.id)
+    // Of a run that saved nothing, no entry names it.
+    const stamped = (f: string): boolean => {
+      const was = stamps.get(f)
+      return was !== undefined && heldStat(f) !== undefined && holdsBytesOf(was, f)
+    }
     // One this task wrote again (a banner) is that one's still where its note says so, and one
     // that lay beside this task's own when it last ran, unwritten since.
     const left = (f: string): boolean => {
@@ -1753,7 +1765,8 @@ function madeAbove(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
     }
     return [
       (f: string) =>
-        (last.made.has(f) || last.unknown.has(f)) && ((!added.has(f) && !named(f)) || left(f)),
+        (last.made.has(f) || last.unknown.has(f)) &&
+        ((!added.has(f) && !named(f) && !stamped(f)) || left(f)),
     ]
   })
   return above.length === 0 ? undefined : (abs) => above.some((made) => made(abs))
@@ -1961,6 +1974,57 @@ export function leftForAdders(args: ExecuteArgs): (abs: string) => boolean {
   return (abs) => liesAs(abs, pre.get(abs)) && names.some((holds) => holds(abs))
 }
 
+/**
+ * Whether a later task added a file of this one's outputs, by
+ * an entry of that one and none, nor a note, of this one's or a step's above. Not once either
+ * has another command: the page may have moved from the one to the other. `inRun`: only of the
+ * later tasks that run after this one now.
+ */
+export function addedLater(
+  args: ExecuteArgs,
+  /** What an uncached one is known to have made before its command. */
+  before: Made | null = lastMade(args.run.workspaceRoot, args.node.id) ?? null,
+  inRun = false,
+): (abs: string) => boolean {
+  const { node, run } = args
+  const { cache, workspaceRoot: root } = run
+  const now = ({ config }: TaskNode) => {
+    const command = config.exec?.command
+    return (h: string): boolean => entryCommand(cache, h) === command
+  }
+  const names = (run.overlapping?.get(node.id) ?? [])
+    .filter((a) => a.config.cache === true)
+    .filter((a) => !inRun || node.outsideAdders?.includes(a) !== true)
+    .map((a) => entriesHold(args, a, false, now(a)))
+  if (names.length === 0) return () => false
+  if (node.config.cache === true) {
+    const last = laidLast(root, node.id, taskEntryHashes(cache, node.id))
+    if (last !== undefined && !now(node)(last)) return () => false
+  }
+  const cached = node.config.cache === true
+  // With no note of all it made, one may be its own.
+  if (!cached && (before === null || before.running || before.unknown.size > 0)) return () => false
+  const laid = lastLaid(root, node.id)
+  const ours = cached
+    ? keptAsOwn(args, node)
+    : (f: string): boolean => before?.made.has(f) === true || laid.has(f)
+  const above = madeByStepsAbove(args)
+  return (abs) => names.some((holds) => holds(abs)) && !ours(abs) && !above(abs)
+}
+
+/** Whether a step above made a file this task finds: no later one's page, though one wrote it again. */
+function madeByStepsAbove(args: ExecuteArgs): (abs: string) => boolean {
+  const { node, run } = args
+  const rows = upstreamRows(args)
+  const steps = (node.addsToOutputsOf ?? []).map((id) => ({
+    found: preRunOf(args, id),
+    laid: lastLaid(run.workspaceRoot, id),
+  }))
+  return (abs) =>
+    rows?.(abs) === true ||
+    steps.some(({ found, laid }) => laid.has(abs) || found?.has(abs) === false)
+}
+
 /** An entry's rows are the task's own files, in another repository too. */
 function noteHeld(args: ExecuteArgs, rows: readonly { path: string }[]): void {
   const { files = [], workspaceFiles = [] } = args.node.config.outputs ?? {}
@@ -2012,8 +2076,9 @@ export function globsHold(
 /**
  * An additive hit's found files that neither this entry nor an upstream
  * holds (`upstreamHeld`): an unsaved earlier run's, which no run of this
- * key writes. Empty when the upstreams' files cannot be told. Where the hit
- * `lays` its entry, one another entry of this task names goes too, though a
+ * key writes. Empty when the upstreams' files cannot be told. One another
+ * entry of this task names (where the hit does not `lay` its own, only the
+ * entry laid here before it) goes too, though a
  * dependant wrote it again since: its source is gone, or the entry would
  * hold it.
  */
@@ -2028,7 +2093,12 @@ function strays(
   if (found.rels.length + found.wsRels.length === 0) return none
   const upstream = heldFor(args)?.kept
   if (upstream === undefined) return none
-  const once = lays ? entriesHold(args, args.node, false) : () => false
+  // Laid already, only one that the entry before this one here holds: an older one's may be the
+  // dependant's by now, which would lay it again after each hit.
+  const last = lays
+    ? undefined
+    : laidLast(args.run.workspaceRoot, args.node.id, taskEntryHashes(args.run.cache, args.node.id))
+  const once = entriesHold(args, args.node, false, (h) => lays || h === last)
   const left = heldFor(args)?.left
   const added = addedLast(args)
   const above = notUpstreams(args)

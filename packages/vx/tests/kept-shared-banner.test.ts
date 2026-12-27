@@ -1,0 +1,130 @@
+// A step that writes into the pages a later one made (a banner on every file it finds).
+import { readFile, rm, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { expect, it } from 'bun:test'
+import { build, gz, js, start } from './helpers/joined-steps.js'
+import { app, dist, removeEach, TIMEOUT } from './helpers/kept-shared-dist.js'
+
+removeEach()
+
+const kept = (task: string): string =>
+  task.replace("outputs: { files: ['dist/**'] }", "outputs: { files: ['dist/**'], clean: false }")
+const list = (name: string, names: string): Promise<void> =>
+  writeFile(path.join(app, 'src', name), names)
+
+/** `js` writes a banner into every page it finds, as `src/js.sh` tells; `gz` minifies as `src/gz.sh` does. */
+const banner = 'for f in dist/*; do grep -q made $f || echo made >> $f; done'
+const scripted = (cached: boolean): string => {
+  const of = (task: string, files: string): string => task.replace("'src/**'", files)
+  return `${of(js('sh src/js.sh', cached), "'src/js.sh'")}, ${of(gz('sh src/gz.sh'), "'src/gz.sh', 'src/list'")}`
+}
+const script = (name: string, text: string): Promise<void> =>
+  writeFile(path.join(app, 'src', name), `${text}\n`)
+
+it.each([true, false])(
+  'a page the step before put a banner on may move to it (that step cached: %p)',
+  async (cached) => {
+    await start(scripted(cached))
+    await list('list', '')
+    const first = `mkdir -p dist; cp lib/x dist/a; ${banner}`
+    await script('js.sh', first)
+    await script('gz.sh', 'cp lib/x dist/a.min; echo t > dist/t')
+    await build('gz')
+    for (const edit of ['# 1', '# 2', '# 3']) {
+      await script('js.sh', `${first} ${edit}`)
+      await build('gz')
+      expect(await dist()).toEqual(['a', 'a.min', 't'])
+    }
+    await script('js.sh', `mkdir -p dist; cp lib/x dist/a.min; ${first}`)
+    await script('gz.sh', 'echo t > dist/t')
+    for (let i = 0; i < 2; i++) {
+      await build('gz')
+      expect(await dist()).toEqual(['a', 'a.min', 't'])
+      await rm(path.join(app, 'dist'), { recursive: true })
+    }
+  },
+  TIMEOUT,
+)
+
+it.each([true, false])(
+  'an old page goes though both steps changed at once (first step cached: %p)',
+  async (cached) => {
+    await start(scripted(cached))
+    const first = `mkdir -p dist; cp lib/x dist/a; ${banner}`
+    await script('js.sh', first)
+    await script('gz.sh', 'for f in $(cat src/list); do echo $f > dist/$f.min; done')
+    await list('list', 'x y')
+    await build('gz')
+    await script('js.sh', `${first} # 1`)
+    await list('list', 'x')
+    // Whose y.min is by now shows in the second run.
+    await build('gz')
+    for (let i = 0; i < 2; i++) {
+      await build('gz')
+      expect(await dist()).toEqual(['a', 'x.min'])
+      await rm(path.join(app, 'dist'), { recursive: true })
+    }
+  },
+  TIMEOUT,
+)
+
+it.each([true, false])(
+  'what is built on a page nobody can tell the maker of is not saved (first step cached: %p)',
+  async (cached) => {
+    const pack = `pack: { dependsOn: ['js', 'gz'], exec: { command: 'mkdir -p out; ls dist > out/list' },
+      inputs: { files: ['src/none'] }, outputs: { files: ['out/**'] }, cache: true }`
+    await start(`${scripted(cached)}, ${pack}`)
+    const first = `mkdir -p dist; cp lib/x dist/a; ${banner}`
+    await script('js.sh', first)
+    await script('gz.sh', 'for f in $(cat src/list); do echo $f > dist/$f.min; done')
+    await list('list', 'x y')
+    await build('pack')
+    await script('js.sh', `${first} # 1`)
+    await list('list', 'x')
+    await build('pack')
+    await build('pack')
+    expect(await readFile(path.join(app, 'out/list'), 'utf8')).toBe('a\nx.min\n')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a later step that keeps its outputs is saved once it removed a page with a banner',
+  async () => {
+    await start(kept(scripted(true)))
+    const first = `mkdir -p dist; cp lib/x dist/a; ${banner}`
+    await script('js.sh', first)
+    await script(
+      'gz.sh',
+      'for f in dist/*.min; do grep -q $(basename $f .min) src/list || rm -f $f; done; for f in $(cat src/list); do echo $f > dist/$f.min; done',
+    )
+    await list('list', 'x y')
+    await build('gz')
+    await script('js.sh', `${first} # 1`)
+    await build('gz')
+    await list('list', 'x')
+    await build('gz')
+    await build('gz')
+    expect(await build('gz')).toContain('up-to-date')
+    expect(await dist()).toEqual(['a', 'x.min'])
+  },
+  TIMEOUT,
+)
+
+it.each([true, false])(
+  "a banner step run alone leaves the later step's pages (cached: %p)",
+  async (cached) => {
+    await start(scripted(cached))
+    const first = `mkdir -p dist; cp lib/x dist/a; ${banner}`
+    await script('js.sh', first)
+    await script('gz.sh', 'echo m > dist/a.min')
+    await list('list', '')
+    await build('gz')
+    for (const edit of ['# 1', '# 2', '# 3']) {
+      await script('js.sh', `${first} ${edit}`)
+      await build('js')
+      expect(await dist()).toEqual(['a', 'a.min'])
+    }
+  },
+  TIMEOUT,
+)

@@ -98,6 +98,67 @@ function writeFiles(root: string, note: string, files: ReadonlyMap<string, strin
   writeNote(note, [JSON.stringify(rows)])
 }
 
+const tookOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.took`
+
+/**
+ * The files of an uncached task above that this one removed in an earlier run here, gone
+ * still: the tool that made them may not write them again, so a run that finds nothing to
+ * remove tells nothing. Till that task ran from nothing (`dropTook`).
+ */
+export function lastTook(root: string, taskId: string): ReadonlySet<string> {
+  const took = filesOf(root, tookOf(root, taskId)).keys()
+  return new Set([...took].filter((f) => lstatOrAbsent(f) === undefined))
+}
+
+export function noteTook(root: string, taskId: string, files: readonly string[]): void {
+  const before = lastTook(root, taskId)
+  if (files.length === 0 && before.size === 0 && !existsSync(tookOf(root, taskId))) return
+  const took = new Set([...before, ...files])
+  writeFiles(root, tookOf(root, taskId), new Map([...took].map((f) => [f, ''])))
+}
+
+/** A task above made all of its files anew: what `taskId` removed of them before tells nothing now. */
+export function dropTook(root: string, taskId: string, made: (abs: string) => boolean): void {
+  const took = filesOf(root, tookOf(root, taskId))
+  if (took.size === 0) return
+  const others = [...took].filter(([f]) => !made(f))
+  writeFiles(root, tookOf(root, taskId), new Map(others))
+}
+
+const stampedOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.stamped`
+
+/**
+ * The files its last run here found and wrote again (a stamp on another's page), each as it
+ * left it: a run that saves nothing (`--no-cache`) leaves no entry that says so.
+ */
+export function lastStamped(root: string, taskId: string): ReadonlyMap<string, string> {
+  return filesOf(root, stampedOf(root, taskId))
+}
+
+export function noteStamped(root: string, taskId: string, files: ReadonlyMap<string, string>) {
+  if (files.size > 0 || existsSync(stampedOf(root, taskId)))
+    writeFiles(root, stampedOf(root, taskId), files)
+}
+
+const overOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.over`
+
+/**
+ * Whether a step that keeps its outputs wrote into a later task's page where it found one (a
+ * banner): `new` till a run of it that started clean told whose they are.
+ */
+export function writesOver(root: string, taskId: string): 'new' | 'known' | undefined {
+  try {
+    return readFileSync(overOf(root, taskId), 'utf8') === 'new' ? 'new' : 'known'
+  } catch {
+    return undefined
+  }
+}
+
+export function noteOver(root: string, taskId: string, over: 'new' | 'known' | undefined): void {
+  if (over === undefined) dropNote(overOf(root, taskId))
+  else writeNote(overOf(root, taskId), [over])
+}
+
 const addersOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.adders`
 
 /** A task that added to another's outputs here. */
@@ -167,6 +228,17 @@ function besideRows(root: string, taskId: string): [hash: string, steps: string[
 export function laidBeside(root: string, taskId: string, step: string): ReadonlySet<string> {
   const rows = besideRows(root, taskId).filter(([, steps]) => steps.includes(step))
   return new Set(rows.map(([hash]) => hash))
+}
+
+/** Of `entries`, the one of `taskId` saved or laid here last while it shared its outputs with others. */
+export function laidLast(
+  root: string,
+  taskId: string,
+  entries: readonly string[],
+): string | undefined {
+  const known = new Set(entries)
+  // A run that failed or was not saved has a row and no entry.
+  return besideRows(root, taskId).findLast(([hash]) => known.has(hash))?.[0]
 }
 
 export function noteLaidBeside({ node, run }: BesideArgs, hash: string): void {
