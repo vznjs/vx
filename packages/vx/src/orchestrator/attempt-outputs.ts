@@ -130,6 +130,8 @@ import {
   lastLaid,
   lastTheirs,
   lastTook,
+  dropInto,
+  lastInto,
   noteInto,
   tookBack,
   noteOver,
@@ -1213,7 +1215,7 @@ export class OutputGuard {
   private foundAt: ReadonlyMap<string, number | undefined> | undefined
 
   /** After a keeper's command: the files that are its own, made under it or its own before. */
-  async noteOwn(): Promise<void> {
+  async noteOwn(passed = true): Promise<void> {
     const { args } = this
     // A task that adds to another's finds that one's files too: no work of its own.
     const foundAt =
@@ -1229,17 +1231,15 @@ export class OutputGuard {
     // that names its pages, and the next hit left them there.
     // Nothing is noted of a step whose first run is in doubt: the next one is judged as a first too.
     if (this.policy.keepOutputs || this.policy.additive) await this.noteWrittenOver()
-    if (this.policy.additive) await this.noteStamps(wrote, foundAt)
+    this.noteWroteInto()
+    if (this.policy.additive) await this.noteStamps(wrote, foundAt, passed)
     if (this.policy.additive && !(await this.doubtFirst()))
       await this.noteAdded(wrote, (f) => foundAt.has(f))
     if (!this.policy.keepOutputs) {
       dropMade(args)
       return
     }
-    if (args.node.config.cache !== true) {
-      this.noteWroteInto()
-      return this.noteUncached()
-    }
+    if (args.node.config.cache !== true) return this.noteUncached()
     const before = lastOwnFiles(args)
     const inEntry = keptAsOwn(args, args.node)
     let now: string[]
@@ -1500,10 +1500,16 @@ export class OutputGuard {
     const { args } = this
     const { node, run } = args
     if (!isLocalExecutor(args.executor)) return
+    const laid = lastLaid(run.workspaceRoot, node.id)
     for (const a of run.overlapping?.get(node.id) ?? []) {
       if (a.config.cache !== true) continue
-      const into = [...lastStamped(run.workspaceRoot, a.id)].filter(([f, was]) =>
-        wroteInto(args, node.id, f, was),
+      // The bytes it left before that one's: it makes the page whole, nothing of that one is in there.
+      const whole = (f: string, was: string): boolean => {
+        const left = laid.get(f)
+        return left !== undefined && holdsBytesOf(left, f) && !holdsBytesOf(was, f)
+      }
+      const into = [...lastStamped(run.workspaceRoot, a.id)].filter(
+        ([f, was]) => wroteInto(args, node.id, f, was) && !whole(f, was),
       )
       noteInto(
         run.workspaceRoot,
@@ -1516,10 +1522,12 @@ export class OutputGuard {
   private async noteStamps(
     wrote: (f: string) => boolean,
     found: { has(f: string): boolean },
+    passed: boolean,
   ): Promise<void> {
     const { run, node } = this.args
     if (!isLocalExecutor(this.args.executor)) return
     const before = lastStamped(run.workspaceRoot, node.id)
+    const into = lastInto(run.workspaceRoot, node.id)
     let now: string[]
     try {
       now = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
@@ -1532,10 +1540,12 @@ export class OutputGuard {
       if (st === undefined) continue
       // With its bytes: a run that saves nothing dates it back after this.
       const was = before.get(f)
-      if (wrote(f) || (was !== undefined && holdsBytesOf(was, f)))
+      // One a step above wrote into, and this one left so: its stamp may be in there still.
+      if (wrote(f) || (was !== undefined && (into.has(f) || holdsBytesOf(was, f))))
         stamped.set(f, addedAs(f, st, was, true))
     }
     noteStamped(run.workspaceRoot, node.id, stamped)
+    if (passed) dropInto(run.workspaceRoot, node.id)
   }
 
   /** Pages of an uncached task above that this command put back: that one's again, whose own next run finds them. */

@@ -150,7 +150,9 @@ export function stampedKey(root: string, taskId: string): string | undefined {
   }
 }
 
-export function noteStampedKey(root: string, taskId: string, hash: string): void {
+/** None after a run that failed, half way maybe, or was made on another machine. */
+export function noteStampedKey(root: string, taskId: string, hash: string | undefined): void {
+  if (hash === undefined) return dropNote(`${stampedOf(root, taskId)}by`)
   const noted = existsSync(stampedOf(root, taskId)) || existsSync(tookOf(root, taskId))
   if (noted && stampedKey(root, taskId) !== hash) writeNote(`${stampedOf(root, taskId)}by`, [hash])
 }
@@ -172,10 +174,12 @@ export function noteInto(root: string, taskId: string, files: readonly string[])
 }
 
 export function noteStamped(root: string, taskId: string, files: ReadonlyMap<string, string>) {
-  dropNote(intoOf(root, taskId))
   if (files.size > 0 || existsSync(stampedOf(root, taskId)))
     writeFiles(root, stampedOf(root, taskId), files)
 }
+
+/** This task has seen those of `lastInto`: its command passed, or its hit laid its own. */
+export const dropInto = (root: string, taskId: string): void => dropNote(intoOf(root, taskId))
 
 const overOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.over`
 

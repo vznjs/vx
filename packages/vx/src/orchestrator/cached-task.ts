@@ -459,9 +459,9 @@ async function runMiss(
   if (landed === undefined) await m.guard.noteLeft(passed)
   // A throw before anything waits for it is said by its waiter, not by the process.
   landed?.catch(() => {})
-  if (landed === undefined) await m.guard.noteOwn()
+  if (landed === undefined) await m.guard.noteOwn(passed)
   if (policy.additive && node.config.cache === true)
-    noteStampedKey(args.run.workspaceRoot, node.id, hash)
+    noteStampedKey(args.run.workspaceRoot, node.id, passed && !farAway ? hash : undefined)
   noteEnded(args)
   if ('outcome' in ran) return ran.outcome
   // A failure saves no entry: its key's rows are kept as an uncached task's,

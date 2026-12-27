@@ -88,6 +88,7 @@ import {
   laidBeside,
   type Made,
   laidLast,
+  dropInto,
   lastInto,
   lastTook,
   lastStamped,
@@ -1682,13 +1683,11 @@ export function takesFromAbove(args: ExecuteArgs, hash: string, hit: CacheEntry)
   // One this task wrote for another key, that a step above has written into since: its bytes
   // may be in there still.
   const into = new Set<string>()
-  const steps = node.addsToOutputsOf ?? []
   const late = new Set<string>()
   if (stampedKey(root, node.id) !== hash) {
     for (const [f, was] of lastStamped(root, node.id)) {
       if (held.has(f)) continue
-      if (steps.some((id) => wroteInto(args, id, f, was))) into.add(f)
-      else if (lateStamp(args, f, was)) late.add(f)
+      if (lateStamp(args, f, was)) late.add(f)
     }
     for (const f of lastInto(root, node.id)) if (!held.has(f)) into.add(f)
   }
@@ -1765,6 +1764,7 @@ function noteLaidStamps(args: ExecuteArgs, hash: string, hit: CacheEntry): void 
     if (st !== undefined) stamped.set(f, addedAs(f, st, undefined, true))
   }
   noteStamped(root, node.id, stamped)
+  dropInto(root, node.id)
   noteStampedKey(root, node.id, hash)
 }
 
@@ -1779,7 +1779,8 @@ export function leftFromHit(
   const refused = refusedOf.get(args.run)?.get(args.node.id)
   if (refused?.hash !== hash) return undefined
   const pages = [...refused.files].map(([f, was]) => ({ f, was, st: heldStat(f) }))
-  const left = pages.find(({ was, st }) => st !== undefined && identityOf(st) === was)
+  // One that is gone still is as it lay too.
+  const left = pages.find(({ was, st }) => was === (st === undefined ? 'gone' : identityOf(st)))
   if (left !== undefined) return { page: left.f, left: true }
   const root = args.run.workspaceRoot
   for (const up of refused.above) {

@@ -1,9 +1,10 @@
 // A list that goes back in a dist several steps fill: what a hit finds of the state between.
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { build, gz, js, start } from './helpers/joined-steps.js'
-import { app, dist, removeEach, TIMEOUT } from './helpers/kept-shared-dist.js'
+import { app, dist, removeEach, root, TIMEOUT } from './helpers/kept-shared-dist.js'
+import { vx } from './helpers/vx.js'
 
 removeEach()
 
@@ -62,12 +63,13 @@ it(
   TIMEOUT,
 )
 
+const MOVE =
+  'mkdir -p dist/sub; for f in x y; do if grep -q $f src/one; then [ ! -e dist/$f ] || mv dist/$f dist/sub/; else [ ! -e dist/sub/$f ] || mv dist/sub/$f dist/; fi; done'
+
 it(
   'a page a step moved is back once it moves it no more',
   async () => {
-    const move =
-      'mkdir -p dist/sub; for f in x y; do if grep -q $f src/one; then [ ! -e dist/$f ] || mv dist/$f dist/sub/; else [ ! -e dist/sub/$f ] || mv dist/sub/$f dist/; fi; done'
-    await start(`${compiler}, ${kept(step('last', 'js', move, 'one'))}`)
+    await start(`${compiler}, ${kept(step('last', 'js', MOVE, 'one'))}`)
     for (const names of ['', 'x', '', '']) {
       await lists(names)
       await build('last')
@@ -94,6 +96,87 @@ it.each([true, false])(
     await writeFile(path.join(app, 'src/none'), 'edited')
     await build('pack')
     expect(await readFile(path.join(app, 'out/list'), 'utf8')).toBe('x\nx.d\ny\n')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a run that failed before it moved a page back is no word that it did',
+  async () => {
+    await start(
+      `${compiler}, ${kept(step('last', 'js', `[ ! -e die ] || exit 1; ${MOVE}`, 'one'))}`,
+    )
+    for (const names of ['', 'x']) {
+      await lists(names)
+      await build('last')
+    }
+    await lists('')
+    await writeFile(path.join(app, 'die'), '')
+    expect((await vx(root, ['run', 'packages/app#last', '--no-cache'])).code).toBe(1)
+    await rm(path.join(app, 'die'))
+    await build('last')
+    expect(await dist()).toEqual(['sub', 'x', 'y'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page a step deleted is back once it deletes it no more',
+  async () => {
+    const del = 'for f in $(cat src/one); do rm -f dist/$f; done'
+    await start(`${compiler}, ${kept(step('last', 'js', del, 'one'))}`)
+    for (const names of ['', 'x', '']) {
+      await lists(names)
+      await build('last')
+    }
+    // Its command cannot write that page: the compiler does, told to start clean.
+    await build('last')
+    expect(await dist()).toEqual(['x', 'y'])
+    await build('last')
+    expect(await dist()).toEqual(['x', 'y'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a stamp goes at a hit though a step that clears its outputs wrote the page again on its own',
+  async () => {
+    const version =
+      'for f in dist/?; do grep -v ver $f > .t; cat src/none >> .t; cp .t $f; rm .t; done'
+    const mid = step('mid', 'js', version, 'none').replace('cache: true', 'cache: false')
+    await start(`${compiler}, ${mid}, ${step('last', 'mid', stamp('made', 'two'), 'two')}`)
+    const none = (text: string): Promise<void> => writeFile(path.join(app, 'src/none'), `${text}\n`)
+    for (const [ver, names] of [
+      ['ver22222', ''],
+      ['ver1', 'x'],
+    ] as const) {
+      await none(ver)
+      await lists(names)
+      await build('last')
+    }
+    await none('ver22222')
+    await lists('')
+    await build('mid')
+    await build('last')
+    expect(await page('x')).toBe('x0\nver22222\n')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a step above that writes every page whole each time costs no hit',
+  async () => {
+    const copies = js('mkdir -p dist; cp lib/* dist/').replace(", 'src/**'", '')
+    await start(`${copies}, ${step('last', 'js', stamp('made', 'two'), 'two')}`)
+    for (const names of ['', 'x']) {
+      await lists(names)
+      await build('last')
+    }
+    await lists('')
+    const text = await build('last')
+    expect(text).not.toContain('not saved')
+    expect(text).toMatch(/last.*(restored|up.to.date)/)
+    expect(await page('x')).toBe('x0\n')
   },
   TIMEOUT,
 )
