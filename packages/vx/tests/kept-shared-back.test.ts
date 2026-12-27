@@ -2,7 +2,7 @@
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
-import { build, gz, js, start } from './helpers/joined-steps.js'
+import { build, gz, js, lib, start } from './helpers/joined-steps.js'
 import { app, dist, removeEach, root, TIMEOUT } from './helpers/kept-shared-dist.js'
 import { vx } from './helpers/vx.js'
 
@@ -195,6 +195,38 @@ it(
       expect(await build('last')).not.toContain('not saved')
       expect(await page('x')).toBe('x0\nver\n')
     }
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page of a run that saved nothing is in the next entry though a banner step wrote it again',
+  async () => {
+    const types = kept(
+      step(
+        'types',
+        'js',
+        'for f in $(cat src/one); do grep -qs $f dist/.rec || echo t > dist/$f.d; done; cp src/one dist/.rec',
+        'one',
+      ),
+    )
+    const banner = 'for f in dist/*; do grep -q made $f || echo made >> $f; done'
+    const last = step('last', 'types', banner, 'none').replace('cache: true', 'cache: false')
+    // Fits its source whatever the banner: writes a page whose first line is another.
+    const first = js(
+      'mkdir -p dist; for f in x y; do [ "$(head -n 1 dist/$f)" = "$(cat lib/$f)" ] || cp lib/$f dist/; done',
+    ).replace(", 'src/**'", '')
+    await start(`${first}, ${types}, ${kept(last)}`)
+    await lists('x')
+    await build('last')
+    await lists('x\ny')
+    await build('last')
+    await lib('x', 'x1')
+    await lib('y', 'y1')
+    await build('last')
+    await rm(path.join(app, 'dist'), { recursive: true })
+    expect(await build('last')).toContain('1↓')
+    expect(await dist()).toEqual(['.rec', 'x', 'x.d', 'y', 'y.d'])
   },
   TIMEOUT,
 )

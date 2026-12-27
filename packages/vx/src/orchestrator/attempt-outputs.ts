@@ -3537,8 +3537,12 @@ export class OutputGuard {
     // Nor had it where git's version was not laid (`leftAsIs`).
     const asIs = leftAsIs.get(args.run)?.has(node.id) === true
     const added = addedLast(args)
+    // By its last note where that run saved nothing: no entry names what it made then.
+    let noted: ReadonlySet<string> | undefined
+    const own = (abs: string): boolean =>
+      this.policy.keepOutputs && (noted ??= lastOwnFiles(args) ?? new Set()).has(abs)
     const rewritten = (abs: string): boolean =>
-      rowsAt(abs).length > 0 &&
+      (rowsAt(abs).length > 0 || own(abs)) &&
       (this.putBack.has(abs) ||
         (this.policy.keepOutputs && notUpstreams(args, asIs)?.(abs) === true))
     return {
