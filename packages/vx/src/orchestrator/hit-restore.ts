@@ -2048,7 +2048,7 @@ export function leftForAdders(args: ExecuteArgs): (abs: string) => boolean {
 
 /**
  * Whether a later task added a file of this one's outputs, by
- * an entry of that one and none, nor a note, of this one's or a step's above. Not once either
+ * an entry or note of that one and none of this one's or a step's above. Not once either
  * has another command: the page may have moved from the one to the other. `inRun`: only of the
  * later tasks that run after this one now.
  */
@@ -2065,9 +2065,16 @@ export function addedLater(
     return (h: string): boolean => entryCommand(cache, h) === command
   }
   const names = (run.overlapping?.get(node.id) ?? [])
-    .filter((a) => a.config.cache === true)
     .filter((a) => !inRun || node.outsideAdders?.includes(a) !== true)
-    .map((a) => entriesHold(args, a, false, now(a)))
+    .map((a) => {
+      // Of a run that saved nothing, and of one never saved, its note tells.
+      const added = lastAdded(root, a.id)
+      if (a.config.cache !== true) return (f: string): boolean => added.has(f)
+      const last = laidLast(root, a.id, taskEntryHashes(cache, a.id))
+      const same = last === undefined || now(a)(last)
+      const held = entriesHold(args, a, false, now(a))
+      return (f: string): boolean => held(f) || (same && added.has(f))
+    })
   if (names.length === 0) return () => false
   if (node.config.cache === true) {
     const last = laidLast(root, node.id, taskEntryHashes(cache, node.id))

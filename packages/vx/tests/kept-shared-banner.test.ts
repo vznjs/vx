@@ -2,7 +2,7 @@
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
-import { build, gz, js, start } from './helpers/joined-steps.js'
+import { build, gz, js, lib, start } from './helpers/joined-steps.js'
 import { app, dist, removeEach, TIMEOUT } from './helpers/kept-shared-dist.js'
 
 removeEach()
@@ -124,6 +124,64 @@ it.each([true, false])(
       await script('js.sh', `${first} ${edit}`)
       await build('js')
       expect(await dist()).toEqual(['a', 'a.min'])
+    }
+  },
+  TIMEOUT,
+)
+
+/** `types` goes by its record in dist, as an incremental `tsc` does, behind a banner (`cached`: both, kept). */
+const typed = (cached = false): string => {
+  const compile =
+    'mkdir -p dist rec; for f in lib/*; do cmp -s $f rec/$(basename $f) || { cp $f dist/; cp $f rec/; }; done'
+  const types =
+    'touch dist/.rec; for f in $(cat dist/.rec); do grep -q $f src/list || rm -f dist/$f.d; done; for f in $(cat src/list); do grep -q $f dist/.rec || echo $f > dist/$f.d; done; cp src/list dist/.rec'
+  const mid = gz('for f in dist/*; do grep -v made $f > .t; echo made >> .t; cp .t $f; done; rm .t')
+    .replace('gz:', 'mid:')
+    .replace('src/**', 'src/one')
+  return [
+    js(compile).replace("['dist/**']", "['dist/**', 'rec/**']").replace(", 'src/**'", ''),
+    cached ? kept(mid) : mid,
+    kept(gz(types))
+      .replace('gz:', 'types:')
+      .replace("['js']", "['mid']")
+      .replace('src/**', 'src/list')
+      .replace('cache: true', `cache: ${cached}`),
+  ].join(', ')
+}
+
+it(
+  'pages an incremental last step made are there after two edits before it',
+  async () => {
+    await start(typed())
+    await list('list', 'x')
+    for (const edit of ['1', '2', '3', '4']) {
+      await lib('x', edit)
+      await build('types')
+      expect(await dist()).toEqual(['.rec', 'x', 'x.d', 'y'])
+    }
+  },
+  TIMEOUT,
+)
+
+it(
+  'an old page of an incremental last step goes though only an unsaved run made it',
+  async () => {
+    await start(typed(true))
+    for (const [edit, names] of [
+      ['1', 'x'],
+      ['2', 'x y'],
+      ['3', 'x y'],
+      ['4', 'x'],
+    ]) {
+      await list('one', edit!)
+      await list('list', names!.split(' ').join('\n'))
+      await build('types')
+    }
+    for (let i = 0; i < 2; i++) {
+      await build('types')
+      expect(await dist()).toEqual(['.rec', 'x', 'x.d', 'y'])
+      await rm(path.join(app, 'dist'), { recursive: true })
+      await rm(path.join(app, 'rec'), { recursive: true })
     }
   },
   TIMEOUT,

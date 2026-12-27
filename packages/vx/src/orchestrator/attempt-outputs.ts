@@ -609,7 +609,8 @@ export class OutputGuard {
         ])
     }
     if (attempt === 1 && cleans) await this.clearLaterWriters()
-    if (attempt === 1 && cleans && keepOutputs && !this.unknown) await this.clearAway()
+    if (attempt === 1 && cleans && (keepOutputs || additive) && !this.unknown)
+      await this.clearAway()
     if (stamps && attempt === 1) await this.clearEarlierRun(held, spared?.page)
     if (stamps && outputs.length > 0) {
       const endStamp = span('miss: stamp outputs')
@@ -1227,7 +1228,7 @@ export class OutputGuard {
     // One that keeps its outputs too: a run of it that saves nothing leaves no entry
     // that names its pages, and the next hit left them there.
     // Nothing is noted of a step whose first run is in doubt: the next one is judged as a first too.
-    if (this.policy.keepOutputs) await this.noteWrittenOver()
+    if (this.policy.keepOutputs || this.policy.additive) await this.noteWrittenOver()
     if (this.policy.additive) await this.noteStamps(wrote, foundAt)
     if (this.policy.additive && !(await this.doubtFirst()))
       await this.noteAdded(wrote, (f) => foundAt.has(f))
@@ -1316,8 +1317,7 @@ export class OutputGuard {
   /** Whether this run is to tell whose the pages are: each task whose pages they may be comes after it. */
   private get owesClean(): boolean {
     return (this.owes ??=
-      this.wroteOver === 'new' &&
-      !(this.args.node.outsideAdders ?? []).some((a) => a.config.cache === true))
+      this.wroteOver === 'new' && (this.args.node.outsideAdders ?? []).length === 0)
   }
   private owes: boolean | undefined
   private wroteOverBefore: { is: ReturnType<typeof writesOver> } | undefined
@@ -2583,7 +2583,8 @@ export class OutputGuard {
   private async clearAway(): Promise<void> {
     const { args, cleanArgs, wsCleanArgs } = this
     const { node, run } = args
-    const away = node.config.cache === true ? heldByAwayAdders(args) : undefined
+    const keeper = this.policy.keepOutputs && node.config.cache === true
+    const away = keeper ? heldByAwayAdders(args) : undefined
     const later =
       this.wroteOver === 'known' || this.owesClean ? addedLater(args, undefined, true) : undefined
     if (away === undefined && later === undefined) return
