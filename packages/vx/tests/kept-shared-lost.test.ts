@@ -6,7 +6,7 @@ import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { build, start } from './helpers/joined-steps.js'
 import { app, dist, holds, removeEach, root, src, TIMEOUT } from './helpers/kept-shared-dist.js'
-import { BIN } from './helpers/vx.js'
+import { BIN, vx } from './helpers/vx.js'
 
 removeEach()
 
@@ -206,6 +206,45 @@ it(
     await lib('y', 'y1')
     await build('js')
     expect(['x', 'y'].map(holds)).toEqual(['x0', 'y1'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'what the first of two stopped builds cut goes too',
+  async () => {
+    // The second one is stopped before it writes a page.
+    const early = '[ ! -e early ] || { touch gen; while [ -e hold ]; do sleep 0.02; done; }; '
+    const command = (early + SLOW).replaceAll('.rec-js', 'dist/.rec')
+    await start(step('js', command, "'lib/**'", 'cache: false'))
+    await writeFile(path.join(app, 'gen'), '')
+    await build('js')
+    await lib('x', 'x1')
+    await killedIn('js', 'SIGINT')
+    await writeFile(path.join(app, 'early'), '')
+    await killedIn('js', 'SIGINT')
+    await rm(path.join(app, 'early'))
+    await lib('x', 'x0')
+    await lib('y', 'y1')
+    await build('js')
+    expect(['x', 'y'].map(holds)).toEqual(['x0', 'y1'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a command that fails without a file a stopped build had cut gets it back in its next run',
+  async () => {
+    const command = `${SLOW.replaceAll('.rec-js', 'dist/.rec')}; cat dist/x`
+    await start(step('js', command, "'lib/**'", 'cache: false'))
+    await writeFile(path.join(app, 'gen'), '')
+    await build('js')
+    await lib('x', 'x1')
+    await killedIn('js', 'SIGINT')
+    await lib('x', 'x0')
+    expect((await vx(root, ['run', 'packages/app#js'])).code).toBe(1)
+    await build('js')
+    expect(['x', 'y'].map(holds)).toEqual(['x0', 'y0'])
   },
   TIMEOUT,
 )

@@ -483,19 +483,20 @@ async function outputsListed(
   }
 }
 
-/** The outputs of `args`'s task written since `sinceMs`; undefined where none can say, or one was removed. */
+/** The outputs of `args`'s task written since `sinceMs`; undefined where none can say, or one was removed or is `held`. */
 export async function outputsWrittenSince(
   args: ExecuteArgs,
   outputs: readonly string[],
   wsOutputs: readonly string[],
   sinceMs: number,
+  held: (abs: string) => boolean,
 ): Promise<string[] | undefined> {
   const files = await outputsListed(args, outputs, wsOutputs)
+  if (files === undefined || files.some(held)) return undefined
   // A disk that keeps whole seconds dates it before.
   const since = (at: number): boolean =>
     at >= (at % 1000 === 0 ? Math.floor(sinceMs / 1000) * 1000 : sinceMs)
-  const written = files?.filter((f) => since(lstatOrAbsent(f)?.ctimeMs ?? 0))
-  if (files === undefined || written === undefined) return undefined
+  const written = files.filter((f) => since(lstatOrAbsent(f)?.ctimeMs ?? 0))
   // A folder that moved with nothing new in it lost a file.
   const folders = foldersOf(args, files)
   const grew = new Set(

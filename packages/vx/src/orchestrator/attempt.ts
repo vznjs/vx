@@ -248,6 +248,11 @@ export async function runAttempts(
       }
     }
     prior = { result, exitCode: a.exitCode }
+    // The outputs the attempt before it passed with are gone, or lack a file.
+    const notBegun = (): { outcome: TaskOutcome } => ({
+      outcome: { node, status: 'skipped', durationMs: spentMs, hash, timing: timing() },
+    })
+    if (a.withdrawn && restarted) return notBegun()
     if (a.withdrawn) {
       m.attempt--
       failedAttempts.pop()
@@ -308,8 +313,11 @@ export async function runAttempts(
       return { outcome }
     }
 
-    const lacks = a.exitCode === 0 && !restarted && policy.keepOutputs ? lacksCut(args) : undefined
+    // Files another machine made may be on their way.
+    const cut = policy.keepOutputs && isLocalExecutor(args.executor)
+    const lacks = a.exitCode === 0 && !restarted && cut ? lacksCut(args) : undefined
     if (lacks !== undefined) {
+      if (args.run.failFast?.aborted === true) return notBegun()
       restarted = true
       maxAttempts++
       startsCleanNow(args)
@@ -319,14 +327,14 @@ export async function runAttempts(
       )
       continue
     }
-    if (a.exitCode === 0 && policy.keepOutputs) dropCut(args)
+    if (a.exitCode === 0 && cut) dropCut(args)
     // A known flake gets the one retry its config did not ask for; a
     // timeout always fails, a program that is not there still is not, and a task whose key names nothing (no cache
     // block, or keyed on a keyless upstream) has no record to know it by.
     // None over a found file it changed: no copy was kept to start from.
     if (
       a.exitCode !== 0 &&
-      m.attempt === 1 &&
+      m.attempt === (restarted ? 2 : 1) &&
       !policy.retriesSet &&
       result.timedOut !== true &&
       policy.cacheable &&
@@ -336,7 +344,7 @@ export async function runAttempts(
       args.run.knownFlaky?.(node, hash) === true &&
       m.guard.foundIntact()
     )
-      maxAttempts = 2
+      maxAttempts = m.attempt + 1
     if (
       a.exitCode === 0 ||
       m.refusedUnrun === true ||
