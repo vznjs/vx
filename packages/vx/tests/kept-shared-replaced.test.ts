@@ -591,3 +591,40 @@ it('pages made with no source edited show that all were made, whatever they hold
   expect([...aside.bringBack().keys()]).toEqual([])
   await rm(at, { recursive: true })
 })
+
+it(
+  'a compiler with a record elsewhere that a timeout stops after a crash loses no page',
+  async () => {
+    const slow = compiler(false, false, crashes)
+      .replace("; done' }", "; done; [ ! -e slow ] || { rm slow; sleep 60; }' }")
+      .replace('exec: {', "exec: { timeout: '3s',")
+    await start(`${slow}, ${banner}`)
+    await version('v1')
+    await build('js')
+    await crash('js')
+    await writeFile(path.join(app, 'slow'), '')
+    expect((await vx(root, ['run', 'packages/app#js'])).code).not.toBe(0)
+    await build('js')
+    expect(await pages()).toEqual(['x0', 'y0'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'an edit builds one page anew though the banner step waits for a task that reads the sources',
+  async () => {
+    const lint =
+      "lint: { exec: { command: 'true' }, inputs: { files: ['lib/**'] }, outputs: { files: [] }, cache: true }"
+    const own = compiler(false, true).replace('cat $f >', 'echo $f >> wrote; cat $f >')
+    await start(`${own}, ${lint}, ${banner.replace("['js']", "['js', 'lint']")}`)
+    await version('v1')
+    await build('last')
+    for (const flags of [[], ['--no-cache'], [], ['--force'], []]) {
+      await rm(path.join(app, 'wrote'))
+      await lib('x', `x${Math.random()}`)
+      await build('last', ...flags)
+      expect(await readFile(path.join(app, 'wrote'), 'utf8')).toBe('lib/x\n')
+    }
+  },
+  TIMEOUT,
+)

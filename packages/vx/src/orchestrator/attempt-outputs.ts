@@ -3104,7 +3104,7 @@ export class OutputGuard {
   /**
    * The command is over: its pages from before a clean start that it left out go back (`SetAside`).
    * They may be old, or hold a later task's work, so nothing built on them is saved.
-   * None after its timeout: the next run of the same key goes on from what it left.
+   * None after its timeout: the next run of the same key goes on from what it left, if anything.
    */
   bringBack(timedOut = false): void {
     const { aside, args, backBefore } = this
@@ -3117,7 +3117,7 @@ export class OutputGuard {
     this.broughtBack ??= still[0]
     if (aside === undefined) return
     this.aside = undefined
-    if (timedOut) return aside.drop()
+    if (timedOut && aside.madeAny()) return aside.drop()
     const { run, node } = args
     const root = run.workspaceRoot
     const later = (run.overlapping?.get(node.id) ?? []).map((a) => a.id)

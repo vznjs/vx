@@ -24,49 +24,74 @@ export interface OwnPart {
   readonly rows: Readonly<Record<string, string>>
   /** The keys of the steps above it that fill no folder with it. */
   readonly apart?: string
+  /** What each task above that fills no folder with it goes by. */
+  readonly above?: Readonly<Record<string, Above>>
+}
+
+/** What a task goes by, `all` of it and `apart` from the files the steps above in the folder read too. */
+interface Above {
+  readonly key?: string
+  readonly all: string
+  readonly apart: string
 }
 
 /**
  * What the tasks above `node` that fill no folder with it go by, told before any of them ran: a
- * file they make (a version) lies there as before when the first step starts. Each one's key where
- * the run knew it, else its own inputs and what is above it.
+ * file they make (a version) lies there as before when the first step starts. Never their keys,
+ * which not every run knows ahead; one it knows, and noted, saves telling that task again.
  */
-async function aboveRows(args: ExecuteArgs, at: ComputeHashArgs): Promise<Record<string, string>> {
+async function tellAbove(args: ExecuteArgs, at: ComputeHashArgs): Promise<Record<string, Above>> {
   const { run } = args
-  const rows: Record<string, string> = {}
-  const skip = new Set([at.node.id, ...(at.node.addsToOutputsOf ?? [])])
-  const ids = [...at.node.deps]
-  for (let id = ids.pop(); id !== undefined; id = ids.pop()) {
-    if (skip.has(id)) continue
-    skip.add(id)
+  const root = run.workspaceRoot
+  const steps = at.node.addsToOutputsOf ?? []
+  const read = steps.flatMap((id) => {
     const up = run.laterWriters?.node(id)
-    if (up === undefined) continue
+    return up === undefined ? [] : [globsHold(up.projectDir, root, up.config.inputs)]
+  })
+  const noted = lastOwnPart(root, at.node.id)?.above ?? {}
+  const told: Record<string, Above> = {}
+  const tell = async (id: string): Promise<Above | undefined> => {
+    if (told[id] !== undefined) return told[id]
+    const up = run.laterWriters?.node(id)
+    if (up === undefined || id === at.node.id || steps.includes(id)) return undefined
     const { exec, inputs } = up.config
     // The key of one that names no inputs says nothing of what it reads.
     const key = exec !== undefined && inputs === undefined ? undefined : run.keyAhead?.(id)
-    if (key !== undefined) {
-      rows[`above ${id}`] = key
-      continue
+    if (key !== undefined && noted[id]?.key === key) return (told[id] = noted[id])
+    const all: string[] = []
+    const apart: string[] = []
+    for (const dep of up.deps) {
+      const d = await tell(dep)
+      if (d === undefined) continue
+      all.push(`${dep} ${d.all}`)
+      apart.push(`${dep} ${d.apart}`)
     }
-    ids.push(...up.deps)
-    if (exec === undefined) continue
-    const own: TaskInputComponent[] = []
-    await describeTaskInputs({
-      ...at,
-      // Of its own, as in `ownPartAhead`.
-      node: { ...up },
-      upstream: [],
-      nestedProjectDirs: [...(run.nestedDirsOf?.(up.projectDir) ?? args.nestedProjectDirs)],
-      hashCache: at.hashCache === undefined ? undefined : forkHashCache(at.hashCache),
-      probesAfterWrites: run.probesAfterWrites,
-      captureInto: own,
+    const rows: TaskInputComponent[] = []
+    if (exec !== undefined)
+      await describeTaskInputs({
+        ...at,
+        // Of its own, as in `ownPartAhead`.
+        node: { ...up },
+        upstream: [],
+        nestedProjectDirs: [...(run.nestedDirsOf?.(up.projectDir) ?? args.nestedProjectDirs)],
+        hashCache: at.hashCache === undefined ? undefined : forkHashCache(at.hashCache),
+        probesAfterWrites: run.probesAfterWrites,
+        captureInto: rows,
+      })
+    for (const { kind, name, hash } of rows) {
+      if (kind === 'upstream' || kind === 'format') continue
+      all.push(`${kind} ${name} ${hash}`)
+      if (kind !== 'file' || !read.some((r) => r(path.join(root, name)))) apart.push(all.at(-1)!)
+    }
+    const digest = (of: readonly string[]): string => Bun.hash.xxHash3(of.join('\n')).toString(16)
+    return (told[id] = {
+      ...(key === undefined ? {} : { key }),
+      all: digest(all),
+      apart: digest(apart),
     })
-    const told = own.filter((r) => r.kind !== 'upstream' && r.kind !== 'format')
-    rows[`above ${id}`] = Bun.hash
-      .xxHash3(told.map((r) => `${r.kind} ${r.name} ${r.hash}`).join('\n'))
-      .toString(16)
   }
-  return rows
+  for (const id of at.node.deps) await tell(id)
+  return told
 }
 
 const fileOf = (root: string, id: string): string => `${noteOf(root, id)}.ownpart`
@@ -100,10 +125,8 @@ async function ownPartOf(args: ExecuteArgs, hashArgs: ComputeHashArgs): Promise<
   const apart = rows.filter((r) => r.kind === 'upstream' && !addsToOutputsOf.includes(r.name))
   return {
     key: hash,
-    rows: {
-      ...Object.fromEntries(own.map((r) => [`${r.kind} ${r.name}`, r.hash])),
-      ...(await aboveRows(args, hashArgs)),
-    },
+    rows: Object.fromEntries(own.map((r) => [`${r.kind} ${r.name}`, r.hash])),
+    above: await tellAbove(args, hashArgs),
     apart: apart.map((r) => `${r.name} ${r.hash}`).join('\n'),
   }
 }
@@ -129,11 +152,14 @@ export function sourcesSince(
   args: ExecuteArgs,
   now: OwnPart | undefined,
 ): { gone: boolean; edited: boolean } | undefined {
-  const was = lastOwnPart(args.run.workspaceRoot, args.node.id)?.rows
-  if (was === undefined || now === undefined) return undefined
+  const last = lastOwnPart(args.run.workspaceRoot, args.node.id)
+  if (last === undefined || now === undefined) return undefined
+  const was = last.rows
   return {
     gone: Object.keys(was).some((r) => /^(file|linked) /.test(r) && now.rows[r] === undefined),
-    edited: Object.keys(now.rows).some((r) => now.rows[r] !== was[r]),
+    edited:
+      Object.keys(now.rows).some((r) => now.rows[r] !== was[r]) ||
+      Object.entries(now.above ?? {}).some(([id, { all }]) => last.above?.[id]?.all !== all),
   }
 }
 
@@ -190,16 +216,22 @@ export async function changedLater(args: ExecuteArgs): Promise<ReadonlySet<strin
   }
   for (const later of steps) {
     if (![...stamps.get(later.id)!.keys()].some(lies)) continue
-    const was = lastOwnPart(run.workspaceRoot, later.id)?.rows
-    const now = was === undefined ? undefined : await ownPartAhead(args, later)
-    if (was === undefined || now === undefined) {
+    const last = lastOwnPart(run.workspaceRoot, later.id)
+    const ahead = last === undefined ? undefined : await ownPartAhead(args, later)
+    if (last === undefined || ahead === undefined) {
       changed.add(later.id)
       continue
     }
+    const was = last.rows
+    const now = ahead.rows
     const moved = [...new Set([...Object.keys(was), ...Object.keys(now)])].filter(
       (r) => was[r] !== now[r],
     )
-    if (moved.length === 0) continue
+    // One that is not in this run makes no file anew.
+    const above = Object.entries(ahead.above ?? {}).filter(
+      ([id, { all }]) => last.above?.[id]?.all !== all,
+    )
+    if (moved.length === 0 && above.length === 0) continue
     // One not cached would build all anew at each edit of a source both steps name.
     // Nor does a step that goes by a record of its own write its line again on a page not edited.
     if (node.config.cache !== true || keepsOutputs(later, run.cleanOutputs)) {
@@ -208,11 +240,12 @@ export async function changedLater(args: ExecuteArgs): Promise<ReadonlySet<strin
       // A deleted source is in neither's rows any more, and as much this one's edit.
       const reads = globsHold(node.projectDir, run.workspaceRoot, inputs)
       const both = (r: string): boolean =>
-        (r.startsWith('above ') && mine!.rows[r] !== undefined) ||
-        (r.startsWith('file ') &&
-          (mine!.rows[r] !== undefined ||
-            (now[r] === undefined && reads(path.join(run.workspaceRoot, r.slice(5))))))
-      if (moved.every(both)) continue
+        r.startsWith('file ') &&
+        (mine!.rows[r] !== undefined ||
+          (now[r] === undefined && reads(path.join(run.workspaceRoot, r.slice(5)))))
+      const bothAbove = ([id, { apart }]: (typeof above)[number]): boolean =>
+        last.above?.[id]?.apart === apart || mine!.above?.[id] !== undefined
+      if (moved.every(both) && above.every(bothAbove)) continue
     }
     changed.add(later.id)
   }
@@ -222,7 +255,7 @@ export async function changedLater(args: ExecuteArgs): Promise<ReadonlySet<strin
 async function ownPartAhead(
   args: ExecuteArgs,
   later: ExecuteArgs['node'],
-): Promise<OwnPart['rows'] | undefined> {
+): Promise<OwnPart | undefined> {
   const { hashCache, nestedDirsOf } = args.run
   // A node of its own: what a key saw of the tree is noted by node.
   const at = {
@@ -233,7 +266,7 @@ async function ownPartAhead(
   }
   try {
     const ahead = hashCache === undefined ? undefined : forkHashCache(hashCache)
-    return (await ownPartOf(args, { ...hashArgsOf(at), hashCache: ahead })).rows
+    return await ownPartOf(args, { ...hashArgsOf(at), hashCache: ahead })
   } catch {
     return undefined
   }

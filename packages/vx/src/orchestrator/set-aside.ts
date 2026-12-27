@@ -63,6 +63,11 @@ export class SetAside {
     return new Map(left)
   }
 
+  /** Whether the command made any of them again. */
+  madeAny(): boolean {
+    return [...this.was.keys()].some((f) => lstatOrAbsent(f) !== undefined)
+  }
+
   /** Lays nothing back. */
   drop(): void {
     this.copies.drop()
