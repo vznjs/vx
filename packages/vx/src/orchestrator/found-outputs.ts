@@ -17,6 +17,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   lutimesSync,
   utimesSync,
@@ -113,12 +114,18 @@ export class FoundOutputs {
     for (const f of files) {
       const copy = this.copies.get(f)
       if (copy === undefined) continue
-      mkdirSync(path.dirname(f), { recursive: true })
+      const dir = path.dirname(f)
+      mkdirSync(dir, { recursive: true })
+      // One the command closed as it ended.
+      const { mode } = statSync(dir)
+      const closed = (mode & 0o300) !== 0o300
+      if (closed) chmodSync(dir, (mode & 0o7777) | 0o700)
       if (copy.link === undefined) layWhole(copy, f)
       else {
         symlinkSync(copy.link, f)
         lutimesSync(f, copy.atime, copy.mtime)
       }
+      if (closed) chmodSync(dir, mode & 0o7777)
     }
   }
 

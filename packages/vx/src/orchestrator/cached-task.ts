@@ -11,7 +11,7 @@
 //   outcome   miss-outcome.ts    what it all adds up to
 
 import { noteElsewhere, noteLaidBeside, noteStampedKey } from './added-notes.js'
-import { keepNote, noteEnded, noteKept } from './kept-notes.js'
+import { keepNote, noteBack, noteEnded, noteKept } from './kept-notes.js'
 import { noteOwnPart, noteOwnPartOfHit, ownPartNow } from './own-part.js'
 import { tagged } from '../ui/index.js'
 import path from 'node:path'
@@ -65,6 +65,7 @@ import {
   keyOf,
   keyOrDescribe,
   offerKeyRows,
+  keepsOutputs,
 } from './task-hash.js'
 import { type TaskPolicy, taskPolicy } from './task-policy.js'
 import { isLocalExecutor, localExecutor } from './local-executor.js'
@@ -129,6 +130,7 @@ export async function restoreOrMiss(
   try {
     const restored = await restoreHit({ args, hash, hit, cacheOpStart: opStart, taskStartNs })
     await noteOwnPartOfHit(args, hash)
+    if (keepsOutputs(args.node, args.run.cleanOutputs)) noteBack(args, [])
     if (inputs !== undefined) recordHitInputs(args, hash, inputs)
     return restored
   } catch (err) {
@@ -452,6 +454,7 @@ async function runMiss(
   m.guard.bringBack()
   m.guard.dropFound(farAway)
   const passed = 'exitCode' in ran && ran.exitCode === 0
+  if (!passed) m.guard.startsCleanAgain()
   const outs = 'outcome' in ran ? undefined : ran.result.outputs
   // Files still on their way are judged once here: before, the last build's
   // were taken for this one's, and its own then for an edit.

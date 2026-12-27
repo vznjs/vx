@@ -1,6 +1,6 @@
 // Pages a compiler leaves alone though they must be made anew: a later step replaced something in
 // them, or the compiler's record lies outside its outputs.
-import { readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { build, change, js, lib, start } from './helpers/joined-steps.js'
@@ -188,7 +188,7 @@ it(
 )
 
 it(
-  'after a crash the page of a deleted source goes, and a page in place of a folder stays',
+  'after a crash a page in place of a folder stays',
   async () => {
     const copy =
       '[ ! -e bad ] || { rm bad; kill -SEGV $$; }; mkdir -p dist; [ -e lib/z ] && echo z > dist/y || { mkdir -p dist/y; cp lib/y dist/y/; }; cp lib/x dist/'
@@ -281,6 +281,106 @@ it(
     const r = await vx(root, ['run', 'packages/app#js', '--force'])
     expect(r.text).not.toContain('internal error')
     expect(await pages()).toEqual(['x0', 'y0'])
+  },
+  TIMEOUT,
+)
+
+/** Fails once where `bad` lies. */
+const crashes = '[ ! -e bad ] || { rm bad; kill -SEGV $$; }; '
+const crash = async (task: string): Promise<void> => {
+  await writeFile(path.join(app, 'bad'), '')
+  expect((await vx(root, ['run', `packages/app#${task}`])).code).not.toBe(0)
+}
+
+it(
+  'pages of a compiler with a record elsewhere outlive a crash',
+  async () => {
+    await start(`${compiler(false, false, crashes)}, ${banner}`)
+    await version('v1')
+    await build('last')
+    await lib('x', 'x1')
+    await crash('last')
+    expect(await build('last')).toContain('not saved')
+    expect(await pages()).toEqual(['x1 v1', 'y0 v1'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page that a crash brought back is never saved, till it is deleted',
+  async () => {
+    await start(js(`${crashes}mkdir -p dist; cp lib/* dist/`, true))
+    await build('js')
+    await rm(path.join(app, 'lib/y'))
+    await lib('x', 'x1')
+    await crash('js')
+    for (let i = 0; i < 2; i++) {
+      expect(await build('js')).toContain('not saved')
+      expect(await pages()).toEqual(['x1', 'y0'])
+    }
+    await rm(path.join(app, 'dist'), { recursive: true })
+    expect(await build('js')).not.toContain('not saved')
+    expect(await pages()).toEqual(['x1'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'after a crash a tool that builds all leaves no page of a deleted source',
+  async () => {
+    await start(js(`${crashes}mkdir -p dist; cp lib/* dist/`, true))
+    await lib('z')
+    await lib('w')
+    await build('js')
+    await rm(path.join(app, 'lib/y'))
+    await crash('js')
+    expect(await build('js')).not.toContain('not saved')
+    expect(await pages()).toEqual(['w0', 'x0', 'z0'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a source deleted that two steps read does not start the compiler clean',
+  async () => {
+    const types = step(
+      'types',
+      'js',
+      'for f in lib/*; do cp $f dist/$(basename $f).d; done',
+      'cache: true',
+    )
+      .replace("['src/types']", "['lib/**']")
+      .replace("['dist/**'] }", "['dist/**'], clean: false }")
+    const own = compiler(false, false).replace('|| rm -f $f;', '|| rm -f $f dist/$(basename $f);')
+    await start(`${own}, ${types}, ${banner.replace("['js']", "['types']")}`)
+    await version('v1')
+    await lib('z')
+    await build('last')
+    await lib('x', 'x1')
+    await build('last')
+    await rm(path.join(app, 'lib/z'))
+    expect(await build('last')).not.toContain('not saved')
+    expect(await pages()).toEqual(['x1 v1', 'y0 v1'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'pages go back into a dist that is a link to a folder, and into a closed one',
+  async () => {
+    const closed = compiler(false, false, `chmod 755 dist/ || true; ${crashes}`).replace(
+      "; done' }",
+      "; done; chmod 555 dist/' }",
+    )
+    await start(`${closed}, ${banner.replace("command: '", "command: 'chmod 755 dist/; ")}`)
+    await version('v1')
+    await mkdir(path.join(app, 'out'))
+    await symlink('out', path.join(app, 'dist'))
+    await build('js')
+    await lib('x', 'x1')
+    await crash('js')
+    await build('js')
+    expect(await pages()).toEqual(['x1', 'y0'])
   },
   TIMEOUT,
 )

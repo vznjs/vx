@@ -1732,9 +1732,9 @@ before it left it, not with its own old work: a version put in place of
 `__VERSION__` cannot be put there twice. A cached upstream lays its page back, an
 uncached one with `clean: false` starts clean.
 
-Where a later task's work asks for that clean start, no page is lost: what the
+That clean start, or one after a killed or crashed run, loses no page: what the
 command does not make again goes back as it was, as with a tool whose record lies
-outside the declared outputs. What is built on it is then not saved until you
+outside the declared outputs. It may be old, so nothing is saved with it until you
 delete the outputs and that record. Name the record in `outputs.files` to be rid
 of this.
 

@@ -131,7 +131,14 @@ export async function changedLater(args: ExecuteArgs): Promise<ReadonlySet<strin
     // Nor does a step that goes by a record of its own write its line again on a page not edited.
     if (node.config.cache !== true || keepsOutputs(later, run.cleanOutputs)) {
       mine ??= await ownPartOf(args, hashArgsOf(args)).catch(() => ({ key: '', rows: {} }))
-      if (moved.every((r) => r.startsWith('file ') && mine!.rows[r] !== undefined)) continue
+      const { inputs } = node.config
+      // A deleted source is in neither's rows any more, and as much this one's edit.
+      const reads = globsHold(node.projectDir, run.workspaceRoot, inputs)
+      const both = (r: string): boolean =>
+        r.startsWith('file ') &&
+        (mine!.rows[r] !== undefined ||
+          (now[r] === undefined && reads(path.join(run.workspaceRoot, r.slice(5)))))
+      if (moved.every(both)) continue
     }
     changed.add(later.id)
   }

@@ -220,7 +220,8 @@ import {
   doubtedOwn,
   takenMadeGood,
   tookFiles,
-  askedToStartClean,
+  lastBack,
+  noteBack,
   noteHalf,
 } from './kept-notes.js'
 import { changedLater, onlyPagesSince, type OwnPart } from './own-part.js'
@@ -262,6 +263,12 @@ function lastHere(args: ExecuteArgs): string[] {
     (cache.memo.loadOutputFilesBatch([h]).get(h) ?? []).some((r) => r.ino !== undefined),
   )
   return at <= 0 ? hashes : hashes.slice(at)
+}
+
+/** Which file stands at `abs`, and when it was written: a chmod or a link moves no more than its ctime. */
+function asWritten(abs: string): string | undefined {
+  const st = lstatOrAbsent(abs)
+  return st && `${st.ino}:${st.size}:${st.mtimeMs}`
 }
 
 /** The files a save stores as the task's own; absent fields mean all it declares. */
@@ -560,7 +567,7 @@ export class OutputGuard {
       )
     this.committedKept = []
     this.starting = undefined
-    if (cleans && keepOutputs && attempt === 1 && (clean || additive) && askedToStartClean(args))
+    if (cleans && keepOutputs && attempt === 1 && (clean || additive) && leftHalfWay(args))
       await this.setAside()
     if (attempt === 1 && keepOutputs && this.wipedNow().any)
       noteWiped(args.run.workspaceRoot, node.id, true)
@@ -3048,7 +3055,10 @@ export class OutputGuard {
   /** Before the command: the key since which nothing changed but the pages it works on. */
   startsAs(part: OwnPart | undefined): void {
     this.onlyPages = onlyPagesSince(this.args, part)
+    if (this.policy.keepOutputs)
+      this.backBefore = lastBack(this.args).map((f) => [f, asWritten(f)] as const)
   }
+  private backBefore: readonly (readonly [string, string | undefined])[] = []
   private onlyPages: string | undefined
 
   /** The entry this task's last run or hit here was of, before this run. */
@@ -3080,15 +3090,23 @@ export class OutputGuard {
     this.aside = new SetAside(
       run.workspaceRoot,
       all.filter((f) => !theirs(f)),
+      inputGone({ node, ...run }),
     )
   }
 
   /**
    * The command is over: its pages from before a clean start that it left out go back (`SetAside`).
-   * They hold a later task's work still, so nothing built on them is saved.
+   * They may be old, or hold a later task's work, so nothing built on them is saved.
    */
   bringBack(): void {
-    const { aside, args } = this
+    const { aside, args, backBefore } = this
+    // One this command left as an earlier clean start did may be of a source that is gone.
+    const still = backBefore.flatMap(([f, was]) =>
+      was !== undefined && was === asWritten(f) ? [f] : [],
+    )
+    this.backBefore = []
+    if (still.length < backBefore.length) noteBack(args, still)
+    this.broughtBack ??= still[0]
     if (aside === undefined) return
     this.aside = undefined
     const { run, node } = args
@@ -3101,15 +3119,29 @@ export class OutputGuard {
       for (const id of [...(node.addsToOutputsOf ?? []), node.id, ...later])
         followAdded(root, id, back)
       for (const f of back.keys()) notePutBack(args, f)
-      // Only for a later step's change: that one tells whether it can work on them still.
-      if (this.startsAnew) return handBack(run, back.keys())
-      noteDoubted(args, [...new Set([...doubtedOwn(args), ...back.keys()])])
-      this.broughtBack = [...back.keys()][0]
+      this.putsBack = true
+      // Those a later step's change alone asked for: that step tells whether it can work on them still.
+      const stamps = this.startsAnew
+        ? [...this.laterChanged].map((id) => lastStamped(root, id))
+        : []
+      const its = (f: string): boolean => stamps.some((s) => s.has(f))
+      handBack(run, [...back.keys()].filter(its))
+      const rest = [...back.keys()].filter((f) => !its(f))
+      if (rest.length === 0) return
+      noteDoubted(args, [...new Set([...doubtedOwn(args), ...rest])])
+      noteBack(args, [...still, ...rest])
+      this.broughtBack = rest[0]
     } finally {
       close?.()
     }
   }
   private broughtBack: string | undefined
+  private putsBack = false
+
+  /** After a command that failed: a tool's record went back too, so the next one starts clean again. */
+  startsCleanAgain(): void {
+    if (this.putsBack) noteStartsClean(this.args, this.args.node, true)
+  }
 
   private leftOut(page: string): string {
     return `${relPosix(this.args.run.workspaceRoot, page)} was not made again by a clean start, so vx put it back as it was: delete the outputs, with any record a tool keeps of them, to save`

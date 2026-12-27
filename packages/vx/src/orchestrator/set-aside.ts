@@ -3,7 +3,7 @@
 // `.tsbuildinfo` beside `dist`) takes its pages for done and writes none of them again: `dist`
 // stayed empty. So they are copied aside, and those it leaves out go back.
 
-import { readFileSync, type Stats } from 'node:fs'
+import { existsSync, readFileSync, type Stats } from 'node:fs'
 import path from 'node:path'
 import { lstatOrAbsent } from '../util/index.js'
 import { FoundOutputs } from './found-outputs.js'
@@ -14,36 +14,43 @@ function gone(file: string): boolean {
   let at = path.dirname(file)
   let st = lstatOrAbsent(at)
   for (; st === undefined; st = lstatOrAbsent(at)) at = path.dirname(at)
-  return st.isDirectory()
+  // A folder that is a link to one (`dist` on another disk) is one too.
+  return st.isSymbolicLink() ? existsSync(path.join(at, '.')) : st.isDirectory()
 }
 
 export class SetAside {
   private readonly copies: FoundOutputs
   private readonly was = new Map<string, Stats>()
 
-  constructor(workspaceRoot: string, files: readonly string[]) {
+  /** `sourceGone`: an input was deleted since, so a page may have gone with it. */
+  constructor(
+    workspaceRoot: string,
+    files: readonly string[],
+    private readonly sourceGone: boolean,
+  ) {
     this.copies = new FoundOutputs(workspaceRoot)
     for (const f of files) {
       const st = lstatOrAbsent(f)
       if (st !== undefined && !st.isDirectory()) this.was.set(f, st)
     }
-    try {
-      this.copies.keep(this.was.keys())
-    } catch {
-      // No room, or a page it may not read: cleaned as ever.
-      this.was.clear()
-      this.copies.drop()
-    }
+    for (const f of this.was.keys())
+      try {
+        this.copies.keep([f])
+      } catch {
+        // No room, or a page it may not read: cleaned as ever.
+        this.was.delete(f)
+      }
   }
 
   /**
    * After the command: lays back what it did not write again, each with its stat of before. None
-   * where it made more pages anew that had not changed: it builds all, and the rest went with
-   * their sources.
+   * where it made more pages anew that had not changed, or any with a source gone: it builds
+   * all, and the rest went with their sources.
    */
   bringBack(): ReadonlyMap<string, Stats> {
     const left = [...this.was].filter(([f]) => gone(f))
-    if (left.length > 0 && this.madeAgain(left.length) <= left.length)
+    const enough = this.sourceGone ? 0 : left.length
+    if (left.length > 0 && this.madeAgain(enough) <= enough)
       this.copies.layAgain(left.map(([f]) => f))
     else left.length = 0
     this.copies.drop()
