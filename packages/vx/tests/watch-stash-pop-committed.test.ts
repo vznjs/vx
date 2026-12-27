@@ -51,7 +51,10 @@ it(
       await quiet('the stash', () => has('two.d') && !has('three.d'))
       git('stash', 'pop', '-q')
       await quiet('the pop', () => holds('one.d') === 'v2')
-      expect(dist()).toEqual(['.rec', 'one.d', 'three.d'])
+      // A build under way lifts the page out for a moment, and a runner that stands still holds it there.
+      const pages = ['.rec', 'one.d', 'three.d']
+      await until(() => Bun.deepEquals(dist(), pages), 'the pages')
+      expect(dist()).toEqual(pages)
     } finally {
       w.proc.kill()
       await w.proc.exited
