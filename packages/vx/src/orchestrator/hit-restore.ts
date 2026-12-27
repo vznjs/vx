@@ -1576,6 +1576,7 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
     return proofs.some((holds) => holds(abs))
   }
   let ownEntries: ((abs: string) => boolean) | undefined
+  let addedThen: ReadonlyMap<string, string> | undefined
   let theirs: ReadonlyMap<string, string> | undefined
   const mayLeave = (abs: string, byNote: boolean): boolean => {
     if (sure(abs)) return false
@@ -1592,7 +1593,8 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
     const st = was === undefined ? undefined : heldStat(abs)
     if (st === undefined || !sameAdded(was!, abs, st)) return true
     ownEntries ??= entriesHold(args, node, false)
-    return ownEntries(abs)
+    // Its note of what it added names one a step above wrote again too: it may be its own.
+    return ownEntries(abs) || (addedThen ??= lastAdded(args.run.workspaceRoot, node.id)).has(abs)
   }
   return {
     folders,
@@ -1737,7 +1739,7 @@ export function takesFromAbove(args: ExecuteArgs, hash: string, hit: CacheEntry)
 }
 
 /** Whether a later task wrote again what this one left as `was` tells: by what that one noted of it. */
-function lateStamp({ node, run }: ExecuteArgs, f: string, was: string): boolean {
+export function lateStamp({ node, run }: ExecuteArgs, f: string, was: string): boolean {
   if (heldStat(f) === undefined || holdsBytesOf(was, f)) return false
   return (run.overlapping?.get(node.id) ?? []).some((a) => {
     const theirs = lastStamped(run.workspaceRoot, a.id).get(f)

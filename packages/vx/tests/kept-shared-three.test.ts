@@ -145,3 +145,41 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a page that moved up from a step not cached, and lay there already, is not saved without',
+  async () => {
+    const by = (name: string, on: string, cached: boolean): string =>
+      gz(`sh src/${name}.sh`)
+        .replace('gz:', `${name}:`)
+        .replace("['js']", `['${on}']`)
+        .replace("'src/**'", `'src/${name}.sh'`)
+        .replace("['dist/**'] }, cache: true", `['dist/**'], clean: false }, cache: ${cached}`)
+    const compile = 'mkdir -p dist; for f in x y; do cmp -s lib/$f dist/$f || cp lib/$f dist/; done'
+    await start(
+      [
+        js(compile).replace(", 'src/**'", ''),
+        by('types', 'js', true),
+        by('docs', 'types', false),
+        by('all', 'docs', false),
+      ].join(', '),
+    )
+    const once = '[ -e dist/d ] || echo d > dist/d'
+    await src('all.sh', 'for f in dist/*; do cp $f .t; cat .t > $f; done; rm .t')
+    await src('types.sh', 'echo t > dist/x.d')
+    await src('docs.sh', once)
+    for (let i = 0; i < 2; i++) await build('all')
+    await src('docs.sh', 'true')
+    await src('types.sh', `echo t > dist/x.d; ${once}`)
+    await build('all')
+    for (const edit of ['1', '2']) {
+      for (const f of ['x', 'y']) await lib(f, edit)
+      await build('all')
+    }
+    for (const at of [path.join(app, 'dist'), path.join(root, '.vx/cache/kept')])
+      await rm(at, { recursive: true })
+    await build('all')
+    expect(dist()).toEqual(['d', 'x', 'x.d', 'y'])
+  },
+  TIMEOUT,
+)

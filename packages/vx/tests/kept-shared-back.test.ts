@@ -1,8 +1,8 @@
 // A list that goes back in a dist several steps fill: what a hit finds of the state between.
-import { readFile, rm, writeFile } from 'node:fs/promises'
+import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
-import { build, gz, js, lib, start } from './helpers/joined-steps.js'
+import { build, change, gz, js, lib, start } from './helpers/joined-steps.js'
 import { app, dist, removeEach, root, TIMEOUT } from './helpers/kept-shared-dist.js'
 import { vx } from './helpers/vx.js'
 
@@ -319,6 +319,98 @@ it.each([true, false])(
     await rm(path.join(app, 'dist'), { recursive: true })
     await build('last')
     expect(await dist()).toEqual(['.rec', '.red', 'd', 'x', 'x.d', 'y'])
+  },
+  TIMEOUT,
+)
+
+it.each([
+  [false, false],
+  [true, false],
+  [true, true],
+])(
+  'a page that moved to a later step is gone once that one makes it no more (banner between: %p, first run saved nothing: %p)',
+  async (banner, unsaved) => {
+    const by = (name: string, on: string): string =>
+      kept(step(name, on, `sh src/${name}.sh`, `${name}.sh`))
+    const script = (name: string, text: string): Promise<void> =>
+      writeFile(path.join(app, 'src', `${name}.sh`), text)
+    const mark = banner ? `${kept(banners.replace('last:', 'mark:'))}, ` : ''
+    const cachedMark = mark.replace('cache: false', 'cache: true')
+    await start(
+      `${first}, ${by('types', 'js')}, ${cachedMark}${by('last', banner ? 'mark' : 'types')}`,
+    )
+    await script('types', 'echo t > dist/x.d; echo d > dist/d')
+    await script('last', 'echo l > dist/l')
+    await build('last', ...(unsaved ? ['--no-cache'] : []))
+    await script('types', 'echo t > dist/x.d')
+    await script('last', 'echo l > dist/l; echo D > dist/d')
+    await build('last')
+    for (const edit of ['1', '2']) {
+      for (const f of ['x', 'y']) await lib(f, edit)
+      await build('last')
+      expect(await dist()).toEqual(['d', 'l', 'x', 'x.d', 'y'])
+    }
+    await script('last', 'echo l > dist/l')
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await build('last')
+    expect(await dist()).toEqual(['l', 'x', 'x.d', 'y'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a banner step with nothing left to do is saved with its banners though a later step wrote them again',
+  async () => {
+    const mark = step('mark', 'js', 'sh src/mark.sh', 'mark.sh')
+    const again = 'for f in dist/?; do cp $f .t; mv .t $f; done'
+    await start(`${first}, ${mark}, ${kept(step('last', 'mark', again, 'two'))}`)
+    const script = 'for f in dist/?; do grep -q made $f || echo made >> $f; done'
+    await writeFile(path.join(app, 'src/mark.sh'), script)
+    await lists('x')
+    await build('last')
+    await writeFile(path.join(app, 'src/mark.sh'), `${script} # 1`)
+    await lists('y')
+    await build('last')
+    // An empty checkout, and another edit of the last step: the banner step is a hit.
+    for (const at of [path.join(app, 'dist'), path.join(root, '.vx/cache/kept')])
+      await rm(at, { recursive: true })
+    await lists('x\ny')
+    expect(await build('last')).toContain('1↓')
+    expect(await page('x')).toBe('x0\nmade\n')
+  },
+  TIMEOUT,
+)
+
+/** A banner on every file, written anew each time. */
+const EVERY = 'for f in dist/*; do (grep -v made $f; echo made) > .t; cat .t > $f; done; rm .t'
+
+it(
+  "a step cached only since a colleague's build is not saved without a page",
+  async () => {
+    const mark = step('last', 'js', EVERY, 'none').replace('last:', 'mark:')
+    const uncached = (task: string): string => task.replace('cache: true', 'cache: false')
+    const last = types.replace('types:', 'last:').replace("['js']", "['mark']")
+    const cleared = last.replace(', clean: false', '')
+    await start(`${first}, ${mark}, ${uncached(cleared)}`)
+    await lists('x')
+    for (let i = 0; i < 3; i++) await build('last')
+    await change(`${first}, ${mark}, ${uncached(last)}`)
+    for (const f of ['x', 'y']) await lib(f, '1')
+    await lists('x\ny')
+    await build('last')
+    // A colleague builds the same from an empty checkout into the cache both read.
+    const here = [path.join(app, 'dist'), path.join(root, '.vx/cache/kept')]
+    for (const at of here) await rename(at, `${at.replace('/dist', '/lib')}-away`)
+    await build('last')
+    for (const at of here) {
+      await rm(at, { recursive: true })
+      await rename(`${at.replace('/dist', '/lib')}-away`, at)
+    }
+    await change(`${first}, ${mark}, ${last}`)
+    await build('last')
+    for (const at of here) await rm(at, { recursive: true })
+    await build('last')
+    expect(await dist()).toEqual(['.rec', 'x', 'x.d', 'y', 'y.d'])
   },
   TIMEOUT,
 )
