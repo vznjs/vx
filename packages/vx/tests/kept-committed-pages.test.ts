@@ -526,3 +526,50 @@ it(
   },
   TIMEOUT,
 )
+
+/** Fills a committed `dist`: `js`, the steps in `banners` (not cached), `build`. */
+async function committed(banners: readonly string[], last: string): Promise<void> {
+  const names = ['js', ...banners, 'build']
+  const steps = names.map((name, i) => {
+    const command =
+      i === 0
+        ? 'mkdir -p dist; cp src/* dist/'
+        : name === 'build'
+          ? last
+          : 'for f in dist/*; do echo made >> $f; done'
+    return `${name}: { dependsOn: [${i === 0 ? '' : `'${names[i - 1]}'`}],
+      exec: { command: '${command}' }, inputs: { files: [${i === 0 ? "'src/**'" : ''}] },
+      outputs: { files: ['dist/**'] }, cache: ${!banners.includes(name)} }`
+  })
+  await setUp(`{ ${steps.join(', ')} }`)
+  await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+  await run()
+  gitIn(root)('add', '-A')
+  gitIn(root)('commit', '-q', '-m', 'dist')
+}
+
+it(
+  'a formatter behind a banner step not cached is saved after each edit',
+  async () => {
+    await committed(['banner'], 'for f in dist/*; do cp $f .t; mv .t $f; done')
+    for (const text of ['v2', 'v3']) {
+      await src('one', text)
+      expect(await run()).not.toContain('not saved')
+      expect(holds('one')).toBe(`${text}\nmade`)
+    }
+  },
+  TIMEOUT,
+)
+
+it.each([[['banner']], [['banner', 'second']]])(
+  'a page of the last step that each of %p wrote into is not saved',
+  async (banners) => {
+    await committed(banners, '[ -e dist/extra ] || echo extra > dist/extra')
+    await src('one', 'v2')
+    const text = await run()
+    expect(text).toContain('not saved')
+    for (const name of banners)
+      expect(text).toContain(`#${name}: it wrote into packages/app/dist/extra`)
+  },
+  TIMEOUT,
+)

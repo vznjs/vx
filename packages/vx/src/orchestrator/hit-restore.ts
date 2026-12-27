@@ -105,7 +105,7 @@ import {
   holdsBytesOf,
   sameAdded,
 } from './added-notes.js'
-import { liesAs, preRunOf } from './pre-run.js'
+import { liesAs, overNow, preRunOf } from './pre-run.js'
 import {
   doubtedOwn,
   lastOwnFiles,
@@ -2137,7 +2137,25 @@ function madeByStepsAbove(args: ExecuteArgs): (abs: string) => boolean {
   const steps = (node.addsToOutputsOf ?? []).map((id) => ({
     found: preRunOf(args, id),
     laid: lastLaid(run.workspaceRoot, id),
+    over: overNow(args, id),
   }))
+  // One a clean leaves for git (a committed page) lay there before it wrote it. Not a later
+  // task's page, which it wrote into.
+  const start = preRunOf(args, node.id)
+  const wroteAbove = (abs: string): boolean => {
+    const at = start?.get(abs)
+    return (
+      at !== undefined &&
+      !steps.some(({ over }) => over?.has(abs) === true) &&
+      steps.some(({ found }) => {
+        const was = found?.get(abs)
+        return (
+          was !== undefined &&
+          (was.ino !== at.ino || was.size !== at.size || was.mtimeMs !== at.mtimeMs)
+        )
+      })
+    )
+  }
   // A cached one that ran and had no need to write a page has no row for it: its entries and note tell.
   let owners: ((abs: string) => boolean)[] | undefined
   const owned = (abs: string): boolean =>
@@ -2149,6 +2167,7 @@ function madeByStepsAbove(args: ExecuteArgs): (abs: string) => boolean {
   return (abs) =>
     rows?.(abs) === true ||
     steps.some(({ found, laid }) => laid.has(abs) || found?.has(abs) === false) ||
+    wroteAbove(abs) ||
     owned(abs)
 }
 

@@ -229,7 +229,7 @@ import {
   wipedFolders,
   asFirstSeen,
 } from './task-hash.js'
-import { liesAs, notePreRun, preRunOf } from './pre-run.js'
+import { liesAs, noteOverNow, notePreRun, preRunOf } from './pre-run.js'
 import type { TaskPolicy } from './task-policy.js'
 
 /**
@@ -1307,6 +1307,7 @@ export class OutputGuard {
     const theirs = addedLater(args, this.madeBefore ?? null)
     this.over = new Set(now.filter((f) => pre.has(f) && !liesAs(f, pre.get(f)) && theirs(f)))
     if (this.over.size === 0) return
+    noteOverNow(args, this.over)
     noteOver(run.workspaceRoot, node.id, 'new')
   }
 

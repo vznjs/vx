@@ -26,6 +26,19 @@ export function preRunOf(
   return stamps.get(args.run)?.get(taskId)
 }
 
+const over = new WeakMap<object, Map<string, ReadonlySet<string>>>()
+
+/** The pages of later tasks that a task wrote into in this run. */
+export function noteOverNow(args: ExecuteArgs, files: ReadonlySet<string>): void {
+  let byTask = over.get(args.run)
+  if (byTask === undefined) over.set(args.run, (byTask = new Map()))
+  byTask.set(args.node.id, files)
+}
+
+export function overNow(args: ExecuteArgs, taskId: string): ReadonlySet<string> | undefined {
+  return over.get(args.run)?.get(taskId)
+}
+
 const added = new WeakMap<object, Map<string, ReadonlySet<string>>>()
 
 /**
