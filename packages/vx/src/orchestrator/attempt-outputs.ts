@@ -2024,10 +2024,28 @@ export class OutputGuard {
       this.deleted !== undefined ||
       this.moved !== undefined ||
       this.leftLying() !== undefined ||
+      this.fromHit !== undefined ||
       // Nothing tells whose one of them is, maybe of a source that is gone: till they are deleted.
       this.anyones !== undefined ||
       this.unsure !== undefined
     )
+  }
+
+  /** A page this task ran for in place of a hit, and left as it lay (a stamp it never takes off). */
+  private fromHit: string | undefined
+
+  /** Whether it ran in place of a hit (`takesFromAbove`), whose entry is right: nothing is saved over it. */
+  ranForHit(key: string): boolean {
+    const ran = leftFromHit(this.args, key)
+    if (ran === undefined) return false
+    if (ran.left) this.fromHit = ran.page
+    const page = relPosix(this.args.run.workspaceRoot, ran.page)
+    this.unsaved(
+      ran.left
+        ? `${page} is of an earlier build: the next one starts clean`
+        : `it ran as its cached result would take ${page} away, which a task before it made: that result is kept`,
+    )
+    return true
   }
 
   /** One git holds stays there whatever the user deletes. */
@@ -2858,9 +2876,6 @@ export class OutputGuard {
     // Saved without it, the entry would hold too little: a hit over a wiped
     // tree restored none of it, green (2026-12-03).
     await this.doubtFirst()
-    // Run in place of a hit, whose entry is right: one that left such a page as it lay (a stamp it
-    // never takes off) is not saved over it.
-    this.anyones ??= leftFromHit(this.args, key)
     if (this.anyones !== undefined)
       return this.unsaved(
         `it wrote into ${relPosix(this.args.run.workspaceRoot, this.anyones)}, and nothing tells whether a task before it made that file: delete the outputs of both, with any record their tools keep of them, to save`,

@@ -86,12 +86,11 @@ it(
   TIMEOUT,
 )
 
-it(
-  'a hit that names a page no longer leaves it where a step not cached made it',
-  async () => {
+it.each(['echo', 'printf'])(
+  'a hit that names a page no longer leaves it where a step not cached made it (stamp taken off with %s)',
+  async (off) => {
     const list = (names: string): Promise<void> => writeFile(path.join(app, 'src', 'list'), names)
-    const stamp =
-      'for f in dist/*; do n=$(basename $f); if grep -q $n src/list; then grep -q made $f || echo made >> $f; elif grep -q made $f; then echo ${n}0 > $f; fi; done'
+    const stamp = `for f in dist/*; do n=$(basename $f); if grep -q $n src/list; then grep -q made $f || echo made >> $f; elif grep -q made $f; then ${off} \${n}0 > $f; fi; done`
     await start(`${alsoRec(js(byRecord)).replace(", 'src/**'", '')}, ${gz(stamp)}`)
     await list('x')
     await build('gz')
@@ -125,7 +124,14 @@ it(
     await list('x y')
     await build('gz')
     await list('x')
-    expect(await build('gz')).toContain('packages/app/dist/y, and nothing tells')
+    expect(await build('gz')).toContain(
+      'packages/app/dist/y is of an earlier build: the next one starts clean',
+    )
+    for (let i = 0; i < 2; i++) {
+      expect(await build('gz')).not.toContain('not saved')
+      expect([holds('x'), holds('y')]).toEqual(['x0\nmade', 'y0'])
+    }
+    // The entry too.
     await anew()
     await build('gz')
     expect([holds('x'), holds('y')]).toEqual(['x0\nmade', 'y0'])
@@ -263,6 +269,26 @@ it(
       await rm(path.join(app, 'dist'), { recursive: true })
       expect(await build('gz')).not.toContain('not saved')
       expect(await dist()).toEqual(both)
+    }
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page whose source went is gone from the second run on, and what follows is saved',
+  async () => {
+    const two = `${alsoRec(js(byRecord))}, ${gz(stampOf('made'))}`
+    await start(
+      two.replace("inputs: { files: ['src/**'] }", "inputs: { files: ['src/**', 'lib/**'] }"),
+    )
+    await build('gz')
+    await lib('z')
+    await build('gz')
+    await rm(path.join(app, 'lib/z'))
+    await build('gz')
+    for (let i = 0; i < 2; i++) {
+      expect(await build('gz')).not.toContain('not saved')
+      expect(await dist()).toEqual(['x', 'y'])
     }
   },
   TIMEOUT,

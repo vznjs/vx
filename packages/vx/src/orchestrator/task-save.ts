@@ -90,7 +90,9 @@ async function verdictOf(m: MissRun, ran: Attempts, check: KeyCheck): Promise<Sa
     (await upstreamInputsHeld(m, check)) &&
     (await noServerDied(m))
   ) {
-    const own = await m.guard.own(hash)
+    const forHit = m.guard.ranForHit(hash)
+    if (forHit && !m.guard.editedMeanwhile) return { kind: 'none' }
+    const own = forHit ? undefined : await m.guard.own(hash)
     if (own !== undefined) return { kind: 'save', own }
     // What a dependant reads on disk is not what this pass built from.
     if (m.guard.editedMeanwhile) check.unkeyed = true

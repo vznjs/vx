@@ -89,6 +89,8 @@ import {
   noteLaidBeside,
   noteTheirs,
   lastLaid,
+  noteLaid,
+  withRights,
   ranElsewhere,
   rightsOf,
   holdsBytesOf,
@@ -102,6 +104,7 @@ import {
   noteOwnFiles,
   dropMade,
   stillDoubted,
+  noteStartsClean,
   noteTaken,
   takenMadeGood,
   tookFiles,
@@ -1618,7 +1621,14 @@ export function noteTakenFrom(args: ExecuteArgs, files: readonly string[]): void
 /** The pages for which a task ran in place of a hit (`takesFromAbove`), each as it lay. */
 const refusedOf = new WeakMap<
   ExecuteArgs['run'],
-  Map<string, { readonly hash: string; readonly files: ReadonlyMap<string, string> }>
+  Map<
+    string,
+    {
+      readonly hash: string
+      readonly files: ReadonlyMap<string, string>
+      readonly above: readonly TaskNode[]
+    }
+  >
 >()
 
 /**
@@ -1631,10 +1641,11 @@ export function takesFromAbove(args: ExecuteArgs, hash: string, hit: CacheEntry)
   const root = run.workspaceRoot
   const spared = madeAbove(args)
   if (spared === undefined) return false
-  const made = (node.addsToOutputsOf ?? []).flatMap((id) => {
+  const makers = (node.addsToOutputsOf ?? []).flatMap((id) => {
     const up = run.laterWriters?.node(id)
-    const last = up === undefined || up.config.cache === true ? undefined : lastMade(root, id)
-    return last === undefined || !keepsOutputs(up!, run.cleanOutputs) ? [] : [last.made]
+    if (up === undefined || up.config.cache === true || !keepsOutputs(up, run.cleanOutputs))
+      return []
+    return [{ up, made: lastMade(root, id)?.made }]
   })
   const wsRel = (r: string): string | undefined =>
     r.startsWith(WORKSPACE_OUTPUT_PREFIX) ? r.slice(WORKSPACE_OUTPUT_PREFIX.length) : undefined
@@ -1650,32 +1661,56 @@ export function takesFromAbove(args: ExecuteArgs, hash: string, hit: CacheEntry)
     const st = held.has(f) ? undefined : heldStat(f)
     return st !== undefined && sameAdded(was, f, st) ? [f] : []
   })
-  const above = upstreamRows(args)
+  const laidAbove = upstreamRows(args)
   const refused = new Map<string, string>()
   for (const f of [
     ...left.rels.map((r) => path.join(node.projectDir, r)),
     ...left.wsRels.map((r) => path.join(root, r)),
     ...noted,
   ]) {
-    const st = made.some((m) => m.has(f)) && !spared(f) && above?.(f) !== true && heldStat(f)
+    const st =
+      makers.some(({ made }) => made?.has(f)) &&
+      !spared(f) &&
+      laidAbove?.(f) !== true &&
+      heldStat(f)
     if (st) refused.set(f, identityOf(st))
   }
   if (refused.size === 0) return false
+  const above = makers.flatMap(({ up, made }) =>
+    [...refused.keys()].some((f) => made?.has(f)) ? [up] : [],
+  )
   const byTask = refusedOf.get(run) ?? new Map()
-  refusedOf.set(run, byTask.set(node.id, { hash, files: refused }))
+  refusedOf.set(run, byTask.set(node.id, { hash, files: refused, above }))
+  // Should the command fail, or leave them as they lay: then the next run's restore is right.
+  for (const up of above) noteStartsClean(args, up, true)
   return true
 }
 
-/** A page this task ran for in place of a hit, that its command left as it lay. */
-export function leftFromHit({ node, run }: ExecuteArgs, hash: string): string | undefined {
-  const refused = refusedOf.get(run)?.get(node.id)
-  // Of another key: no hit's entry is replaced.
+/**
+ * For a task that ran in place of a hit of this key: a page it ran for, and whether its command
+ * left that one as it lay. The hit's entry is right as it is.
+ */
+export function leftFromHit(
+  args: ExecuteArgs,
+  hash: string,
+): { page: string; left: boolean } | undefined {
+  const refused = refusedOf.get(args.run)?.get(args.node.id)
   if (refused?.hash !== hash) return undefined
-  for (const [f, was] of refused.files) {
-    const st = heldStat(f)
-    if (st !== undefined && identityOf(st) === was) return f
+  const pages = [...refused.files].map(([f, was]) => ({ f, was, st: heldStat(f) }))
+  const left = pages.find(({ was, st }) => st !== undefined && identityOf(st) === was)
+  if (left !== undefined) return { page: left.f, left: true }
+  const root = args.run.workspaceRoot
+  for (const up of refused.above) {
+    noteStartsClean(args, up, false)
+    // As that step's own from here on, though this one wrote it a little otherwise.
+    const made = lastMade(root, up.id)?.made
+    const laid = new Map(lastLaid(root, up.id))
+    for (const { f, st } of pages)
+      if (st !== undefined && made?.has(f) === true)
+        laid.set(f, withRights(addedAs(f, st, undefined, true), st.mode))
+    noteLaid(root, up.id, laid)
   }
-  return undefined
+  return { page: pages[0]!.f, left: false }
 }
 
 /**

@@ -11,7 +11,7 @@ import { existsSync, readFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { fsClockNow, onSourceDisk, runClockDir } from '../memo/index.js'
 import { lstatOrAbsent } from '../util/index.js'
-import type { TaskOutcome } from '../graph/index.js'
+import type { TaskNode, TaskOutcome } from '../graph/index.js'
 import type { ExecuteArgs } from './execute-task.js'
 import { type Made, forgetMade, lastMade, noteOf, writeNote } from './added-notes.js'
 import { backdateOutputs } from './input-recheck.js'
@@ -48,6 +48,15 @@ export async function noteKept(args: ExecuteArgs, hash: string): Promise<void> {
   notes.written.add(file)
   // The run's start: the key was taken before this, and an edit since then is not in it.
   writeNote(file, [onSourceDisk(args.run.runStartedAtMs), hash])
+}
+
+/** A task this run built, named by one after it: its next run starts clean, or no longer does. */
+export function noteStartsClean(args: ExecuteArgs, task: TaskNode, clean: boolean): void {
+  const run = args.run.keyedTasks
+  const file = fileOf({ ...args, node: task })
+  if (run !== undefined) notesOf.get(run)?.written.delete(file)
+  if (clean) writeNote(file, [onSourceDisk(Date.now()), ''])
+  else rmSync(file, { force: true })
 }
 
 /** Whether an earlier run left this task's files half way (`noteKept`). */
