@@ -1559,7 +1559,12 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
   let proofs: ((abs: string) => boolean)[] | undefined
   const addersProve = (abs: string): boolean => {
     proofs ??= (args.run.overlapping?.get(node.id) ?? []).map((a) => {
-      if (a.config.cache === true) return entriesHold(args, a)
+      if (a.config.cache === true) {
+        // After a run that saved nothing its note alone names them.
+        const added = lastAdded(args.run.workspaceRoot, a.id)
+        const held = entriesHold(args, a)
+        return (f) => added.has(f) || held(f)
+      }
       if (!ranElsewhere(args.run.workspaceRoot, a.id)) {
         const noted = lastAdded(args.run.workspaceRoot, a.id)
         return (f) => noted.has(f)
@@ -2104,10 +2109,10 @@ export function addedLater(
   let ours: (abs: string) => boolean
   if (node.config.cache === true) ours = keptAsOwn(args, node)
   else if (keepsOutputs(node, run.cleanOutputs)) {
-    // With no note of all it made, one may be its own.
-    if (before === null || before.running || before.unknown.size > 0) return () => false
+    // With no note of all it made, one may be its own, and so may each it could not tell.
+    if (before === null || before.running) return () => false
     const laid = lastLaid(root, node.id)
-    ours = (f) => before.made.has(f) || laid.has(f)
+    ours = (f) => before.made.has(f) || before.unknown.has(f) || laid.has(f)
   } else {
     const added = lastAdded(root, node.id)
     ours = (f) => added.has(f)

@@ -263,3 +263,62 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a step before a banner step is saved though the last, uncached one leaves its page alone',
+  async () => {
+    const docs = 'grep -qs d dist/.red || echo t > dist/d; echo d > dist/.red'
+    const last = step('last', 'mark', docs, 'none').replace('cache: true', 'cache: false')
+    const mark = banners.replace('last:', 'mark:')
+    await start(`${first}, ${types}, ${mark}, ${kept(last)}`)
+    await lists('x')
+    for (let i = 0; i < 3; i++) await build('last')
+    for (const f of ['x', 'y']) await lib(f, 'z1')
+    await build('last')
+    expect(await build('last')).not.toContain('not saved')
+    expect(await dist()).toEqual(['.rec', '.red', 'd', 'x', 'x.d', 'y'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'the steps above are saved again after the last one failed once',
+  async () => {
+    const gzip = 'for f in dist/?; do echo z > $f.z; done; [ ! -e die ]'
+    const last = kept(step('last', 'types', gzip, 'none')).replace("'src/none'", "'lib/**'")
+    await start(`${first}, ${types}, ${last}`)
+    await lists('x')
+    await build('last')
+    const edit = async (text: string): Promise<void> => {
+      for (const f of ['x', 'y']) await lib(f, text)
+    }
+    await edit('1')
+    await writeFile(path.join(app, 'die'), '')
+    expect((await vx(root, ['run', 'packages/app#last'])).code).toBe(1)
+    await rm(path.join(app, 'die'))
+    await edit('2')
+    expect(await build('last')).not.toContain('not saved')
+    expect(await dist()).toEqual(['.rec', 'x', 'x.d', 'x.z', 'y', 'y.z'])
+  },
+  TIMEOUT,
+)
+
+it.each([true, false])(
+  'a last incremental step is saved with its page where two steps run before a banner (second cached: %p)',
+  async (cached) => {
+    const docs = 'grep -qs d dist/.red || echo t > dist/d; echo d > dist/.red'
+    const mark = kept(banners.replace('last:', 'mark:'))
+    const second = cached ? types : types.replace('cache: true', 'cache: false')
+    const last = kept(step('last', 'mark', docs, 'none')).replace("'src/none'", "'lib/**'")
+    await start(`${first}, ${second}, ${mark}, ${last}`)
+    await lists('x')
+    await build('last')
+    for (const f of ['x', 'y']) await lib(f, '1')
+    await build('last')
+    expect(await dist()).toEqual(['.rec', '.red', 'd', 'x', 'x.d', 'y'])
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await build('last')
+    expect(await dist()).toEqual(['.rec', '.red', 'd', 'x', 'x.d', 'y'])
+  },
+  TIMEOUT,
+)

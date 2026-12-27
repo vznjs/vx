@@ -1443,6 +1443,11 @@ export class OutputGuard {
       return // As in `noteOwn`.
     }
     const added = new Map<string, string>()
+    let above: readonly ReadonlyMap<string, string>[] | undefined
+    const stampedAbove = (f: string): boolean => {
+      above ??= (node.addsToOutputsOf ?? []).map((id) => lastStamped(run.workspaceRoot, id))
+      return above.some((files) => files.has(f))
+    }
     // One it removed before and put back is that step's still, which takes it for made.
     const back = tookBack(run.workspaceRoot, node.id)
     if (back.size > 0) this.givenBack(back)
@@ -1460,6 +1465,8 @@ export class OutputGuard {
       const was = before.get(f)
       if ((own && wrote(f)) || (was !== undefined && sameAdded(was, f, st)) || killed)
         added.set(f, addedAs(f, st, was))
+      // One a step above wrote into (a banner) is this one's still: its tool has no need to write it.
+      else if (own && was !== undefined && stampedAbove(f)) added.set(f, was)
     }
     const took = this.tookFromAbove()
     noteTook(run.workspaceRoot, node.id, took)
