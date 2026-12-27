@@ -2138,17 +2138,32 @@ function madeByStepsAbove(args: ExecuteArgs): (abs: string) => boolean {
     found: preRunOf(args, id),
     laid: lastLaid(run.workspaceRoot, id),
   }))
+  // One a clean leaves for git (a committed page) lay there before it wrote it.
+  const start = preRunOf(args, node.id)
+  const wroteAbove = (abs: string): boolean => {
+    const at = start?.get(abs)
+    return (
+      at !== undefined &&
+      steps.some(({ found }) => {
+        const was = found?.get(abs)
+        return (
+          was !== undefined &&
+          (was.ino !== at.ino || was.size !== at.size || was.mtimeMs !== at.mtimeMs)
+        )
+      })
+    )
+  }
   // A cached one that ran and had no need to write a page has no row for it: its entries and note tell.
   let owners: ((abs: string) => boolean)[] | undefined
   const owned = (abs: string): boolean =>
     (owners ??= (node.addsToOutputsOf ?? []).flatMap((id) => {
       const up = run.laterWriters?.node(id)
-      const keeps = up?.config.cache === true && keepsOutputs(up, run.cleanOutputs)
-      return keeps ? [keptAsOwn(args, up)] : []
+      return up?.config.cache === true ? [keptAsOwn(args, up)] : []
     })).some((holds) => holds(abs))
   return (abs) =>
     rows?.(abs) === true ||
     steps.some(({ found, laid }) => laid.has(abs) || found?.has(abs) === false) ||
+    wroteAbove(abs) ||
     owned(abs)
 }
 

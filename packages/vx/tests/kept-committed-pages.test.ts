@@ -526,3 +526,26 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a formatter behind a banner step not cached is saved after each edit',
+  async () => {
+    const step = (name: string, on: string, inputs: string, command: string): string =>
+      `${name}: { ${on} exec: { command: '${command}' }, inputs: { files: [${inputs}] },
+         outputs: { files: ['dist/**'] }, cache: ${name !== 'banner'} }`
+    await setUp(`{
+      ${step('js', '', "'src/**'", 'mkdir -p dist; cp src/* dist/')},
+      ${step('banner', "dependsOn: ['js'],", '', 'for f in dist/*; do echo made >> $f; done')},
+      ${step('build', "dependsOn: ['banner'],", '', 'for f in dist/*; do cp $f .t; mv .t $f; done')} }`)
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    await run()
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    for (const text of ['v2', 'v3']) {
+      await src('one', text)
+      expect(await run()).not.toContain('not saved')
+      expect(holds('one')).toBe(`${text}\nmade`)
+    }
+  },
+  TIMEOUT,
+)

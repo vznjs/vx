@@ -377,7 +377,7 @@
   "keep-alive.test.ts": 38000,
   "keep-set-once.test.ts": 2500,
   "kept-committed-dist.test.ts": 40000,
-  "kept-committed-pages.test.ts": 32000,
+  "kept-committed-pages.test.ts": 34000,
   "kept-committed-record.test.ts": 44000,
   "kept-committed-steps.test.ts": 38000,
   "kept-committed-undone.test.ts": 32000,
