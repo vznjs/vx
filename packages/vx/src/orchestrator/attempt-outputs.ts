@@ -130,6 +130,8 @@ import {
   lastLaid,
   lastTheirs,
   lastTook,
+  noteInto,
+  tookBack,
   noteOver,
   writesOver,
   lastStamped,
@@ -187,6 +189,7 @@ import {
   upstreamRows,
   upstreamUnsure,
   noteBeside,
+  wroteInto,
 } from './hit-restore.js'
 import {
   additionsTaken,
@@ -1232,7 +1235,10 @@ export class OutputGuard {
       dropMade(args)
       return
     }
-    if (args.node.config.cache !== true) return this.noteUncached()
+    if (args.node.config.cache !== true) {
+      this.noteWroteInto()
+      return this.noteUncached()
+    }
     const before = lastOwnFiles(args)
     const inEntry = keptAsOwn(args, args.node)
     let now: string[]
@@ -1437,6 +1443,9 @@ export class OutputGuard {
       return // As in `noteOwn`.
     }
     const added = new Map<string, string>()
+    // One it removed before and put back is that step's still, which takes it for made.
+    const back = tookBack(run.workspaceRoot, node.id)
+    if (back.size > 0) this.givenBack(back)
     noteBeside(
       this.args,
       now.filter((f) => !wrote(f)),
@@ -1445,7 +1454,7 @@ export class OutputGuard {
       const st = heldStat(f)
       if (st === undefined) continue
       // One it found and wrote again is the other task's, which may lay it anew.
-      const own = before.has(f) || !found(f)
+      const own = !back.has(f) && (before.has(f) || !found(f))
       // One killed since that note was taken may have written it, and none said so.
       const killed = this.killedSince && this.notedBeside.has(f)
       const was = before.get(f)
@@ -1486,6 +1495,24 @@ export class OutputGuard {
     })
   }
 
+  /** Pages a later task wrote again last time, and this command into since: that one may not run now. */
+  private noteWroteInto(): void {
+    const { args } = this
+    const { node, run } = args
+    if (!isLocalExecutor(args.executor)) return
+    for (const a of run.overlapping?.get(node.id) ?? []) {
+      if (a.config.cache !== true) continue
+      const into = [...lastStamped(run.workspaceRoot, a.id)].filter(([f, was]) =>
+        wroteInto(args, node.id, f, was),
+      )
+      noteInto(
+        run.workspaceRoot,
+        a.id,
+        into.map(([f]) => f),
+      )
+    }
+  }
+
   private async noteStamps(
     wrote: (f: string) => boolean,
     found: { has(f: string): boolean },
@@ -1509,6 +1536,24 @@ export class OutputGuard {
         stamped.set(f, addedAs(f, st, was, true))
     }
     noteStamped(run.workspaceRoot, node.id, stamped)
+  }
+
+  /** Pages of an uncached task above that this command put back: that one's again, whose own next run finds them. */
+  private givenBack(files: ReadonlySet<string>): void {
+    const { run, node } = this.args
+    const root = run.workspaceRoot
+    for (const id of node.addsToOutputsOf ?? []) {
+      const up = run.laterWriters?.node(id)
+      const last = up === undefined || up.config.cache === true ? undefined : lastMade(root, id)
+      if (last === undefined || !keepsOutputs(up!, run.cleanOutputs)) continue
+      noteMade(root, id, { ...last, made: new Set([...last.made, ...files]) })
+      const laid = new Map(lastLaid(root, id))
+      for (const f of files) {
+        const st = laid.has(f) ? undefined : heldStat(f)
+        if (st !== undefined) laid.set(f, withRights(addedAs(f, st, undefined, true), st.mode))
+      }
+      noteLaid(root, id, laid)
+    }
   }
 
   /** It ran from nothing and made its files: one a later task removed before, and that is not there, it makes no more. */
