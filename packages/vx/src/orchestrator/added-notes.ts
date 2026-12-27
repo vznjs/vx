@@ -40,6 +40,9 @@ export const addedAs = (abs: string, st: AddedStat, was?: string, exact = false)
   return wordOf(st, bytes ?? '')
 }
 
+/** What a note says of a file by its dates alone, its bytes unread. */
+export const datedAs = (st: AddedStat): string => wordOf(st, '')
+
 const wordOf = (st: AddedStat, digest: string): string =>
   `${identityOf(st)}:${digest}:${st.size}:${st.mtimeMs}`
 
@@ -65,12 +68,14 @@ export function holdsBytesOf(was: string, abs: string): boolean {
   return digest !== undefined && digest !== '' && digest === digestOf(abs)
 }
 
-/** Whether `abs` begins or ends with all the bytes `was` tells of, and has more. */
-export function holdsWithin(was: string, abs: string): boolean {
+/** Whether `abs`, of `before` bytes till now, had the size `was` tells of and begins or ends with all
+ * its bytes still. */
+export function holdsWithin(was: string, abs: string, before: number | undefined): boolean {
   const [, , digest, bytes] = was.split(':')
   const size = Number(bytes)
   const st = lstatOrAbsent(abs)
-  if (!digest || !(size > 0) || st?.isFile() !== true || st.size <= size) return false
+  if (!digest || !(size > 0) || before !== size || st?.isFile() !== true || st.size <= size)
+    return false
   try {
     const now = readFileSync(abs)
     return digest === xxh3hex(now.subarray(0, size)) || digest === xxh3hex(now.subarray(-size))
@@ -153,6 +158,18 @@ const stampedOf = (root: string, taskId: string): string => `${noteOf(root, task
  */
 export function lastStamped(root: string, taskId: string): ReadonlyMap<string, string> {
   return filesOf(root, stampedOf(root, taskId))
+}
+
+/** Before a command that may write into them: the bytes of those a hit noted by their dates alone. */
+export function exactStamps(root: string, taskId: string): void {
+  const was = lastStamped(root, taskId)
+  if (![...was.values()].some((word) => word.split(':')[2] === '')) return
+  const exact = [...was].map(([f, word]): [string, string] => {
+    const st = lstatOrAbsent(f)
+    const same = word.split(':')[2] === '' && st !== undefined && sameAdded(word, f, st)
+    return [f, same ? addedAs(f, st, undefined, true) : word]
+  })
+  noteStamped(root, taskId, new Map(exact))
 }
 
 /** The key those were written under, by its run or its hit. */

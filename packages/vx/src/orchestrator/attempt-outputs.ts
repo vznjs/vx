@@ -153,6 +153,7 @@ import {
   withRights,
   sameAdded,
   holdsBytesOf,
+  exactStamps,
   holdsWithin,
   allNamed,
   noteAllNamed,
@@ -866,6 +867,11 @@ export class OutputGuard {
         })
         noteLaid(args.run.workspaceRoot, node.id, new Map(laid))
       }
+    }
+    if (attempt === 1 && node.config.cache === true) {
+      const later = args.run.overlapping?.get(node.id) ?? []
+      for (const { id } of additive ? [node, ...later] : later)
+        exactStamps(args.run.workspaceRoot, id)
     }
     if (
       attempt === 1 &&
@@ -1587,6 +1593,10 @@ export class OutputGuard {
       })
     const stamped = new Map<string, string>()
     this.onTop = undefined
+    this.carried = undefined
+    const laterInto = (run.overlapping?.get(node.id) ?? []).map((a) =>
+      lastStamped(run.workspaceRoot, a.id),
+    )
     for (const f of now) {
       const st = found.has(f) ? heldStat(f) : undefined
       if (st === undefined) continue
@@ -1594,6 +1604,8 @@ export class OutputGuard {
       const was = before.get(f)
       if (was !== undefined && wrote(f) && !writtenAbove(f) && this.onItsOwn(f, was))
         this.onTop ??= f
+      if (was !== undefined && !wrote(f) && writtenAbove(f) && laterInto.some((s) => s.has(f)))
+        this.carried ??= f
       if (wrote(f) || (was !== undefined && holdsBytesOf(was, f)))
         stamped.set(f, addedAs(f, st, was, true))
       // One a later step wrote again since holds this one's work still, and the save asks this note.
@@ -1603,7 +1615,8 @@ export class OutputGuard {
         stamped.set(f, addedAs(f, st, was, true))
     }
     // Said now: a run that failed or saves nothing leaves the page to the next one too.
-    if (this.onTop !== undefined && node.config.cache === true) this.startAboveClean()
+    if ((this.onTop ?? this.carried) !== undefined && node.config.cache === true)
+      this.startAboveClean()
     this.noteTakenOver(
       [...stamped.keys()].filter((f) => wrote(f) && !before.has(f)),
       found,
@@ -1616,13 +1629,17 @@ export class OutputGuard {
   /** A page of a step above it wrote its work into on top of its own of the build before (a banner's version). */
   private onTop: string | undefined
 
+  /** One a later task wrote into before, that a step above wrote again since and this one left. */
+  private carried: string | undefined
+
   /** Whether `f` holds, whole, what this task or one after it left there a build before, and more. */
   private onItsOwn(f: string, was: string): boolean {
     const { run, node } = this.args
     const later = (run.overlapping?.get(node.id) ?? []).map((a) =>
       lastStamped(run.workspaceRoot, a.id).get(f),
     )
-    return [was, ...later].some((word) => word !== undefined && holdsWithin(word, f))
+    const lay = (this.stampedBefore?.get(f) ?? this.wsStampedBefore?.get(f))?.size
+    return [was, ...later].some((word) => word !== undefined && holdsWithin(word, f, lay))
   }
 
   /** Pages of an uncached task above that this command put back: that one's again, whose own next run finds them. */
@@ -3005,7 +3022,6 @@ export class OutputGuard {
     const left = leftAsFound(args)
     const made = later.map((a) => lastAdded(run.workspaceRoot, a.id))
     const isLate = (f: string): boolean =>
-      left(f) &&
       stamps.some((s) => s.has(f) && holdsBytesOf(s.get(f)!, f)) &&
       // One a later task made is none of this one's.
       !made.some((m) => m.has(f))
@@ -3020,16 +3036,27 @@ export class OutputGuard {
       this.before !== undefined && taskEntryHashes(run.cache, node.id).includes(this.before)
         ? await layAside(run.cache, this.before, new Set(late.values()), run.workspaceRoot)
         : undefined
-    if (laid === undefined) {
-      if (this.policy.keepOutputs) noteStartsClean(args, node, true)
-      if (this.policy.additive) this.startAboveClean()
-      this.unsaved(
-        `${relPosix(run.workspaceRoot, [...late.keys()][0]!)} holds what a later task wrote into it, and no entry tells how it was before: the next build starts clean`,
-      )
-      return false
-    }
+    if (laid === undefined) return this.notAsLeft([...late.keys()][0]!)
     const at = new Map([...late].map(([f, rel]): [string, string] => [f, laid.at.get(rel)!]))
+    // Dated anew, with the bytes the later task left: a tool may have touched it, or made just these.
+    const either = [...at].find(([f, from]) => !left(f) && digestOf(f) !== digestOf(from))
+    if (either !== undefined) {
+      laid.drop()
+      return this.notAsLeft(either[0])
+    }
     return { at, drop: laid.drop }
+  }
+
+  private notAsLeft(page: string): false {
+    const { node } = this.args
+    if (this.policy.keepOutputs) noteStartsClean(this.args, node, true)
+    if (this.policy.additive) this.startAboveClean()
+    this.unsaved(this.holdsLater(page))
+    return false
+  }
+
+  private holdsLater(page: string): string {
+    return `${relPosix(this.args.run.workspaceRoot, page)} holds what a later task wrote into it, and nothing tells how it was before: the next build starts clean`
   }
 
   /** The tasks above that keep the pages this one wrote into make them anew next time. */
@@ -3113,6 +3140,7 @@ export class OutputGuard {
     }
     const mine: OwnOutputs = {}
     for (const f of this.over) return this.unsaved(this.wroteInto(f))
+    if (this.carried !== undefined) return this.unsaved(this.holdsLater(this.carried))
     if (this.onTop !== undefined) {
       return this.unsaved(
         `it wrote into ${relPosix(this.args.run.workspaceRoot, this.onTop)} on top of its own work of the build before: the next build starts clean`,

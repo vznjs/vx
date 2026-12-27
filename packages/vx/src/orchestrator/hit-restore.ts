@@ -76,6 +76,7 @@ import {
 } from './committed-notes.js'
 import {
   addedAs,
+  datedAs,
   allNamed,
   lastAdded,
   lastUnknown,
@@ -1767,21 +1768,28 @@ export function wroteInto(args: ExecuteArgs, id: string, f: string, was: string)
   )
 }
 
-/** The pages of uncached steps above that a hit's entry laid anew: as those a run writes again. */
+/**
+ * The pages of steps above that a hit's entry laid anew: as those a run writes again. Of a cached
+ * one by their dates alone: a hit reads no page, and the next run here does (`exactStamps`).
+ */
 function noteLaidStamps(args: ExecuteArgs, hash: string, hit: CacheEntry): void {
   const { node, run } = args
   const root = run.workspaceRoot
   const made = (node.addsToOutputsOf ?? []).flatMap((id) => {
     const up = run.laterWriters?.node(id)
-    return up === undefined || up.config.cache === true ? [] : [lastMade(root, id)?.made]
+    if (up === undefined || up.config.cache === true) return []
+    const files = lastMade(root, id)?.made
+    return files === undefined ? [] : [(f: string): boolean => files.has(f)]
   })
+  const cached = upstreamRows(args)
   const stamped = new Map<string, string>()
-  for (const r of made.length === 0 ? [] : hit.outputFiles) {
+  for (const r of made.length === 0 && cached === undefined ? [] : hit.outputFiles) {
     const f = r.startsWith(WORKSPACE_OUTPUT_PREFIX)
       ? path.join(root, r.slice(WORKSPACE_OUTPUT_PREFIX.length))
       : path.join(node.projectDir, r)
-    const st = made.some((m) => m?.has(f)) ? heldStat(f) : undefined
-    if (st !== undefined) stamped.set(f, addedAs(f, st, undefined, true))
+    const exact = made.some((m) => m(f))
+    const st = exact || cached?.(f) === true ? heldStat(f) : undefined
+    if (st !== undefined) stamped.set(f, exact ? addedAs(f, st, undefined, true) : datedAs(st))
   }
   noteStamped(root, node.id, stamped)
   dropInto(root, node.id, (f) => stamped.has(f))

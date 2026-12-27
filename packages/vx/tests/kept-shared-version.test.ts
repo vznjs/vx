@@ -33,6 +33,8 @@ const licence = step(
   'for f in dist/?; do grep -q licence $f || { (echo licence; cat $f) > .t; cat .t > $f; rm .t; }; done',
   'none',
 )
+/** Ends each page's first line as `src/fmt` says. */
+const FORMAT = 'for f in dist/?; do sed "1s/;*$/$(cat src/fmt)/" $f > .t; cat .t > $f; rm .t; done'
 const put = (name: string, text: string): Promise<void> =>
   writeFile(path.join(app, 'src', name), `${text}\n`)
 const pages = async (): Promise<string[]> => {
@@ -62,6 +64,72 @@ it.each([
     expect(await pages()).toEqual([`${top}x1 v1`, `${top}y0 v1`])
     await put('version', 'v2')
     expect(await elsewhere()).toEqual([`${top}x1 v2`, `${top}y0 v2`])
+  },
+  TIMEOUT,
+)
+
+it(
+  'so it does in a checkout that had every step from the cache',
+  async () => {
+    await start(`${compiler(true)}, ${banner('js')}`)
+    await put('version', 'v1')
+    await build('last')
+    expect(await elsewhere()).toEqual(['x0 v1', 'y0 v1'])
+    await lib('x', 'x1')
+    expect(await build('last')).not.toContain('not saved')
+    await put('version', 'v2')
+    expect(await elsewhere()).toEqual(['x1 v2', 'y0 v2'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a licence step that was a hit and then runs alone keeps its line on the page',
+  async () => {
+    await start(`${compiler(true)}, ${licence}, ${banner('mid')}`)
+    await put('version', 'v1')
+    for (let i = 0; i < 2; i++) await build('last')
+    await lib('x', 'x1')
+    await build('mid')
+    await build('last')
+    expect(await pages()).toEqual(['licence x1 v1', 'licence y0 v1'])
+    await put('version', 'v2')
+    expect(await elsewhere()).toEqual(['licence x1 v2', 'licence y0 v2'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'and after a compile that failed',
+  async () => {
+    const fails = compiler(true).replace(
+      'mkdir',
+      'grep -L broken lib/x | grep -q x || exit 1; mkdir',
+    )
+    await start(`${fails}, ${banner('js')}`)
+    await put('version', 'v1')
+    await build('last')
+    await lib('x', 'broken')
+    expect((await vx(root, ['run', 'packages/app#last'])).code).toBe(1)
+    await lib('x', 'x1')
+    expect(await build('last')).not.toContain('not saved')
+    await put('version', 'v2')
+    expect(await elsewhere()).toEqual(['x1 v2', 'y0 v2'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page the compiler only dated anew is not saved with the banner in it',
+  async () => {
+    await start(`${compiler(true).replace('; done', '; touch dist/*; done')}, ${banner('js')}`)
+    await put('version', 'v1')
+    await build('last')
+    await lib('x', 'x1')
+    expect(await build('last')).toContain('1 not saved')
+    expect(await build('last')).not.toContain('not saved')
+    await put('version', 'v2')
+    expect(await elsewhere()).toEqual(['x1 v2', 'y0 v2'])
   },
   TIMEOUT,
 )
@@ -181,8 +249,10 @@ it(
       await lib('x', `x${i}`)
       await put('version', `v${i}`)
       await build('last')
+      if (i === 1) await elsewhere()
     }
     expect(await pages()).toEqual(['x3 v3', 'y0 v3'])
+    expect(await elsewhere()).toEqual(['x3 v3', 'y0 v3'])
   },
   TIMEOUT,
 )
@@ -203,11 +273,44 @@ it(
 )
 
 it(
+  'a page made anew that begins as the one before is saved',
+  async () => {
+    const clean = compiler(true).replace(', clean: false', '')
+    await start(`${clean}, ${licence.replace('mid:', 'last:')}`)
+    await build('last')
+    await lib('x', 'x0\nx1')
+    expect(await build('last')).not.toContain('not saved')
+    expect(await pages()).toEqual(['licence x0 x1', 'licence y0'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a step between a formatter and a banner is not saved with the banner the formatter kept',
+  async () => {
+    const steps = [
+      compiler(false),
+      step('fmt', 'js', FORMAT, 'fmt', false),
+      licence.replace("['js']", "['fmt']"),
+      banner('mid'),
+    ]
+    await start(steps.join(', '))
+    await put('version', 'v1')
+    await put('fmt', '')
+    await build('last')
+    await put('fmt', ';')
+    expect(await build('last')).toContain('not saved')
+    expect(await build('last')).not.toContain('not saved')
+    await put('version', 'v2')
+    expect(await elsewhere()).toEqual(['licence x0; v2', 'licence y0; v2'])
+  },
+  TIMEOUT,
+)
+
+it(
   'pages a formatter wrote again with the banner in them are in the banner step’s entry',
   async () => {
-    const format =
-      'for f in dist/?; do sed "1s/;*$/$(cat src/fmt)/" $f > .t; cat .t > $f; rm .t; done'
-    await start(`${compiler(false)}, ${step('mid', 'js', format, 'fmt', false)}, ${banner('mid')}`)
+    await start(`${compiler(false)}, ${step('mid', 'js', FORMAT, 'fmt', false)}, ${banner('mid')}`)
     await put('version', 'v1')
     await put('fmt', '')
     await build('last')
