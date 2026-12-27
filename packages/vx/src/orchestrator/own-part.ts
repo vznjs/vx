@@ -67,7 +67,9 @@ async function tellAbove(args: ExecuteArgs, at: ComputeHashArgs): Promise<Record
       apart.push(`${dep} ${d.apart}`)
     }
     const rows: TaskInputComponent[] = []
-    if (exec !== undefined)
+    // One that declares no output (a test, a lint) makes no file to read.
+    const { files = [], workspaceFiles = [] } = up.config.outputs ?? {}
+    if (exec !== undefined && files.length + workspaceFiles.length > 0)
       await describeTaskInputs({
         ...at,
         // Of its own, as in `ownPartAhead`.

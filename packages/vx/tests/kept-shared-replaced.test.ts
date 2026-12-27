@@ -614,7 +614,7 @@ it(
   'an edit builds one page anew though the banner step waits for a task that reads the sources',
   async () => {
     const lint =
-      "lint: { exec: { command: 'true' }, inputs: { files: ['lib/**'] }, outputs: { files: [] }, cache: true }"
+      "lint: { exec: { command: 'true' }, inputs: { files: ['lib/**', 'src/test'] }, outputs: { files: [] }, cache: true }"
     const own = compiler(false, true).replace('cat $f >', 'echo $f >> wrote; cat $f >')
     await start(`${own}, ${lint}, ${banner.replace("['js']", "['js', 'lint']")}`)
     await version('v1')
@@ -622,6 +622,7 @@ it(
     for (const flags of [[], ['--no-cache'], [], ['--force'], []]) {
       await rm(path.join(app, 'wrote'))
       await lib('x', `x${Math.random()}`)
+      await writeFile(path.join(app, 'src/test'), String(Math.random()))
       await build('last', ...flags)
       expect(await readFile(path.join(app, 'wrote'), 'utf8')).toBe('lib/x\n')
     }
