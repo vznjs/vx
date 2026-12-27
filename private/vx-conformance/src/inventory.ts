@@ -1305,6 +1305,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'kept-open-names',
     'kept-shared-dist',
     'kept-shared-joined',
+    'kept-shared-back',
     'kept-shared-banner',
     'kept-shared-moved',
     'kept-shared-notes',

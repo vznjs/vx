@@ -110,6 +110,12 @@ export function lastTook(root: string, taskId: string): ReadonlySet<string> {
   return new Set([...took].filter((f) => lstatOrAbsent(f) === undefined))
 }
 
+/** Of what `lastTook` told once: what lies there again. */
+export function tookBack(root: string, taskId: string): ReadonlySet<string> {
+  const took = [...filesOf(root, tookOf(root, taskId)).keys()]
+  return new Set(took.filter((f) => lstatOrAbsent(f) !== undefined))
+}
+
 export function noteTook(root: string, taskId: string, files: readonly string[]): void {
   const before = lastTook(root, taskId)
   if (files.length === 0 && before.size === 0 && !existsSync(tookOf(root, taskId))) return
@@ -135,9 +141,48 @@ export function lastStamped(root: string, taskId: string): ReadonlyMap<string, s
   return filesOf(root, stampedOf(root, taskId))
 }
 
+/** The key those were written under, by its run or its hit. */
+export function stampedKey(root: string, taskId: string): string | undefined {
+  try {
+    return readFileSync(`${stampedOf(root, taskId)}by`, 'utf8').trim()
+  } catch {
+    return undefined
+  }
+}
+
+/** None after a run that failed, half way maybe, or was made on another machine. */
+export function noteStampedKey(root: string, taskId: string, hash: string | undefined): void {
+  if (hash === undefined) return dropNote(`${stampedOf(root, taskId)}by`)
+  const noted = existsSync(stampedOf(root, taskId)) || existsSync(tookOf(root, taskId))
+  if (noted && stampedKey(root, taskId) !== hash) writeNote(`${stampedOf(root, taskId)}by`, [hash])
+}
+
+const intoOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.into`
+
+/**
+ * The pages it wrote again that an uncached step above has written into since, with this task's
+ * bytes in them maybe, in runs that never got to this task (the step failed half way).
+ */
+export function lastInto(root: string, taskId: string): ReadonlySet<string> {
+  return new Set(filesOf(root, intoOf(root, taskId)).keys())
+}
+
+export function noteInto(root: string, taskId: string, files: readonly string[]): void {
+  if (files.length === 0) return
+  const into = new Set([...lastInto(root, taskId), ...files])
+  writeFiles(root, intoOf(root, taskId), new Map([...into].map((f) => [f, ''])))
+}
+
 export function noteStamped(root: string, taskId: string, files: ReadonlyMap<string, string>) {
   if (files.size > 0 || existsSync(stampedOf(root, taskId)))
     writeFiles(root, stampedOf(root, taskId), files)
+}
+
+/** Those of `lastInto` it wrote or laid since, or that were made from nothing: told no more. */
+export function dropInto(root: string, taskId: string, told: (abs: string) => boolean): void {
+  const into = filesOf(root, intoOf(root, taskId))
+  if (into.size === 0) return
+  writeFiles(root, intoOf(root, taskId), new Map([...into].filter(([f]) => !told(f))))
 }
 
 const overOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.over`
