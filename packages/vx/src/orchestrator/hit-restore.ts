@@ -599,7 +599,14 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         const outside = (node.outsideAdders ?? [])
           .filter((a) => a.config.cache === true)
           .map((a) => entriesHold(args, a))
-        let theirs = (abs: string): boolean => outside.some((holds) => holds(abs))
+        const beside = keptBeside(args)
+        // This task's own, though that step wrote it again: an entry names it, or the note of a
+        // run that saved none.
+        const once = beside === undefined ? undefined : entriesHold(args, node, false)
+        const left = beside === undefined ? undefined : lastOwnFiles(args)
+        let theirs = (abs: string): boolean =>
+          outside.some((holds) => holds(abs)) ||
+          (beside?.(abs) === true && once?.(abs) !== true && left?.has(abs) !== true)
         const poppedTo = (root: string, rels: readonly string[]): void => {
           const pages = pagesOfPopped(
             args,
@@ -1344,6 +1351,23 @@ export function keptAbove(args: ExecuteArgs, above: ReadonlySet<string>): (abs: 
         : madeByNote(run.workspaceRoot, o.node),
     )
   return (abs) => holds.some((h) => h(abs))
+}
+
+/**
+ * Whether an uncached step that adds here and keeps its outputs made a file, by its notes:
+ * its tool may go by a record of its own (`tsc --incremental`) and write only what changed, so
+ * nobody else removes it. Undefined with no such file.
+ */
+export function keptBeside(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
+  const { node, run } = args
+  const notes = (run.overlapping?.get(node.id) ?? [])
+    .filter((a) => a.config.cache !== true && keepsOutputs(a, run.cleanOutputs))
+    .flatMap((a) => [
+      lastAdded(run.workspaceRoot, a.id),
+      lastMade(run.workspaceRoot, a.id)?.made ?? new Set<string>(),
+    ])
+    .filter((n) => n.size > 0)
+  return notes.length === 0 ? undefined : (abs) => notes.some((n) => n.has(abs))
 }
 
 /** Whether an uncached keeper made a file, by its note of all it made; with none, by its globs. */
