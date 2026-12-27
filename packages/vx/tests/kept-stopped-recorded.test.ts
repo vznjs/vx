@@ -1,7 +1,7 @@
 // A build stopped or killed just as its tool had recorded its pages, the record beside `dist`:
 // what the stop left is set aside, and comes back where the next build takes it for made.
-import { existsSync } from 'node:fs'
-import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { existsSync, statSync } from 'node:fs'
+import { chmod, mkdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { build, change, start } from './helpers/joined-steps.js'
@@ -325,6 +325,143 @@ it(
     await lib('y', 'y1')
     await build('banner')
     expect(['x', 'y'].map(holds)).toEqual(['x1\n1.0', 'y1\n1.0'])
+  },
+  TIMEOUT,
+)
+
+const HOLDS = '[ ! -e hold ] || { touch gen; while [ -e hold ]; do sleep 0.02; done; }'
+const after = (write: string): string =>
+  step(
+    'banner',
+    `for f in dist/?; do grep -qF v1 $f || { ${write}; ${HOLDS}; }; done`,
+    "'src/version'",
+    "dependsOn: ['js'], cache: true",
+  )
+
+it.each([
+  ['at its end', 'echo v1 >> $f', false],
+  ['at its end', 'echo v1 >> $f', true],
+  ['at its top, by a new file', '(echo v1; cat $f) > $f.new; mv $f.new $f', false],
+])(
+  'a vx killed while a banner goes into a page %s loses no page (%s, cached: %p)',
+  async (_, write, cached) => {
+    await start(`${js(cached)}, ${after(write)}`)
+    await touch('gen')
+    await build('banner')
+    await chmod(path.join(app, 'dist/x'), 0o666)
+    const page = (text: string): string => (write.startsWith('(') ? `v1\n${text}` : `${text}\nv1`)
+    await lib('x', 'x1')
+    await killedIn('banner')
+    // Nothing to write for the compiler, then one page of two.
+    await build('banner')
+    expect(['x', 'y'].map(holds)).toEqual([page('x1'), page('y0')])
+    if (!write.startsWith('(') && !cached)
+      expect(statSync(path.join(app, 'dist/x')).mode & 0o777).toBe(0o666)
+    await lib('x', 'x2')
+    await killedIn('banner')
+    await lib('y', 'y1')
+    await build('banner')
+    expect(['x', 'y'].map(holds)).toEqual([page('x2'), page('y1')])
+    expect(await build('banner')).not.toContain('not saved')
+  },
+  TIMEOUT,
+)
+
+it.each([false, true])(
+  'a half written page is never cut back to an older one (cached: %p)',
+  async (cached) => {
+    const half = 'if [ -e hold ]; then echo x1 > $f; else echo v1 >> $f; fi'
+    const own = js(cached).replaceAll('.rec-js', 'dist/.rec')
+    await start(`${own}, ${after(half)}`)
+    await touch('gen')
+    await lib('x', 'x1')
+    await build('banner')
+    // The page it had before is how the new one begins.
+    await lib('x', 'x1\nx2')
+    await killedIn('banner')
+    await lib('y', 'y1')
+    await build('banner')
+    expect(['x', 'y'].map(holds)).toEqual(['x1\nx2\nv1', 'y1\nv1'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'nor to the one from before a cache hit',
+  async () => {
+    const own = js(true).replaceAll('.rec-js', 'dist/.rec')
+    await start(
+      `${own}, ${after('cat src/version >> $f').replace('-qF v1', '-qF "$(cat src/version)"')}`,
+    )
+    await touch('gen')
+    await src('version', 'v1')
+    await lib('x', 'x1\nx2')
+    await build('banner')
+    await lib('x', 'x1')
+    await build('banner')
+    await lib('x', 'x1\nx2')
+    expect(await build('banner')).toContain('restored-local')
+    await src('version', 'v2')
+    await lib('y', 'y1')
+    await killedIn('banner')
+    await lib('y', 'y2')
+    await build('banner')
+    expect(holds('x')).toStartWith('x1\nx2')
+    expect(['x', 'y'].map((f) => holds(f).endsWith('v2'))).toEqual([true, true])
+  },
+  TIMEOUT,
+)
+
+const more = (name: string, after: string, command: string): string =>
+  step(name, command, "'src/version'", `dependsOn: ['${after}'], cache: false`)
+// Its record of the pages it stamped lies beside them.
+const STAMP = `mkdir -p dist/.st; for f in dist/?; do cmp -s lib/$(basename $f) dist/.st/$(basename $f) || { echo v1 >> $f; ${HOLDS}; cp lib/$(basename $f) dist/.st/; }; done`
+
+it(
+  'a page that a killed step renamed is made again',
+  async () => {
+    const move = `[ ! -e hold ] || { cat dist/x > dist/x.min; rm dist/x; ${HOLDS}; }`
+    await start(`${js(false).replaceAll('.rec-js', 'dist/.rec')}, ${more('min', 'js', move)}`)
+    await touch('gen')
+    await build('min')
+    await killedIn('min')
+    await build('js')
+    expect(['x', 'y'].map(holds)).toEqual(['x0', 'y0'])
+  },
+  TIMEOUT,
+)
+
+it.each(['stamp', 'end'])(
+  'a step that records its stamps leaves one on each page after a vx killed in %s',
+  async (task) => {
+    const own = js(false).replaceAll('.rec-js', 'dist/.rec')
+    const end = `[ ! -e hold ] || { echo z >> dist/y; ${HOLDS}; }`
+    await start(`${own}, ${more('stamp', 'js', STAMP)}, ${more('end', 'stamp', end)}`)
+    await touch('gen')
+    await build('end')
+    await lib('y', 'y1')
+    if (task === 'end') await build('stamp')
+    await killedIn(task)
+    await build('end')
+    expect(['x', 'y'].map(holds)).toEqual(['x0\nv1', 'y1\nv1'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a step that adds files of its own and is killed there loses none of the pages before it',
+  async () => {
+    const add = `for f in dist/?; do cmp -s $f $f.d || { cp $f $f.d; ${HOLDS}; }; done`
+    await start(`${js(false)}, ${more('types', 'js', add)}`)
+    await touch('gen')
+    await build('types')
+    await lib('x', 'x1')
+    await build('types')
+    await lib('x', 'x2')
+    await killedIn('types')
+    await lib('y', 'y1')
+    await build('types')
+    expect(['x', 'x.d', 'y', 'y.d'].map(holds)).toEqual(['x2', 'x2', 'y1', 'y1'])
   },
   TIMEOUT,
 )
