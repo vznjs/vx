@@ -10,7 +10,13 @@ import { lastStamped, noteOf, sameAdded, writeNote } from './added-notes.js'
 import { hashArgsOf } from './execute-args.js'
 import type { ExecuteArgs } from './execute-task.js'
 import { globsHold } from './hit-restore.js'
-import { type ComputeHashArgs, describeTaskInputs, forkHashCache, heldStat } from './task-hash.js'
+import {
+  type ComputeHashArgs,
+  describeTaskInputs,
+  forkHashCache,
+  heldStat,
+  keepsOutputs,
+} from './task-hash.js'
 
 /** By kind and name what a step's own part holds, under the key its pages were written with. */
 export interface OwnPart {
@@ -122,7 +128,8 @@ export async function changedLater(args: ExecuteArgs): Promise<ReadonlySet<strin
     )
     if (moved.length === 0) continue
     // One not cached would build all anew at each edit of a source both steps name.
-    if (node.config.cache !== true) {
+    // Nor does a step that goes by a record of its own write its line again on a page not edited.
+    if (node.config.cache !== true || keepsOutputs(later, run.cleanOutputs)) {
       mine ??= await ownPartOf(args, hashArgsOf(args)).catch(() => ({ key: '', rows: {} }))
       if (moved.every((r) => r.startsWith('file ') && mine!.rows[r] !== undefined)) continue
     }

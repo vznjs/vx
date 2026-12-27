@@ -220,6 +220,7 @@ import {
   doubtedOwn,
   takenMadeGood,
   tookFiles,
+  askedToStartClean,
   noteHalf,
 } from './kept-notes.js'
 import { changedLater, onlyPagesSince, type OwnPart } from './own-part.js'
@@ -559,7 +560,7 @@ export class OutputGuard {
       )
     this.committedKept = []
     this.starting = undefined
-    if (cleans && keepOutputs && (clean || (additive && attempt === 1 && leftHalfWay(args))))
+    if (cleans && keepOutputs && attempt === 1 && (clean || additive) && askedToStartClean(args))
       await this.setAside()
     if (attempt === 1 && keepOutputs && this.wipedNow().any)
       noteWiped(args.run.workspaceRoot, node.id, true)
@@ -3071,8 +3072,11 @@ export class OutputGuard {
     const made = node.config.cache === true ? undefined : lastMade(run.workspaceRoot, node.id)
     const mine = made === undefined ? lastOwnFiles(args) : new Set([...made.made, ...made.unknown])
     const names = mine === undefined ? [] : later.map((a) => entriesHold(args, a, false))
+    const laid = this.policy.additive ? this.laidAbove() : undefined
     const theirs = (f: string): boolean =>
-      added.some((m) => m.has(f)) || (mine?.has(f) === false && names.some((n) => n(f)))
+      laid?.(f) === true ||
+      added.some((m) => m.has(f)) ||
+      (mine?.has(f) === false && names.some((n) => n(f)))
     this.aside = new SetAside(
       run.workspaceRoot,
       all.filter((f) => !theirs(f)),
@@ -3232,9 +3236,18 @@ export class OutputGuard {
   private layBack(at: ReadonlyMap<string, string>): void {
     const { args } = this
     const { run, node } = args
-    const stamps = [...this.laterChanged].map((id) => lastStamped(run.workspaceRoot, id))
-    const files = [...at].filter(([f]) => !this.committed(f) && stamps.some((s) => s.has(f)))
+    const stamps = [...this.laterChanged].map(
+      (id) => [id, lastStamped(run.workspaceRoot, id)] as const,
+    )
+    const files = [...at].filter(([f]) => stamps.some(([, s]) => s.has(f)) && !this.committed(f))
     if (files.length === 0) return
+    // One that goes by a record of its own would take them for done.
+    for (const later of run.overlapping?.get(node.id) ?? [])
+      if (
+        keepsOutputs(later, run.cleanOutputs) &&
+        stamps.some(([id, s]) => id === later.id && files.some(([f]) => s.has(f)))
+      )
+        noteStartsClean(args, later, true, 'took')
     const close = run.commandWindows?.open(node.id, node.projectDir, 'workspace')
     try {
       for (const [f, from] of files) {

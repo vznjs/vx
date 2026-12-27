@@ -23,6 +23,8 @@ interface RunNotes {
   readonly written: Set<string>
   /** The tasks whose files an earlier run left half way. */
   readonly half: Set<string>
+  /** Of those, the ones that start clean only because another step's work lies in their pages. */
+  readonly asked: Set<string>
 }
 const notesOf = new WeakMap<object, RunNotes>()
 
@@ -35,7 +37,8 @@ export async function noteKept(args: ExecuteArgs, hash: string): Promise<void> {
   if (!policy.keepOutputs || run === undefined) return
   const file = fileOf(args)
   let notes = notesOf.get(run)
-  if (notes === undefined) notesOf.set(run, (notes = { written: new Set(), half: new Set() }))
+  if (notes === undefined)
+    notesOf.set(run, (notes = { written: new Set(), half: new Set(), asked: new Set() }))
   if (notes.written.has(file)) return
   const [sinceMs, key, stopped] = readNote(file)
   if (Number.isFinite(sinceMs)) {
@@ -43,6 +46,8 @@ export async function noteKept(args: ExecuteArgs, hash: string): Promise<void> {
     // key what it left is of these very sources, and going on from it is how a
     // build longer than its timeout gets done.
     if (stopped !== 'stopped' || key !== hash) notes.half.add(args.node.id)
+    // The word of `noteStartsClean`.
+    if (key === '') notes.asked.add(args.node.id)
     await backdateOutputs(args, policy.outputs, policy.wsOutputs, sinceMs)
   }
   notes.written.add(file)
@@ -83,7 +88,9 @@ export function noteStartsClean(
 /** This run's command starts clean: what it would find is not its own. */
 export function noteHalf(args: ExecuteArgs): void {
   const notes = args.run.keyedTasks && notesOf.get(args.run.keyedTasks)
-  notes?.half.add(args.node.id)
+  if (notes?.half.has(args.node.id) !== false) return
+  notes.half.add(args.node.id)
+  notes.asked.add(args.node.id)
 }
 
 function rmNote(file: string): void {
@@ -98,6 +105,12 @@ function rmNote(file: string): void {
 export function leftHalfWay(args: ExecuteArgs): boolean {
   const run = args.run.keyedTasks
   return run !== undefined && notesOf.get(run)?.half.has(args.node.id) === true
+}
+
+/** Whether its clean start is no more than that: its command ended as it should. */
+export function askedToStartClean(args: ExecuteArgs): boolean {
+  const run = args.run.keyedTasks
+  return run !== undefined && notesOf.get(run)?.asked.has(args.node.id) === true
 }
 
 /** The exit codes of a command that was told to stop: `timeout`'s, SIGINT and SIGTERM. */

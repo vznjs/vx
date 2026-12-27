@@ -1732,10 +1732,11 @@ before it left it, not with its own old work: a version put in place of
 `__VERSION__` cannot be put there twice. A cached upstream lays its page back, an
 uncached one with `clean: false` starts clean.
 
-A clean start of a `clean: false` task loses no page. What its command does not
-make again goes back as it was, as with a tool whose record lies outside the
-declared outputs. What is built on it is then not saved until you delete the
-outputs and that record. Name the record in `outputs.files` to be rid of this.
+Where a later task's work asks for that clean start, no page is lost: what the
+command does not make again goes back as it was, as with a tool whose record lies
+outside the declared outputs. What is built on it is then not saved until you
+delete the outputs and that record. Name the record in `outputs.files` to be rid
+of this.
 
 vx keeps that list while the later task is out of the config too, as on a
 branch without it. A page such an upstream wrote again counts as its own.

@@ -108,6 +108,20 @@ export class FoundOutputs {
     return this.copies.get(file)?.at
   }
 
+  /** Lays each of `files` again where nothing stands now, with the folders it needs. */
+  layAgain(files: Iterable<string>): void {
+    for (const f of files) {
+      const copy = this.copies.get(f)
+      if (copy === undefined) continue
+      mkdirSync(path.dirname(f), { recursive: true })
+      if (copy.link === undefined) layWhole(copy, f)
+      else {
+        symlinkSync(copy.link, f)
+        lutimesSync(f, copy.atime, copy.mtime)
+      }
+    }
+  }
+
   /** The files of `before` a failed attempt changed or removed. */
   moved(before: ReadonlyMap<string, OutputStamp> | undefined): string[] {
     const out: string[] = []
@@ -266,9 +280,10 @@ export class FoundOutputs {
   private stage(): string {
     if (this.dir === undefined) {
       const name = `${process.pid.toString(36)}-found${(seq++).toString(36)}`
-      this.dir = path.join(this.workspaceRoot, '.vx', 'tmp', name)
-      mkdirSync(this.dir, { recursive: true })
-      holdStage(this.dir)
+      const dir = path.join(this.workspaceRoot, '.vx', 'tmp', name)
+      mkdirSync(dir, { recursive: true })
+      this.dir = dir
+      holdStage(dir)
     }
     return this.dir
   }

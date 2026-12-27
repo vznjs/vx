@@ -64,8 +64,13 @@ export function sameAdded(was: string, abs: string, st: AddedStat): boolean {
 
 /** Whether `abs` holds the bytes `was` tells of, whoever wrote them last. */
 export function holdsBytesOf(was: string, abs: string): boolean {
-  const digest = was.split(':')[2]
-  return digest !== undefined && digest !== '' && digest === digestOf(abs)
+  const [ino, ctime, digest] = was.split(':')
+  if (!digest) return false
+  const st = lstatOrAbsent(abs)
+  if (st === undefined) return false
+  // Unwritten since: not read again.
+  if (`${ino}:${ctime}` === identityOf(st) && stampGrainMs(st.ctimeMs) === 0) return true
+  return digest === digestOf(abs)
 }
 
 /** Whether `abs`, of `before` bytes till now, had the size `was` tells of and begins or ends with all

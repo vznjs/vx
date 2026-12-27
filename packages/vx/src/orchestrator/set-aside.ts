@@ -4,9 +4,18 @@
 // stayed empty. So they are copied aside, and those it leaves out go back.
 
 import { readFileSync, type Stats } from 'node:fs'
-import type { OutputStamp } from '../cache/index.js'
+import path from 'node:path'
 import { lstatOrAbsent } from '../util/index.js'
 import { FoundOutputs } from './found-outputs.js'
+
+/** Not there, and no file or link in the place of a folder it lay in. */
+function gone(file: string): boolean {
+  if (lstatOrAbsent(file) !== undefined) return false
+  let at = path.dirname(file)
+  let st = lstatOrAbsent(at)
+  for (; st === undefined; st = lstatOrAbsent(at)) at = path.dirname(at)
+  return st.isDirectory()
+}
 
 export class SetAside {
   private readonly copies: FoundOutputs
@@ -18,7 +27,13 @@ export class SetAside {
       const st = lstatOrAbsent(f)
       if (st !== undefined && !st.isDirectory()) this.was.set(f, st)
     }
-    this.copies.keep(this.was.keys())
+    try {
+      this.copies.keep(this.was.keys())
+    } catch {
+      // No room, or a page it may not read: cleaned as ever.
+      this.was.clear()
+      this.copies.drop()
+    }
   }
 
   /**
@@ -27,9 +42,9 @@ export class SetAside {
    * their sources.
    */
   bringBack(): ReadonlyMap<string, Stats> {
-    const left = [...this.was].filter(([f]) => lstatOrAbsent(f) === undefined)
+    const left = [...this.was].filter(([f]) => gone(f))
     if (left.length > 0 && this.madeAgain(left.length) <= left.length)
-      this.copies.putBack(new Map(left.map(([f, st]): [string, OutputStamp] => [f, st])))
+      this.copies.layAgain(left.map(([f]) => f))
     else left.length = 0
     this.copies.drop()
     return new Map(left)

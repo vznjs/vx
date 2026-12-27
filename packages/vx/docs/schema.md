@@ -1946,8 +1946,8 @@ interface TaskOutputs {
 - `clean: false` after a build that was stopped (Ctrl-C, a timeout): the next
   run of the same inputs goes on from what it left, any other starts clean.
 - `clean: false` after a command that crashed (another signal) starts clean.
-- A clean start puts back each file the command did not make again: a state
-  file outside `outputs.files` may say it is done. Name that file there too.
+- `clean: false` with a state file outside `outputs.files`: a clean start leaves
+  that file, and the tool may make nothing again. Name it there too.
 - `clean: false` over a file another run of this task did not leave (a later
   task's, a restore's) starts clean too.
 - `clean: false` on several tasks that fill one folder: each finds what the

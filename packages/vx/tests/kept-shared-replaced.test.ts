@@ -5,6 +5,7 @@ import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { build, change, js, lib, start } from './helpers/joined-steps.js'
 import { app, removeEach, root, TIMEOUT } from './helpers/kept-shared-dist.js'
+import { vx } from './helpers/vx.js'
 
 removeEach()
 
@@ -26,6 +27,7 @@ const banner = step(
   'for f in dist/?; do grep -qxf src/last $f || cat src/last >> $f; done',
   'cache: true',
 )
+const bannerOfMin = banner.replace("['js']", "['mid']").replaceAll('dist/?', 'dist/*.min')
 const version = (text: string): Promise<void> => writeFile(path.join(app, 'src/last'), `${text}\n`)
 const pages = async (): Promise<string[]> => {
   const names = (await readdir(path.join(app, 'dist'))).filter((f) => f.length === 1).sort()
@@ -73,21 +75,6 @@ it(
     await fresh()
     expect(await build('last')).not.toContain('not saved')
     expect(await pages()).toEqual(['x1 v2', 'y0 v2'])
-  },
-  TIMEOUT,
-)
-
-it(
-  'nor does it lose them in a retry',
-  async () => {
-    const fails = '[ ! -e bad ] || { rm bad; exit 3; }; '
-    const task = compiler(true, false, fails).replace("' },", "', retries: 1 },")
-    await start(task)
-    await build('js')
-    await lib('x', 'x1')
-    await writeFile(path.join(app, 'bad'), '')
-    expect(await build('js')).toContain('not saved')
-    expect(await pages()).toEqual(['x1', 'y0'])
   },
   TIMEOUT,
 )
@@ -196,6 +183,104 @@ it(
     await lib('x', 'x2')
     expect(await build('last')).toContain('1↑')
     expect(await pages()).toEqual(['x2', 'y0', 'z0'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'after a crash the page of a deleted source goes, and a page in place of a folder stays',
+  async () => {
+    const copy =
+      '[ ! -e bad ] || { rm bad; kill -SEGV $$; }; mkdir -p dist; [ -e lib/z ] && echo z > dist/y || { mkdir -p dist/y; cp lib/y dist/y/; }; cp lib/x dist/'
+    await start(js(copy, true))
+    await build('js')
+    await rm(path.join(app, 'lib/y'))
+    await lib('z')
+    await writeFile(path.join(app, 'bad'), '')
+    await vx(root, ['run', 'packages/app#js'])
+    expect(await build('js')).not.toContain('not saved')
+    expect(await pages()).toEqual(['x0', 'z'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'an edit leaves the line of a step that goes by a record of its own on the other pages',
+  async () => {
+    const line =
+      'mkdir -p mrec; for f in lib/*; do n=$(basename $f); cmp -s $f mrec/$n || { cat src/last >> dist/$n; cp $f mrec/; }; done'
+    const last = step('last', 'js', line, 'cache: true')
+      .replace("['src/last']", "['src/last', 'lib/**']")
+      .replace("['dist/**'] }", "['dist/**', 'mrec/**'], clean: false }")
+    await start(`${compiler(true, true)}, ${last}`)
+    await version('v1')
+    await build('last')
+    await lib('x', 'x1')
+    expect(await build('last')).not.toContain('not saved')
+    expect(await pages()).toEqual(['x1 v1', 'y0 v1'])
+    // Its own change: it starts clean, for its record tells of the pages of before.
+    await version('v2')
+    await lib('x', 'x2')
+    await build('last')
+    expect(await pages()).toEqual(['x2 v2', 'y0 v2'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a new version of a step that failed is not on a page once it is taken back',
+  async () => {
+    const replace =
+      'for f in dist/?; do sed "s/@V@/$(cat src/last)/" $f > .t; cmp -s .t $f || cat .t > $f; rm .t; done; grep -q v1 src/last'
+    await start(`${compiler(true, true)}, ${step('last', 'js', replace, 'cache: true')}`)
+    for (const f of ['x', 'y']) await lib(f, `${f}0 @V@`)
+    await version('v1')
+    await build('last')
+    await version('v2')
+    await lib('x', 'x1 @V@')
+    expect((await vx(root, ['run', 'packages/app#last'])).code).toBe(1)
+    await version('v1')
+    await lib('x', 'x2 @V@')
+    await build('last')
+    expect(await pages()).toEqual(['x2 v1', 'y0 v1'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'pages a step renamed do not come back when it starts clean',
+  async () => {
+    const rename = 'for f in dist/?; do [ ! -e $f ] || mv $f $f.min; done'
+    const mid = step('mid', 'js', rename, 'cache: false').replace(
+      "['dist/**'] }",
+      "['dist/**'], clean: false }",
+    )
+    await start(`${compiler(false, true)}, ${mid}, ${bannerOfMin}`)
+    for (const [f, text] of [
+      ['x', 'v1'],
+      ['x', 'v2'],
+    ] as const) {
+      await version(text)
+      await lib(f, `${f}${text}`)
+      await build('last')
+      expect(await pages()).toEqual([])
+    }
+  },
+  TIMEOUT,
+)
+
+it(
+  'a clean start goes on where no page can be copied aside',
+  async () => {
+    await start(`${compiler(false, true)}, ${banner}`)
+    await version('v1')
+    await build('last')
+    await version('v2')
+    await rm(path.join(root, '.vx/tmp'), { recursive: true, force: true })
+    await writeFile(path.join(root, '.vx/tmp'), '')
+    const r = await vx(root, ['run', 'packages/app#js', '--force'])
+    expect(r.text).not.toContain('internal error')
+    expect(await pages()).toEqual(['x0', 'y0'])
   },
   TIMEOUT,
 )

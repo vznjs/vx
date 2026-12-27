@@ -477,7 +477,8 @@ async function runMiss(
   // A throw before anything waits for it is said by its waiter, not by the process.
   landed?.catch(() => {})
   if (landed === undefined) await m.guard.noteOwn(passed)
-  if (passed && !farAway) noteOwnPart(args, ownPart)
+  // A failed one may have written into pages all the same.
+  if (!farAway) noteOwnPart(args, passed ? ownPart : undefined)
   if (policy.additive && node.config.cache === true)
     noteStampedKey(args.run.workspaceRoot, node.id, passed && !farAway ? hash : undefined)
   if (policy.additive && node.config.cache === true && passed && !farAway)

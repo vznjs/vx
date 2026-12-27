@@ -409,6 +409,7 @@ types/orchestrator/miss-inputs.d.ts
 types/orchestrator/miss-run.d.ts
 types/orchestrator/miss-save.d.ts
 types/orchestrator/options.d.ts
+types/orchestrator/own-part.d.ts
 types/orchestrator/plan.d.ts
 types/orchestrator/plugin-host.d.ts
 types/orchestrator/plugin.d.ts
