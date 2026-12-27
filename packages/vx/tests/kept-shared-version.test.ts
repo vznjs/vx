@@ -204,6 +204,34 @@ it(
   TIMEOUT,
 )
 
+it.each([
+  [true, true],
+  [true, false],
+  [false, true],
+  [false, false],
+])(
+  'an app is not saved with two versions in a page (compiler cached: %p, banner cached: %p)',
+  async (compiles, bans) => {
+    const last = banner('js').replace('cache: true', `cache: ${bans}`)
+    const pack = `app: { dependsOn: ['last'], exec: { command: 'mkdir -p out; cat dist/? > out/all' },
+      inputs: { files: [] }, outputs: { files: ['out/**'] }, cache: true }`
+    await start(`${compiler(compiles)}, ${last}, ${pack}`)
+    const out = async (): Promise<string> =>
+      (await readFile(path.join(app, 'out/all'), 'utf8')).trim().replaceAll('\n', ' ')
+    await put('version', 'v1')
+    await build('app')
+    await lib('x', 'x1')
+    await put('version', 'v2')
+    await build('app')
+    await build('app')
+    expect(await out()).toBe('x1 v2 y0 v2')
+    await elsewhere()
+    await build('app')
+    expect(await out()).toBe('x1 v2 y0 v2')
+  },
+  TIMEOUT,
+)
+
 it(
   'a step behind an uncached compiler is saved again after a run that saved nothing',
   async () => {

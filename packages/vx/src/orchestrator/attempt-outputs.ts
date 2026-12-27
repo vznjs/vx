@@ -1326,6 +1326,10 @@ export class OutputGuard {
     noteOver(run.workspaceRoot, node.id, 'new')
   }
 
+  private wroteOnTop(page: string): string {
+    return `it wrote into ${relPosix(this.args.run.workspaceRoot, page)} on top of its own work of the build before`
+  }
+
   private wroteInto(page: string): string {
     const rel = relPosix(this.args.run.workspaceRoot, page)
     return `it wrote into ${rel}, which a task after it made: its next run with that task goes without it`
@@ -1615,7 +1619,7 @@ export class OutputGuard {
         stamped.set(f, addedAs(f, st, was, true))
     }
     // Said now: a run that failed or saves nothing leaves the page to the next one too.
-    if ((this.onTop ?? this.carried) !== undefined && node.config.cache === true)
+    if (this.onTop !== undefined || (this.carried !== undefined && node.config.cache === true))
       this.startAboveClean()
     this.noteTakenOver(
       [...stamped.keys()].filter((f) => wrote(f) && !before.has(f)),
@@ -2300,6 +2304,7 @@ export class OutputGuard {
       this.leftLying() !== undefined ||
       this.forHit?.left === true ||
       this.over.size > 0 ||
+      (this.onTop ?? this.carried) !== undefined ||
       // Nothing tells whose one of them is, maybe of a source that is gone: till they are deleted.
       this.anyones !== undefined ||
       this.unsure !== undefined
@@ -3142,9 +3147,7 @@ export class OutputGuard {
     for (const f of this.over) return this.unsaved(this.wroteInto(f))
     if (this.carried !== undefined) return this.unsaved(this.holdsLater(this.carried))
     if (this.onTop !== undefined) {
-      return this.unsaved(
-        `it wrote into ${relPosix(this.args.run.workspaceRoot, this.onTop)} on top of its own work of the build before: the next build starts clean`,
-      )
+      return this.unsaved(`${this.wroteOnTop(this.onTop)}: the next build starts clean`)
     }
     // One that keeps its folder finds what a dependant added there last time:
     // the dependant's, or a hit put it back after its source was gone.
@@ -3316,6 +3319,12 @@ export class OutputGuard {
       for (const f of this.over) {
         warnOf(this.args.log)(
           `[vx] ${this.args.node.id}: ${this.wroteInto(f)}, and nothing built on it is saved`,
+        )
+        return false
+      }
+      if (this.onTop !== undefined) {
+        warnOf(this.args.log)(
+          `[vx] ${this.args.node.id}: ${this.wroteOnTop(this.onTop)}, and nothing built on it is saved: the next build starts clean`,
         )
         return false
       }
