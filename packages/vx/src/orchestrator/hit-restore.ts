@@ -2192,7 +2192,13 @@ function strays(
   const left = heldFor(args)?.left
   const added = addedLast(args)
   const above = notUpstreams(args)
-  const gone = (abs: string): boolean => once(abs) && above?.(abs) === true && !spared(abs)
+  // Of a run that saved nothing, only its note names it.
+  let noted: ReadonlySet<string> | undefined
+  const own = (abs: string): boolean =>
+    keepsOutputs(args.node, args.run.cleanOutputs) &&
+    (noted ??= lastOwnFiles(args) ?? new Set()).has(abs)
+  const gone = (abs: string): boolean =>
+    (once(abs) || own(abs)) && above?.(abs) === true && !spared(abs)
   const pick = (rels: readonly string[], heldRels: readonly string[], root: string): string[] => {
     const own = new Set(heldRels)
     return rels.filter((r) => {

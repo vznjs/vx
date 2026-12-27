@@ -199,24 +199,27 @@ it(
   TIMEOUT,
 )
 
+/** Goes by the list its record holds: adds `<name>.d` for each new one, removes those it names no more. */
+const types = kept(
+  step(
+    'types',
+    'js',
+    'for f in $(cat dist/.rec 2>/dev/null); do grep -q $f src/one || rm dist/$f.d; done; for f in $(cat src/one); do grep -qs $f dist/.rec || echo t > dist/$f.d; done; cp src/one dist/.rec',
+    'one',
+  ),
+)
+const banner = 'for f in dist/*; do grep -q made $f || echo made >> $f; done'
+/** Not cached, last. */
+const banners = step('last', 'types', banner, 'none').replace('cache: true', 'cache: false')
+// Fits its source whatever the banner: writes a page whose first line is another.
+const first = js(
+  'mkdir -p dist; for f in x y; do [ "$(head -n 1 dist/$f)" = "$(cat lib/$f)" ] || cp lib/$f dist/; done',
+).replace(", 'src/**'", '')
+
 it(
   'a page of a run that saved nothing is in the next entry though a banner step wrote it again',
   async () => {
-    const types = kept(
-      step(
-        'types',
-        'js',
-        'for f in $(cat src/one); do grep -qs $f dist/.rec || echo t > dist/$f.d; done; cp src/one dist/.rec',
-        'one',
-      ),
-    )
-    const banner = 'for f in dist/*; do grep -q made $f || echo made >> $f; done'
-    const last = step('last', 'types', banner, 'none').replace('cache: true', 'cache: false')
-    // Fits its source whatever the banner: writes a page whose first line is another.
-    const first = js(
-      'mkdir -p dist; for f in x y; do [ "$(head -n 1 dist/$f)" = "$(cat lib/$f)" ] || cp lib/$f dist/; done',
-    ).replace(", 'src/**'", '')
-    await start(`${first}, ${types}, ${kept(last)}`)
+    await start(`${first}, ${types}, ${kept(banners)}`)
     await lists('x')
     await build('last')
     await lists('x\ny')
@@ -227,6 +230,21 @@ it(
     await rm(path.join(app, 'dist'), { recursive: true })
     expect(await build('last')).toContain('1↓')
     expect(await dist()).toEqual(['.rec', 'x', 'x.d', 'y', 'y.d'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page of a run that saved nothing goes at a hit though a banner step wrote it again',
+  async () => {
+    await start(`${first}, ${types}, ${banners}`)
+    for (const names of ['x', 'x\ny', 'x']) {
+      await lists(names)
+      await build('last')
+      expect(await dist()).toEqual(
+        names === 'x' ? ['.rec', 'x', 'x.d', 'y'] : ['.rec', 'x', 'x.d', 'y', 'y.d'],
+      )
+    }
   },
   TIMEOUT,
 )
