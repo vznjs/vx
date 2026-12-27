@@ -2448,6 +2448,7 @@ export function realpathOf(p: string): string
 export function sameDir(a: string, b: string): boolean
 export function lstatOrAbsent(p: string): Stats | undefined
 export function statOrAbsent(p: string): Stats | undefined
+export function unlessBarred<T>(look: () => T): T | undefined // undefined where this user may not enter a folder on the way (EACCES)
 export function ownOutputFile(): (abs: string) => boolean
 ```
 

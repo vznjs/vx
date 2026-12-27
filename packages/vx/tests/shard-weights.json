@@ -862,7 +862,7 @@
   "undeclared-writes.test.ts": 2372,
   "unkeyed-output-ignored.test.ts": 4151,
   "unkeyed-upstream.test.ts": 657,
-  "unlistable-input-dir.test.ts": 2614,
+  "unlistable-input-dir.test.ts": 5000,
   "unlocked-config.test.ts": 3626,
   "unpassed-env.test.ts": 1790,
   "unreadable-input.test.ts": 2,

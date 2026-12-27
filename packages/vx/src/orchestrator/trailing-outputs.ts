@@ -8,7 +8,7 @@
 import path from 'node:path'
 import type { ListedAtStart } from '../cache/index.js'
 import { isGroupTask, type TaskNode } from '../graph/index.js'
-import { lstatOrAbsent, relPosix, thrownMessage } from '../util/index.js'
+import { lstatOrAbsent, relPosix, thrownMessage, unlessBarred } from '../util/index.js'
 import { outputsLeft } from './run-report.js'
 import { foldersAbove, headsOf } from './stable-keys.js'
 
@@ -66,7 +66,7 @@ export function lateKeys(
     if (known !== undefined) return known
     known = { links: new Places(), unsure: new Places() }
     const mayLink = (f: string): boolean =>
-      lstatOrAbsent(path.join(workspaceRoot, f))?.isSymbolicLink() !== false
+      unlessBarred(() => lstatOrAbsent(path.join(workspaceRoot, f)))?.isSymbolicLink() !== false
     for (const f of [...links, ...loose.filter(mayLink)]) {
       known.links.add(f)
       known.unsure.add(f)
