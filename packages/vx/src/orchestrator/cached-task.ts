@@ -11,7 +11,7 @@
 //   outcome   miss-outcome.ts    what it all adds up to
 
 import { noteElsewhere, noteLaidBeside, noteStampedKey } from './added-notes.js'
-import { keepNote, noteEnded, noteKept } from './kept-notes.js'
+import { keepNote, noteEnded, noteDatedBack, noteKept, noteLater } from './kept-notes.js'
 import { tagged } from '../ui/index.js'
 import path from 'node:path'
 import { bothClocksNow, fsClockNow, runClockDir, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
@@ -62,6 +62,7 @@ import { forwardedSignal } from './signals.js'
 import {
   computeTaskHash,
   describeTaskInputs,
+  keepsOutputs,
   keyOf,
   keyOrDescribe,
   offerKeyRows,
@@ -121,7 +122,7 @@ export async function restoreOrMiss(
   /** Its command ran and failed: nothing runs in the hit's place. */
   ranHere = false,
 ): Promise<TaskOutcome | null> {
-  if (!ranHere && takesFromAbove(args, hash, hit)) return null
+  if (!ranHere && (takesFromAbove(args, hash, hit) || (await keeperMoved(args)))) return null
   const describing = performance.now()
   const inputs = hit.source === 'remote' ? await remoteHitInputs(args, hash, hit) : undefined
   // The re-derivation is not the restore's time.
@@ -135,6 +136,22 @@ export async function restoreOrMiss(
     warnOf(args.log)(`[vx] ${args.node.id}: ${err.message} — running it`)
     return null
   }
+}
+
+/**
+ * Whether an uncached step above that keeps its outputs built here from a source saved after
+ * its key was taken, its own or of a task under it: the hit's key names the old one, and its
+ * entry would lay the old page over the new one, which that step takes for made. The command
+ * runs on the new pages instead, and saves nothing (`upstreamInputsHeld`).
+ */
+async function keeperMoved(args: ExecuteArgs): Promise<boolean> {
+  const { node, run } = args
+  if (run.keyedTasks === undefined || !isLocalExecutor(args.executor)) return false
+  const keeps = (node.addsToOutputsOf ?? []).some((id) => {
+    const up = run.laterWriters?.node(id)
+    return up !== undefined && up.config.cache !== true && keepsOutputs(up, run.cleanOutputs)
+  })
+  return keeps && (await run.keyedTasks.moved(args)) !== undefined
 }
 
 function recordHitInputs(args: ExecuteArgs, hash: string, inputs: TaskInputComponent[]): void {
@@ -232,7 +249,9 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
     const { download: _elsewhere, ...rest } = args
     const here: ExecuteArgs = { ...rest, executor: localExecutor() }
     if (args.belowRemoteOnly === true) here.belowNoop = true
-    return runMiss(here, taskPolicy(here), { hash, taskStartNs, back: err })
+    const out = await runMiss(here, taskPolicy(here), { hash, taskStartNs, back: err })
+    keepNote(here, hash, out)
+    return out
   }
 }
 
@@ -431,6 +450,7 @@ async function runMiss(
     // The try here after a failed one far away starts from the same copies.
     if (!(err instanceof GivenBack)) {
       m.guard.dropFound()
+      noteLater(args, false)
       // A command that never began (no sandbox here) was not killed: with its
       // note left, the next run took every save since for that command's work.
       // Judged under the watch: what git laid meanwhile is no work of it either.
@@ -477,18 +497,20 @@ async function runMiss(
       unsavedFacts.described.inputs.files.map((f) => f.path),
     )
   noteEnded(args)
-  if ('outcome' in ran) return ran.outcome
   // A failure saves no entry: its key's rows are kept as an uncached task's,
   // so `vx why` names what moved its key, on it and on the run after it.
+  // Each run's of a task that keeps its outputs too, saved or not: they tell whether
+  // what a stopped one wrote still holds (`putCutBack`).
   // Rows a describe after the key took (a fold memo's) describe it only when
   // they derive it: an edit in between kept another key's rows under it.
   if (
-    ran.exitCode !== 0 &&
+    (policy.keepOutputs || ('exitCode' in ran && ran.exitCode !== 0)) &&
     inputs.captured.length > 0 &&
     inputs.described?.hash === hash &&
     args.run.keyRowsKept?.(hash) === false
   )
     args.run.keepKeyRows?.(hash, inputs.captured)
+  if ('outcome' in ran) return ran.outcome
   if (keyedTasks !== undefined) {
     m.endedAt = fsClockNow(runClockDir(args.run.cacheDir, args.run.workspaceRoot))
     const described = inputs.described
@@ -557,6 +579,8 @@ async function runMiss(
     // (`settledOf`); what they find rides the outcome when it settles.
     const settled: Promise<SaveFacts> = new Promise<void>((r) => setImmediate(r)).then(async () => {
       const now = await saveBy(check)
+      // A save withheld dates the outputs back.
+      if (!now.saved) noteDatedBack(args, hash)
       // A save on the run's lane parked its own settling here.
       const lane = saves.get(node.id)
       const facts: SaveFacts =

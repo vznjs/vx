@@ -53,7 +53,7 @@ import {
 } from './attempt-outputs.js'
 import { buildRequest } from './attempt-request.js'
 import { backdateUnsaved } from './input-recheck.js'
-import { dropCut, lacksCut, startsCleanNow } from './kept-notes.js'
+import { dropCut, lacksCut, putCutBack, startsCleanNow } from './kept-notes.js'
 import { bracketLiteralHint, reachedFolders, unicodeFormHint, wholeTreeOf } from './miss-save.js'
 import { type MissRun, type PriorAttempt, TaskSecrets } from './miss-run.js'
 import {
@@ -746,7 +746,13 @@ async function classifyExit(
   }
   m.outputsMissing = undefined
   if (code === 0 && m.refusedUnrun !== true && args.run.stopSignal?.aborted !== true) {
-    m.outputsMissing = await outputsMissing(m, res)
+    // One still lacking runs again from clean outputs (`runAttempts`): none is missed yet.
+    const lacks =
+      policy.keepOutputs &&
+      isLocalExecutor(args.executor) &&
+      lacksCut(args) !== undefined &&
+      !putCutBack(args, m.hash, m.inputs.captured)
+    if (!lacks) m.outputsMissing = await outputsMissing(m, res)
     if (m.outputsMissing !== undefined) code = 1
   }
   // The shell's 127 and 126 name the word and nothing about why (the PATH

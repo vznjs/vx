@@ -299,6 +299,7 @@ describe('a module page lists the functions the module exports', () => {
       'eleven',
       'twelve',
       'thirteen',
+      'fourteen',
     ]
     expect(doc).toContain(`the same ${WORDS[overStore.length]} signatures`)
   })

@@ -388,6 +388,7 @@
   "kept-shared-back.test.ts": 52000,
   "kept-shared-banner.test.ts": 50000,
   "kept-shared-lost.test.ts": 38000,
+  "kept-stopped-recorded.test.ts": 40000,
   "kept-shared-moved.test.ts": 46000,
   "kept-shared-notes.test.ts": 47000,
   "kept-shared-joined.test.ts": 54000,

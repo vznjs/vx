@@ -1,27 +1,24 @@
 // A tool that writes only what its record names as changed, the record beside `dist` and declared
 // nowhere (`tsc --incremental`): a `dist` cleared or a page left out does not come back.
-import { existsSync } from 'node:fs'
 import { rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { build, start } from './helpers/joined-steps.js'
 import { app, dist, holds, removeEach, root, src, TIMEOUT } from './helpers/kept-shared-dist.js'
-import { BIN, vx } from './helpers/vx.js'
+import { vx } from './helpers/vx.js'
+import {
+  COMPILE,
+  SLOW,
+  banner,
+  js,
+  killedIn,
+  later,
+  lib,
+  slow,
+  step,
+} from './helpers/recorded-steps.js'
 
 removeEach()
-
-const COMPILE =
-  'mkdir -p dist .rec-js; for f in lib/*; do cmp -s $f .rec-js/$(basename $f) || { cp $f dist/; cp $f .rec-js/; }; done'
-const BANNER = 'for f in dist/*; do grep -qF "$(cat src/version)" $f || cat src/version >> $f; done'
-const step = (name: string, command: string, files: string, more: string): string =>
-  `${name}: { exec: { command: '${command}' }, inputs: { files: [${files}] },
-     outputs: { files: ['dist/**'], clean: false }, ${more} }`
-const js = (cached = false): string => step('js', COMPILE, "'lib/**'", `cache: ${cached}`)
-const banner = (after: string): string =>
-  step('banner', BANNER, "'src/version'", `dependsOn: ['${after}'], cache: true`)
-
-const lib = (name: string, text: string): Promise<void> =>
-  writeFile(path.join(app, 'lib', name), `${text}\n`)
 
 it(
   'only the page of a deleted source goes behind a cached banner',
@@ -95,23 +92,6 @@ it(
   TIMEOUT,
 )
 
-async function killedIn(later: string, signal: 'SIGKILL' | 'SIGINT' = 'SIGKILL'): Promise<void> {
-  await rm(path.join(app, 'gen'))
-  await writeFile(path.join(app, 'hold'), '')
-  const run = Bun.spawn([process.execPath, BIN, 'run', `packages/app#${later}`], {
-    cwd: root,
-    env: { ...process.env, CI: '' },
-    stdout: 'ignore',
-    stderr: 'ignore',
-  })
-  while (!existsSync(path.join(app, 'gen'))) await Bun.sleep(5)
-  run.kill(signal)
-  await run.exited
-  await rm(path.join(app, 'hold'))
-}
-const later = (first = ''): string => `later: { dependsOn: ['js'], cache: false,
-  inputs: { files: [] }, exec: { command: '${first}touch gen; while [ -e hold ]; do sleep 0.02; done' } }`
-
 it.each([true, false])(
   'a vx killed in a later task leaves the pages of a build that had ended (cached: %p)',
   async (cached) => {
@@ -143,14 +123,6 @@ it.each([
   },
   TIMEOUT,
 )
-
-// One page cut half way, the record not written yet.
-const SLOW = COMPILE.replace(
-  'cp $f dist/;',
-  '[ ! -e hold ] || { echo HALF > dist/$(basename $f); touch gen; while [ -e hold ]; do sleep 0.02; done; }; $&',
-)
-const slow = (cached: boolean, record = '.rec-js'): string =>
-  step('js', SLOW.replaceAll('.rec-js', record), "'lib/**'", `cache: ${cached}`)
 
 it.each([
   ['SIGINT', false],

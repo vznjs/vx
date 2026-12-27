@@ -1489,9 +1489,12 @@ nothing, so no list is taken: that opt-out keeps this gap. It cleans all
 the same when what lies there is not one run's whole build: part is gone,
 or a file is a later task's and no entry holds it
 (`tests/kept-shared-dist.test.ts`). Of a command that was stopped, crashed
-or killed half way, only what it wrote goes (the same inputs go on from a
-stopped one). If the next command leaves one of those out, it runs once
-more from clean outputs (`tests/kept-shared-lost.test.ts`).
+or killed half way, only what it wrote is set aside (the same inputs go on
+from a stopped one). A file the next passing command leaves out goes back:
+its tool had recorded it as made. Where an input is gone, or holds what an
+earlier run read, the command runs once more from clean outputs instead
+(`tests/kept-shared-lost.test.ts`,
+`tests/kept-stopped-recorded.test.ts`).
 A committed file under `outputs.workspaceFiles` is keyed the same way, by
 its index OID beside the task's inputs, and `--affected` selects the task
 for an edit to one: left out until v57, a hit wrote the saved bytes over

@@ -39,6 +39,7 @@ import {
   type FlakyCandidate,
   keepKeyRows,
   keyRowsKept,
+  keyRowsOf,
   knownFlaky,
   LocalHistoryProvider,
 } from '../history/index.js'
@@ -1674,6 +1675,16 @@ async function runOnBus(
     scope.keyRowsKept = rowsKept
     if (ingestRows !== undefined) scope.dropKeyRows = (hash) => void ingestRows.delete(hash)
     scope.keepKeyRows = (hash, rows) => keyRows.set(hash, rows)
+    scope.keyRowsOf = (hash) => {
+      const own = keyRows.get(hash)
+      if (own !== undefined) return own
+      try {
+        return keyRowsOf(indexDb(prepared.localCache), hash)
+      } catch {
+        // History is observability: an unreadable one tells nothing.
+        return []
+      }
+    }
     if (taskTimeoutDefault !== undefined) scope.timeout = taskTimeoutDefault
     if (cleanOutputs !== undefined) scope.cleanOutputs = cleanOutputs
     const sinkTrack = telemetry?.track

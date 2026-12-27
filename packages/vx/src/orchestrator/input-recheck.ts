@@ -449,7 +449,8 @@ export async function backdateUnsaved(m: MissRun): Promise<void> {
   if (policy.unkeyedUpstream !== undefined || !policy.remoteOnly) await backdateKeptOutputs(m)
 }
 
-async function outputsListed(
+/** The files under `args`'s outputs; undefined where none can say. */
+export async function outputsListed(
   args: ExecuteArgs,
   outputs: readonly string[],
   wsOutputs: readonly string[],
@@ -490,6 +491,7 @@ export async function outputsWrittenSince(
   wsOutputs: readonly string[],
   sinceMs: number,
   held: (abs: string) => boolean,
+  asLeft: (folder: string, ctimeMs: number) => boolean,
 ): Promise<string[] | undefined> {
   const files = await outputsListed(args, outputs, wsOutputs)
   if (files === undefined || files.some(held)) return undefined
@@ -504,7 +506,10 @@ export async function outputsWrittenSince(
       .filter((f) => since(lstatOrAbsent(f)?.birthtimeMs ?? 0))
       .map((f) => path.dirname(f)),
   )
-  const lost = [...folders].some((d) => since(lstatOrAbsent(d)?.ctimeMs ?? 0) && !grew.has(d))
+  const lost = [...folders].some((d) => {
+    const at = lstatOrAbsent(d)?.ctimeMs ?? 0
+    return since(at) && !grew.has(d) && !asLeft(d, at)
+  })
   return lost ? undefined : written
 }
 

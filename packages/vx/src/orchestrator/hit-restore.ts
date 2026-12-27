@@ -114,6 +114,8 @@ import {
   doubtedOwn,
   lastOwnFiles,
   noteKept,
+  noteLater,
+  noteRan,
   noteWhole,
   dropCut,
   noteOwnFiles,
@@ -953,6 +955,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
   if (additive) notePagesThere(args, hash)
   // What lies here is this entry's now, not the last command's.
   if (!skipRestore && anyOutputs) dropMade(args)
+  if (!skipRestore && anyOutputs) noteRan(args, hash, false)
   if (!skipRestore && anyOutputs && taskPolicy(args).keepOutputs) {
     const { cache, workspaceRoot } = args.run
     const rows = cache.memo.loadOutputFilesBatch([hash]).get(hash) ?? []
@@ -965,6 +968,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
     const own = new Set(laid)
     stillDoubted(args, (f) => !own.has(f))
   }
+  noteLater(args, false)
   noteWhole(args, hash)
   if (taskPolicy(args).keepOutputs) dropCut(args)
   return hitOutcome(restore, !skipRestore && anyOutputs)
