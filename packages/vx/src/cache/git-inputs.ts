@@ -1139,6 +1139,10 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     let repo: string | undefined
     let lookedMs = 0
     const gitlinks = new Map<string, boolean>()
+    // The folders no tracked path is at or above, below `dir`: the files of
+    // one share the walk up, until git lists more.
+    const free = new Set<string>()
+    let lists = 0
     const since = this.trackedSince(dir)
     return (abs) => {
       if (!listed) {
@@ -1156,9 +1160,16 @@ export class GitFilesCache extends Map<string, readonly string[]> {
         this.listNested(repo)
         lookedMs = performance.now()
       }
+      if (lists !== this.trackedLists.length) {
+        lists = this.trackedLists.length
+        free.clear()
+      }
+      let above = false
       for (let p = abs; p.length > dir.length; p = path.dirname(p)) {
+        if (free.has(p)) break
         if (!this.isTracked(p)) continue
         if (p === abs) return true
+        above = true
         // Only a gitlink holds committed files: a checked-out submodule or
         // embedded repository, a directory with its own `.git`. A tracked
         // file a directory replaced (`dist` committed, now `dist/`) kept
@@ -1170,6 +1181,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
         }
         if (gitlink) return true
       }
+      if (!above) free.add(path.dirname(abs))
       return since(abs)
     }
   }
