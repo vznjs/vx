@@ -94,7 +94,9 @@ import {
   lastTook,
   lastStamped,
   noteStamped,
+  lastThere,
   noteStampedKey,
+  noteThere,
   stampedKey,
   noteLaidBeside,
   noteTheirs,
@@ -945,6 +947,8 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
   noteAsAdder(args)
   if (anyOutputs) noteLaidBeside(args, hash)
   if (additive && !skipRestore) noteLaidStamps(args, hash, hit)
+  if (additive && lastThere(args.run.workspaceRoot, node.id, hash) === undefined)
+    notePagesThere(args, hash)
   // What lies here is this entry's now, not the last command's.
   if (!skipRestore && anyOutputs) dropMade(args)
   if (!skipRestore && anyOutputs && taskPolicy(args).keepOutputs) {
@@ -1719,6 +1723,8 @@ export function takesFromAbove(args: ExecuteArgs, hash: string, hit: CacheEntry)
     (into.has(f) || late.has(f) || !spared(f)) &&
     laidAbove?.(f) !== true &&
     !byGit.some((committed) => committed(f))
+  // A page of this very key's run lay there then: one that did not is of a source that is gone.
+  const there = lastThere(root, node.id, hash)
   const refused = new Map<string, string>()
   for (const f of [
     ...left.rels.map((r) => path.join(node.projectDir, r)),
@@ -1727,7 +1733,7 @@ export function takesFromAbove(args: ExecuteArgs, hash: string, hit: CacheEntry)
     ...into,
     ...late,
   ]) {
-    const st = goes(f) ? heldStat(f) : undefined
+    const st = there?.has(f) !== false && goes(f) ? heldStat(f) : undefined
     if (st) refused.set(f, identityOf(st))
   }
   // One its last command moved away or removed for another key: that step takes it for made, and
@@ -1771,6 +1777,18 @@ export function wroteInto(args: ExecuteArgs, id: string, f: string, was: string)
     String(found.size) === size &&
     !liesAs(f, found)
   )
+}
+
+/** Which pages of uncached steps above lie there as a run or hit of `hash` ends (`takesFromAbove`). */
+export function notePagesThere(args: ExecuteArgs, hash: string): void {
+  const { node, run } = args
+  const pages = (node.addsToOutputsOf ?? []).flatMap((id) => {
+    const up = run.laterWriters?.node(id)
+    if (up === undefined || up.config.cache === true || !keepsOutputs(up, run.cleanOutputs))
+      return []
+    return [...(lastMade(run.workspaceRoot, id)?.made ?? [])].filter((f) => heldStat(f))
+  })
+  noteThere(run.workspaceRoot, node.id, hash, pages)
 }
 
 /**

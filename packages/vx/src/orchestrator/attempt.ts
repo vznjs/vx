@@ -893,6 +893,7 @@ async function outputsMissing(m: MissRun, res: ExecuteResult): Promise<string[] 
   const { args, policy, secrets } = m
   const { node, log } = args
   if (policy.outputs.length + policy.wsOutputs.length === 0) return undefined
+  m.guard.bringBack()
   const elsewhere =
     policy.deferred ||
     res.outputs?.kind === 'deferred' ||

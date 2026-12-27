@@ -592,7 +592,8 @@ export function followAdded(
   taskId: string,
   dated: ReadonlyMap<string, AddedStat>,
 ): void {
-  for (const note of [addedOf(root, taskId), theirsOf(root, taskId), laidOf(root, taskId)]) {
+  for (const noteOfKind of [addedOf, theirsOf, laidOf, stampedOf]) {
+    const note = noteOfKind(root, taskId)
     const files = new Map(filesOf(root, note))
     let moved = false
     for (const [f, was] of files) {
@@ -603,5 +604,38 @@ export function followAdded(
       moved = true
     }
     if (moved) writeFiles(root, note, files)
+  }
+}
+
+const thereOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.there`
+const THERE_KEYS = 8
+
+/** By key, the pages of uncached steps above that lay there as a run or hit of it ended. */
+export function lastThere(
+  root: string,
+  taskId: string,
+  hash: string,
+): ReadonlySet<string> | undefined {
+  const rels = readThere(root, taskId).find(([key]) => key === hash)?.[1]
+  return rels && new Set(rels.map((r) => path.join(root, r)))
+}
+
+export function noteThere(
+  root: string,
+  taskId: string,
+  hash: string,
+  files: readonly string[],
+): void {
+  if (files.length === 0) return
+  const rows = readThere(root, taskId).filter(([key]) => key !== hash)
+  rows.push([hash, files.map((f) => path.relative(root, f))])
+  writeNote(thereOf(root, taskId), [JSON.stringify(rows.slice(-THERE_KEYS))])
+}
+
+function readThere(root: string, taskId: string): [string, string[]][] {
+  try {
+    return JSON.parse(readFileSync(thereOf(root, taskId), 'utf8')) as [string, string[]][]
+  } catch {
+    return []
   }
 }

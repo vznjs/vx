@@ -12,6 +12,7 @@
 
 import { noteElsewhere, noteLaidBeside, noteStampedKey } from './added-notes.js'
 import { keepNote, noteEnded, noteKept } from './kept-notes.js'
+import { noteOwnPart, noteOwnPartOfHit, ownPartNow } from './own-part.js'
 import { tagged } from '../ui/index.js'
 import path from 'node:path'
 import { bothClocksNow, fsClockNow, runClockDir, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
@@ -32,7 +33,13 @@ import { OutputGuard } from './attempt-outputs.js'
 import { upstreamOutputsHere } from './attempt-request.js'
 import { GivenBack, runAttempts } from './attempt.js'
 import { forgetLaid } from './laid-rows.js'
-import { noteAsAdder, restoreHit, sweepLanded, takesFromAbove } from './hit-restore.js'
+import {
+  noteAsAdder,
+  notePagesThere,
+  restoreHit,
+  sweepLanded,
+  takesFromAbove,
+} from './hit-restore.js'
 import {
   addedInputOf,
   backdateUnsaved,
@@ -121,6 +128,7 @@ export async function restoreOrMiss(
   const opStart = cacheOpStart + (performance.now() - describing)
   try {
     const restored = await restoreHit({ args, hash, hit, cacheOpStart: opStart, taskStartNs })
+    await noteOwnPartOfHit(args, hash)
     if (inputs !== undefined) recordHitInputs(args, hash, inputs)
     return restored
   } catch (err) {
@@ -413,13 +421,19 @@ async function runMiss(
       m.addedBefore = node.projectDir
     }
   }
-  if (isLocalExecutor(args.executor)) await noteKept(args, hash)
   // Its files land after its command is over.
   const farAway = !isLocalExecutor(args.executor)
+  if (!farAway) {
+    await noteKept(args, hash)
+    if (policy.keepOutputs) await m.guard.startAnew()
+  }
+  const ownPart = farAway ? undefined : await ownPartNow(args, hash)
+  m.guard.startsAs(ownPart)
   let ran: Awaited<ReturnType<typeof runAttempts>>
   try {
     ran = await runAttempts(m, wallclockStartNs, back?.soFar)
   } catch (err) {
+    m.guard.bringBack()
     if (farAway) m.guard.writing(false)
     // The try here after a failed one far away starts from the same copies.
     if (!(err instanceof GivenBack)) {
@@ -435,6 +449,7 @@ async function runMiss(
     }
     throw err
   }
+  m.guard.bringBack()
   m.guard.dropFound(farAway)
   const passed = 'exitCode' in ran && ran.exitCode === 0
   const outs = 'outcome' in ran ? undefined : ran.result.outputs
@@ -462,8 +477,11 @@ async function runMiss(
   // A throw before anything waits for it is said by its waiter, not by the process.
   landed?.catch(() => {})
   if (landed === undefined) await m.guard.noteOwn(passed)
+  if (passed && !farAway) noteOwnPart(args, ownPart)
   if (policy.additive && node.config.cache === true)
     noteStampedKey(args.run.workspaceRoot, node.id, passed && !farAway ? hash : undefined)
+  if (policy.additive && node.config.cache === true && passed && !farAway)
+    notePagesThere(args, hash)
   noteEnded(args)
   if ('outcome' in ran) return ran.outcome
   // A failure saves no entry: its key's rows are kept as an uncached task's,

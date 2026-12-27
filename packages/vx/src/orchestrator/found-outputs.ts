@@ -103,6 +103,11 @@ export class FoundOutputs {
     }
   }
 
+  /** Where the bytes of a file kept lie. */
+  copyOf(file: string): string | undefined {
+    return this.copies.get(file)?.at
+  }
+
   /** The files of `before` a failed attempt changed or removed. */
   moved(before: ReadonlyMap<string, OutputStamp> | undefined): string[] {
     const out: string[] = []

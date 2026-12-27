@@ -37,6 +37,14 @@ const licence = step(
 const FORMAT = 'for f in dist/?; do sed "1s/;*$/$(cat src/fmt)/" $f > .t; cat .t > $f; rm .t; done'
 const put = (name: string, text: string): Promise<void> =>
   writeFile(path.join(app, 'src', name), `${text}\n`)
+/** A step that depends on `js` and takes `src/<name>` out of another task: only that one's key tells of a change. */
+const ofAnother = (made: string, name: string): string =>
+  `${made
+    .replaceAll(`src/${name}`, `out/${name}`)
+    .replace("['js']", "['js', 'copy']")
+    .replace(`files: ['out/${name}']`, 'files: []')}, copy: {
+    exec: { command: 'mkdir -p out; cp src/${name} out/' },
+    inputs: { files: ['src/${name}'] }, outputs: { files: ['out/**'] }, cache: true }`
 const pages = async (): Promise<string[]> => {
   const texts = ['x', 'y'].map((f) => readFile(path.join(app, 'dist', f), 'utf8'))
   return (await Promise.all(texts)).map((t) => t.trim().replaceAll('\n', ' '))
@@ -318,10 +326,17 @@ it(
   TIMEOUT,
 )
 
-it(
-  'a banner put under the one of the version before is not saved',
-  async () => {
-    await start(`${compiler(false)}, ${banner('js')}`)
+it.each([
+  ['', 'js'],
+  [' (a formatter writes the page again)', 'fmt'],
+])(
+  'a banner put under the one of the version before is not saved%s',
+  async (_, on) => {
+    const fmt = on === 'js' ? '' : `${step('fmt', 'js', FORMAT, 'fmt', false)}, `
+    await start(
+      `${compiler(false)}, ${fmt}${ofAnother(banner('js'), 'version').replace("['js',", `['${on}',`)}`,
+    )
+    await put('fmt', '')
     await put('version', 'v1')
     await build('last')
     await put('version', 'v2')
@@ -351,7 +366,7 @@ it(
   async () => {
     const steps = [
       compiler(false),
-      step('fmt', 'js', FORMAT, 'fmt', false),
+      ofAnother(step('fmt', 'js', FORMAT, 'fmt', false), 'fmt'),
       licence.replace("['js']", "['fmt']"),
       banner('mid'),
     ]

@@ -80,6 +80,12 @@ export function noteStartsClean(
   writeNote(file, [onSourceDisk(Date.now()), ''])
 }
 
+/** This run's command starts clean: what it would find is not its own. */
+export function noteHalf(args: ExecuteArgs): void {
+  const notes = args.run.keyedTasks && notesOf.get(args.run.keyedTasks)
+  notes?.half.add(args.node.id)
+}
+
 function rmNote(file: string): void {
   try {
     rmSync(file, { force: true })

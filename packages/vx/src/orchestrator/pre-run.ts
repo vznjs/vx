@@ -1,6 +1,6 @@
 // What lay under a task's outputs before its command, where a later task adds to them.
 
-import { type OutputStamp, rewrittenYoung } from '../cache/index.js'
+import { type OutputStamp, rewrittenYoung, stampOf } from '../cache/index.js'
 import { lstatOrAbsent } from '../util/index.js'
 import { lastAdded } from './added-notes.js'
 import type { ExecuteArgs } from './execute-task.js'
@@ -24,6 +24,22 @@ export function preRunOf(
   taskId: string,
 ): ReadonlyMap<string, OutputStamp> | undefined {
   return stamps.get(args.run)?.get(taskId)
+}
+
+const putBack = new WeakMap<object, Map<string, Set<string>>>()
+
+/** A file vx itself put back after the command: still one this run found and left. */
+export function notePutBack(args: ExecuteArgs, abs: string): void {
+  const pre = preRunOf(args, args.node.id) as Map<string, OutputStamp> | undefined
+  const st = stampOf(abs)
+  if (st !== undefined) pre?.set(abs, st)
+  let byTask = putBack.get(args.run)
+  if (byTask === undefined) putBack.set(args.run, (byTask = new Map()))
+  byTask.set(args.node.id, (byTask.get(args.node.id) ?? new Set()).add(abs))
+}
+
+export function wasPutBack(args: ExecuteArgs, taskId: string, abs: string): boolean {
+  return putBack.get(args.run)?.get(taskId)?.has(abs) === true
 }
 
 const over = new WeakMap<object, Map<string, ReadonlySet<string>>>()

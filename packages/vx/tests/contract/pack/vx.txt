@@ -171,6 +171,7 @@ src/orchestrator/miss-save.ts
 src/orchestrator/options.ts
 src/orchestrator/output-host.ts
 src/orchestrator/output-log.ts
+src/orchestrator/own-part.ts
 src/orchestrator/persistent-task.ts
 src/orchestrator/persistent.ts
 src/orchestrator/placement.ts
@@ -195,6 +196,7 @@ src/orchestrator/run-settings.ts
 src/orchestrator/run-stop.ts
 src/orchestrator/run.ts
 src/orchestrator/save-lane.ts
+src/orchestrator/set-aside.ts
 src/orchestrator/settle-unswept.ts
 src/orchestrator/shell-verdict.ts
 src/orchestrator/signals.ts

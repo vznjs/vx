@@ -13,6 +13,7 @@ import {
   lstatSync,
   lutimesSync,
   readdirSync,
+  renameSync,
   rmSync,
   type Stats,
 } from 'node:fs'
@@ -46,6 +47,7 @@ import {
   recordedByGit,
   stagedOnly,
   writtenByGit,
+  siblingTemp,
 } from '../cache/index.js'
 import {
   fsClockNow,
@@ -160,6 +162,7 @@ import {
   noteUnknown,
   stillUnknown,
   type Unknown,
+  followAdded,
 } from './added-notes.js'
 import { FoundOutputs, renamed } from './found-outputs.js'
 import {
@@ -217,7 +220,10 @@ import {
   doubtedOwn,
   takenMadeGood,
   tookFiles,
+  noteHalf,
 } from './kept-notes.js'
+import { changedLater, onlyPagesSince, type OwnPart } from './own-part.js'
+import { handBack, handedBack, SetAside } from './set-aside.js'
 import { IndexWatch } from './index-watch.js'
 import { bracketLiteralHint } from './miss-save.js'
 import {
@@ -233,7 +239,15 @@ import {
   wipedFolders,
   asFirstSeen,
 } from './task-hash.js'
-import { liesAs, noteOverNow, notePreRun, preRunOf, leftAsFound } from './pre-run.js'
+import {
+  liesAs,
+  noteOverNow,
+  notePreRun,
+  preRunOf,
+  leftAsFound,
+  notePutBack,
+  wasPutBack,
+} from './pre-run.js'
 import type { TaskPolicy } from './task-policy.js'
 
 /**
@@ -545,6 +559,8 @@ export class OutputGuard {
       )
     this.committedKept = []
     this.starting = undefined
+    if (cleans && keepOutputs && (clean || (additive && attempt === 1 && leftHalfWay(args))))
+      await this.setAside()
     if (attempt === 1 && keepOutputs && this.wipedNow().any)
       noteWiped(args.run.workspaceRoot, node.id, true)
     if (attempt > 1) this.putBackFound()
@@ -1569,7 +1585,7 @@ export class OutputGuard {
       const ran = preRunOf(this.args, id)
       const alone = (f: string): boolean => {
         const was = ran?.get(f)
-        return was !== undefined && was.ctimeMs === found.get(f)
+        return was !== undefined && (was.ctimeMs === found.get(f) || wasPutBack(this.args, id, f))
       }
       const doubted = taken.filter((f) => own?.has(f) === true && alone(f))
       if (doubted.length > 0) noteDoubted(at, [...doubtedOwn(at), ...doubted])
@@ -1595,9 +1611,12 @@ export class OutputGuard {
         const lay = preRunOf(this.args, id)?.get(f)
         return lay !== undefined && lay.ctimeMs !== found.get(f)
       })
+    // A list or a bundle of its own may well begin with its old text.
+    const added = lastAdded(run.workspaceRoot, node.id)
     const stamped = new Map<string, string>()
     this.onTop = undefined
     this.carried = undefined
+    const old = new Set<string>()
     const laterInto = (run.overlapping?.get(node.id) ?? []).map((a) =>
       lastStamped(run.workspaceRoot, a.id),
     )
@@ -1606,10 +1625,13 @@ export class OutputGuard {
       if (st === undefined) continue
       // With its bytes: a run that saves nothing dates it back after this.
       const was = before.get(f)
-      if (was !== undefined && wrote(f) && !writtenAbove(f) && this.onItsOwn(f, was))
-        this.onTop ??= f
+      const its = was === undefined || added.has(f)
+      if (!its && wrote(f) && this.onItsOwn(f, was))
+        if (handedBack(run, f)) old.add(f)
+        else this.onTop ??= f
       if (was !== undefined && !wrote(f) && writtenAbove(f) && laterInto.some((s) => s.has(f)))
         this.carried ??= f
+      if (was !== undefined && !wrote(f) && handedBack(run, f)) old.add(f)
       if (wrote(f) || (was !== undefined && holdsBytesOf(was, f)))
         stamped.set(f, addedAs(f, st, was, true))
       // One a later step wrote again since holds this one's work still, and the save asks this note.
@@ -1621,6 +1643,7 @@ export class OutputGuard {
     // Said now: a run that failed or saves nothing leaves the page to the next one too.
     if (this.onTop !== undefined || (this.carried !== undefined && node.config.cache === true))
       this.startAboveClean()
+    if (old.size > 0) this.leftOld(old)
     this.noteTakenOver(
       [...stamped.keys()].filter((f) => wrote(f) && !before.has(f)),
       found,
@@ -1628,6 +1651,19 @@ export class OutputGuard {
     noteStamped(run.workspaceRoot, node.id, stamped)
     // One it left as a step above wrote it may hold its stamp still, for a hit of another key.
     if (passed) dropInto(run.workspaceRoot, node.id, wrote)
+  }
+
+  /** Pages no step made anew though this one's own inputs changed: they hold its work of before, or both. */
+  private leftOld(files: ReadonlySet<string>): void {
+    const { run, node } = this.args
+    for (const id of node.addsToOutputsOf ?? []) {
+      const up = run.laterWriters?.node(id)
+      if (up === undefined || up.config.cache === true || !keepsOutputs(up, run.cleanOutputs))
+        continue
+      const at = { ...this.args, node: up }
+      noteDoubted(at, [...new Set([...doubtedOwn(at), ...files])])
+    }
+    this.broughtBack = [...files][0]
   }
 
   /** A page of a step above it wrote its work into on top of its own of the build before (a banner's version). */
@@ -2302,6 +2338,7 @@ export class OutputGuard {
       this.deleted !== undefined ||
       this.moved !== undefined ||
       this.leftLying() !== undefined ||
+      this.broughtBack !== undefined ||
       this.forHit?.left === true ||
       this.over.size > 0 ||
       (this.onTop ?? this.carried) !== undefined ||
@@ -3007,10 +3044,88 @@ export class OutputGuard {
 
   private before: string | undefined
 
+  /** Before the command: the key since which nothing changed but the pages it works on. */
+  startsAs(part: OwnPart | undefined): void {
+    this.onlyPages = onlyPagesSince(this.args, part)
+  }
+  private onlyPages: string | undefined
+
   /** The entry this task's last run or hit here was of, before this run. */
   ranAfter(hash: string | undefined): void {
     this.before = hash
   }
+
+  private aside: SetAside | undefined
+
+  /** Before a keeper starts clean: its own pages, for the ones its command leaves out. */
+  private async setAside(): Promise<void> {
+    const { args } = this
+    const { node, run } = args
+    if (this.aside !== undefined || !isLocalExecutor(args.executor)) return
+    const all = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
+    // Of a folder git holds, git's version is what a build starts from.
+    if (all.length === 0 || all.some((f) => this.committed(f))) return
+    // What a later task made it makes again: it is told of the clean.
+    const later = run.overlapping?.get(node.id) ?? []
+    const added = later.map((a) => lastAdded(run.workspaceRoot, a.id))
+    const made = node.config.cache === true ? undefined : lastMade(run.workspaceRoot, node.id)
+    const mine = made === undefined ? lastOwnFiles(args) : new Set([...made.made, ...made.unknown])
+    const names = mine === undefined ? [] : later.map((a) => entriesHold(args, a, false))
+    const theirs = (f: string): boolean =>
+      added.some((m) => m.has(f)) || (mine?.has(f) === false && names.some((n) => n(f)))
+    this.aside = new SetAside(
+      run.workspaceRoot,
+      all.filter((f) => !theirs(f)),
+    )
+  }
+
+  /**
+   * The command is over: its pages from before a clean start that it left out go back (`SetAside`).
+   * They hold a later task's work still, so nothing built on them is saved.
+   */
+  bringBack(): void {
+    const { aside, args } = this
+    if (aside === undefined) return
+    this.aside = undefined
+    const { run, node } = args
+    const root = run.workspaceRoot
+    const later = (run.overlapping?.get(node.id) ?? []).map((a) => a.id)
+    const close = run.commandWindows?.open(node.id, node.projectDir, 'workspace')
+    try {
+      const back = aside.bringBack()
+      if (back.size === 0) return
+      for (const id of [...(node.addsToOutputsOf ?? []), node.id, ...later])
+        followAdded(root, id, back)
+      for (const f of back.keys()) notePutBack(args, f)
+      // Only for a later step's change: that one tells whether it can work on them still.
+      if (this.startsAnew) return handBack(run, back.keys())
+      noteDoubted(args, [...new Set([...doubtedOwn(args), ...back.keys()])])
+      this.broughtBack = [...back.keys()][0]
+    } finally {
+      close?.()
+    }
+  }
+  private broughtBack: string | undefined
+
+  private leftOut(page: string): string {
+    return `${relPosix(this.args.run.workspaceRoot, page)} was not made again by a clean start, so vx put it back as it was: delete the outputs, with any record a tool keeps of them, to save`
+  }
+
+  /** The later steps whose own part changed since they wrote into this one's pages. */
+  private laterChanged: ReadonlySet<string> = new Set()
+
+  /**
+   * Before a keeper's command: such a step may no longer find what it works on in the pages this
+   * one leaves alone. Out of an entry they are put back after (`layBack`); with none all start clean.
+   */
+  async startAnew(): Promise<void> {
+    const { args } = this
+    this.laterChanged = await changedLater(args)
+    if (args.node.config.cache === true || this.laterChanged.size === 0) return
+    this.startsAnew = !leftHalfWay(args)
+    noteHalf(args)
+  }
+  private startsAnew = false
 
   /**
    * Of the files `own` saves, those a later task wrote into and this command left alone (an
@@ -3044,19 +3159,94 @@ export class OutputGuard {
     for (const f of own.ownWsOutputFiles ?? (await this.wsOutputsNow()))
       if (isLate(f)) late.set(f, WORKSPACE_OUTPUT_PREFIX + relPosix(run.workspaceRoot, f))
     if (late.size === 0) return undefined
-    const laid =
+    const outOfLast = async (): ReturnType<typeof layAside> =>
       this.before !== undefined && taskEntryHashes(run.cache, node.id).includes(this.before)
         ? await layAside(run.cache, this.before, new Set(late.values()), run.workspaceRoot)
         : undefined
+    let laid = await outOfLast()
+    if (laid === undefined) {
+      // One this command gave other rights for the first time is in no entry of its own.
+      const changed = [...late.keys()].filter((f) => !left(f))
+      for (const f of await this.heldAbove(changed)) late.delete(f)
+      if (late.size === 0) return undefined
+      if (changed.length > 0) laid = await outOfLast()
+    }
     if (laid === undefined) return this.notAsLeft([...late.keys()][0]!)
     const at = new Map([...late].map(([f, rel]): [string, string] => [f, laid.at.get(rel)!]))
     // Dated anew, with the bytes the later task left: a tool may have touched it, or made just these.
-    const either = [...at].find(([f, from]) => !left(f) && digestOf(f) !== digestOf(from))
-    if (either !== undefined) {
-      laid.drop()
-      return this.notAsLeft(either[0])
+    const asFound = (f: string): boolean => {
+      const lay = this.onlyPages === this.before ? preRunOf(args, node.id)?.get(f) : undefined
+      return lay !== undefined && stamps.some((s) => s.has(f) && sameAdded(s.get(f)!, f, lay))
     }
+    for (const [f, from] of at) {
+      if (left(f)) continue
+      if (digestOf(f) !== digestOf(from)) {
+        // Found as the later task left it, and written again as it was found: a formatter does so,
+        // and would with the page of its entry before.
+        if (asFound(f)) continue
+        laid.drop()
+        return this.notAsLeft(f)
+      }
+      // The same bytes, with the rights this command may have given it.
+      at.set(f, f)
+    }
+    this.layBack(at)
     return { at, drop: laid.drop }
+  }
+
+  /** The ones of `files` with the very bytes a step above left there: no later one's work is in them. */
+  private async heldAbove(files: readonly string[]): Promise<Set<string>> {
+    const { args } = this
+    const { run } = args
+    const root = run.workspaceRoot
+    const held = new Set<string>()
+    for (const id of files.length === 0 ? [] : (args.node.addsToOutputsOf ?? [])) {
+      const up = run.laterWriters?.node(id)
+      if (up === undefined) continue
+      if (up.config.cache !== true) {
+        const noted = lastLaid(root, id)
+        for (const f of files) if (noted.get(f)?.split(':')[2] === digestOf(f)) held.add(f)
+        continue
+      }
+      const last = lastHere({ ...args, node: up })[0]
+      if (last === undefined) continue
+      const rows = new Set(
+        (run.cache.memo.loadOutputFilesBatch([last]).get(last) ?? []).map((r) => r.path),
+      )
+      const named = new Map<string, string>()
+      for (const f of files)
+        for (const name of [
+          relPosix(up.projectDir, f),
+          WORKSPACE_OUTPUT_PREFIX + relPosix(root, f),
+        ])
+          if (rows.has(name)) named.set(f, name)
+      const laid = await layAside(run.cache, last, new Set(named.values()), root)
+      for (const [f, name] of laid === undefined ? [] : named)
+        if (digestOf(laid!.at.get(name)!) === digestOf(f)) held.add(f)
+      laid?.drop()
+    }
+    return held
+  }
+
+  /** The pages a changed later step wrote into, as this one left them: that step finds no old work of its own. */
+  private layBack(at: ReadonlyMap<string, string>): void {
+    const { args } = this
+    const { run, node } = args
+    const stamps = [...this.laterChanged].map((id) => lastStamped(run.workspaceRoot, id))
+    const files = [...at].filter(([f]) => !this.committed(f) && stamps.some((s) => s.has(f)))
+    if (files.length === 0) return
+    const close = run.commandWindows?.open(node.id, node.projectDir, 'workspace')
+    try {
+      for (const [f, from] of files) {
+        if (from === f || !lstatSync(from).isFile()) continue
+        const beside = siblingTemp(f)
+        copyFileSync(from, beside)
+        renameSync(beside, f)
+        notePutBack(args, f)
+      }
+    } finally {
+      close?.()
+    }
   }
 
   /**
@@ -3138,6 +3328,7 @@ export class OutputGuard {
       return this.unsaved(
         `${relPosix(this.args.run.workspaceRoot, this.late)} was changed after the task's key was taken: that change is kept`,
       )
+    if (this.broughtBack !== undefined) return this.unsaved(this.leftOut(this.broughtBack))
     if (this.deleted !== undefined)
       return this.unsaved(
         `${relPosix(this.args.run.workspaceRoot, this.deleted)}, a committed output, was deleted before it ran, and it no longer writes it: it stays deleted`,
@@ -3386,12 +3577,18 @@ export class OutputGuard {
         )
         return false
       }
+      if (this.broughtBack !== undefined) {
+        warnOf(this.args.log)(
+          `[vx] ${node.id}: ${this.leftOut(this.broughtBack)} — nothing built on it is saved`,
+        )
+        return false
+      }
       const doubted = this.anyones ?? this.unsure ?? this.stillAnyones()
       if (doubted === undefined) return true
       warnOf(this.args.log)(
         `[vx] ${this.args.node.id}: ` +
           `nothing tells which task made ${relPosix(this.args.run.workspaceRoot, doubted)}` +
-          ' — the result stands, but nothing built on it is saved: delete the outputs of both to save',
+          ' — the result stands, but nothing built on it is saved: delete the outputs of both, with any record their tools keep of them, to save',
       )
       return false
     }
