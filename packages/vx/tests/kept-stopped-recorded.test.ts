@@ -303,3 +303,81 @@ it.each([true, false])(
   },
   TIMEOUT,
 )
+
+it(
+  'nor does the page of a deleted source come back to a command that empties its folder',
+  async () => {
+    const command =
+      'mkdir -p dist; rm -f dist/*; cp lib/* dist/; [ ! -e hold ] || { touch gen; while [ -e hold ]; do sleep 0.02; done; }'
+    await start(step('js', command, "'lib/**'", 'cache: true'))
+    await touch('gen')
+    await lib('z', 'z0')
+    await build('js')
+    await lib('x', 'x1')
+    await killedIn('js', 'SIGINT')
+    await rm(path.join(app, 'lib/z'))
+    expect(await build('js')).not.toContain('not saved')
+    expect(dist()).toEqual(['x', 'y'])
+  },
+  TIMEOUT,
+)
+
+/** Two edits a stopped build recorded, the first undone: `y`'s page comes back in doubt. */
+async function halfUndone(last: string): Promise<void> {
+  await src('version', '1.0')
+  await touch('gen')
+  await build(last)
+  await lib('x', 'x1')
+  await lib('y', 'y1')
+  await killedIn(last, 'SIGINT')
+  await lib('x', 'x0')
+}
+
+it(
+  'the pages a later step added come back with them',
+  async () => {
+    const zip =
+      'mkdir -p .rec-gz; for f in dist/?; do b=$(basename $f); cmp -s $f .rec-gz/$b || { cp $f dist/$b.gz; cp $f .rec-gz/$b; }; done'
+    await start(
+      `${step('js', RECORDED, "'lib/**'", 'cache: true')}, ${step('gz', zip, "'src/version'", "dependsOn: ['js'], cache: true")}`,
+    )
+    await lib('z', 'z0')
+    await halfUndone('gz')
+    expect(await build('js')).toContain('not saved')
+    expect(dist()).toEqual(['x', 'x.gz', 'y', 'y.gz', 'z', 'z.gz'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page in doubt stays so through a stop, a kill behind it and a retry, and a clean run ends it',
+  async () => {
+    const js = (more: string): string =>
+      step('js', RECORDED, "'lib/**'", 'cache: true').replace('}, inputs', `${more} }, inputs`)
+    const behind = `, end: { dependsOn: ['js'], cache: false, inputs: { files: [] }, exec: { command: '[ ! -e hold3 ] || { touch gen; while [ -e hold3 ]; do sleep 0.02; done; }' } }`
+    await start(js(', retries: 2') + behind)
+    await change(js(', retries: 2') + behind)
+    await halfUndone('js')
+    expect(await build('js')).toContain('not saved')
+    await lib('x', 'x2')
+    await killedIn('js', 'SIGINT')
+    await lib('x', 'x3')
+    expect(await build('js')).toContain('not saved')
+    expect(dist().map(holds)).toEqual(['x3', 'y1'])
+    await lib('x', 'x4')
+    await touch('hold3')
+    await killedIn('end')
+    await rm(path.join(app, 'hold3'))
+    await lib('x', 'x5')
+    expect(await build('js')).toContain('not saved')
+    expect(dist().map(holds)).toEqual(['x5', 'y1'])
+    await rm(path.join(app, '.rec-js'), { recursive: true })
+    await change((js('') + behind).replace('clean: false', 'clean: true'))
+    await build('js')
+    await change(js('') + behind)
+    await lib('x', 'x6')
+    expect(await build('js')).not.toContain('not saved')
+    expect(dist().map(holds)).toEqual(['x6', 'y1'])
+  },
+  TIMEOUT,
+)

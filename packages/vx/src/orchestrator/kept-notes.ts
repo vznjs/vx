@@ -16,6 +16,9 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
+  chmodSync,
+  utimesSync,
 } from 'node:fs'
 import path from 'node:path'
 import { committedFiles } from '../cache/index.js'
@@ -43,8 +46,8 @@ interface RunNotes {
   readonly half: Set<string>
   /** By note, when the first of the stopped runs began that this one goes on from. */
   readonly since: Map<string, number>
-  /** By note, how many tasks that add to that task's outputs are at work. */
-  readonly later: Map<string, number>
+  /** By note, the tasks at work that add to that task's outputs. */
+  readonly later: Map<string, Set<string>>
   /** By note, the key its task ran or was restored under. */
   readonly keys: Map<string, string>
 }
@@ -56,7 +59,8 @@ const fileOf = (args: ExecuteArgs): string => noteOf(args.run.workspaceRoot, arg
 export async function noteKept(args: ExecuteArgs, hash: string, hit = false): Promise<void> {
   const policy = taskPolicy(args)
   const run = args.run.keyedTasks
-  noteLater(args, 1)
+  noteLater(args, true)
+  if (!policy.keepOutputs) dropBack(args)
   if (!policy.keepOutputs || run === undefined) return
   const file = fileOf(args)
   let notes = notesOf.get(run)
@@ -102,23 +106,26 @@ export async function noteKept(args: ExecuteArgs, hash: string, hit = false): Pr
 }
 
 /**
- * A task that adds to others' outputs begins (1) or is done (-1): a vx killed in between may
+ * A task that adds to others' outputs begins or is done: a vx killed in between may
  * have left a file of theirs half way that is none of their own runs'.
  */
-export function noteLater(args: ExecuteArgs, by: 1 | -1): void {
+export function noteLater(args: ExecuteArgs, begins: boolean): void {
   const above = args.node.addsToOutputsOf ?? []
   const notes = args.run.keyedTasks && notesOf.get(args.run.keyedTasks)
   if (above.length === 0 || notes === undefined) return
   for (const id of above) {
     const file = noteOf(args.run.workspaceRoot, id)
     if (!notes.written.has(file)) continue
-    const at = notes.later.get(file) ?? 0
-    // Restored without a word of its start.
-    if (at + by < 0) continue
-    notes.later.set(file, at + by)
+    const at = notes.later.get(file) ?? new Set()
+    // One restored without a word of its start is none of them.
+    if (at.has(args.node.id) === begins) continue
+    const first = at.size === 0
+    if (begins) at.add(args.node.id)
+    else at.delete(args.node.id)
+    notes.later.set(file, at)
     const start = [onSourceDisk(args.run.runStartedAtMs), notes.keys.get(file) ?? '']
-    if (at === 0) writeNote(file, [...start, 'later'])
-    else if (at + by === 0) writeNote(file, [...start, 'ended', endedNow(args)])
+    if (first) writeNote(file, [...start, 'later'])
+    else if (at.size === 0) writeNote(file, [...start, 'ended', endedNow(args)])
   }
 }
 
@@ -265,10 +272,13 @@ export function dropCut(args: ExecuteArgs): void {
 }
 
 /** What a task's clean second run may leave out: the files a stopped run wrote, and all that lie there. */
-const asides = new WeakMap<ExecuteArgs, { lacks: readonly string[]; all: readonly string[] }>()
+const asides = new WeakMap<
+  ExecuteArgs,
+  { lacks: readonly string[]; own: readonly string[]; all: readonly string[] }
+>()
 
-/** Before that run: `lie` beside the files `cutOff` set aside. */
-export function noteAside(args: ExecuteArgs, lie: readonly string[]): void {
+/** Before that run: `lie`, `own` of them its task's, beside the files `cutOff` set aside. */
+export function noteAside(args: ExecuteArgs, lie: readonly string[], own: readonly string[]): void {
   const lacks = lastCut(args).filter((f) => lstatOrAbsent(f) === undefined)
   const root = args.run.workspaceRoot
   try {
@@ -279,14 +289,17 @@ export function noteAside(args: ExecuteArgs, lie: readonly string[]): void {
       try {
         linkSync(f, at)
       } catch {
-        // A disk without hard links.
+        // A disk without hard links, or another one.
+        const { mode, atime, mtime } = statSync(f)
         copyFileSync(f, at)
+        chmodSync(at, mode & 0o7777)
+        utimesSync(at, atime, mtime)
       }
     }
   } catch {
     return
   }
-  asides.set(args, { lacks, all: [...new Set([...lacks, ...lie])] })
+  asides.set(args, { lacks, own: [...lacks, ...own], all: [...new Set([...lacks, ...lie])] })
 }
 
 const backOf = (args: ExecuteArgs): string => `${fileOf(args)}.back`
@@ -318,6 +331,7 @@ function settleBack(args: ExecuteArgs, more: readonly string[]): void {
     at !== undefined && lstatOrAbsent(f)?.ctimeMs === at ? [f] : [],
   )
   const files = [...new Set([...still, ...more])]
+  backBefore.set(args, new Map(files.map((f) => [f, lstatOrAbsent(f)?.ctimeMs])))
   if (files.length === 0) {
     cameBack.delete(args)
     rmNote(backOf(args))
@@ -346,11 +360,20 @@ export const cameBackLine = (args: ExecuteArgs, abs: string): string =>
 export function putAsideBack(args: ExecuteArgs): void {
   const aside = asides.get(args)
   const gone = (f: string): boolean => lstatOrAbsent(f) === undefined
-  const nothing = aside?.all.every(gone) === true
-  for (const f of nothing ? aside!.all : [])
+  const nothing = aside?.own.every(gone) === true
+  for (const f of nothing ? aside!.all.filter(gone) : [])
     try {
       mkdirSync(path.dirname(f), { recursive: true })
-      renameSync(asideOf(args, path.relative(args.run.workspaceRoot, f)), f)
+      const at = asideOf(args, path.relative(args.run.workspaceRoot, f))
+      try {
+        renameSync(at, f)
+      } catch {
+        // Another disk.
+        const { mode, atime, mtime } = statSync(at)
+        copyFileSync(at, f)
+        chmodSync(f, mode & 0o7777)
+        utimesSync(f, atime, mtime)
+      }
     } catch {
       // No copy of it: it stays out, as the command left it.
     }
@@ -390,8 +413,8 @@ export function noteRan(args: ExecuteArgs, hash: string, passed: boolean): void 
 /**
  * After a command under `hash` passed: lays again what it left out of the files a stopped run had
  * cut, which its tool then recorded as made from what that run read. Not where the record may tell
- * of another run: an input holds what one of those read there, or one it had read
- * anew is gone. False: nothing was laid.
+ * of another run: an input holds what one of those read there, or is gone.
+ * False: nothing was laid.
  */
 export function putCutBack(args: ExecuteArgs, hash: string, now: KeyRows): boolean {
   const root = args.run.workspaceRoot
@@ -399,6 +422,8 @@ export function putCutBack(args: ExecuteArgs, hash: string, now: KeyRows): boole
   const lacks = lastCut(args)
     .filter((f) => lstatOrAbsent(f) === undefined)
     .map((f) => path.relative(root, f))
+  const doubted = backBefore.get(args)
+  if (lacks.some((r) => doubted?.has(path.join(root, r)) === true)) return false
   if (lacks.some((r) => by[r] === undefined || lstatOrAbsent(asideOf(args, r)) === undefined))
     return false
   const rows = (key: string): ReadonlyMap<string, string> =>
@@ -410,10 +435,7 @@ export function putCutBack(args: ExecuteArgs, hash: string, now: KeyRows): boole
     const read = holds.get(key)
     if (read === undefined) return false
     const others = [...holds].filter(([k]) => k !== key).map(([, r]) => r)
-    // One gone that every run had read alike left its page as it was, unless another's edit touched it.
-    const alike = (id: string): boolean =>
-      others.length > 0 && others.every((r) => r.get(id) === read.get(id))
-    if ([...read.keys()].some((id) => !is.has(id) && !alike(id))) return false
+    if ([...read.keys()].some((id) => !is.has(id))) return false
     for (const [id, h] of is) {
       const was = read.get(id)
       if (was === h) continue
@@ -498,7 +520,7 @@ export function noteMixed(args: ExecuteArgs): void {
 
 /** A keeper's command ended: one that did not end by itself leaves its note to the next run. */
 export function keepNote(args: ExecuteArgs, hash: string, out: TaskOutcome): void {
-  noteLater(args, -1)
+  noteLater(args, false)
   if (ended.has(args)) noteEnded(args)
   const stopped =
     out.status === 'aborted' || out.timedOut === true || STOPPED.has(out.exitCode ?? 0)

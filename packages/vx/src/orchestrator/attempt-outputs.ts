@@ -4140,8 +4140,10 @@ export async function setAside(args: ExecuteArgs): Promise<void> {
   const theirs = heldByAdders(args)
   const left = leftForAdders(args)
   const own = lastOwnFiles(args) ?? lastMade(args.run.workspaceRoot, args.node.id)?.made
-  const lie = ((await outputsListed(args, outputs, wsOutputs)) ?? []).filter(
-    (f) => own?.has(f) === true || (theirs?.(f) !== true && !left(f)),
+  const lie = (await outputsListed(args, outputs, wsOutputs)) ?? []
+  noteAside(
+    args,
+    lie,
+    lie.filter((f) => own?.has(f) === true || (theirs?.(f) !== true && !left(f))),
   )
-  noteAside(args, lie)
 }

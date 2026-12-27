@@ -969,12 +969,10 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
     const own = new Set(laid)
     stillDoubted(args, (f) => !own.has(f))
   }
-  noteLater(args, -1)
+  noteLater(args, false)
+  dropBack(args)
   noteWhole(args, hash)
-  if (taskPolicy(args).keepOutputs) {
-    dropCut(args)
-    dropBack(args)
-  }
+  if (taskPolicy(args).keepOutputs) dropCut(args)
   return hitOutcome(restore, !skipRestore && anyOutputs)
 }
 

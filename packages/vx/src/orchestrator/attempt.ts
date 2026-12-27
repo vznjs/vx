@@ -185,6 +185,7 @@ export async function runAttempts(
     m.attempt++
     const begun = runTime()
     const a = await runAttempt(m, prior, spentMs).catch((err: unknown) => {
+      if (restarted) putAsideBack(args)
       if (err instanceof GivenBack)
         err.soFar = {
           attempt: m.attempt - 1,
@@ -204,6 +205,8 @@ export async function runAttempts(
       }
       throw err
     })
+    // One that ended before its command, its outputs cleaned.
+    if (restarted) putAsideBack(args)
     // Never started: skipped, as fail-fast skips a task not yet dispatched;
     // on the run's stop, not run, as the scheduler ends one it never dispatched.
     if (a.unbegun)
@@ -320,7 +323,7 @@ export async function runAttempts(
     if (lacks !== undefined) {
       if (args.run.failFast?.aborted === true) return notBegun()
       restarted = true
-      maxAttempts++
+      maxAttempts = m.attempt + 1
       await setAside(args)
       startsCleanNow(args)
       log.taskStderr(

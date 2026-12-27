@@ -11,7 +11,7 @@
 //   outcome   miss-outcome.ts    what it all adds up to
 
 import { noteElsewhere, noteLaidBeside, noteStampedKey } from './added-notes.js'
-import { cameBackLine, cameBackOf, keepNote, noteEnded, noteKept } from './kept-notes.js'
+import { cameBackLine, cameBackOf, keepNote, noteEnded, noteKept, noteWhole } from './kept-notes.js'
 import { tagged } from '../ui/index.js'
 import path from 'node:path'
 import { bothClocksNow, fsClockNow, runClockDir, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
@@ -530,6 +530,7 @@ async function runMiss(
     await uncachedInputHeld(m, ran.result, unsavedFacts?.described, unsavedFrom, check)
   const cameBack = policy.save ? undefined : cameBackOf(args)
   if (cameBack !== undefined && ran.exitCode === 0) {
+    await backdateUnsaved(m)
     check.unkeyed = true
     warnOf(args.log)(cameBackLine(args, cameBack))
   }
@@ -566,6 +567,8 @@ async function runMiss(
     // (`settledOf`); what they find rides the outcome when it settles.
     const settled: Promise<SaveFacts> = new Promise<void>((r) => setImmediate(r)).then(async () => {
       const now = await saveBy(check)
+      // A save withheld dates the outputs back.
+      if (!now.saved) noteWhole(args, hash)
       // A save on the run's lane parked its own settling here.
       const lane = saves.get(node.id)
       const facts: SaveFacts =
