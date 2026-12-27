@@ -1561,10 +1561,16 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
   const addersProve = (abs: string): boolean => {
     proofs ??= (args.run.overlapping?.get(node.id) ?? []).map((a) => {
       if (a.config.cache === true) {
-        // After a run that saved nothing its note alone names them.
+        // After a run that saved nothing its note alone names them: as it left them, since a page a
+        // step wrote again may have moved to this one.
         const added = lastAdded(args.run.workspaceRoot, a.id)
         const held = entriesHold(args, a)
-        return (f) => added.has(f) || held(f)
+        const lies = (f: string): boolean => {
+          const was = added.get(f)
+          const st = was === undefined ? undefined : heldStat(f)
+          return st !== undefined && sameAdded(was!, f, st)
+        }
+        return (f) => lies(f) || held(f)
       }
       if (!ranElsewhere(args.run.workspaceRoot, a.id)) {
         const noted = lastAdded(args.run.workspaceRoot, a.id)
