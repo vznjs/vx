@@ -35,6 +35,7 @@ import { forgetLaid } from './laid-rows.js'
 import {
   noteAsAdder,
   notePagesThere,
+  noteSourcesOf,
   restoreHit,
   sweepLanded,
   takesFromAbove,
@@ -470,6 +471,11 @@ async function runMiss(
     noteStampedKey(args.run.workspaceRoot, node.id, passed && !farAway ? hash : undefined)
   if (policy.additive && node.config.cache === true && passed && !farAway)
     notePagesThere(args, hash)
+  if (!farAway && unsavedFacts !== undefined)
+    noteSourcesOf(
+      args,
+      unsavedFacts.described.inputs.files.map((f) => f.path),
+    )
   noteEnded(args)
   if ('outcome' in ran) return ran.outcome
   // A failure saves no entry: its key's rows are kept as an uncached task's,

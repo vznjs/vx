@@ -449,28 +449,19 @@ export async function backdateUnsaved(m: MissRun): Promise<void> {
   if (policy.unkeyedUpstream !== undefined || !policy.remoteOnly) await backdateKeptOutputs(m)
 }
 
-/**
- * Dates `args`'s task's outputs newer than the run's start back to just
- * before it (see `backdateKeptOutputs`): a hit restored after an input moved
- * is dated now, newer than the edit, the same trap. An older file keeps its
- * date. Dating never changes an outcome: an output it cannot list is left.
- */
-export async function backdateOutputs(
+async function outputsListed(
   args: ExecuteArgs,
   outputs: readonly string[],
   wsOutputs: readonly string[],
-  /** A killed run's note (kept-notes.ts): when it began, in place of this run's start. */
-  sinceMs?: number,
-): Promise<void> {
+): Promise<string[] | undefined> {
   const { node } = args
   const inputs = {
     projectDir: node.projectDir,
     workspaceRoot: args.run.workspaceRoot,
     declared: node.config.inputs,
   }
-  let files: string[]
   try {
-    files = [
+    return [
       ...(outputs.length === 0
         ? []
         : await resolveOutputs({
@@ -488,10 +479,39 @@ export async function backdateOutputs(
           })),
     ]
   } catch {
-    // A refused output (a link out of the project) is the save's to say;
-    // a failed or killed run reports its own outcome.
-    return
+    return undefined
   }
+}
+
+/** Whether an output of `args`'s task was written after `sinceMs`, or none can say. */
+export async function outputsMovedSince(
+  args: ExecuteArgs,
+  outputs: readonly string[],
+  wsOutputs: readonly string[],
+  sinceMs: number,
+): Promise<boolean> {
+  const files = await outputsListed(args, outputs, wsOutputs)
+  return files?.every((f) => (lstatOrAbsent(f)?.ctimeMs ?? Infinity) <= sinceMs) !== true
+}
+
+/**
+ * Dates `args`'s task's outputs newer than the run's start back to just
+ * before it (see `backdateKeptOutputs`): a hit restored after an input moved
+ * is dated now, newer than the edit, the same trap. An older file keeps its
+ * date. Dating never changes an outcome: an output it cannot list is left.
+ */
+export async function backdateOutputs(
+  args: ExecuteArgs,
+  outputs: readonly string[],
+  wsOutputs: readonly string[],
+  /** A killed run's note (kept-notes.ts): when it began, in place of this run's start. */
+  sinceMs?: number,
+): Promise<void> {
+  const { node } = args
+  const files = await outputsListed(args, outputs, wsOutputs)
+  // A refused output (a link out of the project) is the save's to say;
+  // a failed or killed run reports its own outcome.
+  if (files === undefined) return
   // Just before the run, never further: a make-style dependant keeping its
   // own outputs would take a date before its last build as older and skip
   // (a watch cycle starts soon after the last).

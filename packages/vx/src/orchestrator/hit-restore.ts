@@ -93,7 +93,9 @@ import {
   lastTook,
   lastStamped,
   noteStamped,
+  lastOldPages,
   lastThere,
+  noteSources,
   noteStampedKey,
   noteThere,
   stampedKey,
@@ -1724,7 +1726,13 @@ export function takesFromAbove(args: ExecuteArgs, hash: string, hit: CacheEntry)
     laidAbove?.(f) !== true &&
     !byGit.some((committed) => committed(f))
   // A page of this very key's run lay there then: one that did not is of a source that is gone.
+  // Not known of that run, as of one elsewhere: one its step left alone since a source went.
   const there = lastThere(root, node.id, hash)
+  let old: ReadonlySet<string> | undefined
+  const ofGone = (f: string): boolean =>
+    there === undefined
+      ? (old ??= new Set(makers.flatMap(({ up }) => [...lastOldPages(root, up.id)]))).has(f)
+      : !there.has(f)
   const refused = new Map<string, string>()
   for (const f of [
     ...left.rels.map((r) => path.join(node.projectDir, r)),
@@ -1733,7 +1741,7 @@ export function takesFromAbove(args: ExecuteArgs, hash: string, hit: CacheEntry)
     ...into,
     ...late,
   ]) {
-    const st = there?.has(f) !== false && goes(f) ? heldStat(f) : undefined
+    const st = goes(f) && !ofGone(f) ? heldStat(f) : undefined
     if (st) refused.set(f, identityOf(st))
   }
   // One its last command moved away or removed for another key: that step takes it for made, and
@@ -1772,6 +1780,20 @@ export function wroteInto(args: ExecuteArgs, id: string, f: string, was: string)
     String(found.size) === size &&
     !liesAs(f, found)
   )
+}
+
+/** After an uncached keeper's command over `files`, where later steps add to its outputs (`takesFromAbove`). */
+export function noteSourcesOf(args: ExecuteArgs, files: readonly string[]): void {
+  const { node, run } = args
+  if (node.config.cache === true || (run.overlapping?.get(node.id) ?? []).length === 0) return
+  if (!keepsOutputs(node, run.cleanOutputs)) return
+  noteSources(run.workspaceRoot, node.id, files, () => {
+    const pre = preRunOf(args, node.id)
+    return [...(lastMade(run.workspaceRoot, node.id)?.made ?? [])].filter((f) => {
+      const st = heldStat(f)
+      return st !== undefined && pre?.get(f)?.ctimeMs === st.ctimeMs
+    })
+  })
 }
 
 /** Which pages of uncached steps above lie there as a run or hit of `hash` ends (`takesFromAbove`). */

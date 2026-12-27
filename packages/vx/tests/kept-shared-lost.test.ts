@@ -6,7 +6,7 @@ import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { build, start } from './helpers/joined-steps.js'
 import { app, dist, holds, removeEach, root, src, TIMEOUT } from './helpers/kept-shared-dist.js'
-import { BIN, vx } from './helpers/vx.js'
+import { BIN } from './helpers/vx.js'
 
 removeEach()
 
@@ -43,6 +43,35 @@ it(
   TIMEOUT,
 )
 
+it.each([
+  ['nine builds there', 9, false],
+  ['the first state known by its entries alone', 2, true],
+])(
+  'only the page of another branch goes, back from it (%s)',
+  async (_, builds, pulled) => {
+    await start(`${js()}, ${banner('js')}`)
+    await src('version', '1.0')
+    await build('banner')
+    if (pulled)
+      for (const f of ['dist', '.rec-js', '../../.vx/cache/kept'])
+        await rm(path.join(app, f), { recursive: true })
+    for (let i = 0; i < builds; i++) {
+      await lib('z', `z${i}`)
+      await build('banner')
+    }
+    await rm(path.join(app, 'lib/z'))
+    await rm(path.join(app, '.rec-js/z'))
+    for (let i = 0; i < 2; i++) {
+      await build('banner')
+      expect(dist()).toEqual(['x', 'y'])
+    }
+    await lib('x', 'x1')
+    await build('banner')
+    expect(dist().map(holds)).toEqual(['x1\n1.0', 'y0\n1.0'])
+  },
+  TIMEOUT,
+)
+
 it(
   'a banner a formatter kept is in the entry after its settings change',
   async () => {
@@ -66,29 +95,48 @@ it(
   TIMEOUT,
 )
 
+async function killedIn(later: string): Promise<void> {
+  await rm(path.join(app, 'gen'))
+  await writeFile(path.join(app, 'hold'), '')
+  const run = Bun.spawn([process.execPath, BIN, 'run', `packages/app#${later}`], {
+    cwd: root,
+    env: { ...process.env, CI: '' },
+    stdout: 'ignore',
+    stderr: 'ignore',
+  })
+  while (!existsSync(path.join(app, 'gen'))) await Bun.sleep(5)
+  run.kill('SIGKILL')
+  await run.exited
+  await rm(path.join(app, 'hold'))
+}
+const later = (first = ''): string => `later: { dependsOn: ['js'], cache: false,
+  inputs: { files: [] }, exec: { command: '${first}touch gen; while [ -e hold ]; do sleep 0.02; done' } }`
+
 it.each([true, false])(
   'a vx killed in a later task leaves the pages of a build that had ended (cached: %p)',
   async (cached) => {
-    await start(`${js(cached)}, later: { dependsOn: ['js'], cache: false, inputs: { files: [] },
-      exec: { command: 'touch gen; while [ -e hold ]; do sleep 0.02; done' } }`)
+    await start(`${js(cached)}, ${later()}`)
     await build('later')
     await lib('x', 'x1')
-    await rm(path.join(app, 'gen'))
-    await writeFile(path.join(app, 'hold'), '')
-    const run = Bun.spawn([process.execPath, BIN, 'run', 'packages/app#later'], {
-      cwd: root,
-      env: { ...process.env, CI: '' },
-      stdout: 'ignore',
-      stderr: 'ignore',
-    })
-    while (!existsSync(path.join(app, 'gen'))) await Bun.sleep(5)
-    run.kill('SIGKILL')
-    await run.exited
-    await rm(path.join(app, 'hold'))
+    await killedIn('later')
     await lib('y', 'y1')
-    const { code, text } = await vx(root, ['run', 'packages/app#js'])
-    expect(code, text).toBe(0)
+    await build('js')
     expect(dist().map(holds)).toEqual(['x1', 'y1'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'not where that task was writing into them, declared nowhere',
+  async () => {
+    const declared = js(true).replaceAll('.rec-js', 'dist/.rec')
+    await start(`${declared}, ${later('[ ! -e hold ] || echo HALF > dist/x; ')}`)
+    await build('later')
+    await lib('x', 'x1')
+    await killedIn('later')
+    await lib('y', 'y1')
+    await build('js')
+    expect(holds('x')).toBe('x1')
   },
   TIMEOUT,
 )
