@@ -1401,9 +1401,6 @@ export function workspaceFilesReachInto(task: TaskConfig, dir: string): boolean
  *  project-relative, `workspaceFiles` root-relative. */
 export function namedOutright(task: TaskConfig): { files: string[]; workspaceFiles: string[] }
 
-/** Whether no `.gitignore` over `dir`, nor its own, takes a path back (`!`). */
-export const ignoresAllIn: (dir: string) => boolean
-
 /** The entries of `named` (absolute) a git-ignored input can be under, by
  *  the rule a key reads them: git lists nothing at or under one, or
  *  ignores a new file directly in it. `listed` is what git lists, absolute,
@@ -2360,6 +2357,8 @@ export function writeIndexBlobs(
   files: ReadonlyMap<string, string>,
   mayWrite?: (abs: string) => boolean,
 ): void // what git holds for each (absolute path → stagedOid), through the checkout's filters, in place: a miss keyed by it starts there; throws when git cannot; mayWrite, asked right before each write, leaves a file
+/** Whether no `.gitignore` over `dir`, nor its own, takes a path back (`!`). */
+export const ignoresAllIn: (dir: string) => boolean
 export function newFilesIgnoredIn(root: string, dirs: readonly string[]): Set<string> // which root-relative dirs git ignores a new file directly in, one check-ignore (`newFilesIgnored`'s probe)
 export function freshProbe(dir: string): string // the path that probe asks for dir: a new file directly in it
 export const MAX_SCOPED_PATHSPECS: number // 64: above it the walk is the whole tree

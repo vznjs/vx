@@ -102,9 +102,18 @@ function ruleFilesOver(abs: string): { file: string; mark: string }[] {
 
 /** The state of each rule file that can ignore `abs`, or, of a folder, what it holds. */
 const ruleFilesStamp = (abs: string, isDir = false): string =>
-  [...ruleFilesOver(abs).map((r) => r.mark), ...(isDir ? [markOf(ownRules(abs))] : [])].join('\0')
+  [...ruleFilesOver(abs).map((r) => r.mark), ...(isDir ? [ownRules(abs).mark] : [])].join('\0')
 
-const ownRules = (dir: string): string => path.join(dir, '.gitignore')
+/** `dir`'s own rule file: none where this user may not enter, as git reads none there. */
+function ownRules(dir: string): { file: string; mark: string } {
+  const file = path.join(dir, '.gitignore')
+  try {
+    return { file, mark: markOf(file) }
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EACCES') throw e
+    return { file, mark: '' }
+  }
+}
 
 /** `abs`'s name, kind and the rule files there over it: equal for `a/coverage` and `b/coverage`. */
 const byNameKey = (abs: string, isDir: boolean): string =>
@@ -121,7 +130,7 @@ const rulesOnlyIgnore = (abs: string): boolean => noneTakesBack(ruleFilesOver(ab
 
 /** Whether no rule file over `dir`, nor its own, takes a path back: ignored by its contents, it is so whole. */
 export const ignoresAllIn = (dir: string): boolean =>
-  noneTakesBack([...ruleFilesOver(dir), { file: ownRules(dir), mark: markOf(ownRules(dir)) }])
+  noneTakesBack([...ruleFilesOver(dir), ownRules(dir)])
 
 function noneTakesBack(files: readonly { file: string; mark: string }[]): boolean {
   try {

@@ -127,7 +127,7 @@ export const gitignoreRuleOf = (answer: ReadonlySet<string>, at: string): string
  */
 export function ignoredByContents(answer: ReadonlySet<string>, at: string): boolean {
   const rule = at.endsWith('/') ? rulesOf.get(answer)?.get(at) : undefined
-  return rule !== undefined && !rule.endsWith('/') && /[*?[]/.test(path.posix.basename(rule))
+  return rule !== undefined && !rule.endsWith('/') && GLOB_WILDCARDS.test(path.posix.basename(rule))
 }
 
 // `-v`: the rule beside each path, for a probe that stands for a name pattern.
