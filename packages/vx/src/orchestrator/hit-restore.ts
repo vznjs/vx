@@ -87,6 +87,7 @@ import {
   noteAdder,
   laidBeside,
   laidLast,
+  lastOver,
   lastStamped,
   noteLaidBeside,
   noteTheirs,
@@ -1809,8 +1810,11 @@ function leftAloneBy(args: ExecuteArgs, d: TaskOutcome): (abs: string) => boolea
     const st = was === undefined ? undefined : heldStat(abs)
     return st !== undefined && sameAdded(was!, abs, st)
   }
-  const later = addedLater(args, d.node)
-  return (abs) => (liesAs(abs, pre.get(abs)) || later(abs)) && !own(abs) && !wrote(abs)
+  // Another step between may be the one that wrote into it.
+  const above = new Set([d.node.id, ...(args.node.addsToOutputsOf ?? [])])
+  const overs = [...above].map((id) => lastOver(args.run.workspaceRoot, id))
+  const over = (abs: string): boolean => overs.some((o) => o.has(abs))
+  return (abs) => (liesAs(abs, pre.get(abs)) || over(abs)) && !own(abs) && !wrote(abs)
 }
 
 /**
@@ -1975,12 +1979,12 @@ export function leftForAdders(args: ExecuteArgs): (abs: string) => boolean {
 }
 
 /**
- * Whether a file that lay before a task's command is a page a later task added, by an entry of
- * that one and none, nor a note, of this task's: one it wrote again (a banner on every file it
- * finds) is that one's still. Not once either has another command: the page may have moved from
- * the one to the other. Asked first before this run is noted.
+ * The later tasks that added a file which lay before a task's command, by an entry of theirs
+ * and none, nor a note, of this task's: one it wrote again (a banner on every file it finds) may
+ * be theirs still, unless a step above made it. Not once either has another command: the page may have moved from the one to
+ * the other. Asked first before this run is noted.
  */
-export function addedLater(args: ExecuteArgs, task = args.node): (abs: string) => boolean {
+export function addedLater(args: ExecuteArgs, task = args.node): (abs: string) => TaskNode[] {
   const pre = preRunOf(args, task.id)
   const { cache, workspaceRoot: root } = args.run
   const now = ({ config }: TaskNode) => {
@@ -1989,18 +1993,38 @@ export function addedLater(args: ExecuteArgs, task = args.node): (abs: string) =
   }
   if (task.config.cache === true) {
     const last = laidLast(root, task.id, taskEntryHashes(cache, task.id))
-    if (last !== undefined && !now(task)(last)) return () => false
+    if (last !== undefined && !now(task)(last)) return () => []
   }
   const names = (args.run.overlapping?.get(task.id) ?? [])
     .filter((a) => a.config.cache === true)
-    .map((a) => entriesHold(args, a, false, now(a)))
-  if (pre === undefined || names.length === 0) return () => false
+    .map((a) => ({ a, holds: entriesHold(args, a, false, now(a)) }))
+  if (pre === undefined || names.length === 0) return () => []
   const [made, laid] = [lastMade(root, task.id)?.made, lastLaid(root, task.id)]
   const ours =
     task.config.cache === true
       ? keptAsOwn(args, task)
       : (f: string): boolean => made?.has(f) === true || laid.has(f)
-  return (abs) => pre.has(abs) && names.some((holds) => holds(abs)) && !ours(abs)
+  const above = madeByStepsAbove(args, task, pre)
+  return (abs) => {
+    const theirs = pre.has(abs) ? names.filter(({ holds }) => holds(abs)) : []
+    return theirs.length > 0 && !ours(abs) && !above(abs) ? theirs.map(({ a }) => a) : []
+  }
+}
+
+/** Whether a step above made a file this task found: no later one's page, though one wrote it again. */
+function madeByStepsAbove(
+  args: ExecuteArgs,
+  task: TaskNode,
+  pre: ReadonlyMap<string, unknown>,
+): (abs: string) => boolean {
+  const rows = upstreamRows({ ...args, node: task })
+  const steps = (task.addsToOutputsOf ?? []).map((id) => ({
+    found: preRunOf(args, id),
+    laid: lastLaid(args.run.workspaceRoot, id),
+  }))
+  return (abs) =>
+    rows?.(abs) === true ||
+    steps.some(({ found, laid }) => laid.has(abs) || (found?.has(abs) === false && pre.has(abs)))
 }
 
 /** An entry's rows are the task's own files, in another repository too. */

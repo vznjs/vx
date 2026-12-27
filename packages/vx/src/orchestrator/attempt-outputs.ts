@@ -34,8 +34,10 @@ import {
   stampOutputs,
   stampWorkspaceOutputs,
   doubtedSinceBoot,
+  type TaskInputComponent,
   taskEntryHashes,
   entryCommand,
+  entryInputs,
   indexOids,
   writeIndexBlobs,
   broughtByGit,
@@ -130,6 +132,9 @@ import {
   lastLaid,
   lastTheirs,
   lastTook,
+  lastOver,
+  noteOver,
+  laidLast,
   lastStamped,
   noteStamped,
   noteLaid,
@@ -215,12 +220,14 @@ import {
   keepsOutputs,
   outputFolders,
   pageStaysGone,
+  describeTaskInputs,
   goneOutputs,
   goneSources,
   inputGone,
   wipedFolders,
   asFirstSeen,
 } from './task-hash.js'
+import { hashArgsOf } from './execute-args.js'
 import { liesAs, notePreRun, preRunOf } from './pre-run.js'
 import type { TaskPolicy } from './task-policy.js'
 
@@ -1221,6 +1228,7 @@ export class OutputGuard {
     // One that keeps its outputs too: a run of it that saves nothing leaves no entry
     // that names its pages, and the next hit left them there.
     // Nothing is noted of a step whose first run is in doubt: the next one is judged as a first too.
+    await this.judgeLater()
     if (this.policy.additive) await this.noteStamps(wrote, foundAt)
     if (this.policy.additive && !(await this.doubtFirst()))
       await this.noteAdded(wrote, (f) => foundAt.has(f))
@@ -1238,8 +1246,7 @@ export class OutputGuard {
       return // The save refuses such outputs in its own words; a failed run keeps its own exit.
     }
     // A tool that writes into every file it finds takes no page of a later task over.
-    const later = this.laterPage
-    now = now.filter((f) => !later(f))
+    now = now.filter((f) => !this.laterPage(f))
     const made = now.filter(wrote)
     // Kept, with nothing noted: its own too, but for what only a dependant writes, one
     // whose outputs name nothing this command wrote (`dist/*.html` beside pages in `.js`).
@@ -1269,10 +1276,68 @@ export class OutputGuard {
   private madeBefore: Made | undefined
   /** One this task wrote into and a task above may have made (`clearEarlierRun`). */
   private anyones: string | undefined
-  private later: ((abs: string) => boolean) | undefined
-  /** `addedLater`, asked before this run is noted. */
-  private get laterPage(): (abs: string) => boolean {
-    return (this.later ??= addedLater(this.args))
+  /** Whether a page is a later task's (`judgeLater`). */
+  private laterPage: (abs: string) => boolean = () => false
+  private laterJudged: Promise<void> | undefined
+  private judgeLater(): Promise<void> {
+    return (this.laterJudged ??= this.judge())
+  }
+
+  /**
+   * `addedLater`, before this run is noted. One this command wrote is a later task's while
+   * nothing that one's key folds of its own changed, and from then on (`.over`). Else its page
+   * may have moved here, in a script no command line tells of: a page too many beats one lost.
+   */
+  private async judge(): Promise<void> {
+    const { args } = this
+    const { node, run } = args
+    const pre = preRunOf(args, node.id)
+    if (pre === undefined || !run.overlapping?.has(node.id)) return
+    const adders = addedLater(args)
+    const before = lastOver(run.workspaceRoot, node.id)
+    const over = new Set([...before].filter((f) => pre.has(f) && liesAs(f, pre.get(f))))
+    const same = new Map<TaskNode, Promise<boolean>>()
+    let now: string[]
+    try {
+      now = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
+    } catch {
+      return // As in `noteOwn`.
+    }
+    for (const f of now) {
+      if (liesAs(f, pre.get(f))) continue
+      for (const a of adders(f)) {
+        const known = before.has(f) || same.get(a) || same.set(a, this.asItWas(a)).get(a)!
+        if (await known) over.add(f)
+      }
+    }
+    this.laterPage = (f) => adders(f).length > 0 && (over.has(f) || liesAs(f, pre.get(f)))
+    noteOver(run.workspaceRoot, node.id, [...over])
+  }
+
+  /** Whether a later task's own inputs are those of what lies here of it: it makes what it made. */
+  private async asItWas(node: TaskNode): Promise<boolean> {
+    const { run } = this.args
+    const last = laidLast(run.workspaceRoot, node.id, taskEntryHashes(run.cache, node.id))
+    if (last === undefined) return false
+    // Not what comes from the tasks above it, this one among them, nor what is masked in an entry.
+    const own = (rows: readonly TaskInputComponent[]): string[] =>
+      rows
+        .filter((r) => r.kind !== 'upstream' && r.kind !== 'forward')
+        .map((r) => `${r.kind}\0${r.name}\0${r.hash}`)
+        .sort()
+    const was = own(entryInputs(run.cache, last))
+    if (was.length === 0) return false
+    const captureInto: TaskInputComponent[] = []
+    try {
+      await describeTaskInputs({
+        ...hashArgsOf({ ...this.args, node, upstream: [] }),
+        probesAfterWrites: run.probesAfterWrites,
+        captureInto,
+      })
+    } catch {
+      return false // That task says it in its own words.
+    }
+    return own(captureInto).join('\n') === was.join('\n')
   }
 
   /** Files of another machine that came after the command: the note is taken once they are here. */
@@ -1337,6 +1402,7 @@ export class OutputGuard {
     const own = new Set(
       now.filter((f) => {
         // One it found and wrote again too, whoever made it: a page too many beats one lost.
+        if (this.laterPage(f)) return false
         return last?.made.has(f) === true || !liesAs(f, pre.get(f))
       }),
     )
@@ -2862,6 +2928,7 @@ export class OutputGuard {
       )
     }
     const mine: OwnOutputs = {}
+    await this.judgeLater()
     // One that keeps its folder finds what a dependant added there last time:
     // the dependant's, or a hit put it back after its source was gone.
     const theirs =
@@ -2945,7 +3012,10 @@ export class OutputGuard {
     }
     const folder = this.folderChanged(mine, isOwn)
     if (folder !== undefined) return this.unsaved(folder)
-    const took = lastTook(this.args.run.workspaceRoot, this.args.node.id).values().next().value
+    // Once it is one step with those above it, all it leaves is in its own hands.
+    const took = this.policy.additive
+      ? lastTook(this.args.run.workspaceRoot, this.args.node.id).values().next().value
+      : undefined
     if (took !== undefined)
       return this.unsaved(
         `an earlier run of it removed ${relPosix(this.args.run.workspaceRoot, took)}, which a task before it made and no hit takes away: once it makes that no more, delete the outputs of both to save`,

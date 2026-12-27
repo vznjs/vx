@@ -1,5 +1,5 @@
 // Steps that take pages of the ones before them away, or write into pages of the ones after.
-import { cp, rename, rm, writeFile } from 'node:fs/promises'
+import { cp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { build, change, gz, js, lib, start } from './helpers/joined-steps.js'
@@ -97,14 +97,17 @@ it(
   TIMEOUT,
 )
 
-it(
-  "a banner on every file takes no page of a later step's over",
-  async () => {
+it.each([true, false])(
+  "a banner on every file takes no page of a later step's over (its step cached: %p)",
+  async (cached) => {
     const inputs = (task: string, file: string): string =>
       task.replace("inputs: { files: ['src/**'] }", `inputs: { files: ['src/${file}'] }`)
     const banner =
       'mkdir -p dist; for f in x y; do [ -e dist/$f ] || echo $f > dist/$f; done; for f in dist/*; do grep -q made $f || echo made >> $f; done'
-    const first = kept(gz(banner)).replace("dependsOn: ['js'], ", '')
+    const first = (cached ? kept(gz(banner)) : uncached(gz(banner))).replace(
+      "dependsOn: ['js'], ",
+      '',
+    )
     const min = step(
       'last',
       'gz',
@@ -191,6 +194,71 @@ it(
       expect(await dist()).toEqual(['a', 'a.min', 't'])
       await rm(path.join(app, 'dist'), { recursive: true })
     }
+  },
+  TIMEOUT,
+)
+
+it.each([true, false])(
+  'a page that moves to the step before in their scripts is in dist (that step cached: %p)',
+  async (cached) => {
+    const script = (name: string, text: string): Promise<void> =>
+      writeFile(path.join(app, 'src', name), `${text}\n`)
+    const put = async (first: string, last: string): Promise<void> => {
+      await script('js.sh', `mkdir -p dist; ${first}`)
+      await script('gz.sh', last)
+    }
+    const of = (task: string, file: string): string => task.replace("'src/**'", `'src/${file}'`)
+    await start(`${of(js('sh src/js.sh', cached), 'js.sh')}, ${of(gz('sh src/gz.sh'), 'gz.sh')}`)
+    await put('cp lib/x dist/a', 'cp lib/x dist/a.min; echo t > dist/t')
+    await build('gz')
+    await put('cp lib/x dist/a; cp lib/x dist/a.min', 'echo t > dist/t')
+    for (let i = 0; i < 2; i++) {
+      await build('gz')
+      expect(await dist()).toEqual(['a', 'a.min', 't'])
+      await rm(path.join(app, 'dist'), { recursive: true })
+    }
+  },
+  TIMEOUT,
+)
+
+it(
+  'a step that removed a page is saved once it is one step with that before it',
+  async () => {
+    const last = gz('rm -f dist/y; echo own > dist/own')
+    await start(`${compiler()}, ${last}`)
+    await build('gz')
+    await change(
+      gz('mkdir -p dist; cp lib/x dist/x; echo own > dist/own').replace("dependsOn: ['js'], ", ''),
+    )
+    await build('gz')
+    expect(await build('gz')).toContain('up-to-date')
+  },
+  TIMEOUT,
+)
+
+it(
+  'the first stamp on a page is saved though the next step writes into every page',
+  async () => {
+    const mid = gz(
+      'for f in $(cat src/list); do grep -q b1 dist/$f || echo b1 >> dist/$f; done',
+    ).replace("'src/**'", "'src/list'")
+    const last = (text: string): string =>
+      step('last', 'gz', `for f in dist/?; do echo ${text} >> $f; done`).replace(
+        "'src/**'",
+        "'src/none'",
+      )
+    const all = (text: string): string => `${compiler()}, ${mid}, ${last(text)}`
+    await start(all('c1'))
+    await list('list', 'x')
+    await build('last')
+    await list('list', 'x y')
+    await build('last')
+    // The middle step is a hit in an empty dist: its entry alone tells.
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await rm(path.join(app, 'rec'), { recursive: true })
+    await change(all('c2'))
+    await build('last')
+    expect(await readFile(path.join(app, 'dist/y'), 'utf8')).toContain('b1')
   },
   TIMEOUT,
 )
