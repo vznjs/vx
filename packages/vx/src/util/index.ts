@@ -210,6 +210,7 @@ export {
   realpathOf,
   sameDir,
   statOrAbsent,
+  unlessBarred,
 } from './real-path.js'
 export {
   exitOnStop,

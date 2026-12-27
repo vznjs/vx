@@ -153,3 +153,39 @@ it.skipIf(skip)(
   },
   60_000,
 )
+
+// A database's folder at the root, made by Docker, belongs to root. Git passes over it, yet the
+// second listing, after an uncached task, looked for its rules and failed every run.
+it.skipIf(skip).each([
+  ['neither enter nor list', 0o000, 'data', '*.json'],
+  ['list but not enter', 0o444, 'data', '*.json'],
+  // Left out where a glob reaches it, as in a package.
+  ['neither enter nor list, under a glob,', 0o000, 'infra/data', 'infra/**/*.json'],
+])(
+  'a root folder this user may %s fails no build behind an uncached task',
+  async (_, mode, dir, glob) => {
+    const root = await makeWorkspace({ prefix: 'vx-unlisted-in-' })
+    made.push(root)
+    const app = await addProject(root, 'app', {
+      config: `export default { tasks: {
+        gen: { exec: { command: 'mkdir -p tmp && date +%N > tmp/x' }, inputs: { files: [] } },
+        build: { dependsOn: ['gen'], exec: { command: 'mkdir -p dist && cat src/a > dist/o' },
+          inputs: { files: ['src/**'], workspaceFiles: ['${glob}'] },
+          outputs: { files: ['dist/**'] }, cache: true },
+      } }`,
+      files: { 'src/a': '1\n', '.gitignore': 'dist/\ntmp/\n' },
+    })
+    await mkdir(path.join(root, 'infra'))
+    await writeFile(path.join(root, 'infra/a.json'), '{}\n')
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'init')
+    await lockedFile(path.join(root, dir), mode)
+    const cold = await vx(root)
+    expect(`${cold.code}\n${cold.text}`).toStartWith('0\n')
+    const warm = await vx(root)
+    expect(`${warm.code}\n${warm.text}`).toStartWith('0\n')
+    expect(warm.text).toContain('1✓')
+    expect(readFileSync(path.join(app, 'dist/o'), 'utf8')).toBe('1\n')
+  },
+  60_000,
+)

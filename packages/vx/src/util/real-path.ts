@@ -27,6 +27,16 @@ export function lstatOrAbsent(p: string): Stats | undefined {
   }
 }
 
+/** What `look` finds, or undefined where a folder on the way is one this user may not enter. */
+export function unlessBarred<T>(look: () => T): T | undefined {
+  try {
+    return look()
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'EACCES') return undefined
+    throw err
+  }
+}
+
 /** `stat` as `lstatOrAbsent` is `lstat`: a link to nothing is absent too. */
 export function statOrAbsent(p: string): Stats | undefined {
   try {

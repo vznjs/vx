@@ -59,6 +59,7 @@ import {
   relPosix,
   sameDir,
   staticPrefix,
+  unlessBarred,
   UserError,
   xxh3hex,
 } from '../util/index.js'
@@ -107,12 +108,7 @@ const ruleFilesStamp = (abs: string, isDir = false): string =>
 /** `dir`'s own rule file: none where this user may not enter, as git reads none there. */
 function ownRules(dir: string): { file: string; mark: string } {
   const file = path.join(dir, '.gitignore')
-  try {
-    return { file, mark: markOf(file) }
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'EACCES') throw e
-    return { file, mark: '' }
-  }
+  return { file, mark: unlessBarred(() => markOf(file)) ?? '' }
 }
 
 /** `abs`'s name, kind and the rule files there over it: equal for `a/coverage` and `b/coverage`. */
@@ -1950,8 +1946,10 @@ export class GitFilesCache extends Map<string, readonly string[]> {
       const st = lstatOrAbsent(abs)
       if (st === undefined || moved(st)) return false
       // Edited in place, it moves no folder.
-      const rules = lstatOrAbsent(path.join(abs, '.gitignore'))
-      if (rules !== undefined && moved(rules)) return false
+      const rules = unlessBarred(() => lstatOrAbsent(path.join(abs, '.gitignore')) ?? null)
+      // A folder this user may not enter (a database's, made by Docker): git names nothing in it.
+      if (rules === undefined) continue
+      if (rules !== null && moved(rules)) return false
       let known = this.foldersIn.get(abs)
       if (known?.ctimeMs !== st.ctimeMs) {
         let entries
@@ -2024,8 +2022,10 @@ export class GitFilesCache extends Map<string, readonly string[]> {
         return st.ctimeMs < before || underHeads(this.get(root)!, [head]).includes(head)
       // A name added or taken away since moves its folder's ctime.
       if (st.ctimeMs >= before) return false
-      for (const e of readdirSync(queue[n]!, { withFileTypes: true }))
-        if (e.isDirectory()) queue.push(path.join(queue[n]!, e.name))
+      const entries = unlessBarred(() => readdirSync(queue[n]!, { withFileTypes: true }))
+      // The listing refuses it by name, with what to do.
+      if (entries === undefined) return false
+      for (const e of entries) if (e.isDirectory()) queue.push(path.join(queue[n]!, e.name))
     }
     return true
   }
