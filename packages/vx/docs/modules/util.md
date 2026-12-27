@@ -2293,6 +2293,8 @@ export async function checkIgnore(
   paths: readonly string[],
   tracked?: () => Promise<Iterable<string> | null>,
 ): Promise<Set<string> | null>
+/** Whether `at` (`gen/`) is ignored by a rule on what it holds (`gen/*`), not one that names it. */
+export function ignoredByContents(answer: ReadonlySet<string>, at: string): boolean
 /** The `.gitignore` rule that ignores `at` in `checkIgnoreSync`'s answer. */
 export const gitignoreRuleOf: (answer: ReadonlySet<string>, at: string) => string | undefined
 export function checkIgnoreSync(

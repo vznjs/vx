@@ -707,7 +707,10 @@ reaches an output: one `git check-ignore` over each such
 output's directory (`dist/`, and a fresh `__vx_probe__/dist/` for a
 glob that starts with `**`), and the walk's listing must hold no file
 the glob matches (a tracked output, a directory a `!` rule takes back);
-anything git cannot answer keeps the key late. A root glob with no
+anything git cannot answer keeps the key late. `gen/*` ignores what
+`gen` holds, not `gen`: with a `!gen/index.ts` beside it the output is
+not ignored whole, and a reader's key waits for that file, in a clone's
+first run too. A root glob with no
 literal directory whose one wildcard part is a name of `*` and `?`
 (`*.tgz`, `**/*.tsbuildinfo`) is asked as a fresh name it matches
 (`__vx_probe__.tgz`, and `__vx_probe__/__vx_probe__.tgz` under `**`), and
@@ -1239,7 +1242,8 @@ input glob since the listing the key filtered (`addedInput`) withholds
 the save the same way, named on the same line: the listing's
 directories a glob reaches are `lstat`ed, one whose ctime moved since
 the listing is read, and a new name the declaration matches (or an
-unlisted directory) is asked of git, which alone knows what is ignored;
+unlisted directory) is asked of git, which alone knows what is ignored (a new folder with a `!` rule in it
+is listed, not skipped);
 a literal input absent then and present now is asked too, and so is
 a new link to a directory a glob may match below. A directory that
 held no listed file (empty, or only ignored files), or a glob's folder

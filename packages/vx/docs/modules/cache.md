@@ -2357,6 +2357,8 @@ export function writeIndexBlobs(
   files: ReadonlyMap<string, string>,
   mayWrite?: (abs: string) => boolean,
 ): void // what git holds for each (absolute path → stagedOid), through the checkout's filters, in place: a miss keyed by it starts there; throws when git cannot; mayWrite, asked right before each write, leaves a file
+/** Whether no `.gitignore` over `dir`, nor its own, takes a path back (`!`). */
+export const ignoresAllIn: (dir: string) => boolean
 export function newFilesIgnoredIn(root: string, dirs: readonly string[]): Set<string> // which root-relative dirs git ignores a new file directly in, one check-ignore (`newFilesIgnored`'s probe)
 export function freshProbe(dir: string): string // the path that probe asks for dir: a new file directly in it
 export const MAX_SCOPED_PATHSPECS: number // 64: above it the walk is the whole tree
