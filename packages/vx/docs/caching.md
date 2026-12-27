@@ -1495,6 +1495,13 @@ its tool had recorded it as made. Where an input is gone, or holds what an
 earlier run read, the command runs once more from clean outputs instead
 (`tests/kept-shared-lost.test.ts`,
 `tests/kept-stopped-recorded.test.ts`).
+
+A vx killed while a later task writes there (`kill -9`, a second Ctrl-C)
+leaves the first task's pages whole. One with more before or after its own
+bytes (a banner) is cut back to them, and the later task's files go. Where a
+page holds anything else, or a third task had written it, the outputs start
+clean.
+
 A committed file under `outputs.workspaceFiles` is keyed the same way, by
 its index OID beside the task's inputs, and `--affected` selects the task
 for an edit to one: left out until v57, a hit wrote the saved bytes over

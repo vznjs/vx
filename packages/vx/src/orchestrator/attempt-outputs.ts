@@ -203,6 +203,7 @@ import {
   dropCut,
   lastCut,
   leftHalfWay,
+  noteWrote,
   noteGlobs,
   noteMixed,
   noteStartsClean,
@@ -1256,6 +1257,7 @@ export class OutputGuard {
     // A tool that writes into every file it finds takes no page of a later task over.
     now = now.filter((f) => !this.over.has(f))
     const made = now.filter(wrote)
+    this.noteWroteHere(made)
     // Kept, with nothing noted: its own too, but for what only a dependant writes, one
     // whose outputs name nothing this command wrote (`dist/*.html` beside pages in `.js`).
     const others = !this.unknown
@@ -1340,6 +1342,17 @@ export class OutputGuard {
     else if (this.madeBefore !== undefined) await this.noteUncached()
   }
 
+  /** What the command wrote, for `cutBack`: only where a step after it writes there too. */
+  private noteWroteHere(files: readonly string[], known?: ReadonlyMap<string, string>): void {
+    if ((this.args.node.outputsAddedToBy?.length ?? 0) === 0) return
+    const words = files.flatMap((f): [string, string][] => {
+      const st = known?.has(f) === true ? undefined : heldStat(f)
+      const word = known?.get(f) ?? (st && addedAs(f, st, undefined, true))
+      return word === undefined ? [] : [[f, word]]
+    })
+    noteWrote(this.args, new Map(words))
+  }
+
   /** After an uncached keeper's command, where others add to its folder: what it wrote, now or before. */
   private async noteUncached(): Promise<void> {
     const { run, node } = this.args
@@ -1389,6 +1402,10 @@ export class OutputGuard {
     }
     // What another machine sent is dated by vx, not by this task's command.
     if (isLocalExecutor(this.args.executor)) noteLaid(run.workspaceRoot, node.id, laid)
+    this.noteWroteHere(
+      now.filter((f) => !this.over.has(f) && !liesAs(f, pre.get(f))),
+      laid,
+    )
     // By path alone: a later task may write each of them again.
     const last = this.madeBefore
     const told = last?.running === false ? last.unknown : undefined

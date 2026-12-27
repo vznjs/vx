@@ -8,14 +8,31 @@
 // wrote is set aside. The next command that passes makes it again, or its tool
 // recorded it as made: then it goes back, or the command starts clean.
 
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import path from 'node:path'
 import { committedFiles } from '../cache/index.js'
 import { fsClockNow, onSourceDisk, runClockDir } from '../memo/index.js'
 import { lstatOrAbsent, xxh3hex } from '../util/index.js'
 import type { TaskNode, TaskOutcome } from '../graph/index.js'
 import type { ExecuteArgs } from './execute-task.js'
-import { type Made, anyNote, forgetMade, lastMade, noteOf, writeNote } from './added-notes.js'
+import {
+  type Made,
+  anyNote,
+  forgetMade,
+  lastAdded,
+  lastMade,
+  lastStamped,
+  noteOf,
+  writeNote,
+} from './added-notes.js'
 import {
   backdateOutputs,
   outputsListed,
@@ -64,7 +81,7 @@ export async function noteKept(args: ExecuteArgs, hash: string, hit = false): Pr
       }),
     )
   if (notes.written.has(file)) return
-  const [sinceMs, key, stopped, endedAt] = readNote(file)
+  const [sinceMs, key, stopped, endedAt, at] = readNote(file)
   if (Number.isFinite(sinceMs)) {
     // Stopped, not killed, the command could end its last file. Under the same
     // key what it left is of these very sources, and going on from it is how a
@@ -77,7 +94,13 @@ export async function noteKept(args: ExecuteArgs, hash: string, hit = false): Pr
         !(await outputsMovedSince(args, policy.outputs, policy.wsOutputs, Number(endedAt))))
     // What a command that did not end wrote may be half a file, or of a source edited since. The
     // rest is as the last whole build left it, and its tool's record tells of that one.
-    const cut = !whole && !hit && stopped !== 'ended' && (await cutOff(args, key, stopped, sinceMs))
+    const cut =
+      !whole &&
+      !hit &&
+      stopped !== 'ended' &&
+      (await (stopped === 'later'
+        ? cutBack(args, key, Number(endedAt), at)
+        : cutOff(args, key, sinceMs)))
     if (!whole && !cut) notes.half.add(args.node.id)
     if (goesOn) notes.since.set(file, sinceMs)
     await backdateOutputs(args, policy.outputs, policy.wsOutputs, sinceMs)
@@ -111,7 +134,7 @@ export function noteLater(args: ExecuteArgs, begins: boolean): void {
     else at.delete(args.node.id)
     notes.later.set(file, at)
     const start = [onSourceDisk(args.run.runStartedAtMs), notes.keys.get(file) ?? '']
-    if (first) writeNote(file, [...start, 'later'])
+    if (first) writeNote(file, [...start, 'later', endedNow(args), xxh3hex(args.node.id)])
     else if (at.size === 0) writeNote(file, [...start, 'ended', endedNow(args)])
   }
 }
@@ -158,25 +181,19 @@ const asideOf = (args: ExecuteArgs, rel: string): string => path.join(asideDir(a
 async function cutOff(
   args: ExecuteArgs,
   key: string | undefined,
-  stopped: string | undefined,
   sinceMs: number,
 ): Promise<boolean> {
   const { node, run } = args
   if (!key || (node.addsToOutputsOf?.length ?? 0) > 0) return false
-  // Killed in the middle of a later task's writes there.
-  if (stopped === 'later') return false
   const { outputs, wsOutputs } = taskPolicy(args)
-  // Git's own go back by a clean start.
-  const git = [node.projectDir, run.workspaceRoot].map((at) =>
-    committedFiles(run.gitFilesCache, at),
-  )
+  const held = heldByGit(args)
   const { folders = {}, by: was = {}, emptied = [] } = cutNote(args) ?? {}
   const files = await outputsWrittenSince(
     args,
     outputs,
     wsOutputs,
     sinceMs,
-    (f) => git.some((held) => held(f)),
+    held,
     (dir, ctimeMs) => folders[path.relative(run.workspaceRoot, dir)] === ctimeMs,
   )
   if (files === undefined) return false
@@ -229,6 +246,138 @@ async function cutOff(
     folders: { ...folders, ...left },
     emptied: anew && bare ? [...emptied, key] : emptied,
   })
+  return true
+}
+
+/** Git's own go back by a clean start. */
+function heldByGit({ node, run }: ExecuteArgs): (abs: string) => boolean {
+  const git = [node.projectDir, run.workspaceRoot].map((at) =>
+    committedFiles(run.gitFilesCache, at),
+  )
+  return (f) => git.some((held) => held(f))
+}
+
+const writtenOf = (args: ExecuteArgs): string => `${fileOf(args)}.written`
+
+/** What a command here wrote, each file (absolute) as it left it (`addedAs`, exact). */
+type Words = ReadonlyMap<string, string>
+const wroteNow = new WeakMap<ExecuteArgs, Words>()
+/** What `cutBack` left as an earlier run had. */
+const proven = new WeakMap<ExecuteArgs, Words>()
+
+/** For the note of a run that passes: a task after it writes into those files (a banner). */
+export function noteWrote(args: ExecuteArgs, files: Words): void {
+  wroteNow.set(args, files)
+}
+
+/** The last run here that passed, by its key: bytes of another run may be older ones of a page. */
+function lastWritten(args: ExecuteArgs, key: string): Words | undefined {
+  try {
+    const note = JSON.parse(readFileSync(writtenOf(args), 'utf8')) as {
+      key: string
+      files: [string, string][]
+    }
+    if (note.key !== key) return undefined
+    return new Map(note.files.map(([r, word]) => [path.join(args.run.workspaceRoot, r), word]))
+  } catch {
+    return undefined
+  }
+}
+
+function noteWritten(args: ExecuteArgs, hash: string, passed: boolean): void {
+  const files = wroteNow.get(args)
+  if (files === undefined) return
+  if (!passed || !isLocalExecutor(args.executor)) return rmNote(writtenOf(args))
+  const before = [...(lastWritten(args, hash) ?? []), ...(proven.get(args) ?? [])]
+  const lies = before.filter(([f]) => lstatOrAbsent(f) !== undefined)
+  const rows = [...new Map([...lies, ...files])].map(([f, word]) => [
+    path.relative(args.run.workspaceRoot, f),
+    word,
+  ])
+  writeNote(writtenOf(args), [JSON.stringify({ key: hash, files: rows })])
+}
+
+/**
+ * vx was killed while a later task wrote there, from `laterMs` on. This one had ended, so its
+ * tool's record tells of that run: a file not written since is whole, and one that holds its own
+ * bytes with more before or after them (a banner) is cut back to those. A file of the later task
+ * (`at`, a hash of its id) goes. False where another was written: that one may be half a file.
+ */
+async function cutBack(
+  args: ExecuteArgs,
+  key: string | undefined,
+  laterMs: number,
+  at: string | undefined,
+): Promise<boolean> {
+  const { node, run } = args
+  if (!key || !Number.isFinite(laterMs) || (node.addsToOutputsOf?.length ?? 0) > 0) return false
+  if (lastCut(args).length > 0) return false
+  const { outputs, wsOutputs } = taskPolicy(args)
+  const files = await outputsWrittenSince(
+    args,
+    outputs,
+    wsOutputs,
+    laterMs,
+    heldByGit(args),
+    () => false,
+  )
+  if (files === undefined) return false
+  const root = run.workspaceRoot
+  const wrote = lastWritten(args, key)
+  const made = lastMade(root, node.id)
+  const own = lastOwnFiles(args) ?? made?.made
+  // One the later task took away or moved.
+  if ([...(own ?? []), ...(wrote?.keys() ?? [])].some((f) => lstatOrAbsent(f) === undefined))
+    return false
+  if (wrote !== undefined) proven.set(args, wrote)
+  if (files.length === 0) return true
+  if (wrote === undefined) return false
+  try {
+    const doubted = doubtedOwn(args)
+    const cut: { f: string; bytes: Buffer; mode: number }[] = []
+    const theirs: string[] = []
+    for (const f of files) {
+      const st = lstatOrAbsent(f)
+      const word = wrote.get(f)
+      if (st?.isFile() !== true) return false
+      if (word === undefined) {
+        if (own?.has(f) !== false || made?.unknown.has(f) === true || doubted.has(f)) return false
+        theirs.push(f)
+        continue
+      }
+      const [, , digest, size] = word.split(':')
+      const all = readFileSync(f)
+      const len = Number(size)
+      if (!digest || !(all.length >= len)) return false
+      const bytes = [all.subarray(0, len), all.subarray(all.length - len)].find(
+        (b) => xxh3hex(b) === digest,
+      )
+      if (bytes === undefined) return false
+      if (bytes.length < all.length) cut.push({ f, bytes, mode: st.mode & 0o7777 })
+    }
+    for (const { id } of run.overlapping?.get(node.id) ?? []) {
+      const [added, stamped] = [lastAdded(root, id), lastStamped(root, id)]
+      if (xxh3hex(id) === at) {
+        // It starts clean, its record of the pages it stamped with it: it would stamp the others twice.
+        const stamps = cut.length > 0 || [...stamped.keys()].some((f) => own?.has(f) !== false)
+        if (stamps && added.size + theirs.length > 0) return false
+      }
+      // Work of a task that had ended: its record may name it.
+      else if (theirs.some((f) => added.has(f)) || cut.some(({ f }) => stamped.has(f))) return false
+    }
+    // Beside, then over it: the file may have other names, and a vx killed here leaves it whole.
+    const next = asideOf(args, '')
+    if (cut.length > 0) mkdirSync(asideDir(args), { recursive: true })
+    for (const { f, bytes, mode } of cut) {
+      rmSync(next, { force: true })
+      writeFileSync(next, bytes)
+      chmodSync(next, mode)
+      renameSync(next, f)
+    }
+    for (const f of theirs) rmSync(f, { force: true })
+  } catch {
+    return false
+  }
   return true
 }
 
@@ -407,6 +556,7 @@ export function keepNote(args: ExecuteArgs, hash: string, out: TaskOutcome): voi
   const whole = !stopped && (out.exitCode ?? 0) <= 128
   // One stopped half way may have left half a page of theirs.
   if (whole) noteLater(args, false)
+  noteWritten(args, hash, whole && out.status !== 'failed' && out.status !== 'skipped')
   if (!isLocalExecutor(args.executor)) noteRan(args, ELSEWHERE, false)
   else if (out.status !== 'skipped') noteRan(args, hash, whole && out.status !== 'failed')
   if (mixed.has(args)) {
@@ -555,10 +705,10 @@ export function noteGlobs(args: ExecuteArgs, globs: readonly string[]): void {
 
 function readNote(
   file: string,
-): [sinceMs: number, key?: string, stopped?: string, endedAt?: string] {
+): [sinceMs: number, key?: string, stopped?: string, endedAt?: string, at?: string] {
   try {
-    const [since, key, stopped, endedAt] = readFileSync(file, 'utf8').split(' ')
-    return [Number.parseFloat(since!), key!, stopped!, endedAt!]
+    const [since, key, stopped, endedAt, at] = readFileSync(file, 'utf8').split(' ')
+    return [Number.parseFloat(since!), key!, stopped!, endedAt!, at!]
   } catch {
     // None: the last run that touched it ended.
     return [Number.NaN]
