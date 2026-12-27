@@ -1690,13 +1690,6 @@ async function runOnBus(
     if (options.handoff?.watch === true) scope.watch = true
     if (sandboxArmer !== null) scope.armSandbox = () => sandboxArmer.arm()
     if (demand.any) scope.executing = demand.executing
-    const { preProbed, uncachedKeys, groupKeys, remoteAsk } = shortCircuit
-    if (scope.overlapping !== undefined)
-      scope.keyAhead = (id) =>
-        preProbed.get(id)?.hash ??
-        uncachedKeys.get(id) ??
-        groupKeys.get(id)?.key ??
-        remoteAsk.get(id)
     const argsOf = executeArgsOf(scope, {
       log: (node) => (node.config.exec?.persistent !== undefined ? serverOut.log(node.id) : log),
       placements,

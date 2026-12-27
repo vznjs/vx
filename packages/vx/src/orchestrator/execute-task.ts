@@ -234,8 +234,6 @@ export interface RunContext {
    * By task id, the dependants that add into that task's outputs.
    */
   overlapping?: ReadonlyMap<string, readonly TaskNode[]>
-  /** The key a task runs under, where the run knew it before it started; set with `overlapping`. */
-  keyAhead?: (id: string) => string | undefined
   /**
    * The later writers of what a task reads (`laterWritersOf`), in the run and
    * outside it, and what a task depends on (`tasksUnder`); set with `overlapping`.
