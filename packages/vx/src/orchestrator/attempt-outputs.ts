@@ -131,7 +131,6 @@ import {
   lastTheirs,
   lastTook,
   dropInto,
-  lastInto,
   noteInto,
   tookBack,
   noteOver,
@@ -171,6 +170,7 @@ import {
   ranBefore,
   wroteBefore,
   keptAbove,
+  madeByNote,
   notUpstreams,
   ranAbove,
   heldByAdders,
@@ -1527,7 +1527,6 @@ export class OutputGuard {
     const { run, node } = this.args
     if (!isLocalExecutor(this.args.executor)) return
     const before = lastStamped(run.workspaceRoot, node.id)
-    const into = lastInto(run.workspaceRoot, node.id)
     let now: string[]
     try {
       now = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
@@ -1540,12 +1539,12 @@ export class OutputGuard {
       if (st === undefined) continue
       // With its bytes: a run that saves nothing dates it back after this.
       const was = before.get(f)
-      // One a step above wrote into, and this one left so: its stamp may be in there still.
-      if (wrote(f) || (was !== undefined && (into.has(f) || holdsBytesOf(was, f))))
+      if (wrote(f) || (was !== undefined && holdsBytesOf(was, f)))
         stamped.set(f, addedAs(f, st, was, true))
     }
     noteStamped(run.workspaceRoot, node.id, stamped)
-    if (passed) dropInto(run.workspaceRoot, node.id)
+    // One it left as a step above wrote it may hold its stamp still, for a hit of another key.
+    if (passed) dropInto(run.workspaceRoot, node.id, wrote)
   }
 
   /** Pages of an uncached task above that this command put back: that one's again, whose own next run finds them. */
@@ -1572,7 +1571,10 @@ export class OutputGuard {
     const pre = preRunOf(this.args, node.id)
     if (pre === undefined || [...pre.keys()].some((f) => !this.committed(f))) return
     const names = globsHold(node.projectDir, run.workspaceRoot, node.config.outputs)
-    for (const a of run.overlapping?.get(node.id) ?? []) dropTook(run.workspaceRoot, a.id, names)
+    for (const a of run.overlapping?.get(node.id) ?? []) {
+      dropTook(run.workspaceRoot, a.id, names)
+      dropInto(run.workspaceRoot, a.id, names)
+    }
   }
 
   /** What an uncached task above that keeps its outputs made, and this command removed. */
@@ -2663,11 +2665,12 @@ export class OutputGuard {
         .filter(
           (a) =>
             a.id !== w.id &&
-            a.config.cache === true &&
             keepsOutputs(a, run.cleanOutputs) &&
             w.addsToOutputsOf?.includes(a.id) === true,
         )
-        .map((a) => keptAsOwn(this.args, a))
+        .map((a) =>
+          a.config.cache === true ? keptAsOwn(this.args, a) : madeByNote(run.workspaceRoot, a),
+        )
       const stays = (abs: string): boolean =>
         fromAbove(abs) ||
         between.some((holds) => holds(abs)) ||

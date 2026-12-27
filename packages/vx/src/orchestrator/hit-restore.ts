@@ -1324,14 +1324,20 @@ export function keptAbove(args: ExecuteArgs, above: ReadonlySet<string>): (abs: 
       (o) =>
         above.has(o.node.id) && !isCacheHit(o.status) && keepsOutputs(o.node, run.cleanOutputs),
     )
-    .map((o) => {
-      if (o.node.config.cache === true) return entriesHold(args, o.node, false)
-      const last = lastMade(run.workspaceRoot, o.node.id)
-      return last === undefined || last.running || last.unknown.size > 0
-        ? globsHold(o.node.projectDir, run.workspaceRoot, o.node.config.outputs)
-        : (abs: string): boolean => last.made.has(abs)
-    })
+    .map((o) =>
+      o.node.config.cache === true
+        ? entriesHold(args, o.node, false)
+        : madeByNote(run.workspaceRoot, o.node),
+    )
   return (abs) => holds.some((h) => h(abs))
+}
+
+/** Whether an uncached keeper made a file, by its note of all it made; with none, by its globs. */
+export function madeByNote(root: string, node: TaskNode): (abs: string) => boolean {
+  const last = lastMade(root, node.id)
+  return last === undefined || last.running
+    ? globsHold(node.projectDir, root, node.config.outputs)
+    : (abs) => last.made.has(abs) || last.unknown.has(abs)
 }
 
 /**
@@ -1764,7 +1770,7 @@ function noteLaidStamps(args: ExecuteArgs, hash: string, hit: CacheEntry): void 
     if (st !== undefined) stamped.set(f, addedAs(f, st, undefined, true))
   }
   noteStamped(root, node.id, stamped)
-  dropInto(root, node.id)
+  dropInto(root, node.id, (f) => stamped.has(f))
   noteStampedKey(root, node.id, hash)
 }
 

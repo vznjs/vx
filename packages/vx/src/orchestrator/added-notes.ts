@@ -178,8 +178,12 @@ export function noteStamped(root: string, taskId: string, files: ReadonlyMap<str
     writeFiles(root, stampedOf(root, taskId), files)
 }
 
-/** This task has seen those of `lastInto`: its command passed, or its hit laid its own. */
-export const dropInto = (root: string, taskId: string): void => dropNote(intoOf(root, taskId))
+/** Those of `lastInto` it wrote or laid since, or that were made from nothing: told no more. */
+export function dropInto(root: string, taskId: string, told: (abs: string) => boolean): void {
+  const into = filesOf(root, intoOf(root, taskId))
+  if (into.size === 0) return
+  writeFiles(root, intoOf(root, taskId), new Map([...into].filter(([f]) => !told(f))))
+}
 
 const overOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.over`
 

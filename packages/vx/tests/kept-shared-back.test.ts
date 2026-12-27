@@ -180,3 +180,21 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'behind a step that writes every page again the last step is a hit once the list stays',
+  async () => {
+    const again = 'for f in x y; do (cat lib/$f; echo ver) > .t; cp .t dist/$f; rm .t; done'
+    const mid = step('mid', 'js', again, 'none').replace('cache: true', 'cache: false')
+    await start(`${compiler}, ${mid}, ${step('last', 'mid', stamp('made', 'two'), 'two')}`)
+    for (const names of ['', 'x', '']) {
+      await lists(names)
+      await build('last')
+    }
+    for (const _ of [1, 2]) {
+      expect(await build('last')).not.toContain('not saved')
+      expect(await page('x')).toBe('x0\nver\n')
+    }
+  },
+  TIMEOUT,
+)

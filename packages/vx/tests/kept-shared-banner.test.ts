@@ -221,3 +221,30 @@ it.each([true, false])(
   },
   TIMEOUT,
 )
+
+it(
+  'type files of a second incremental step stay behind a banner step that clears its outputs',
+  async () => {
+    const text = `for f in x y; do [ "$(tr -d "#" < dist/$f)" = "$(cat lib/$f)" ] || cp lib/$f dist/$f; done`
+    const first = js(`mkdir -p dist; ${text}`).replace(", 'src/**'", '')
+    const types = js(
+      'grep -qs x dist/.rec || echo t > dist/x.d; for f in $(cat src/list); do echo $f; done > dist/.rec',
+    ).replace('js: {', "types: { dependsOn: ['js'],")
+    const step = (name: string, on: string, command: string): string =>
+      gz(command).replace('gz:', `${name}:`).replace("['js']", `['${on}']`).replace("'src/**'", '')
+    const mark = step(
+      'mark',
+      'types',
+      'for f in dist/*; do t=$(tr -d "#" < $f); echo "#$t" > $f; done',
+    )
+    const last = step('last', 'mark', 'for f in dist/?; do cp $f $f.z; done')
+    await start(`${first}, ${types}, ${mark}, ${last}`)
+    await list('list', 'x')
+    for (const edit of ['0', '1', '2', '2']) {
+      await lib('x', edit)
+      await build('last')
+      expect(await dist()).toEqual(['.rec', 'x', 'x.d', 'x.z', 'y', 'y.z'])
+    }
+  },
+  TIMEOUT,
+)
