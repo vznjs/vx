@@ -69,9 +69,22 @@ export function onlyPagesSince(args: ExecuteArgs, now: OwnPart | undefined): str
   return same ? was?.key : undefined
 }
 
+/** An uncached keeper later steps work on (`sourcesLeft`). */
+function workedOn({ node, run }: ExecuteArgs): boolean {
+  const kept = node.config.cache !== true && keepsOutputs(node, run.cleanOutputs)
+  return kept && run.overlapping?.has(node.id) === true
+}
+
+/** Whether an input file of its last run is gone, or that run is not known: a page may be of it. */
+export function sourcesLeft(args: ExecuteArgs, now: OwnPart | undefined): boolean {
+  const was = lastOwnPart(args.run.workspaceRoot, args.node.id)?.rows
+  if (was === undefined || now === undefined) return true
+  return Object.keys(was).some((r) => /^(file|linked) /.test(r) && now.rows[r] === undefined)
+}
+
 /** The own part of `hash`, the key `args`'s task runs under; none where an input moved since. */
 export async function ownPartNow(args: ExecuteArgs, hash: string): Promise<OwnPart | undefined> {
-  if ((args.node.addsToOutputsOf ?? []).length === 0) return undefined
+  if ((args.node.addsToOutputsOf ?? []).length === 0 && !workedOn(args)) return undefined
   try {
     const part = await ownPartOf(args, hashArgsOf(args))
     return part.key === hash ? part : undefined
@@ -84,8 +97,10 @@ export async function ownPartNow(args: ExecuteArgs, hash: string): Promise<OwnPa
 /** After a run that passed: what the pages it wrote into were written with. */
 export function noteOwnPart(args: ExecuteArgs, part: OwnPart | undefined): void {
   const { node, run } = args
-  if ((node.addsToOutputsOf ?? []).length === 0) return
-  if (lastStamped(run.workspaceRoot, node.id).size === 0) return
+  if (!workedOn(args)) {
+    if ((node.addsToOutputsOf ?? []).length === 0) return
+    if (lastStamped(run.workspaceRoot, node.id).size === 0) return
+  }
   writeNote(fileOf(run.workspaceRoot, node.id), part === undefined ? [] : [JSON.stringify(part)])
 }
 

@@ -1,8 +1,20 @@
 // Pages a compiler leaves alone though they must be made anew: a later step replaced something in
 // them, or the compiler's record lies outside its outputs.
-import { chmod, mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
+import { SetAside } from '../src/orchestrator/set-aside.js'
 import { build, change, js, lib, start } from './helpers/joined-steps.js'
 import { app, removeEach, root, TIMEOUT } from './helpers/kept-shared-dist.js'
 import { vx } from './helpers/vx.js'
@@ -428,3 +440,82 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a page of another branch that went back is in no entry behind a step that writes into every page',
+  async () => {
+    const own = compiler(false, false).replace('|| rm -f $f;', '|| rm -f $f dist/$(basename $f);')
+    const replace = step(
+      'last',
+      'js',
+      'for f in dist/?; do grep -qxf src/last $f || { grep -v ^v $f > .t; cat .t src/last > $f; rm .t; }; done',
+      'cache: false',
+    )
+    const list = step('list', 'last', 'ls dist > dist/list', 'cache: true')
+    await start(`${own}, ${replace}, ${list}`)
+    await version('v1')
+    await build('list')
+    await version('v2')
+    expect(await build('list')).not.toContain('not saved')
+    await lib('z')
+    await build('list')
+    await rm(path.join(app, 'lib/z'))
+    await version('v1')
+    expect(await build('list')).toContain('↓')
+    await lib('x', 'x1')
+    expect(await build('list')).toContain('not saved')
+  },
+  TIMEOUT,
+)
+
+it('one page made again as it was does not stand for all, though a source is gone', async () => {
+  const at = await mkdtemp(path.join(tmpdir(), 'vx-aside-'))
+  const files = ['x', 'y', 'z'].map((f) => path.join(at, f))
+  for (const f of files) await writeFile(f, 'same')
+  const aside = new SetAside(at, files, true)
+  for (const f of files.slice(1)) await rm(f)
+  expect([...aside.bringBack().keys()]).toEqual(files.slice(1))
+  await rm(at, { recursive: true })
+})
+
+it(
+  'a build stopped by its timeout goes on, with no page of the build before in its way',
+  async () => {
+    const slow = js(
+      `${crashes}mkdir -p dist; for f in lib/*; do o=dist/$(basename $f); [ -e $o ] || { cp $f $o; echo $o >> made; [ ! -e slow ] || { rm slow; sleep 60; }; }; done`,
+      false,
+    ).replace('exec: {', "exec: { timeout: '3s',")
+    await start(`${slow}, ${banner}`)
+    await version('v1')
+    await build('js')
+    await crash('js')
+    await lib('y', 'y1')
+    await writeFile(path.join(app, 'slow'), '')
+    expect((await vx(root, ['run', 'packages/app#js'])).code).not.toBe(0)
+    await rm(path.join(app, 'made'))
+    await build('js')
+    expect(await pages()).toEqual(['x0', 'y1'])
+    expect(await readFile(path.join(app, 'made'), 'utf8')).toBe('dist/y\n')
+  },
+  TIMEOUT,
+)
+
+it('a page goes back below a closed folder, and never through a link to a file', async () => {
+  const at = await mkdtemp(path.join(tmpdir(), 'vx-aside-'))
+  const dist = path.join(at, 'dist')
+  await mkdir(path.join(dist, 'sub/deep'), { recursive: true })
+  await mkdir(path.join(dist, 'y'))
+  const [sub, y] = [path.join(dist, 'sub/deep/a'), path.join(dist, 'y/a')]
+  for (const f of [sub, y]) await writeFile(f, 'a')
+  const aside = new SetAside(at, [sub, y], false)
+  await rm(path.join(dist, 'sub'), { recursive: true })
+  await rm(path.join(dist, 'y'), { recursive: true })
+  await writeFile(path.join(dist, 'z'), 'z')
+  await symlink('z', path.join(dist, 'y'))
+  await chmod(dist, 0o555)
+  const back = aside.bringBack()
+  expect([...back.keys()]).toEqual([sub])
+  expect((await stat(dist)).mode & 0o777).toBe(0o555)
+  await chmod(dist, 0o755)
+  await rm(at, { recursive: true })
+})

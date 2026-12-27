@@ -447,6 +447,7 @@ async function runMiss(
     ran = await runAttempts(m, wallclockStartNs, back?.soFar)
   } catch (err) {
     m.guard.bringBack()
+    if (!(err instanceof GivenBack)) m.guard.startsCleanAgain()
     if (farAway) m.guard.writing(false)
     // The try here after a failed one far away starts from the same copies.
     if (!(err instanceof GivenBack)) {
@@ -462,7 +463,7 @@ async function runMiss(
     }
     throw err
   }
-  m.guard.bringBack()
+  m.guard.bringBack('exitCode' in ran && ran.result.timedOut === true)
   m.guard.dropFound(farAway)
   const passed = 'exitCode' in ran && ran.exitCode === 0
   if (!passed) m.guard.startsCleanAgain()

@@ -224,7 +224,7 @@ import {
   noteBack,
   noteHalf,
 } from './kept-notes.js'
-import { changedLater, onlyPagesSince, type OwnPart } from './own-part.js'
+import { changedLater, onlyPagesSince, type OwnPart, sourcesLeft } from './own-part.js'
 import { handBack, handedBack, SetAside, settleBack } from './set-aside.js'
 import { IndexWatch } from './index-watch.js'
 import { bracketLiteralHint } from './miss-save.js'
@@ -3056,11 +3056,13 @@ export class OutputGuard {
   /** Before the command: the key since which nothing changed but the pages it works on. */
   startsAs(part: OwnPart | undefined): void {
     this.onlyPages = onlyPagesSince(this.args, part)
+    if (this.startsAnew) this.sourcesLeft = sourcesLeft(this.args, part)
     if (this.policy.keepOutputs)
       this.backBefore = lastBack(this.args).map((f) => [f, asWritten(f)] as const)
   }
   private backBefore: readonly (readonly [string, string | undefined])[] = []
   private onlyPages: string | undefined
+  private sourcesLeft = false
 
   /** The entry this task's last run or hit here was of, before this run. */
   ranAfter(hash: string | undefined): void {
@@ -3068,6 +3070,8 @@ export class OutputGuard {
   }
 
   private aside: SetAside | undefined
+  /** Pages in doubt before the clean start. */
+  private doubted: ReadonlySet<string> = new Set()
 
   /** Before a keeper starts clean: its own pages, for the ones its command leaves out. */
   private async setAside(): Promise<void> {
@@ -3088,6 +3092,7 @@ export class OutputGuard {
       laid?.(f) === true ||
       added.some((m) => m.has(f)) ||
       (mine?.has(f) === false && names.some((n) => n(f)))
+    this.doubted = doubtedOwn(args)
     this.aside = new SetAside(
       run.workspaceRoot,
       all.filter((f) => !theirs(f)),
@@ -3098,8 +3103,9 @@ export class OutputGuard {
   /**
    * The command is over: its pages from before a clean start that it left out go back (`SetAside`).
    * They may be old, or hold a later task's work, so nothing built on them is saved.
+   * None after its timeout: the next run of the same key goes on from what it left.
    */
-  bringBack(): void {
+  bringBack(timedOut = false): void {
     const { aside, args, backBefore } = this
     // One this command left as an earlier clean start did may be of a source that is gone.
     const still = backBefore.flatMap(([f, was]) =>
@@ -3110,6 +3116,7 @@ export class OutputGuard {
     this.broughtBack ??= still[0]
     if (aside === undefined) return
     this.aside = undefined
+    if (timedOut) return aside.drop()
     const { run, node } = args
     const root = run.workspaceRoot
     const later = (run.overlapping?.get(node.id) ?? []).map((a) => a.id)
@@ -3122,12 +3129,14 @@ export class OutputGuard {
       for (const f of back.keys()) notePutBack(args, f)
       this.putsBack = true
       // Those a later step's change alone asked for: that step tells whether it can work on them still.
-      const stamps = this.startsAnew
+      // Not with a source gone: that step writes into the page of it too.
+      const byStep = this.startsAnew && !this.sourcesLeft
+      const stamps = byStep
         ? [...this.laterChanged].map((id) => [id, lastStamped(root, id)] as const)
         : []
       const its = new Map<string, ReadonlySet<string>>()
       for (const f of back.keys()) {
-        const ids = stamps.flatMap(([id, s]) => (s.has(f) ? [id] : []))
+        const ids = stamps.flatMap(([id, s]) => (s.has(f) && !this.doubted.has(f) ? [id] : []))
         if (ids.length > 0) its.set(f, new Set(ids))
       }
       handBack(run, its)

@@ -115,17 +115,22 @@ export class FoundOutputs {
       const copy = this.copies.get(f)
       if (copy === undefined) continue
       const dir = path.dirname(f)
-      mkdirSync(dir, { recursive: true })
+      let held = dir
+      while (lstatOrAbsent(held) === undefined) held = path.dirname(held)
       // One the command closed as it ended.
-      const { mode } = statSync(dir)
+      const { mode } = statSync(held)
       const closed = (mode & 0o300) !== 0o300
-      if (closed) chmodSync(dir, (mode & 0o7777) | 0o700)
-      if (copy.link === undefined) layWhole(copy, f)
-      else {
-        symlinkSync(copy.link, f)
-        lutimesSync(f, copy.atime, copy.mtime)
+      if (closed) chmodSync(held, (mode & 0o7777) | 0o700)
+      try {
+        mkdirSync(dir, { recursive: true })
+        if (copy.link === undefined) layWhole(copy, f)
+        else {
+          symlinkSync(copy.link, f)
+          lutimesSync(f, copy.atime, copy.mtime)
+        }
+      } finally {
+        if (closed) chmodSync(held, mode & 0o7777)
       }
-      if (closed) chmodSync(dir, mode & 0o7777)
     }
   }
 

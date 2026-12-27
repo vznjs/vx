@@ -3,7 +3,7 @@
 // `.tsbuildinfo` beside `dist`) takes its pages for done and writes none of them again: `dist`
 // stayed empty. So they are copied aside, and those it leaves out go back.
 
-import { existsSync, readFileSync, type Stats } from 'node:fs'
+import { readFileSync, statSync, type Stats } from 'node:fs'
 import path from 'node:path'
 import { lstatOrAbsent } from '../util/index.js'
 import type { ExecuteArgs } from './execute-task.js'
@@ -17,7 +17,9 @@ function gone(file: string): boolean {
   let st = lstatOrAbsent(at)
   for (; st === undefined; st = lstatOrAbsent(at)) at = path.dirname(at)
   // A folder that is a link to one (`dist` on another disk) is one too.
-  return st.isSymbolicLink() ? existsSync(path.join(at, '.')) : st.isDirectory()
+  return st.isSymbolicLink()
+    ? statSync(at, { throwIfNoEntry: false })?.isDirectory() === true
+    : st.isDirectory()
 }
 
 export class SetAside {
@@ -46,17 +48,22 @@ export class SetAside {
 
   /**
    * After the command: lays back what it did not write again, each with its stat of before. None
-   * where it made more pages anew that had not changed, or any with a source gone: it builds
+   * where it made more pages anew that had not changed (as many, with a source gone): it builds
    * all, and the rest went with their sources.
    */
   bringBack(): ReadonlyMap<string, Stats> {
     const left = [...this.was].filter(([f]) => gone(f))
-    const enough = this.sourceGone ? 0 : left.length
+    const enough = this.sourceGone ? left.length - 1 : left.length
     if (left.length > 0 && this.madeAgain(enough) <= enough)
       this.copies.layAgain(left.map(([f]) => f))
     else left.length = 0
     this.copies.drop()
     return new Map(left)
+  }
+
+  /** Lays nothing back. */
+  drop(): void {
+    this.copies.drop()
   }
 
   /** How many pages lie there as before, but for what later tasks put around them; counted past `enough` no further. */
