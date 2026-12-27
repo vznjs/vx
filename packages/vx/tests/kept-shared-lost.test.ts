@@ -3,7 +3,7 @@
 import { rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
-import { build, start } from './helpers/joined-steps.js'
+import { build, change, start } from './helpers/joined-steps.js'
 import { app, dist, holds, removeEach, root, src, TIMEOUT } from './helpers/kept-shared-dist.js'
 import { vx } from './helpers/vx.js'
 import {
@@ -217,6 +217,30 @@ it(
     expect((await vx(root, ['run', 'packages/app#js'])).code).toBe(1)
     await build('js')
     expect(['x', 'y'].map(holds)).toEqual(['x0', 'y0'])
+  },
+  TIMEOUT,
+)
+
+it.each([true, false])(
+  'a step once cached is not judged by its entry of then, with a source gone since (dist cleaned by hand: %p)',
+  async (byHand) => {
+    // Else the tool takes the page of a deleted source away itself.
+    const gone =
+      'for f in .rec-js/*; do [ -e lib/$(basename $f) ] || rm -f $f dist/$(basename $f); done; '
+    const as = (cached: boolean): string =>
+      step('js', (byHand ? '' : gone) + COMPILE, "'lib/**'", `cache: ${cached}`)
+    await start(as(true))
+    await lib('z', 'z0')
+    await build('js')
+    await change(as(false))
+    await rm(path.join(app, 'lib/z'))
+    if (byHand)
+      for (const d of ['dist', '.rec-js']) await rm(path.join(app, d), { recursive: true })
+    await build('js')
+    expect(dist()).toEqual(['x', 'y'])
+    await lib('x', 'x1')
+    await build('js')
+    expect(dist().map(holds)).toEqual(['x1', 'y0'])
   },
   TIMEOUT,
 )

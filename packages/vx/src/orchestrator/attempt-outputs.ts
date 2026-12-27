@@ -1680,6 +1680,9 @@ export class OutputGuard {
   private fileGone(): boolean {
     const { node, run } = this.args
     if (lastOwnFiles(this.args) !== undefined) return this.partGone()
+    // Its entry is of when it was cached, or of another repository's step: builds since saved none,
+    // and the page of a source deleted since is gone for good.
+    if (node.config.cache !== true) return false
     const [last, ...older] = lastHere(this.args)
     if (last === undefined || !this.partGone()) return false
     const rowsOf = (hash: string): readonly OutputFileRow[] =>

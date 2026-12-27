@@ -1492,7 +1492,8 @@ nothing under). Under `outputs.clean: false` the first attempt cleans
 nothing, so no list is taken: that opt-out keeps this gap. It cleans all
 the same when what lies there is not one run's whole build: part is gone,
 or a file is a later task's and no entry holds it
-(`tests/kept-shared-dist.test.ts`). Of a command that was stopped, crashed
+(`tests/kept-shared-dist.test.ts`). A task that is not cached is not judged
+by an entry of when it was. Of a command that was stopped, crashed
 or killed half way, only what it wrote is set aside (the same inputs go on
 from a stopped one). A file the next passing command leaves out goes back:
 its tool had recorded it as made. Where an input is gone, or holds what an
