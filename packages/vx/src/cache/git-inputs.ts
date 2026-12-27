@@ -100,11 +100,11 @@ function ruleFilesOver(abs: string): { file: string; mark: string }[] {
   }
 }
 
-/** The state of each rule file that can ignore `abs`. */
-const ruleFilesStamp = (abs: string): string =>
-  ruleFilesOver(abs)
-    .map((r) => r.mark)
-    .join('\0')
+/** The state of each rule file that can ignore `abs`, or, of a folder, what it holds. */
+const ruleFilesStamp = (abs: string, isDir = false): string =>
+  [...ruleFilesOver(abs).map((r) => r.mark), ...(isDir ? [markOf(ownRules(abs))] : [])].join('\0')
+
+const ownRules = (dir: string): string => path.join(dir, '.gitignore')
 
 /** `abs`'s name, kind and the rule files there over it: equal for `a/coverage` and `b/coverage`. */
 const byNameKey = (abs: string, isDir: boolean): string =>
@@ -117,11 +117,15 @@ const byNameKey = (abs: string, isDir: boolean): string =>
   ].join('\0')
 
 /** Whether no rule file over `abs` takes a path back (`!`): a rule with no `/` then holds at any depth. */
-function rulesOnlyIgnore(abs: string): boolean {
+const rulesOnlyIgnore = (abs: string): boolean => noneTakesBack(ruleFilesOver(abs))
+
+/** Whether no rule file over `dir`, nor its own, takes a path back: ignored by its contents, it is so whole. */
+export const ignoresAllIn = (dir: string): boolean =>
+  noneTakesBack([...ruleFilesOver(dir), { file: ownRules(dir), mark: markOf(ownRules(dir)) }])
+
+function noneTakesBack(files: readonly { file: string; mark: string }[]): boolean {
   try {
-    return ruleFilesOver(abs).every(
-      (r) => r.mark === '' || !/^!/m.test(readFileSync(r.file, 'utf8')),
-    )
+    return files.every((r) => r.mark === '' || !/^!/m.test(readFileSync(r.file, 'utf8')))
   } catch {
     return false
   }
@@ -872,6 +876,12 @@ export interface ListedAtStart {
   readonly ignored: readonly string[]
 }
 
+interface AskedIgnored {
+  stamp: string
+  ignored: boolean
+  isDir: boolean
+}
+
 export class GitFilesCache extends Map<string, readonly string[]> {
   /**
    * vx's own directories inside the workspace (the run's cache directory),
@@ -1465,7 +1475,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   }
 
   /** Per folder asked about (absolute): the rule files it was asked under, and git's answer. */
-  private readonly askedIgnored = new Map<string, { stamp: string; ignored: boolean }>()
+  private readonly askedIgnored = new Map<string, AskedIgnored>()
 
   private ignoredSet: { of: readonly string[]; set: ReadonlySet<string> } | undefined
   /**
@@ -1493,7 +1503,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   knownIgnored(abs: string): boolean {
     if (this.listedIgnored(abs)) return true
     const known = this.askedIgnored.get(abs)
-    if (known !== undefined) return known.ignored && known.stamp === ruleFilesStamp(abs)
+    if (known !== undefined)
+      return known.ignored && known.stamp === ruleFilesStamp(abs, known.isDir)
     if (this.ignoredNames.size === 0) return false
     const isDir = lstatOrAbsent(abs)?.isDirectory() === true
     return (
@@ -1545,20 +1556,24 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     const asks: { at: string; abs: string; stamp: string; isDir: boolean }[] = []
     for (const rel of rels) {
       const abs = path.join(root, rel)
-      const stamp = ruleFilesStamp(abs)
       const st = lstatOrAbsent(abs)
-      if (st === undefined || this.askedIgnored.get(abs)?.stamp === stamp) continue
+      if (st === undefined) continue
       const isDir = st.isDirectory()
-      asks.push({ at: isDir ? `${rel}/` : rel, abs, stamp, isDir })
+      const stamp = ruleFilesStamp(abs, isDir)
+      if (this.askedIgnored.get(abs)?.stamp === stamp) continue
+      asks.push({ at: rel, abs, stamp, isDir })
     }
     if (asks.length === 0) return
+    // With a `/` git also says yes for a rule on what the folder holds (`gen/*`), which a `!`
+    // may take back in part (`!gen/index.ts`).
     const hit = checkIgnoreSync(
       root,
-      asks.map((a) => a.at),
+      asks.flatMap((a) => (a.isDir ? [a.at, `${a.at}/`] : [a.at])),
     )
     for (const { at, abs, stamp, isDir } of asks) {
       const byRule = hit?.has(at) === true
-      this.askedIgnored.set(abs, { stamp, ignored: byRule || (unlisted && !isDir) })
+      const holds = isDir && !byRule && hit?.has(`${at}/`) === true && ignoresAllIn(abs)
+      this.askedIgnored.set(abs, { stamp, ignored: byRule || holds || (unlisted && !isDir), isDir })
       const rule = byRule ? gitignoreRuleOf(hit!, at) : undefined
       if (rule !== undefined && rulesName(rule, abs, isDir) && rulesOnlyIgnore(abs))
         this.ignoredNames.add(byNameKey(abs, isDir))

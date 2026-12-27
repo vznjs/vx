@@ -121,6 +121,15 @@ const byGitignore = new WeakMap<ReadonlySet<string>, ReadonlySet<string>>()
 export const gitignoreRuleOf = (answer: ReadonlySet<string>, at: string): string | undefined =>
   byGitignore.get(answer)?.has(at) === true ? rulesOf.get(answer)?.get(at) : undefined
 
+/**
+ * Whether `answer` has the folder `at` (`gen/`) ignored by a rule on what it holds (`gen/*`),
+ * not one that names it: git takes no path back from below that one.
+ */
+export function ignoredByContents(answer: ReadonlySet<string>, at: string): boolean {
+  const rule = at.endsWith('/') ? rulesOf.get(answer)?.get(at) : undefined
+  return rule !== undefined && !rule.endsWith('/') && /[*?[]/.test(path.posix.basename(rule))
+}
+
 // `-v`: the rule beside each path, for a probe that stands for a name pattern.
 const CHECK_IGNORE = ['check-ignore', '--stdin', '-z', '-v']
 

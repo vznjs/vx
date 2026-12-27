@@ -21,6 +21,7 @@ import {
 import {
   type CacheLayer,
   freshProbe,
+  ignoresAllIn,
   type GitEnumeration,
   type GitFilesCache,
   namedOutright,
@@ -31,6 +32,7 @@ import {
   braceAlternatives,
   checkIgnore,
   ignoreProbes,
+  ignoredByContents,
   isLiteralPattern,
   lstatOrAbsent,
   normalizeGlob,
@@ -956,11 +958,21 @@ export function askIgnoredOutputs(
     later(files)
     enumeration.resolve(git)
     const { hit, dirs: answered } = await asked
-    files.ignoredOutputs = wholeIgnored(gated.keys(), hit, (g) => {
+    const whole = wholeIgnored(gated.keys(), hit, (g) => {
       const { projectDir, glob } = gated.get(g)!
       const listed = files.get(projectDir)
       return listed === undefined || listed.some((f) => taskGlob(glob).match(f))
     })
+    // `gen/*` with `!gen/index.ts`: a reader takes that one, new in this run or not.
+    files.ignoredOutputs = new Set(
+      [...whole].filter((g) =>
+        (ignoreProbes(g) ?? []).every(
+          (ask) =>
+            !ask.paths.some((p) => ignoredByContents(hit!, p)) ||
+            ignoresAllIn(path.join(workspaceRoot, ask.dir)),
+        ),
+      ),
+    )
     if (hit !== null && answered.length > 0)
       files.answerNewFilesIgnored(answered, (d) => hit.has(freshProbe(d)))
   }

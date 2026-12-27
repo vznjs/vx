@@ -122,6 +122,7 @@ export {
 export {
   GitFilesCache,
   freshProbe,
+  ignoresAllIn,
   gitRefusal,
   repoFacts,
   worktreesUnder,

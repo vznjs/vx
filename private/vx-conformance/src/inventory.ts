@@ -42,6 +42,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'affected-key-deps',
     'affected-linked-inputs',
     'ignored-by-pattern',
+    'gitignore-takes-back',
     'unkeyed-output-ignored',
     'affected-moves',
     'affected-pass-through',

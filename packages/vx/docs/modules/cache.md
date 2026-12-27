@@ -1401,6 +1401,9 @@ export function workspaceFilesReachInto(task: TaskConfig, dir: string): boolean
  *  project-relative, `workspaceFiles` root-relative. */
 export function namedOutright(task: TaskConfig): { files: string[]; workspaceFiles: string[] }
 
+/** Whether no `.gitignore` over `dir`, nor its own, takes a path back (`!`). */
+export const ignoresAllIn: (dir: string) => boolean
+
 /** The entries of `named` (absolute) a git-ignored input can be under, by
  *  the rule a key reads them: git lists nothing at or under one, or
  *  ignores a new file directly in it. `listed` is what git lists, absolute,

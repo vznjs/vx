@@ -305,6 +305,7 @@
   "git-spawns-once.test.ts": 931,
   "git-subdir-workspace.test.ts": 7642,
   "git-trust.test.ts": 7448,
+  "gitignore-takes-back.test.ts": 1500,
   "gitlink-without-git.test.ts": 1432,
   "graph-counts.test.ts": 7,
   "graph-memo-run.test.ts": 9444,
