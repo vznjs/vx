@@ -12,7 +12,7 @@
 
 import { Database } from 'bun:sqlite'
 import { lstatSync } from 'node:fs'
-import { closeDb, joinKeyRows } from '../index-db/index.js'
+import { closeDb } from '../index-db/index.js'
 import { splitTaskId } from '../util/index.js'
 import {
   type CacheEntry,
@@ -170,26 +170,6 @@ export function taskEntryHashes(layer: CacheLayer, taskId: string): string[] {
         .all(project, task) as Array<{ hash: string }>
     ).map((r) => r.hash),
   )
-}
-
-/** What an entry's key folded, each `kind`, name and digest; none where this machine keeps no such rows. */
-export function entryInputs(layer: CacheLayer, hash: string): readonly TaskInputComponent[] {
-  const local = layer instanceof Cache ? layer : (layer as { local?: unknown }).local
-  if (!(local instanceof Cache)) return []
-  const ix = storeIndexOf(local)
-  return guard(ix, () => {
-    const row = ix.db
-      .query(
-        'SELECT components, l.files AS list FROM entry_inputs i LEFT JOIN file_lists l ON l.hash = i.files WHERE entry_hash = ?',
-      )
-      .get(hash) as { components: string; list: Uint8Array | null } | null
-    if (row === null) return []
-    return joinKeyRows(row.components, row.list).map(([kind, name, digest]) => ({
-      kind,
-      name,
-      hash: digest,
-    }))
-  })
 }
 
 /** The command an entry this machine holds was made by, its secrets masked. */

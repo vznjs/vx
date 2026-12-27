@@ -142,14 +142,14 @@ export function noteStamped(root: string, taskId: string, files: ReadonlyMap<str
 
 const overOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.over`
 
-/** Pages of a later task that a step which keeps its outputs writes into where it finds them (a banner). */
-export function lastOver(root: string, taskId: string): ReadonlySet<string> {
-  return new Set(filesOf(root, overOf(root, taskId)).keys())
+/** Whether a step that keeps its outputs wrote into a later task's page where it found one (a banner). */
+export function writesOver(root: string, taskId: string): boolean {
+  return existsSync(overOf(root, taskId))
 }
 
-export function noteOver(root: string, taskId: string, files: readonly string[]): void {
-  if (files.length > 0 || existsSync(overOf(root, taskId)))
-    writeFiles(root, overOf(root, taskId), new Map(files.map((f) => [f, ''])))
+export function noteOver(root: string, taskId: string, over: boolean): void {
+  if (over) writeNote(overOf(root, taskId), [])
+  else rmSync(overOf(root, taskId), { force: true })
 }
 
 const addersOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.adders`
