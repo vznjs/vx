@@ -53,6 +53,7 @@ import {
 } from './attempt-outputs.js'
 import { buildRequest } from './attempt-request.js'
 import { backdateUnsaved } from './input-recheck.js'
+import { dropCut, lacksCut, startsCleanNow } from './kept-notes.js'
 import { bracketLiteralHint, reachedFolders, unicodeFormHint, wholeTreeOf } from './miss-save.js'
 import { type MissRun, type PriorAttempt, TaskSecrets } from './miss-run.js'
 import {
@@ -177,6 +178,8 @@ export async function runAttempts(
       firstQueuedMs ?? 0,
       queuedMs,
     )
+  /** Whether it began anew after a passing attempt (`lacksCut`): no retry, and none counted. */
+  let restarted = false
   for (;;) {
     m.attempt++
     const begun = runTime()
@@ -305,6 +308,18 @@ export async function runAttempts(
       return { outcome }
     }
 
+    const lacks = a.exitCode === 0 && !restarted && policy.keepOutputs ? lacksCut(args) : undefined
+    if (lacks !== undefined) {
+      restarted = true
+      maxAttempts++
+      startsCleanNow(args)
+      log.taskStderr(
+        node,
+        `${stream.nl()}vx: ${node.id} runs again from clean outputs: a stopped run had cut ${relPosix(args.run.workspaceRoot, lacks)} short, and it was not written again\n`,
+      )
+      continue
+    }
+    if (a.exitCode === 0 && policy.keepOutputs) dropCut(args)
     // A known flake gets the one retry its config did not ask for; a
     // timeout always fails, a program that is not there still is not, and a task whose key names nothing (no cache
     // block, or keyed on a keyless upstream) has no record to know it by.
@@ -376,7 +391,7 @@ export async function runAttempts(
   return {
     result: prior.result,
     exitCode: prior.exitCode,
-    attempts: m.attempt,
+    attempts: m.attempt - (restarted ? 1 : 0),
     spentMs,
     queuedMs,
     firstQueuedMs: firstQueuedMs ?? 0,

@@ -115,6 +115,7 @@ import {
   lastOwnFiles,
   noteKept,
   noteWhole,
+  dropCut,
   noteOwnFiles,
   dropMade,
   stillDoubted,
@@ -490,7 +491,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
       ...heldWsRels.map((r) => path.join(args.run.workspaceRoot, r)).filter(wsCleanArgs.committed),
     ]
     // First: it dates a killed run's files back, which would read as a save below.
-    await noteKept(args, hash)
+    await noteKept(args, hash, true)
     // Finer than `identityOf`: a save in the millisecond a file was laid shares its whole-ms ctime.
     const idOf = (abs: string): string | undefined => {
       const st = lstatOrAbsent(abs)
@@ -965,6 +966,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
     stillDoubted(args, (f) => !own.has(f))
   }
   noteWhole(args, hash)
+  if (taskPolicy(args).keepOutputs) dropCut(args)
   return hitOutcome(restore, !skipRestore && anyOutputs)
 }
 

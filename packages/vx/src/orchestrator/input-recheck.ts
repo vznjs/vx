@@ -483,6 +483,40 @@ async function outputsListed(
   }
 }
 
+/** The outputs of `args`'s task written since `sinceMs`; undefined where none can say, or one was removed. */
+export async function outputsWrittenSince(
+  args: ExecuteArgs,
+  outputs: readonly string[],
+  wsOutputs: readonly string[],
+  sinceMs: number,
+): Promise<string[] | undefined> {
+  const files = await outputsListed(args, outputs, wsOutputs)
+  // A disk that keeps whole seconds dates it before.
+  const since = (at: number): boolean =>
+    at >= (at % 1000 === 0 ? Math.floor(sinceMs / 1000) * 1000 : sinceMs)
+  const written = files?.filter((f) => since(lstatOrAbsent(f)?.ctimeMs ?? 0))
+  if (files === undefined || written === undefined) return undefined
+  // A folder that moved with nothing new in it lost a file.
+  const folders = foldersOf(args, files)
+  const grew = new Set(
+    [...written, ...folders]
+      .filter((f) => since(lstatOrAbsent(f)?.birthtimeMs ?? 0))
+      .map((f) => path.dirname(f)),
+  )
+  const lost = [...folders].some((d) => since(lstatOrAbsent(d)?.ctimeMs ?? 0) && !grew.has(d))
+  return lost ? undefined : written
+}
+
+/** The folders `files` lie in, below the project's and the workspace's. */
+function foldersOf({ node, run }: ExecuteArgs, files: readonly string[]): ReadonlySet<string> {
+  const tops = [node.projectDir, run.workspaceRoot]
+  const folders = new Set<string>()
+  for (const f of files)
+    for (let d = path.dirname(f); !tops.includes(d) && !folders.has(d); d = path.dirname(d))
+      folders.add(d)
+  return folders
+}
+
 /** Whether an output of `args`'s task was written or removed after `sinceMs`, or none can say. */
 export async function outputsMovedSince(
   args: ExecuteArgs,
@@ -493,14 +527,11 @@ export async function outputsMovedSince(
   const files = await outputsListed(args, outputs, wsOutputs)
   if (files === undefined || files.length === 0) return true
   // One removed moves the change time of its folder.
-  const at = new Set(files)
-  const tops = [args.node.projectDir, args.run.workspaceRoot]
-  for (const f of files)
-    for (let d = path.dirname(f); !tops.includes(d) && !at.has(d); d = path.dirname(d)) at.add(d)
+  const at = [...files, ...foldersOf(args, files)]
   // On a disk that keeps whole seconds, one of that very second may be later.
   const before = (ctimeMs: number): boolean =>
     ctimeMs < sinceMs || (ctimeMs === sinceMs && ctimeMs % 1000 !== 0)
-  return ![...at].every((f) => before(lstatOrAbsent(f)?.ctimeMs ?? Infinity))
+  return !at.every((f) => before(lstatOrAbsent(f)?.ctimeMs ?? Infinity))
 }
 
 /**

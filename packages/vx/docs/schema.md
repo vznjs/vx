@@ -1944,8 +1944,11 @@ interface TaskOutputs {
   `.tsbuildinfo` still there): the rest is deleted too, or the tool would write
   only half a build.
 - `clean: false` after a build that was stopped (Ctrl-C, a timeout): the next
-  run of the same inputs goes on from what it left, any other starts clean.
-- `clean: false` after a command that crashed (another signal) starts clean.
+  run of the same inputs goes on from what it left.
+- With other inputs, or after a crash or a killed vx, what that build wrote is
+  removed. The rest of the last whole build stays.
+- If the command does not write a removed file again, it runs once more from
+  clean outputs.
 - `clean: false` over a file another run of this task did not leave (a later
   task's, a restore's) starts clean too.
 - `clean: false` on several tasks that fill one folder: each finds what the
