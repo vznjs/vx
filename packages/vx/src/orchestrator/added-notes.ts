@@ -98,6 +98,48 @@ function writeFiles(root: string, note: string, files: ReadonlyMap<string, strin
   writeNote(note, [JSON.stringify(rows)])
 }
 
+const tookOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.took`
+
+const folderId = (abs: string): string | undefined => {
+  const st = lstatOrAbsent(path.dirname(abs))
+  return st === undefined ? undefined : `${st.ino}:${st.birthtimeMs}`
+}
+
+/**
+ * The files of an uncached task above that this one removed in an earlier run here, gone
+ * still: the tool that made them may not write them again, so a run that finds nothing to
+ * remove tells nothing. Not where their folder was deleted since: all is made anew.
+ */
+export function lastTook(root: string, taskId: string): ReadonlyMap<string, string> {
+  const took = filesOf(root, tookOf(root, taskId))
+  return new Map(
+    [...took].filter(([f, id]) => lstatOrAbsent(f) === undefined && folderId(f) === id),
+  )
+}
+
+export function noteTook(root: string, taskId: string, files: readonly string[]): void {
+  const before = lastTook(root, taskId)
+  if (files.length === 0 && before.size === 0 && !existsSync(tookOf(root, taskId))) return
+  const took = new Map(before)
+  for (const f of files) took.set(f, folderId(f) ?? '')
+  writeFiles(root, tookOf(root, taskId), took)
+}
+
+const stampedOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.stamped`
+
+/**
+ * The files its last run here found and wrote again (a stamp on another's page), each as it
+ * left it: a run that saves nothing (`--no-cache`) leaves no entry that says so.
+ */
+export function lastStamped(root: string, taskId: string): ReadonlyMap<string, string> {
+  return filesOf(root, stampedOf(root, taskId))
+}
+
+export function noteStamped(root: string, taskId: string, files: ReadonlyMap<string, string>) {
+  if (files.size > 0 || existsSync(stampedOf(root, taskId)))
+    writeFiles(root, stampedOf(root, taskId), files)
+}
+
 const addersOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.adders`
 
 /** A task that added to another's outputs here. */
@@ -168,6 +210,10 @@ export function laidBeside(root: string, taskId: string, step: string): Readonly
   const rows = besideRows(root, taskId).filter(([, steps]) => steps.includes(step))
   return new Set(rows.map(([hash]) => hash))
 }
+
+/** The entry of `taskId` saved or laid here last, of those it shared its outputs with others in. */
+export const laidLast = (root: string, taskId: string): string | undefined =>
+  besideRows(root, taskId).at(-1)?.[0]
 
 export function noteLaidBeside({ node, run }: BesideArgs, hash: string): void {
   const later = run.overlapping?.get(node.id) ?? []

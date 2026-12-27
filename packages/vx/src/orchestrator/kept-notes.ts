@@ -57,20 +57,26 @@ const askedOf = new WeakMap<object, Map<string, Set<string>>>()
  * That the next run of `up`, which this run built, starts clean, as `args`'s task asks, or no
  * longer does. A note that stands for another reason (a killed run) stays.
  */
-export function noteStartsClean(args: ExecuteArgs, up: TaskNode, clean: boolean): void {
+export function noteStartsClean(
+  args: ExecuteArgs,
+  up: TaskNode,
+  clean: boolean,
+  why: 'hit' | 'took' = 'hit',
+): void {
+  const by = `${why} ${args.node.id}`
   const file = fileOf({ ...args, node: up })
   let askedBy = askedOf.get(args.run)
   if (askedBy === undefined) askedOf.set(args.run, (askedBy = new Map()))
   const asked = askedBy.get(file)
   if (!clean) {
-    if (asked?.delete(args.node.id) !== true || asked.size > 0) return
+    if (asked?.delete(by) !== true || asked.size > 0) return
     askedBy.delete(file)
     rmNote(file)
     return
   }
   const notes = args.run.keyedTasks && notesOf.get(args.run.keyedTasks)
   if (asked === undefined && notes?.written.delete(file) !== true && existsSync(file)) return
-  askedBy.set(file, (asked ?? new Set()).add(args.node.id))
+  askedBy.set(file, (asked ?? new Set()).add(by))
   writeNote(file, [onSourceDisk(Date.now()), ''])
 }
 
