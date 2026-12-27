@@ -1720,6 +1720,9 @@ A later task may write into a page of a cached one before it (a banner), which
 that one then leaves alone. The entry takes the page from the entry before, so
 the banner is not in it. Where nothing tells, that build is not saved.
 
+Nor is a build saved where a page holds the work of a task that is no longer
+in the config. The next one starts clean.
+
 Nor is a task saved that puts its text under its own of the build before, as a
 banner with a new version does behind an uncached `clean: false` upstream. The
 next build starts clean.

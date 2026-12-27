@@ -30,7 +30,8 @@ it.each([true, false])(
     const joined = js(`${compile}; ${stamp}`, true)
     await change(clears ? joined.replace(', clean: false', '') : joined)
     await lib('y', 'y1')
-    await build('js')
+    // The first build says that the pages hold the work of a step that is gone.
+    for (let i = 0; i < 2; i++) await build('js')
     await change(two)
     expect(await build('gz')).toContain('1 not saved')
     for (let i = 0; i < 2; i++) {
@@ -169,7 +170,8 @@ it(
     for (let i = 0; i < 2; i++) await build('gz')
     await change(js(`${COPY}; ${stampOf('made')}`, true))
     await lib('y', 'y1')
-    await build('js')
+    // The first build says that the pages hold the work of a step that is gone.
+    for (let i = 0; i < 2; i++) await build('js')
     await change(two)
     expect(await build('gz')).toContain('not saved')
   },

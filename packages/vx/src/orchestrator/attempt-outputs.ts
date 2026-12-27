@@ -2305,6 +2305,7 @@ export class OutputGuard {
       this.forHit?.left === true ||
       this.over.size > 0 ||
       (this.onTop ?? this.carried) !== undefined ||
+      this.holdsGone ||
       // Nothing tells whose one of them is, maybe of a source that is gone: till they are deleted.
       this.anyones !== undefined ||
       this.unsure !== undefined
@@ -3022,6 +3023,12 @@ export class OutputGuard {
     const { node, run } = args
     if (!isLocalExecutor(args.executor)) return undefined
     const later = run.overlapping?.get(node.id) ?? []
+    const outside = await this.stampedByGone(own, later)
+    if (outside !== undefined) {
+      // No later task writes it again in this run: what reads it finds that work.
+      this.holdsGone = true
+      return this.notAsLeft(outside)
+    }
     const stamps = later.map((a) => lastStamped(run.workspaceRoot, a.id)).filter((s) => s.size > 0)
     if (stamps.length === 0) return undefined
     const left = leftAsFound(args)
@@ -3051,6 +3058,45 @@ export class OutputGuard {
     }
     return { at, drop: laid.drop }
   }
+
+  /**
+   * One of the files `own` saves that holds the work of a task no longer in the config. That one may
+   * be gone, or joined into this one, which then left it as done: nothing tells, so a build from
+   * nothing has to.
+   */
+  private async stampedByGone(
+    own: OwnOutputs,
+    later: readonly TaskNode[],
+  ): Promise<string | undefined> {
+    const { run, node } = this.args
+    const root = run.workspaceRoot
+    const gone = lastAdders(run, root, node.id)
+      .filter((a) => !later.some((l) => l.id === a.id))
+      .map((a) => ({ id: a.id, stamps: lastStamped(root, a.id), made: lastAdded(root, a.id) }))
+      .filter((a) => a.stamps.size > 0)
+    if (gone.length === 0) return undefined
+    const files = [
+      ...(own.ownOutputFiles ?? (await this.outputsNow())),
+      ...(own.ownWsOutputFiles ?? (await this.wsOutputsNow())),
+    ]
+    const startedMs = onSourceDisk(run.runStartedAtMs)
+    let page: string | undefined
+    for (const { id, stamps, made } of gone) {
+      const still = new Map(stamps)
+      for (const f of files) {
+        const [was, st] = [stamps.get(f), made.has(f) ? undefined : heldStat(f)]
+        if (was === undefined || st === undefined) continue
+        if (!sameAdded(was, f, st) && !holdsBytesOf(was, f)) continue
+        // Made in this run with the very same bytes: this task does that one's work now.
+        if (st.ctimeMs >= startedMs) still.delete(f)
+        else page ??= f
+      }
+      if (still.size < stamps.size) noteStamped(root, id, still)
+    }
+    return page
+  }
+
+  private holdsGone = false
 
   private notAsLeft(page: string): false {
     const { node } = this.args
@@ -3325,6 +3371,18 @@ export class OutputGuard {
       if (this.onTop !== undefined) {
         warnOf(this.args.log)(
           `[vx] ${this.args.node.id}: ${this.wroteOnTop(this.onTop)}, and nothing built on it is saved: the next build starts clean`,
+        )
+        return false
+      }
+      const { node, run } = this.args
+      const gone = isLocalExecutor(this.args.executor)
+        ? await this.stampedByGone({}, run.overlapping?.get(node.id) ?? [])
+        : undefined
+      if (gone !== undefined) {
+        if (this.policy.keepOutputs) noteStartsClean(this.args, node, true)
+        if (this.policy.additive) this.startAboveClean()
+        warnOf(this.args.log)(
+          `[vx] ${node.id}: ${this.holdsLater(gone)}, and nothing built on it is saved`,
         )
         return false
       }

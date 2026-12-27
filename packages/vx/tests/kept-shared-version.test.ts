@@ -2,7 +2,7 @@
 import { readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
-import { build, js, lib, start } from './helpers/joined-steps.js'
+import { build, change, js, lib, start } from './helpers/joined-steps.js'
 import { app, removeEach, root, TIMEOUT } from './helpers/kept-shared-dist.js'
 import { vx } from './helpers/vx.js'
 
@@ -228,6 +228,39 @@ it.each([
     await elsewhere()
     await build('app')
     expect(await out()).toBe('x1 v2 y0 v2')
+  },
+  TIMEOUT,
+)
+
+it.each([
+  ['', true],
+  ['a licence step stays, ', true],
+  ['', false],
+])(
+  'the banner of a step no longer in the config is in no entry (%scompiler cached: %p)',
+  async (more, cached) => {
+    const first = more === '' ? compiler(cached) : `${compiler(cached)}, ${licence}`
+    const on = more === '' ? 'js' : 'mid'
+    const pack = (after: string): string =>
+      `app: { dependsOn: ['${after}'], exec: { command: 'mkdir -p out; cat dist/? > out/all' },
+      inputs: { files: [] }, outputs: { files: ['out/**'] }, cache: true }`
+    await start(`${first}, ${banner(on)}, ${pack('last')}`)
+    await put('version', 'v1')
+    await build('app')
+    // Not in the run alone is not gone.
+    await lib('x', 'x1')
+    expect(await build(on)).not.toContain('not saved')
+    await build('app')
+    await change(`${first}, ${pack(on)}`)
+    await lib('x', 'x2')
+    expect(await build('app')).toContain('holds what a later task wrote into it')
+    expect(await build('app')).not.toContain('not saved')
+    const top = more === '' ? '' : 'licence '
+    expect(await pages()).toEqual([`${top}x2`, `${top}y0`])
+    for (const d of ['dist', 'rec', 'out']) await rm(path.join(app, d), { recursive: true })
+    await build('app')
+    expect(await readFile(path.join(app, 'out/all'), 'utf8')).not.toContain('v1')
+    expect(await pages()).toEqual([`${top}x2`, `${top}y0`])
   },
   TIMEOUT,
 )

@@ -1749,10 +1749,15 @@ export function takesFromAbove(args: ExecuteArgs, hash: string, hit: CacheEntry)
 /** Whether a later task wrote again what this one left as `was` tells: by what that one noted of it. */
 export function lateStamp({ node, run }: ExecuteArgs, f: string, was: string): boolean {
   if (heldStat(f) === undefined || holdsBytesOf(was, f)) return false
-  return (run.overlapping?.get(node.id) ?? []).some((a) => {
-    const theirs = lastStamped(run.workspaceRoot, a.id).get(f)
+  const wrote = ({ id }: { readonly id: string }): boolean => {
+    const theirs = lastStamped(run.workspaceRoot, id).get(f)
     return theirs !== undefined && holdsBytesOf(theirs, f)
-  })
+  }
+  return (
+    (run.overlapping?.get(node.id) ?? []).some(wrote) ||
+    // One no longer in the config too.
+    lastAdders(run, run.workspaceRoot, node.id).some(wrote)
+  )
 }
 
 /** Whether a task that ran here this run found a file as `was` (an `addedAs`) tells, and wrote it. */
