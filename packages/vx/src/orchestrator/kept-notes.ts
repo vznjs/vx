@@ -8,7 +8,15 @@
 // wrote is set aside. The next command that passes makes it again, or its tool
 // recorded it as made: then it goes back, or the command starts clean.
 
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
+import {
+  copyFileSync,
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+} from 'node:fs'
 import path from 'node:path'
 import { committedFiles } from '../cache/index.js'
 import { fsClockNow, onSourceDisk, runClockDir } from '../memo/index.js'
@@ -35,6 +43,10 @@ interface RunNotes {
   readonly half: Set<string>
   /** By note, when the first of the stopped runs began that this one goes on from. */
   readonly since: Map<string, number>
+  /** By note, how many tasks that add to that task's outputs are at work. */
+  readonly later: Map<string, number>
+  /** By note, the key its task ran or was restored under. */
+  readonly keys: Map<string, string>
 }
 const notesOf = new WeakMap<object, RunNotes>()
 
@@ -44,11 +56,21 @@ const fileOf = (args: ExecuteArgs): string => noteOf(args.run.workspaceRoot, arg
 export async function noteKept(args: ExecuteArgs, hash: string, hit = false): Promise<void> {
   const policy = taskPolicy(args)
   const run = args.run.keyedTasks
+  noteLater(args, 1)
   if (!policy.keepOutputs || run === undefined) return
   const file = fileOf(args)
   let notes = notesOf.get(run)
   if (notes === undefined)
-    notesOf.set(run, (notes = { written: new Set(), half: new Set(), since: new Map() }))
+    notesOf.set(
+      run,
+      (notes = {
+        written: new Set(),
+        half: new Set(),
+        since: new Map(),
+        later: new Map(),
+        keys: new Map(),
+      }),
+    )
   if (notes.written.has(file)) return
   const [sinceMs, key, stopped, endedAt] = readNote(file)
   if (Number.isFinite(sinceMs)) {
@@ -73,8 +95,35 @@ export async function noteKept(args: ExecuteArgs, hash: string, hit = false): Pr
   notes.written.add(file)
   // The run's start: the key was taken before this, and an edit since then is not in it.
   // With no key, one that is killed before its clean leaves that to the next run.
-  writeNote(file, [startOf(args), notes.half.has(args.node.id) ? '' : hash])
+  if (!hit) lookAtBack(args)
+  const word = notes.half.has(args.node.id) ? '' : hash
+  notes.keys.set(file, word)
+  writeNote(file, [startOf(args), word])
 }
+
+/**
+ * A task that adds to others' outputs begins (1) or is done (-1): a vx killed in between may
+ * have left a file of theirs half way that is none of their own runs'.
+ */
+export function noteLater(args: ExecuteArgs, by: 1 | -1): void {
+  const above = args.node.addsToOutputsOf ?? []
+  const notes = args.run.keyedTasks && notesOf.get(args.run.keyedTasks)
+  if (above.length === 0 || notes === undefined) return
+  for (const id of above) {
+    const file = noteOf(args.run.workspaceRoot, id)
+    if (!notes.written.has(file)) continue
+    const at = notes.later.get(file) ?? 0
+    // Restored without a word of its start.
+    if (at + by < 0) continue
+    notes.later.set(file, at + by)
+    const start = [onSourceDisk(args.run.runStartedAtMs), notes.keys.get(file) ?? '']
+    if (at === 0) writeNote(file, [...start, 'later'])
+    else if (at + by === 0) writeNote(file, [...start, 'ended', endedNow(args)])
+  }
+}
+
+const endedNow = (args: ExecuteArgs): number =>
+  fsClockNow(runClockDir(args.run.cacheDir, args.run.workspaceRoot))
 
 function startOf(args: ExecuteArgs): number {
   const notes = args.run.keyedTasks && notesOf.get(args.run.keyedTasks)
@@ -108,8 +157,8 @@ async function cutOff(
 ): Promise<boolean> {
   const { node, run } = args
   if (!key || (node.addsToOutputsOf?.length ?? 0) > 0) return false
-  // Killed, vx may have been in the middle of a later task's writes there.
-  if (stopped !== 'stopped' && (node.outputsAddedToBy?.length ?? 0) > 0) return false
+  // Killed in the middle of a later task's writes there.
+  if (stopped === 'later') return false
   const { outputs, wsOutputs } = taskPolicy(args)
   // Git's own go back by a clean start.
   const git = [node.projectDir, run.workspaceRoot].map((at) =>
@@ -212,6 +261,106 @@ export function lacksCut(args: ExecuteArgs): string | undefined {
 export function dropCut(args: ExecuteArgs): void {
   if (lastCut(args).length === 0) return
   rmNote(cutOf(args))
+  if (!asides.has(args)) rmNote(asideDir(args))
+}
+
+/** What a task's clean second run may leave out: the files a stopped run wrote, and all that lie there. */
+const asides = new WeakMap<ExecuteArgs, { lacks: readonly string[]; all: readonly string[] }>()
+
+/** Before that run: `lie` beside the files `cutOff` set aside. */
+export function noteAside(args: ExecuteArgs, lie: readonly string[]): void {
+  const lacks = lastCut(args).filter((f) => lstatOrAbsent(f) === undefined)
+  const root = args.run.workspaceRoot
+  try {
+    mkdirSync(asideDir(args), { recursive: true })
+    for (const f of lie) {
+      const at = asideOf(args, path.relative(root, f))
+      rmSync(at, { force: true })
+      try {
+        linkSync(f, at)
+      } catch {
+        // A disk without hard links.
+        copyFileSync(f, at)
+      }
+    }
+  } catch {
+    return
+  }
+  asides.set(args, { lacks, all: [...new Set([...lacks, ...lie])] })
+}
+
+const backOf = (args: ExecuteArgs): string => `${fileOf(args)}.back`
+
+/** The file of a stopped run that lies there since a clean second run left it out too, not written again. */
+const cameBack = new WeakMap<ExecuteArgs, string>()
+export const cameBackOf = (args: ExecuteArgs): string | undefined => cameBack.get(args)
+
+/** Those of earlier runs, by change time before this one's command. */
+const backBefore = new WeakMap<ExecuteArgs, ReadonlyMap<string, number | undefined>>()
+
+function lookAtBack(args: ExecuteArgs): void {
+  const { run } = args
+  if (!anyNote(run, run.workspaceRoot, '.back')) return
+  try {
+    const rels = JSON.parse(readFileSync(backOf(args), 'utf8')) as string[]
+    const files = rels.map((r) => path.join(run.workspaceRoot, r))
+    backBefore.set(args, new Map(files.map((f) => [f, lstatOrAbsent(f)?.ctimeMs])))
+  } catch {
+    // None of this task.
+  }
+}
+
+/** After the command: those it wrote again, or took away, are its own work. */
+function settleBack(args: ExecuteArgs, more: readonly string[]): void {
+  const before = backBefore.get(args)
+  if (before === undefined && more.length === 0) return
+  const still = [...(before ?? [])].flatMap(([f, at]) =>
+    at !== undefined && lstatOrAbsent(f)?.ctimeMs === at ? [f] : [],
+  )
+  const files = [...new Set([...still, ...more])]
+  if (files.length === 0) {
+    cameBack.delete(args)
+    rmNote(backOf(args))
+    return
+  }
+  cameBack.set(args, files[0]!)
+  const rels = files.map((f) => path.relative(args.run.workspaceRoot, f))
+  writeNote(backOf(args), [JSON.stringify(rels)])
+}
+
+/** An entry lies there whole. */
+export function dropBack(args: ExecuteArgs): void {
+  if (anyNote(args.run, args.run.workspaceRoot, '.back')) rmNote(backOf(args))
+}
+
+export const cameBackWhy = (args: ExecuteArgs, abs: string): string =>
+  `${path.relative(args.run.workspaceRoot, abs)} is of a run that was stopped, and a build from clean outputs did not write it: delete the outputs, with any record their tools keep of them, to save`
+
+export const cameBackLine = (args: ExecuteArgs, abs: string): string =>
+  `[vx] ${args.node.id}: ${cameBackWhy(args, abs)} — the result stands, but nothing built on it is saved`
+
+/**
+ * After a command here. Where a clean second run wrote nothing at all, its tool goes by a record
+ * the clean does not reach: what lay there goes back, or the folder would stay empty.
+ */
+export function putAsideBack(args: ExecuteArgs): void {
+  const aside = asides.get(args)
+  const gone = (f: string): boolean => lstatOrAbsent(f) === undefined
+  const nothing = aside?.all.every(gone) === true
+  for (const f of nothing ? aside!.all : [])
+    try {
+      mkdirSync(path.dirname(f), { recursive: true })
+      renameSync(asideOf(args, path.relative(args.run.workspaceRoot, f)), f)
+    } catch {
+      // No copy of it: it stays out, as the command left it.
+    }
+  const back = nothing ? [...(backBefore.get(args)?.keys() ?? []), ...aside!.lacks] : []
+  settleBack(
+    args,
+    back.filter((f) => !gone(f)),
+  )
+  if (aside === undefined) return
+  asides.delete(args)
   rmNote(asideDir(args))
 }
 
@@ -241,9 +390,10 @@ export function noteRan(args: ExecuteArgs, hash: string, passed: boolean): void 
 /**
  * After a command under `hash` passed: lays again what it left out of the files a stopped run had
  * cut, which its tool then recorded as made from what that run read. Not where the record may tell
- * of another run: an input holds what one of those read there, or is gone. False: nothing was laid.
+ * of another run: an input holds what one of those read there, or one it had read
+ * anew is gone. False: nothing was laid.
  */
-export async function putCutBack(args: ExecuteArgs, hash: string, now: KeyRows): Promise<boolean> {
+export function putCutBack(args: ExecuteArgs, hash: string, now: KeyRows): boolean {
   const root = args.run.workspaceRoot
   const { by = {}, emptied = [] } = cutNote(args) ?? {}
   const lacks = lastCut(args)
@@ -260,7 +410,10 @@ export async function putCutBack(args: ExecuteArgs, hash: string, now: KeyRows):
     const read = holds.get(key)
     if (read === undefined) return false
     const others = [...holds].filter(([k]) => k !== key).map(([, r]) => r)
-    if ([...read.keys()].some((id) => !is.has(id))) return false
+    // One gone that every run had read alike left its page as it was, unless another's edit touched it.
+    const alike = (id: string): boolean =>
+      others.length > 0 && others.every((r) => r.get(id) === read.get(id))
+    if ([...read.keys()].some((id) => !is.has(id) && !alike(id))) return false
     for (const [id, h] of is) {
       const was = read.get(id)
       if (was === h) continue
@@ -345,6 +498,7 @@ export function noteMixed(args: ExecuteArgs): void {
 
 /** A keeper's command ended: one that did not end by itself leaves its note to the next run. */
 export function keepNote(args: ExecuteArgs, hash: string, out: TaskOutcome): void {
+  noteLater(args, -1)
   if (ended.has(args)) noteEnded(args)
   const stopped =
     out.status === 'aborted' || out.timedOut === true || STOPPED.has(out.exitCode ?? 0)
@@ -377,18 +531,14 @@ export function keepNote(args: ExecuteArgs, hash: string, out: TaskOutcome): voi
   if (stopped) writeNote(file, [startOf(args), hash, 'stopped'])
 }
 
-/**
- * A keeper's files lie there whole: a vx killed later in the run leaves nothing half way,
- * unless a later task was writing there too.
- */
+/** A keeper's files lie there whole: a vx killed later in the run leaves nothing half way (`noteLater`). */
 export function noteWhole(args: ExecuteArgs, hash: string): void {
   const written = args.run.keyedTasks && notesOf.get(args.run.keyedTasks)?.written
-  if (written === undefined || (args.node.outputsAddedToBy?.length ?? 0) > 0) return
+  if (written === undefined) return
   if (!taskPolicy(args).keepOutputs) return
   const file = fileOf(args)
   if (!written.has(file)) return
-  const endedAt = fsClockNow(runClockDir(args.run.cacheDir, args.run.workspaceRoot))
-  writeNote(file, [onSourceDisk(args.run.runStartedAtMs), hash, 'ended', endedAt])
+  writeNote(file, [onSourceDisk(args.run.runStartedAtMs), hash, 'ended', endedNow(args)])
 }
 
 const endOf = (args: ExecuteArgs): string => `${fileOf(args)}.end`

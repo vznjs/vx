@@ -47,13 +47,14 @@ import {
   missingOutputs,
   nestedOutputMatches,
   outputsStep,
+  setAside,
   specialOutputs,
   unsavedOutputMatches,
   writtenUnderGrants,
 } from './attempt-outputs.js'
 import { buildRequest } from './attempt-request.js'
 import { backdateUnsaved } from './input-recheck.js'
-import { dropCut, lacksCut, putCutBack, startsCleanNow } from './kept-notes.js'
+import { dropCut, lacksCut, putAsideBack, putCutBack, startsCleanNow } from './kept-notes.js'
 import { bracketLiteralHint, reachedFolders, unicodeFormHint, wholeTreeOf } from './miss-save.js'
 import { type MissRun, type PriorAttempt, TaskSecrets } from './miss-run.js'
 import {
@@ -320,6 +321,7 @@ export async function runAttempts(
       if (args.run.failFast?.aborted === true) return notBegun()
       restarted = true
       maxAttempts++
+      await setAside(args)
       startsCleanNow(args)
       log.taskStderr(
         node,
@@ -609,6 +611,7 @@ async function runAttempt(
       throw err
     })
     .finally(() => {
+      if (policy.keepOutputs && isLocalExecutor(args.executor)) putAsideBack(args)
       closeWindow()
       // From elsewhere, files land after the command is over (`runMiss`).
       if (!refused && isLocalExecutor(args.executor)) m.guard.writing(false)

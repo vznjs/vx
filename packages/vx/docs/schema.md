@@ -1951,6 +1951,8 @@ interface TaskOutputs {
   the tool had recorded it as made.
 - Where an input is gone, or holds what an earlier run read, the command runs
   once more from clean outputs instead.
+- If that run writes nothing, the tool keeps a record outside `outputs`. All
+  files go back, and nothing is saved until the tool writes the stopped ones.
 - `clean: false` over a file another run of this task did not leave (a later
   task's, a restore's) starts clean too.
 - `clean: false` on several tasks that fill one folder: each finds what the

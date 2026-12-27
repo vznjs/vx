@@ -11,7 +11,7 @@
 //   outcome   miss-outcome.ts    what it all adds up to
 
 import { noteElsewhere, noteLaidBeside, noteStampedKey } from './added-notes.js'
-import { keepNote, noteEnded, noteKept } from './kept-notes.js'
+import { cameBackLine, cameBackOf, keepNote, noteEnded, noteKept } from './kept-notes.js'
 import { tagged } from '../ui/index.js'
 import path from 'node:path'
 import { bothClocksNow, fsClockNow, runClockDir, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
@@ -528,6 +528,11 @@ async function runMiss(
   }
   if (unsavedFrom !== undefined && ran.exitCode === 0)
     await uncachedInputHeld(m, ran.result, unsavedFacts?.described, unsavedFrom, check)
+  const cameBack = policy.save ? undefined : cameBackOf(args)
+  if (cameBack !== undefined && ran.exitCode === 0) {
+    check.unkeyed = true
+    warnOf(args.log)(cameBackLine(args, cameBack))
+  }
   // Swept once its files are here; a landing that never came lays nothing.
   const sweep = async (): Promise<void> => {
     if (!sweeps || sweepsTrailing) return

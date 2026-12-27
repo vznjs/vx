@@ -214,10 +214,15 @@ import {
   noteDoubted,
   stillDoubted,
   doubtedOwn,
+  cameBackOf,
+  cameBackWhy,
+  noteAside,
   takenMadeGood,
   tookFiles,
 } from './kept-notes.js'
 import { IndexWatch } from './index-watch.js'
+import { outputsListed } from './input-recheck.js'
+import { taskPolicy } from './task-policy.js'
 import { bracketLiteralHint } from './miss-save.js'
 import {
   heldBlobs,
@@ -2258,6 +2263,7 @@ export class OutputGuard {
   /** Whether the pass is not what its key names, or the files on disk make: an edit was made or put back beside it. */
   get editedMeanwhile(): boolean {
     return (
+      cameBackOf(this.args) !== undefined ||
       this.edited !== undefined ||
       this.late !== undefined ||
       this.deleted !== undefined ||
@@ -2986,6 +2992,8 @@ export class OutputGuard {
       return this.unsaved(
         `${relPosix(this.args.run.workspaceRoot, this.deleted)}, a committed output, was deleted before it ran, and it no longer writes it: it stays deleted`,
       )
+    const cameBack = cameBackOf(this.args)
+    if (cameBack !== undefined) return this.unsaved(cameBackWhy(this.args, cameBack))
     const lying = this.leftLying()
     if (lying !== undefined)
       return this.unsaved(
@@ -4124,4 +4132,16 @@ function uncommittedPages(run: ExecuteArgs['run']): (dir: string, abs: string) =
     }
     return held
   }
+}
+
+/** Before the clean second run of a command that left out a cut file: a copy of what the clean takes. */
+export async function setAside(args: ExecuteArgs): Promise<void> {
+  const { outputs, wsOutputs } = taskPolicy(args)
+  const theirs = heldByAdders(args)
+  const left = leftForAdders(args)
+  const own = lastOwnFiles(args) ?? lastMade(args.run.workspaceRoot, args.node.id)?.made
+  const lie = ((await outputsListed(args, outputs, wsOutputs)) ?? []).filter(
+    (f) => own?.has(f) === true || (theirs?.(f) !== true && !left(f)),
+  )
+  noteAside(args, lie)
 }

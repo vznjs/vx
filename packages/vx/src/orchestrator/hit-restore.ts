@@ -114,9 +114,11 @@ import {
   doubtedOwn,
   lastOwnFiles,
   noteKept,
+  noteLater,
   noteRan,
   noteWhole,
   dropCut,
+  dropBack,
   noteOwnFiles,
   dropMade,
   stillDoubted,
@@ -967,8 +969,12 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
     const own = new Set(laid)
     stillDoubted(args, (f) => !own.has(f))
   }
+  noteLater(args, -1)
   noteWhole(args, hash)
-  if (taskPolicy(args).keepOutputs) dropCut(args)
+  if (taskPolicy(args).keepOutputs) {
+    dropCut(args)
+    dropBack(args)
+  }
   return hitOutcome(restore, !skipRestore && anyOutputs)
 }
 

@@ -1493,7 +1493,9 @@ or killed half way, only what it wrote is set aside (the same inputs go on
 from a stopped one). A file the next passing command leaves out goes back:
 its tool had recorded it as made. Where an input is gone, or holds what an
 earlier run read, the command runs once more from clean outputs instead
-(`tests/kept-shared-lost.test.ts`).
+(`tests/kept-shared-lost.test.ts`). Where that run writes nothing at all, its
+tool goes by a record outside the outputs: all files go back, "not saved"
+until it writes the stopped ones (`tests/kept-stopped-recorded.test.ts`).
 A committed file under `outputs.workspaceFiles` is keyed the same way, by
 its index OID beside the task's inputs, and `--affected` selects the task
 for an edit to one: left out until v57, a hit wrote the saved bytes over
