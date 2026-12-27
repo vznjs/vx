@@ -26,6 +26,49 @@ export interface OwnPart {
   readonly apart?: string
 }
 
+/**
+ * What the tasks above `node` that fill no folder with it go by, told before any of them ran: a
+ * file they make (a version) lies there as before when the first step starts. Each one's key where
+ * the run knew it, else its own inputs and what is above it.
+ */
+async function aboveRows(args: ExecuteArgs, at: ComputeHashArgs): Promise<Record<string, string>> {
+  const { run } = args
+  const rows: Record<string, string> = {}
+  const skip = new Set([at.node.id, ...(at.node.addsToOutputsOf ?? [])])
+  const ids = [...at.node.deps]
+  for (let id = ids.pop(); id !== undefined; id = ids.pop()) {
+    if (skip.has(id)) continue
+    skip.add(id)
+    const up = run.laterWriters?.node(id)
+    if (up === undefined) continue
+    const { exec, inputs } = up.config
+    // The key of one that names no inputs says nothing of what it reads.
+    const key = exec !== undefined && inputs === undefined ? undefined : run.keyAhead?.(id)
+    if (key !== undefined) {
+      rows[`above ${id}`] = key
+      continue
+    }
+    ids.push(...up.deps)
+    if (exec === undefined) continue
+    const own: TaskInputComponent[] = []
+    await describeTaskInputs({
+      ...at,
+      // Of its own, as in `ownPartAhead`.
+      node: { ...up },
+      upstream: [],
+      nestedProjectDirs: [...(run.nestedDirsOf?.(up.projectDir) ?? args.nestedProjectDirs)],
+      hashCache: at.hashCache === undefined ? undefined : forkHashCache(at.hashCache),
+      probesAfterWrites: run.probesAfterWrites,
+      captureInto: own,
+    })
+    const told = own.filter((r) => r.kind !== 'upstream' && r.kind !== 'format')
+    rows[`above ${id}`] = Bun.hash
+      .xxHash3(told.map((r) => `${r.kind} ${r.name} ${r.hash}`).join('\n'))
+      .toString(16)
+  }
+  return rows
+}
+
 const fileOf = (root: string, id: string): string => `${noteOf(root, id)}.ownpart`
 
 function lastOwnPart(root: string, id: string): OwnPart | undefined {
@@ -57,7 +100,10 @@ async function ownPartOf(args: ExecuteArgs, hashArgs: ComputeHashArgs): Promise<
   const apart = rows.filter((r) => r.kind === 'upstream' && !addsToOutputsOf.includes(r.name))
   return {
     key: hash,
-    rows: Object.fromEntries(own.map((r) => [`${r.kind} ${r.name}`, r.hash])),
+    rows: {
+      ...Object.fromEntries(own.map((r) => [`${r.kind} ${r.name}`, r.hash])),
+      ...(await aboveRows(args, hashArgs)),
+    },
     apart: apart.map((r) => `${r.name} ${r.hash}`).join('\n'),
   }
 }
@@ -69,17 +115,26 @@ export function onlyPagesSince(args: ExecuteArgs, now: OwnPart | undefined): str
   return same ? was?.key : undefined
 }
 
-/** An uncached keeper later steps work on (`sourcesLeft`). */
+/** An uncached keeper later steps work on (`sourcesSince`). */
 function workedOn({ node, run }: ExecuteArgs): boolean {
   const kept = node.config.cache !== true && keepsOutputs(node, run.cleanOutputs)
   return kept && run.overlapping?.has(node.id) === true
 }
 
-/** Whether an input file of its last run is gone, or that run is not known: a page may be of it. */
-export function sourcesLeft(args: ExecuteArgs, now: OwnPart | undefined): boolean {
+/**
+ * Whether an input file of its last run is `gone` (a page may be of it), and whether any `edited`,
+ * one new or anything else it reads; undefined where that run is not known.
+ */
+export function sourcesSince(
+  args: ExecuteArgs,
+  now: OwnPart | undefined,
+): { gone: boolean; edited: boolean } | undefined {
   const was = lastOwnPart(args.run.workspaceRoot, args.node.id)?.rows
-  if (was === undefined || now === undefined) return true
-  return Object.keys(was).some((r) => /^(file|linked) /.test(r) && now.rows[r] === undefined)
+  if (was === undefined || now === undefined) return undefined
+  return {
+    gone: Object.keys(was).some((r) => /^(file|linked) /.test(r) && now.rows[r] === undefined),
+    edited: Object.keys(now.rows).some((r) => now.rows[r] !== was[r]),
+  }
 }
 
 /** The own part of `hash`, the key `args`'s task runs under; none where an input moved since. */
@@ -101,7 +156,10 @@ export function noteOwnPart(args: ExecuteArgs, part: OwnPart | undefined): void 
     if ((node.addsToOutputsOf ?? []).length === 0) return
     if (lastStamped(run.workspaceRoot, node.id).size === 0) return
   }
-  writeNote(fileOf(run.workspaceRoot, node.id), part === undefined ? [] : [JSON.stringify(part)])
+  // With a step above left out (`--exclude-dependencies`) its pages held this one's own work.
+  const out = new Set(node.excludedUpstream?.map((u) => u.node.id))
+  const none = part === undefined || node.addsToOutputsOf?.some((id) => out.has(id)) === true
+  writeNote(fileOf(run.workspaceRoot, node.id), none ? [] : [JSON.stringify(part)])
 }
 
 /** After a hit of `hash`; one that follows a run or hit of that key finds it noted. */
@@ -150,9 +208,10 @@ export async function changedLater(args: ExecuteArgs): Promise<ReadonlySet<strin
       // A deleted source is in neither's rows any more, and as much this one's edit.
       const reads = globsHold(node.projectDir, run.workspaceRoot, inputs)
       const both = (r: string): boolean =>
-        r.startsWith('file ') &&
-        (mine!.rows[r] !== undefined ||
-          (now[r] === undefined && reads(path.join(run.workspaceRoot, r.slice(5)))))
+        (r.startsWith('above ') && mine!.rows[r] !== undefined) ||
+        (r.startsWith('file ') &&
+          (mine!.rows[r] !== undefined ||
+            (now[r] === undefined && reads(path.join(run.workspaceRoot, r.slice(5))))))
       if (moved.every(both)) continue
     }
     changed.add(later.id)

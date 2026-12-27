@@ -25,6 +25,14 @@ export const both = ['x', 'x.gz', 'y', 'y.gz']
 
 export const lib = (name: string, text = `${name}0`): Promise<void> =>
   writeFile(path.join(app, 'lib', name), `${text}\n`)
+/** `src/<name>` taken out of the first step's hands: no key tells of a new one before that step runs. */
+export const madeByFirst = (tasks: string, name: string): string =>
+  tasks
+    .replaceAll(`src/${name}`, `out/${name}`)
+    .replace(`'out/${name}'`, '')
+    .replace("js: { exec: { command: '", `$&mkdir -p out; cp src/${name} out/; `)
+    .replace("files: ['lib/**'", `files: ['src/${name}', 'lib/**'`)
+    .replace("files: ['dist/**'", "files: ['out/**', 'dist/**'")
 export async function start(tasks: string): Promise<void> {
   await setUp(`{ ${tasks} }`)
   await mkdir(path.join(app, 'lib'))

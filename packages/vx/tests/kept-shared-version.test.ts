@@ -2,7 +2,7 @@
 import { readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
-import { build, change, js, lib, start } from './helpers/joined-steps.js'
+import { build, change, js, lib, madeByFirst, start } from './helpers/joined-steps.js'
 import { app, removeEach, root, TIMEOUT } from './helpers/kept-shared-dist.js'
 import { vx } from './helpers/vx.js'
 
@@ -37,14 +37,6 @@ const licence = step(
 const FORMAT = 'for f in dist/?; do sed "1s/;*$/$(cat src/fmt)/" $f > .t; cat .t > $f; rm .t; done'
 const put = (name: string, text: string): Promise<void> =>
   writeFile(path.join(app, 'src', name), `${text}\n`)
-/** A step that depends on `js` and takes `src/<name>` out of another task: only that one's key tells of a change. */
-const ofAnother = (made: string, name: string): string =>
-  `${made
-    .replaceAll(`src/${name}`, `out/${name}`)
-    .replace("['js']", "['js', 'copy']")
-    .replace(`files: ['out/${name}']`, 'files: []')}, copy: {
-    exec: { command: 'mkdir -p out; cp src/${name} out/' },
-    inputs: { files: ['src/${name}'] }, outputs: { files: ['out/**'] }, cache: true }`
 const pages = async (): Promise<string[]> => {
   const texts = ['x', 'y'].map((f) => readFile(path.join(app, 'dist', f), 'utf8'))
   return (await Promise.all(texts)).map((t) => t.trim().replaceAll('\n', ' '))
@@ -333,9 +325,7 @@ it.each([
   'a banner put under the one of the version before is not saved%s',
   async (_, on) => {
     const fmt = on === 'js' ? '' : `${step('fmt', 'js', FORMAT, 'fmt', false)}, `
-    await start(
-      `${compiler(false)}, ${fmt}${ofAnother(banner('js'), 'version').replace("['js',", `['${on}',`)}`,
-    )
+    await start(madeByFirst(`${compiler(false)}, ${fmt}${banner(on)}`, 'version'))
     await put('fmt', '')
     await put('version', 'v1')
     await build('last')
@@ -366,11 +356,11 @@ it(
   async () => {
     const steps = [
       compiler(false),
-      ofAnother(step('fmt', 'js', FORMAT, 'fmt', false), 'fmt'),
+      step('fmt', 'js', FORMAT, 'fmt', false),
       licence.replace("['js']", "['fmt']"),
       banner('mid'),
     ]
-    await start(steps.join(', '))
+    await start(madeByFirst(steps.join(', '), 'fmt'))
     await put('version', 'v1')
     await put('fmt', '')
     await build('last')

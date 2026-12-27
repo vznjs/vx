@@ -224,7 +224,7 @@ import {
   noteBack,
   noteHalf,
 } from './kept-notes.js'
-import { changedLater, onlyPagesSince, type OwnPart, sourcesLeft } from './own-part.js'
+import { changedLater, onlyPagesSince, type OwnPart, sourcesSince } from './own-part.js'
 import { handBack, handedBack, SetAside, settleBack } from './set-aside.js'
 import { IndexWatch } from './index-watch.js'
 import { bracketLiteralHint } from './miss-save.js'
@@ -3056,13 +3056,13 @@ export class OutputGuard {
   /** Before the command: the key since which nothing changed but the pages it works on. */
   startsAs(part: OwnPart | undefined): void {
     this.onlyPages = onlyPagesSince(this.args, part)
-    if (this.startsAnew) this.sourcesLeft = sourcesLeft(this.args, part)
+    if (this.startsAnew) this.sources = sourcesSince(this.args, part)
     if (this.policy.keepOutputs)
       this.backBefore = lastBack(this.args).map((f) => [f, asWritten(f)] as const)
   }
   private backBefore: readonly (readonly [string, string | undefined])[] = []
   private onlyPages: string | undefined
-  private sourcesLeft = false
+  private sources: ReturnType<typeof sourcesSince>
 
   /** The entry this task's last run or hit here was of, before this run. */
   ranAfter(hash: string | undefined): void {
@@ -3096,7 +3096,8 @@ export class OutputGuard {
     this.aside = new SetAside(
       run.workspaceRoot,
       all.filter((f) => !theirs(f)),
-      inputGone({ node, ...run }),
+      this.sources?.gone === true || inputGone({ node, ...run }),
+      this.sources?.edited === false,
     )
   }
 
@@ -3130,7 +3131,7 @@ export class OutputGuard {
       this.putsBack = true
       // Those a later step's change alone asked for: that step tells whether it can work on them still.
       // Not with a source gone: that step writes into the page of it too.
-      const byStep = this.startsAnew && !this.sourcesLeft
+      const byStep = this.startsAnew && this.sources?.gone === false
       const stamps = byStep
         ? [...this.laterChanged].map((id) => [id, lastStamped(root, id)] as const)
         : []
@@ -3172,7 +3173,9 @@ export class OutputGuard {
   async startAnew(): Promise<void> {
     const { args } = this
     this.laterChanged = await changedLater(args)
-    if (args.node.config.cache === true || this.laterChanged.size === 0) return
+    // One that saves nothing (`--no-cache`) lays none back.
+    const laysBack = args.node.config.cache === true && this.policy.save
+    if (laysBack || this.laterChanged.size === 0) return
     this.startsAnew = !leftHalfWay(args)
     noteHalf(args)
   }

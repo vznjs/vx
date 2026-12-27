@@ -519,3 +519,75 @@ it('a page goes back below a closed folder, and never through a link to a file',
   await chmod(dist, 0o755)
   await rm(at, { recursive: true })
 })
+
+/** Puts the version `gen/version` holds in the place of each placeholder. */
+const fill = step(
+  'last',
+  'js',
+  'for f in dist/?; do sed "s/@V@/$(cat gen/version)/" $f > .t; cmp -s .t $f || cat .t > $f; rm .t; done',
+  'cache: true',
+).replace("['js']", "['js', 'ver']")
+
+it.each([
+  ['compiler cached', true, "inputs: { files: ['src/last'] }, outputs: { files: ['gen/**'] }", []],
+  [
+    'compiler not cached',
+    false,
+    "inputs: { files: ['src/last'] }, outputs: { files: ['gen/**'] }",
+    [],
+  ],
+  [
+    'nothing cached',
+    true,
+    "inputs: { files: ['src/last'] }, outputs: { files: ['gen/**'] }",
+    ['--no-cache'],
+  ],
+  ['no inputs named', false, "outputs: { files: ['gen/**'] }", []],
+] as const)(
+  'a version another task writes is the new one in every page (%s)',
+  async (_, cached, rest, flags) => {
+    const ver = `ver: { exec: { command: 'mkdir -p gen; cp src/last gen/version' }, ${rest} }`
+    await start(`${compiler(cached, true)}, ${ver}, ${fill.replace("['src/last']", '[]')}`)
+    for (const f of ['x', 'y']) await lib(f, `${f}0 @V@`)
+    await version('v1')
+    const all = async (): Promise<void> => {
+      expect((await vx(root, ['run', 'packages/app#last', ...flags])).code).toBe(0)
+    }
+    await all()
+    await version('v2')
+    await all()
+    expect(await pages()).toEqual(['x0 v2', 'y0 v2'])
+    await lib('x', 'x1 @V@')
+    await version('v3')
+    await all()
+    expect(await pages()).toEqual(['x1 v3', 'y0 v3'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a new version is on every page after its step ran without the compiler',
+  async () => {
+    const own = fill.replace("['js', 'ver']", "['js']").replace('gen/version', 'src/last')
+    await start(`${compiler(false, true)}, ${own}`)
+    for (const f of ['x', 'y']) await lib(f, `${f}0 @V@`)
+    await version('v1')
+    await build('last')
+    await version('v2')
+    await vx(root, ['run', 'packages/app#last', '--exclude-dependencies'])
+    await build('last')
+    expect(await pages()).toEqual(['x0 v2', 'y0 v2'])
+  },
+  TIMEOUT,
+)
+
+it('pages made with no source edited show that all were made, whatever they hold now', async () => {
+  const at = await mkdtemp(path.join(tmpdir(), 'vx-aside-'))
+  const files = ['x', 'y', 'z'].map((f) => path.join(at, f))
+  for (const f of files) await writeFile(f, 'v1')
+  const aside = new SetAside(at, files, true, true)
+  for (const f of files.slice(0, 2)) await writeFile(f, '@V@')
+  await rm(files[2]!)
+  expect([...aside.bringBack().keys()]).toEqual([])
+  await rm(at, { recursive: true })
+})

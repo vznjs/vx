@@ -3,19 +3,11 @@ import { statSync } from 'node:fs'
 import { rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
-import { build, change, gz, js, lib, start } from './helpers/joined-steps.js'
+import { build, change, gz, js, lib, madeByFirst, start } from './helpers/joined-steps.js'
 import { app, dist, holds, removeEach, root, src, TIMEOUT } from './helpers/kept-shared-dist.js'
 import { vx } from './helpers/vx.js'
 
 removeEach()
-
-/** `task` behind one that writes `src/list` anew: only the key of that one tells of a new list. */
-const ofAnother = (task: string): string =>
-  `names: { exec: { command: 'mkdir -p out; cp src/list out/' }, inputs: { files: ['src/list'] },
-    outputs: { files: ['out/**'] }, cache: true }, ${task
-      .replaceAll('src/list', 'out/list')
-      .replace("['js']", "['js', 'names']")
-      .replace("'src/**'", '')}`
 
 const stampOf = (text: string): string =>
   `for f in dist/*; do grep -q ${text} $f || echo ${text} >> $f; done`
@@ -124,7 +116,12 @@ it(
     const list = (names: string): Promise<void> => writeFile(path.join(app, 'src', 'list'), names)
     const stamp =
       'for f in dist/*; do grep -q $(basename $f) src/list || continue; grep -q made $f || echo made >> $f; done'
-    await start(`${alsoRec(js(byRecord)).replace(", 'src/**'", '')}, ${ofAnother(gz(stamp))}`)
+    await start(
+      madeByFirst(
+        `${alsoRec(js(byRecord)).replace(", 'src/**'", '')}, ${gz(stamp).replace("'src/**'", "'src/list'")}`,
+        'list',
+      ),
+    )
     const anew = async (): Promise<void> => {
       for (const d of ['dist', 'rec']) await rm(path.join(app, d), { recursive: true })
     }
@@ -291,7 +288,12 @@ it(
     const list = (names: string): Promise<void> => writeFile(path.join(app, 'src', 'list'), names)
     const stamp =
       '[ ! -e no-tool ] || exit 3; for f in dist/*; do grep -q $(basename $f) src/list || continue; grep -q made $f || echo made >> $f; done'
-    await start(`${alsoRec(js(byRecord)).replace(", 'src/**'", '')}, ${ofAnother(gz(stamp))}`)
+    await start(
+      madeByFirst(
+        `${alsoRec(js(byRecord)).replace(", 'src/**'", '')}, ${gz(stamp).replace("'src/**'", "'src/list'")}`,
+        'list',
+      ),
+    )
     await list('x')
     await build('gz')
     await list('x y')

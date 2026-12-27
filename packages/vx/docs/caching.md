@@ -1727,8 +1727,9 @@ Nor is a task saved that puts its text under its own of the build before, as a
 banner with a new version does behind an uncached `clean: false` upstream. The
 next build starts clean.
 
-A later task whose own inputs, command or env changed finds each page as the task
-before it left it, not with its own old work: a version put in place of
+A later task whose own inputs, command or env changed, or a task that makes a file
+it reads, finds each page as the task before it left it, not with its own old
+work: a version put in place of
 `__VERSION__` cannot be put there twice. A cached upstream lays its page back, an
 uncached one with `clean: false` starts clean. A task between the two (a minifier
 before a banner) reads a cached upstream's page as that one left it as well.

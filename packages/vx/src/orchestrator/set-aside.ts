@@ -3,9 +3,9 @@
 // `.tsbuildinfo` beside `dist`) takes its pages for done and writes none of them again: `dist`
 // stayed empty. So they are copied aside, and those it leaves out go back.
 
-import { readFileSync, statSync, type Stats } from 'node:fs'
+import { readFileSync, type Stats } from 'node:fs'
 import path from 'node:path'
-import { lstatOrAbsent } from '../util/index.js'
+import { lstatOrAbsent, statOrAbsent } from '../util/index.js'
 import type { ExecuteArgs } from './execute-task.js'
 import { FoundOutputs } from './found-outputs.js'
 import { lastBack, noteBack } from './kept-notes.js'
@@ -17,20 +17,22 @@ function gone(file: string): boolean {
   let st = lstatOrAbsent(at)
   for (; st === undefined; st = lstatOrAbsent(at)) at = path.dirname(at)
   // A folder that is a link to one (`dist` on another disk) is one too.
-  return st.isSymbolicLink()
-    ? statSync(at, { throwIfNoEntry: false })?.isDirectory() === true
-    : st.isDirectory()
+  return st.isSymbolicLink() ? statOrAbsent(at)?.isDirectory() === true : st.isDirectory()
 }
 
 export class SetAside {
   private readonly copies: FoundOutputs
   private readonly was = new Map<string, Stats>()
 
-  /** `sourceGone`: an input was deleted since, so a page may have gone with it. */
+  /**
+   * `sourceGone`: an input was deleted since, so a page may have gone with it. `noneEdited`: no
+   * other changed, so each page the command makes shows that it builds all.
+   */
   constructor(
     workspaceRoot: string,
     files: readonly string[],
     private readonly sourceGone: boolean,
+    private readonly noneEdited = false,
   ) {
     this.copies = new FoundOutputs(workspaceRoot)
     for (const f of files) {
@@ -72,6 +74,10 @@ export class SetAside {
     for (const f of this.was.keys()) {
       const copy = lstatOrAbsent(f)?.isFile() === true ? this.copies.copyOf(f) : undefined
       if (copy === undefined) continue
+      if (this.noneEdited) {
+        if (++same > enough) break
+        continue
+      }
       const now = readFileSync(f)
       if (now.length > 0 && readFileSync(copy).includes(now) && ++same > enough) break
     }
