@@ -1,4 +1,5 @@
 // A later step that writes the first one's pages again (a stamp), not adds its own beside them.
+import { statSync } from 'node:fs'
 import { rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
@@ -12,13 +13,15 @@ const stampOf = (text: string): string =>
 /** Goes by its record beside `dist` alone, as `tsc --build` does. */
 const byRecord =
   'mkdir -p dist rec; for f in lib/*; do cmp -s $f rec/$(basename $f) || { cp $f dist/; cp $f rec/; }; done'
+/** Looks at the first line of each page. */
+const COPY =
+  'mkdir -p dist; for f in lib/*; do head -1 dist/$(basename $f) 2>/dev/null | cmp -s $f - || cp $f dist/; done'
 const alsoRec = (task: string): string => task.replace("['dist/**']", "['dist/**', 'rec/**']")
 
 it.each([true, false])(
   'pages the last step stamps are in its entry after a build as one step (that one clears: %p)',
   async (clears) => {
-    const compile =
-      'mkdir -p dist; for f in lib/*; do head -1 dist/$(basename $f) 2>/dev/null | cmp -s $f - || cp $f dist/; done'
+    const compile = COPY
     const stamp = 'for f in dist/*; do grep -q made $f || echo made >> $f; done'
     const two = `${js(compile)}, ${gz(stamp)}`
     await start(two)
@@ -45,8 +48,7 @@ it.each([true, false])(
 it(
   'a page two steps stamp is in no doubt after another command of the first',
   async () => {
-    const compile =
-      'mkdir -p dist; for f in lib/*; do head -1 dist/$(basename $f) 2>/dev/null | cmp -s $f - || cp $f dist/; done'
+    const compile = COPY
     const last = gz(stampOf('last')).replace('gz:', 'last:').replace("['js']", "['gz']")
     const three = (first: string): string => `${js(first)}, ${gz(stampOf('made'))}, ${last}`
     await start(three(compile))
@@ -102,6 +104,113 @@ it(
     for (let i = 0; i < 2; i++) {
       await build('gz')
       expect([holds('x'), holds('y')]).toEqual(['x0\nmade', 'y0'])
+    }
+  },
+  TIMEOUT,
+)
+
+it(
+  'a stamp the step never takes off is not saved over the entry a hit had',
+  async () => {
+    const list = (names: string): Promise<void> => writeFile(path.join(app, 'src', 'list'), names)
+    const stamp =
+      'for f in dist/*; do grep -q $(basename $f) src/list || continue; grep -q made $f || echo made >> $f; done'
+    await start(`${alsoRec(js(byRecord)).replace(", 'src/**'", '')}, ${gz(stamp)}`)
+    const anew = async (): Promise<void> => {
+      for (const d of ['dist', 'rec']) await rm(path.join(app, d), { recursive: true })
+    }
+    await list('x')
+    await build('gz')
+    await anew()
+    await list('x y')
+    await build('gz')
+    await list('x')
+    expect(await build('gz')).toContain('packages/app/dist/y, and nothing tells')
+    await anew()
+    await build('gz')
+    expect([holds('x'), holds('y')]).toEqual(['x0\nmade', 'y0'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page in doubt stays beside a file the later step writes each time',
+  async () => {
+    const again =
+      'for f in dist/?; do (head -1 $f; echo made) > .t; cp .t $f; done; rm -f .t; date +%N > dist/log'
+    const two = `${js(byRecord, true)}, ${gz(again)}`
+    await start(two)
+    await build('gz')
+    await change(js(`${byRecord}; ${again}`, true).replace('js:', 'gz:'))
+    await lib('z')
+    await build('gz')
+    await change(two)
+    await lib('x', 'x1')
+    for (let i = 0; i < 3; i++) {
+      expect(await build('gz')).toContain('not saved')
+      expect(await dist()).toEqual(['log', 'x', 'y', 'z'])
+    }
+  },
+  TIMEOUT,
+)
+
+it(
+  'stamped pages are in doubt after a build as one step though the first step ran twice before',
+  async () => {
+    const two = `${js(COPY)}, ${gz(stampOf('made'))}`
+    await start(two)
+    for (let i = 0; i < 2; i++) await build('gz')
+    await change(js(`${COPY}; ${stampOf('made')}`, true))
+    await lib('y', 'y1')
+    await build('js')
+    await change(two)
+    expect(await build('gz')).toContain('not saved')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page of a branch stays at a hit once the later step stamps it no more',
+  async () => {
+    const stamp =
+      'for f in dist/*; do n=$(basename $f); if grep -q $n src/list; then grep -q made $f || echo made >> $f; elif grep -q made $f; then echo ${n}0 > $f; fi; done'
+    const two = `${alsoRec(js(byRecord))}, ${gz(stamp)}`
+    const list = (names: string): Promise<void> => writeFile(path.join(app, 'src', 'list'), names)
+    await start(two)
+    await list('x')
+    await build('gz')
+    await change(alsoRec(js(`${byRecord}; ${stamp}`)))
+    await lib('z')
+    await list('x z')
+    await build('js')
+    await change(two)
+    await build('gz')
+    await list('x')
+    for (let i = 0; i < 3; i++) {
+      await build('gz')
+      expect([holds('x'), holds('y'), holds('z')]).toEqual(['x0\nmade', 'y0', 'z0'])
+    }
+  },
+  TIMEOUT,
+)
+
+it(
+  'rights a later step gave a page go with a hit that names it no longer',
+  async () => {
+    const rights =
+      'for f in dist/*; do if grep -q $(basename $f) src/list; then chmod 755 $f; else chmod 644 $f; fi; done'
+    const list = (names: string): Promise<void> => writeFile(path.join(app, 'src', 'list'), names)
+    await start(`${alsoRec(js(byRecord)).replace(", 'src/**'", '')}, ${gz(rights)}`)
+    await list('x')
+    await build('gz')
+    for (const d of ['dist', 'rec']) await rm(path.join(app, d), { recursive: true })
+    await rm(path.join(root, '.vx/cache/kept'), { recursive: true })
+    await list('x y')
+    await build('gz')
+    await list('x')
+    for (let i = 0; i < 2; i++) {
+      await build('gz')
+      expect(statSync(path.join(app, 'dist/y')).mode & 0o777).toBe(0o644)
     }
   },
   TIMEOUT,

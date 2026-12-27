@@ -138,6 +138,8 @@ import {
   noteMade,
   type Made,
   noteHere,
+  rightsOf,
+  withRights,
   sameAdded,
   holdsBytesOf,
   allNamed,
@@ -151,6 +153,7 @@ import {
   entriesHold,
   noteTakenFrom,
   keptAsOwn,
+  leftFromHit,
   heldAbove,
   indexTaken,
   globsHold,
@@ -1115,8 +1118,9 @@ export class OutputGuard {
     const inEntry = keptAsOwn(args, node)
     const ours = (f: string): boolean => inEntry(f) || left?.has(f) === true
     const rewritten = (f: string): boolean => adds.some((names) => names(f))
+    const another = (f: string): boolean => rewritten(f) && !ours(f)
     // One in doubt may be this task's though a later one wrote it again: gone, nobody makes it.
-    const added = (f: string): boolean => rewritten(f) && !ours(f) && !doubted.has(f)
+    const added = (f: string): boolean => another(f) && !doubted.has(f)
     // Nothing noted here yet (built outside vx, or its cache is new): all stays, as
     // under one task. A tool whose record lies elsewhere takes it for built.
     if (left === undefined && !saved) {
@@ -1136,7 +1140,7 @@ export class OutputGuard {
     // One its last run left is its own, though a dependant wrote it again: not one it
     // kept unwritten, which may be that record.
     const mine = (f: string): boolean => left?.has(f) === true && !doubted.has(f)
-    if (found.some(added) && found.some((f) => !added(f) && !mine(f))) return true
+    if (found.some(added) && found.some((f) => !another(f) && !mine(f))) return true
     const rels = files.filter(added).map((f) => relPosix(node.projectDir, f))
     const wsRels = wsFiles.filter(added).map((f) => relPosix(run.workspaceRoot, f))
     await cleanOutputPaths({
@@ -1301,8 +1305,13 @@ export class OutputGuard {
       const same = was !== undefined && sameAdded(was, f, st)
       if (wrote || same) still.add(f)
       // The very bytes it left are its own, laid again by another branch's build too.
-      if (wrote || same || (was !== undefined && holdsBytesOf(was, f)))
-        laid.set(f, addedAs(f, st, was, true))
+      if (wrote || same || (was !== undefined && holdsBytesOf(was, f))) {
+        // Those a later task gave it (`chmod +x`) stay when this one only fills it anew.
+        const kept = was !== undefined && found?.ino === st.ino
+        laid.set(f, withRights(addedAs(f, st, was, true), kept ? rightsOf(was) : st.mode))
+      }
+      // One a later task wrote again (a stamp): the bytes this one left, which lie no longer.
+      else if (was !== undefined) laid.set(f, was)
     }
     // What another machine sent is dated by vx, not by this task's command.
     if (isLocalExecutor(this.args.executor)) noteLaid(run.workspaceRoot, node.id, laid)
@@ -2849,6 +2858,9 @@ export class OutputGuard {
     // Saved without it, the entry would hold too little: a hit over a wiped
     // tree restored none of it, green (2026-12-03).
     await this.doubtFirst()
+    // Run in place of a hit, whose entry is right: one that left such a page as it lay (a stamp it
+    // never takes off) is not saved over it.
+    this.anyones ??= leftFromHit(this.args)
     if (this.anyones !== undefined)
       return this.unsaved(
         `it wrote into ${relPosix(this.args.run.workspaceRoot, this.anyones)}, and nothing tells whether a task before it made that file: delete the outputs of both, with any record their tools keep of them, to save`,

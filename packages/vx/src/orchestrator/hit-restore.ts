@@ -90,6 +90,8 @@ import {
   noteTheirs,
   lastLaid,
   ranElsewhere,
+  rightsOf,
+  holdsBytesOf,
   sameAdded,
 } from './added-notes.js'
 import { liesAs, preRunOf } from './pre-run.js'
@@ -1613,6 +1615,9 @@ export function noteTakenFrom(args: ExecuteArgs, files: readonly string[]): void
   }
 }
 
+/** The pages for which a task ran in place of a hit (`takesFromAbove`), each as it lay. */
+const refusedOf = new WeakMap<ExecuteArgs['run'], Map<string, ReadonlyMap<string, string>>>()
+
 /**
  * Whether a hit would take away a page an uncached step above made, that this task wrote again
  * here (a stamp the hit's entry does not name): its first bytes are in no entry, and that step
@@ -1621,30 +1626,50 @@ export function noteTakenFrom(args: ExecuteArgs, files: readonly string[]): void
 export function takesFromAbove(args: ExecuteArgs, hash: string, hit: CacheEntry): boolean {
   const { node, run } = args
   const root = run.workspaceRoot
-  const above = (node.addsToOutputsOf ?? []).flatMap((id) => {
+  const spared = madeAbove(args)
+  if (spared === undefined) return false
+  const made = (node.addsToOutputsOf ?? []).flatMap((id) => {
     const up = run.laterWriters?.node(id)
-    if (up === undefined || up.config.cache === true || !keepsOutputs(up, run.cleanOutputs))
-      return []
-    const last = lastMade(root, id)
-    return last === undefined ? [] : [{ made: last.made, laid: lastLaid(root, id) }]
+    const last = up === undefined || up.config.cache === true ? undefined : lastMade(root, id)
+    return last === undefined || !keepsOutputs(up!, run.cleanOutputs) ? [] : [last.made]
   })
-  if (above.length === 0) return false
-  const isWs = (r: string): boolean => r.startsWith(WORKSPACE_OUTPUT_PREFIX)
-  const left = ownLeftovers(
-    placeOf(args),
-    hash,
-    hit.outputFiles.filter((r) => !isWs(r)),
-    hit.outputFiles.filter(isWs).map((r) => r.slice(WORKSPACE_OUTPUT_PREFIX.length)),
-  )
-  const goes = (f: string): boolean =>
-    above.some(({ made, laid }) => {
-      const st = made.has(f) ? heldStat(f) : undefined
-      return st !== undefined && !(laid.has(f) && sameAdded(laid.get(f)!, f, st))
-    })
-  return (
-    left.rels.some((r) => goes(path.join(node.projectDir, r))) ||
-    left.wsRels.some((r) => goes(path.join(root, r)))
-  )
+  const wsRel = (r: string): string | undefined =>
+    r.startsWith(WORKSPACE_OUTPUT_PREFIX) ? r.slice(WORKSPACE_OUTPUT_PREFIX.length) : undefined
+  const rels = hit.outputFiles.filter((r) => wsRel(r) === undefined)
+  const wsRels = hit.outputFiles.flatMap((r) => wsRel(r) ?? [])
+  const left = ownLeftovers(placeOf(args), hash, rels, wsRels)
+  const held = new Set([
+    ...rels.map((r) => path.join(node.projectDir, r)),
+    ...wsRels.map((r) => path.join(root, r)),
+  ])
+  // Those of a run that saved nothing (`--no-cache`) are in no entry.
+  const noted = [...lastAdded(root, node.id)].flatMap(([f, was]) => {
+    const st = held.has(f) ? undefined : heldStat(f)
+    return st !== undefined && sameAdded(was, f, st) ? [f] : []
+  })
+  const above = upstreamRows(args)
+  const refused = new Map<string, string>()
+  for (const f of [
+    ...left.rels.map((r) => path.join(node.projectDir, r)),
+    ...left.wsRels.map((r) => path.join(root, r)),
+    ...noted,
+  ]) {
+    const st = made.some((m) => m.has(f)) && !spared(f) && above?.(f) !== true && heldStat(f)
+    if (st) refused.set(f, identityOf(st))
+  }
+  if (refused.size === 0) return false
+  const byTask = refusedOf.get(run) ?? new Map<string, ReadonlyMap<string, string>>()
+  refusedOf.set(run, byTask.set(node.id, refused))
+  return true
+}
+
+/** A page this task ran for in place of a hit, that its command left as it lay. */
+export function leftFromHit({ node, run }: ExecuteArgs): string | undefined {
+  for (const [f, was] of refusedOf.get(run)?.get(node.id) ?? []) {
+    const st = heldStat(f)
+    if (st !== undefined && identityOf(st) === was) return f
+  }
+  return undefined
 }
 
 /**
@@ -1669,10 +1694,17 @@ function madeAbove(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
     const named = entriesHold(args, node, false, own)
     const added = lastAdded(root, node.id)
     const laid = lastLaid(root, id)
-    // One this task wrote again (a banner) is that one's still where its note says so.
+    const beside = lastTheirs(root, node.id)
+    // One this task wrote again (a banner) is that one's still where its note says so, and one
+    // that lay beside this task's own when it last ran, unwritten since.
     const left = (f: string): boolean => {
-      const st = laid.has(f) ? heldStat(f) : undefined
-      return st !== undefined && sameAdded(laid.get(f)!, f, st)
+      const st = heldStat(f)
+      if (st === undefined) return false
+      const [was, found] = [laid.get(f), beside.get(f)]
+      const rights = was === undefined ? undefined : rightsOf(was)
+      if (rights !== undefined && rights !== (st.mode & 0o777)) return false
+      if (found !== undefined && sameAdded(found, f, st)) return true
+      return was !== undefined && (sameAdded(was, f, st) || holdsBytesOf(was, f))
     }
     return [
       (f: string) =>
@@ -1693,8 +1725,12 @@ export function noteBeside(args: ExecuteArgs, found: readonly string[]): void {
   const theirs = new Map<string, string>()
   for (const f of found) {
     // Named by no other task, it is this one's.
-    const st = !held.held(f) || held.unsure(f) ? undefined : heldStat(f)
-    if (st !== undefined) theirs.set(f, addedAs(f, st, before.get(f)))
+    const st = held.held(f) ? heldStat(f) : undefined
+    if (st === undefined) continue
+    // One noted before stays so while nobody wrote it, whatever an old entry of this task names.
+    const was = before.get(f)
+    if (!held.unsure(f) || (was !== undefined && sameAdded(was, f, st)))
+      theirs.set(f, addedAs(f, st, was))
   }
   noteTheirs(args.run.workspaceRoot, args.node.id, theirs)
 }
