@@ -244,3 +244,68 @@ it.each([true, false])(
   },
   TIMEOUT,
 )
+
+// `bun build` cached and `tsc` for types not, in one `dist`: the types' record says they are made.
+const bundle = step('js', 'mkdir -p dist; cp lib/* dist/', "'lib/**'", 'cache: true')
+const TYPES =
+  'mkdir -p dist .rec; for f in lib/*; do b=$(basename $f); cmp -s $f .rec/$b || { cp $f dist/$b.d; cp $f .rec/; }; done'
+const types = step('types', TYPES, "'lib/**'", "dependsOn: ['js'], cache: false")
+
+it(
+  'an edit leaves the types of all other sources beside a cached bundler',
+  async () => {
+    await start(`${bundle}, ${types}`)
+    await build('types')
+    await lib('x', 'x1')
+    await build('types')
+    expect(dist()).toEqual(['x', 'x.d', 'y', 'y.d'])
+    // A run that has nothing to do writes none either.
+    await build('types')
+    await lib('y', 'y1')
+    await build('types')
+    expect(dist().map(holds)).toEqual(['x1', 'x1', 'y1', 'y1'])
+    // The bundler's entry is its own pages alone.
+    for (const d of ['dist', '.rec']) await rm(path.join(app, d), { recursive: true })
+    await build('js')
+    expect(dist()).toEqual(['x', 'y'])
+  },
+  TIMEOUT,
+)
+
+it.each([1, 2])(
+  'nor does a change of the banner behind them take the types (builds before it: %p)',
+  async (builds) => {
+    await start(`${bundle}, ${types}, ${banner('types')}`)
+    await src('version', '-v1')
+    for (let i = 0; i < builds; i++) await build('banner')
+    await src('version', '-v2')
+    await build('banner')
+    expect(dist()).toEqual(['x', 'x.d', 'y', 'y.d'])
+    await lib('x', 'x1')
+    await build('banner')
+    expect(dist()).toEqual(['x', 'x.d', 'y', 'y.d'])
+    expect(holds('x.d')).toBe('x1\n-v2')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page of the cached step no entry names goes with its source, though an uncached one wrote it again',
+  async () => {
+    const stamp = step(
+      'stamp',
+      'for f in dist/*; do grep -q s $f || echo s >> $f; done',
+      '',
+      "dependsOn: ['js'], cache: false",
+    )
+    await start(`${bundle}, ${stamp}, ${banner('stamp')}`)
+    await src('version', '-v1')
+    await build('banner')
+    await lib('z', 'z0')
+    await build('banner', '--no-cache')
+    await rm(path.join(app, 'lib/z'))
+    await build('js')
+    expect(dist()).toEqual(['x', 'y'])
+  },
+  TIMEOUT,
+)

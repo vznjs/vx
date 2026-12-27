@@ -172,6 +172,7 @@ import {
   ranBefore,
   wroteBefore,
   keptAbove,
+  keptBeside,
   madeByNote,
   notUpstreams,
   ranAbove,
@@ -1110,6 +1111,8 @@ export class OutputGuard {
     const own = entriesHold(args, node)
     const theirs = adders.filter((a) => a.config.cache === true).map((a) => entriesHold(args, a))
     const left = lastOwnFiles(args)
+    const beside = keptBeside(args)
+    const kept = (f: string): boolean => beside?.(f) === true && left?.has(f) !== true
     const saved = taskEntryHashes(run.cache, node.id).length > 0
     // A dependant's entry names this task's files too where it wrote them again:
     // with none of its own left (evicted), its save would take them for the dependant's.
@@ -1130,7 +1133,7 @@ export class OutputGuard {
       return at <= endedMs && !addedThen(f, at)
     }
     const unknown = (committed: (f: string) => boolean) => (f: string) =>
-      !own(f) && !theirs.some((holds) => holds(f)) && !committed(f) && !ended(f)
+      !own(f) && !theirs.some((holds) => holds(f)) && !committed(f) && !kept(f) && !ended(f)
     const files = (await this.outputsNow()).filter(unknown(cleanArgs.committed))
     const wsFiles = (await this.wsOutputsNow()).filter(unknown(wsCleanArgs.committed))
     if (files.length + wsFiles.length === 0) return false
@@ -3057,15 +3060,21 @@ export class OutputGuard {
     for (const f of this.over) return this.unsaved(this.wroteInto(f))
     // One that keeps its folder finds what a dependant added there last time:
     // the dependant's, or a hit put it back after its source was gone.
-    const theirs =
-      this.policy.keepOutputs && !this.policy.additive ? heldByAdders(this.args) : undefined
+    const keeps = this.policy.keepOutputs && !this.policy.additive
+    const kept = keeps && this.foundAt !== undefined ? keptBeside(this.args) : undefined
+    const theirs = keeps
+      ? (heldByAdders(this.args) ?? (kept === undefined ? undefined : () => false))
+      : undefined
     if (theirs !== undefined) {
       const [files, wsFiles] = [await this.outputsNow(), await this.wsOutputsNow()]
       // One a dependant wrote again is still this task's: an entry of its own names it.
       const ours = keptAsOwn(this.args, this.args.node)
       // One popped with the record that names it is in step with that.
       const found = this.popped ? () => false : leftForAdders(this.args)
-      const added = (f: string): boolean => !ours(f) && (theirs(f) || found(f))
+      // One this command wrote is its own all the same.
+      const beside = (f: string): boolean =>
+        kept?.(f) === true && this.foundAt?.get(f) === heldStat(f)?.ctimeMs
+      const added = (f: string): boolean => !ours(f) && (theirs(f) || found(f) || beside(f))
       const below = addersFolders(this.args, () => false)
       const named = foldersNamed(this.args)
       const folders = (dirs: readonly string[]): string[] =>
