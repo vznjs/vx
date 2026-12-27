@@ -836,7 +836,7 @@ export class OutputGuard {
         this.madeBefore = { made: new Set(made), unknown: new Set(), running: false }
         const laid = made.flatMap((f): [string, string][] => {
           const st = heldStat(f)
-          return st === undefined ? [] : [[f, addedAs(f, st, undefined, true)]]
+          return st === undefined ? [] : [[f, withRights(addedAs(f, st, undefined, true), st.mode)]]
         })
         noteLaid(args.run.workspaceRoot, node.id, new Map(laid))
       }
@@ -1306,9 +1306,9 @@ export class OutputGuard {
       if (wrote || same) still.add(f)
       // The very bytes it left are its own, laid again by another branch's build too.
       if (wrote || same || (was !== undefined && holdsBytesOf(was, f))) {
-        // Those a later task gave it (`chmod +x`) stay when this one only fills it anew.
-        const kept = was !== undefined && found?.ino === st.ino
-        laid.set(f, withRights(addedAs(f, st, was, true), kept ? rightsOf(was) : st.mode))
+        // Those a later task gave a page this one left alone (`chmod +x`) are not its own.
+        const rights = was !== undefined && liesAs(f, found) ? rightsOf(was) : st.mode
+        laid.set(f, withRights(addedAs(f, st, was, true), rights))
       }
       // One a later task wrote again (a stamp): the bytes this one left, which lie no longer.
       else if (was !== undefined) laid.set(f, was)
@@ -2236,7 +2236,7 @@ export class OutputGuard {
     const laid = lastLaid(run.workspaceRoot, node.id)
     const again = (abs: string): boolean => {
       const was = laid.get(abs)
-      return was !== undefined && heldStat(abs) !== undefined && !holdsBytesOf(was, abs)
+      return heldStat(abs) !== undefined && (was === undefined || !holdsBytesOf(was, abs))
     }
     const stamped = (abs: string): boolean => again(abs) && !later.some((a) => a.left(abs))
     return (abs) => earlier(abs) && later.some((a) => a.may(abs) && (!a.knows(abs) || stamped(abs)))
@@ -2860,7 +2860,7 @@ export class OutputGuard {
     await this.doubtFirst()
     // Run in place of a hit, whose entry is right: one that left such a page as it lay (a stamp it
     // never takes off) is not saved over it.
-    this.anyones ??= leftFromHit(this.args)
+    this.anyones ??= leftFromHit(this.args, key)
     if (this.anyones !== undefined)
       return this.unsaved(
         `it wrote into ${relPosix(this.args.run.workspaceRoot, this.anyones)}, and nothing tells whether a task before it made that file: delete the outputs of both, with any record their tools keep of them, to save`,

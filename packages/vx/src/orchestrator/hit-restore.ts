@@ -1616,7 +1616,10 @@ export function noteTakenFrom(args: ExecuteArgs, files: readonly string[]): void
 }
 
 /** The pages for which a task ran in place of a hit (`takesFromAbove`), each as it lay. */
-const refusedOf = new WeakMap<ExecuteArgs['run'], Map<string, ReadonlyMap<string, string>>>()
+const refusedOf = new WeakMap<
+  ExecuteArgs['run'],
+  Map<string, { readonly hash: string; readonly files: ReadonlyMap<string, string> }>
+>()
 
 /**
  * Whether a hit would take away a page an uncached step above made, that this task wrote again
@@ -1658,14 +1661,17 @@ export function takesFromAbove(args: ExecuteArgs, hash: string, hit: CacheEntry)
     if (st) refused.set(f, identityOf(st))
   }
   if (refused.size === 0) return false
-  const byTask = refusedOf.get(run) ?? new Map<string, ReadonlyMap<string, string>>()
-  refusedOf.set(run, byTask.set(node.id, refused))
+  const byTask = refusedOf.get(run) ?? new Map()
+  refusedOf.set(run, byTask.set(node.id, { hash, files: refused }))
   return true
 }
 
 /** A page this task ran for in place of a hit, that its command left as it lay. */
-export function leftFromHit({ node, run }: ExecuteArgs): string | undefined {
-  for (const [f, was] of refusedOf.get(run)?.get(node.id) ?? []) {
+export function leftFromHit({ node, run }: ExecuteArgs, hash: string): string | undefined {
+  const refused = refusedOf.get(run)?.get(node.id)
+  // Of another key: no hit's entry is replaced.
+  if (refused?.hash !== hash) return undefined
+  for (const [f, was] of refused.files) {
     const st = heldStat(f)
     if (st !== undefined && identityOf(st) === was) return f
   }

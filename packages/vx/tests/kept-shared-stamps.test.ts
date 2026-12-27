@@ -3,7 +3,7 @@ import { statSync } from 'node:fs'
 import { rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
-import { build, change, gz, js, lib, start } from './helpers/joined-steps.js'
+import { both, build, change, COMPILE, gz, GZIP, js, lib, start } from './helpers/joined-steps.js'
 import { app, dist, holds, removeEach, root, src, TIMEOUT } from './helpers/kept-shared-dist.js'
 
 removeEach()
@@ -194,23 +194,75 @@ it(
   TIMEOUT,
 )
 
-it(
-  'rights a later step gave a page go with a hit that names it no longer',
-  async () => {
+it.each([true, false])(
+  'rights a later step gave a page go with a hit that names it no longer (first step ran alone before: %p)',
+  async (alone) => {
     const rights =
       'for f in dist/*; do if grep -q $(basename $f) src/list; then chmod 755 $f; else chmod 644 $f; fi; done'
     const list = (names: string): Promise<void> => writeFile(path.join(app, 'src', 'list'), names)
-    await start(`${alsoRec(js(byRecord)).replace(", 'src/**'", '')}, ${gz(rights)}`)
+    const first = alsoRec(js(byRecord)).replace(", 'src/**'", '')
+    const two = `${first}, ${gz(rights)}`
+    await start(two)
     await list('x')
     await build('gz')
     for (const d of ['dist', 'rec']) await rm(path.join(app, d), { recursive: true })
     await rm(path.join(root, '.vx/cache/kept'), { recursive: true })
+    if (alone) {
+      await change(first)
+      await build('js')
+      await change(two)
+    }
     await list('x y')
     await build('gz')
     await list('x')
     for (let i = 0; i < 2; i++) {
       await build('gz')
       expect(statSync(path.join(app, 'dist/y')).mode & 0o777).toBe(0o644)
+    }
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page the first step itself gave other rights stays at a hit',
+  async () => {
+    const list = (names: string): Promise<void> => writeFile(path.join(app, 'src', 'list'), names)
+    const stamp =
+      'for f in dist/*; do n=$(basename $f); if grep -q $n src/list; then grep -q made $f || echo made >> $f; elif grep -q made $f; then echo ${n}0 > $f; fi; done'
+    const two = (first: string): string =>
+      `${alsoRec(js(first)).replace(", 'src/**'", '')}, ${gz(stamp)}`
+    await start(two(byRecord))
+    for (const names of ['x', 'x y', 'x']) {
+      await list(names)
+      await build('gz')
+    }
+    await change(two(`${byRecord}; chmod 755 dist/y`))
+    await list('')
+    await build('gz')
+    await list('x')
+    for (let i = 0; i < 2; i++) {
+      await build('gz')
+      expect([holds('x'), holds('y')]).toEqual(['x0\nmade', 'y0'])
+    }
+  },
+  TIMEOUT,
+)
+
+it(
+  'what only the later step makes is not left out of its entry after a build as one step',
+  async () => {
+    const two = `${js(COMPILE)}, ${gz()}`
+    await start(two)
+    await build('gz')
+    await change(js(`${COMPILE}; ${GZIP}`, true).replace(', clean: false', ''))
+    await src('one', 'b1')
+    await build('js')
+    await change(two)
+    expect(await build('gz')).toContain('not saved')
+    for (let i = 0; i < 2; i++) {
+      await rm(path.join(app, 'dist'), { recursive: true })
+      expect(await build('gz')).not.toContain('not saved')
+      expect(await dist()).toEqual(both)
     }
   },
   TIMEOUT,
