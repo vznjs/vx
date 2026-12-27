@@ -35,6 +35,10 @@ interface RunNotes {
   readonly half: Set<string>
   /** By note, when the first of the stopped runs began that this one goes on from. */
   readonly since: Map<string, number>
+  /** By note, the tasks at work that add to that task's outputs. */
+  readonly later: Map<string, Set<string>>
+  /** By note, the key its task ran or was restored under. */
+  readonly keys: Map<string, string>
 }
 const notesOf = new WeakMap<object, RunNotes>()
 
@@ -44,11 +48,21 @@ const fileOf = (args: ExecuteArgs): string => noteOf(args.run.workspaceRoot, arg
 export async function noteKept(args: ExecuteArgs, hash: string, hit = false): Promise<void> {
   const policy = taskPolicy(args)
   const run = args.run.keyedTasks
+  noteLater(args, true)
   if (!policy.keepOutputs || run === undefined) return
   const file = fileOf(args)
   let notes = notesOf.get(run)
   if (notes === undefined)
-    notesOf.set(run, (notes = { written: new Set(), half: new Set(), since: new Map() }))
+    notesOf.set(
+      run,
+      (notes = {
+        written: new Set(),
+        half: new Set(),
+        since: new Map(),
+        later: new Map(),
+        keys: new Map(),
+      }),
+    )
   if (notes.written.has(file)) return
   const [sinceMs, key, stopped, endedAt] = readNote(file)
   if (Number.isFinite(sinceMs)) {
@@ -73,8 +87,37 @@ export async function noteKept(args: ExecuteArgs, hash: string, hit = false): Pr
   notes.written.add(file)
   // The run's start: the key was taken before this, and an edit since then is not in it.
   // With no key, one that is killed before its clean leaves that to the next run.
-  writeNote(file, [startOf(args), notes.half.has(args.node.id) ? '' : hash])
+  const word = notes.half.has(args.node.id) ? '' : hash
+  notes.keys.set(file, word)
+  writeNote(file, [startOf(args), word])
 }
+
+/**
+ * A task that adds to others' outputs begins or is done: a vx killed in between may
+ * have left a file of theirs half way that is none of their own runs'.
+ */
+export function noteLater(args: ExecuteArgs, begins: boolean): void {
+  const above = args.node.addsToOutputsOf ?? []
+  const notes = args.run.keyedTasks && notesOf.get(args.run.keyedTasks)
+  if (above.length === 0 || notes === undefined) return
+  for (const id of above) {
+    const file = noteOf(args.run.workspaceRoot, id)
+    if (!notes.written.has(file)) continue
+    const at = notes.later.get(file) ?? new Set()
+    // One restored without a word of its start is none of them.
+    if (at.has(args.node.id) === begins) continue
+    const first = at.size === 0
+    if (begins) at.add(args.node.id)
+    else at.delete(args.node.id)
+    notes.later.set(file, at)
+    const start = [onSourceDisk(args.run.runStartedAtMs), notes.keys.get(file) ?? '']
+    if (first) writeNote(file, [...start, 'later'])
+    else if (at.size === 0) writeNote(file, [...start, 'ended', endedNow(args)])
+  }
+}
+
+const endedNow = (args: ExecuteArgs): number =>
+  fsClockNow(runClockDir(args.run.cacheDir, args.run.workspaceRoot))
 
 function startOf(args: ExecuteArgs): number {
   const notes = args.run.keyedTasks && notesOf.get(args.run.keyedTasks)
@@ -108,8 +151,8 @@ async function cutOff(
 ): Promise<boolean> {
   const { node, run } = args
   if (!key || (node.addsToOutputsOf?.length ?? 0) > 0) return false
-  // Killed, vx may have been in the middle of a later task's writes there.
-  if (stopped !== 'stopped' && (node.outputsAddedToBy?.length ?? 0) > 0) return false
+  // Killed in the middle of a later task's writes there.
+  if (stopped === 'later') return false
   const { outputs, wsOutputs } = taskPolicy(args)
   // Git's own go back by a clean start.
   const git = [node.projectDir, run.workspaceRoot].map((at) =>
@@ -241,9 +284,10 @@ export function noteRan(args: ExecuteArgs, hash: string, passed: boolean): void 
 /**
  * After a command under `hash` passed: lays again what it left out of the files a stopped run had
  * cut, which its tool then recorded as made from what that run read. Not where the record may tell
- * of another run: an input holds what one of those read there, or is gone. False: nothing was laid.
+ * of another run: an input holds what one of those read there, or is gone.
+ * False: nothing was laid.
  */
-export async function putCutBack(args: ExecuteArgs, hash: string, now: KeyRows): Promise<boolean> {
+export function putCutBack(args: ExecuteArgs, hash: string, now: KeyRows): boolean {
   const root = args.run.workspaceRoot
   const { by = {}, emptied = [] } = cutNote(args) ?? {}
   const lacks = lastCut(args)
@@ -345,6 +389,7 @@ export function noteMixed(args: ExecuteArgs): void {
 
 /** A keeper's command ended: one that did not end by itself leaves its note to the next run. */
 export function keepNote(args: ExecuteArgs, hash: string, out: TaskOutcome): void {
+  noteLater(args, false)
   if (ended.has(args)) noteEnded(args)
   const stopped =
     out.status === 'aborted' || out.timedOut === true || STOPPED.has(out.exitCode ?? 0)
@@ -377,18 +422,14 @@ export function keepNote(args: ExecuteArgs, hash: string, out: TaskOutcome): voi
   if (stopped) writeNote(file, [startOf(args), hash, 'stopped'])
 }
 
-/**
- * A keeper's files lie there whole: a vx killed later in the run leaves nothing half way,
- * unless a later task was writing there too.
- */
+/** A keeper's files lie there whole: a vx killed later in the run leaves nothing half way (`noteLater`). */
 export function noteWhole(args: ExecuteArgs, hash: string): void {
   const written = args.run.keyedTasks && notesOf.get(args.run.keyedTasks)?.written
-  if (written === undefined || (args.node.outputsAddedToBy?.length ?? 0) > 0) return
+  if (written === undefined) return
   if (!taskPolicy(args).keepOutputs) return
   const file = fileOf(args)
   if (!written.has(file)) return
-  const endedAt = fsClockNow(runClockDir(args.run.cacheDir, args.run.workspaceRoot))
-  writeNote(file, [onSourceDisk(args.run.runStartedAtMs), hash, 'ended', endedAt])
+  writeNote(file, [onSourceDisk(args.run.runStartedAtMs), hash, 'ended', endedNow(args)])
 }
 
 const endOf = (args: ExecuteArgs): string => `${fileOf(args)}.end`
