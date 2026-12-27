@@ -6,6 +6,8 @@ import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { build, change, start } from './helpers/joined-steps.js'
 import { app, dist, holds, removeEach, root, src, TIMEOUT } from './helpers/kept-shared-dist.js'
+import { CORE_INDEX, PLUGIN_IMPORT } from './helpers/core-index.js'
+import { pluginSource } from './helpers/plugin.js'
 import { BIN, vx } from './helpers/vx.js'
 
 removeEach()
@@ -318,6 +320,108 @@ it.each([
     await lib('y', 'y1')
     await build('js')
     expect(['x', 'y'].map(holds)).toEqual([last, 'y1'])
+  },
+  TIMEOUT,
+)
+
+const touch = (name: string): Promise<void> => writeFile(path.join(app, name), '')
+
+it(
+  'nor for a key that had passed before',
+  async () => {
+    await start(slow(false, 'dist/.rec'))
+    await touch('gen')
+    await build('js')
+    await lib('x', 'x1')
+    await killedIn('js', 'SIGINT')
+    await lib('x', 'x0')
+    expect(await build('js')).toContain('runs again from clean outputs')
+    expect(['x', 'y'].map(holds)).toEqual(['x0', 'y0'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'nor where the record came with a cache hit',
+  async () => {
+    await start(slow(true, 'dist/.rec'))
+    await touch('gen')
+    await build('js')
+    for (const f of ['dist', '../../.vx/cache/kept'])
+      await rm(path.join(app, f), { recursive: true })
+    await build('js')
+    await lib('x', 'x1')
+    await killedIn('js', 'SIGINT')
+    await lib('x', 'x0')
+    await lib('y', 'y1')
+    await build('js')
+    expect(['x', 'y'].map(holds)).toEqual(['x0', 'y1'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'nor to a command that empties its folder and names files by what they hold',
+  async () => {
+    const command =
+      'mkdir -p dist; rm -f dist/*; for f in lib/*; do cp $f dist/$(basename $f)-$(cat $f); done; [ ! -e hold ] || { touch gen; while [ -e hold ]; do sleep 0.02; done; }'
+    await start(step('js', command, "'lib/**'", 'cache: true'))
+    await touch('gen')
+    await build('js')
+    await lib('x', 'x1')
+    await killedIn('js', 'SIGINT')
+    await lib('x', 'x2')
+    await build('js')
+    expect(dist()).toEqual(['x-x2', 'y-y0'])
+  },
+  TIMEOUT,
+)
+
+it.each(['back', 'far'])(
+  'nor after a run another machine was asked for (%s)',
+  async (does) => {
+    await start(slow(true, does === 'far' ? '.rec-js' : 'dist/.rec'))
+    await writeFile(
+      path.join(root, '.vx/workspace.mjs'),
+      `import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+       ${PLUGIN_IMPORT}
+       import { executorFallback } from ${JSON.stringify(CORE_INDEX)}
+       const on = ${JSON.stringify(path.join(root, 'far'))}
+       const away = ${pluginSource(
+         'org/away',
+         `{ executor() { return existsSync(on) ? { name: 'away', capabilities: { remote: true },
+           async execute(req) {
+             if (${does === 'back'}) throw executorFallback('no worker')
+             writeFileSync(req.cwd + '/dist/x', readFileSync(req.cwd + '/lib/x'))
+             return { exitCode: 0, stdout: '', stderr: '', durationMs: 1, violations: [] }
+           } } : undefined } }`,
+       )}
+       export default { plugins: [away], run: { rules: { exclusiveOutputs: false } } }`,
+    )
+    await touch('gen')
+    await build('js')
+    const far = async (): Promise<void> => {
+      await touch('../../far')
+      await build('js')
+      await rm(path.join(root, 'far'))
+    }
+    if (does === 'back') {
+      await lib('x', 'x1')
+      await far()
+      await lib('x', 'x2')
+      await killedIn('js', 'SIGINT')
+    } else {
+      // Its record names the page before the stop, and the page of another run lies there after.
+      await change(step('js', RECORDED, "'lib/**'", 'cache: true'))
+      await lib('x', 'x1')
+      await killedIn('js', 'SIGINT')
+      await lib('x', 'x2')
+      await far()
+    }
+    await lib('x', 'x1')
+    await lib('y', 'y1')
+    await vx(root, ['run', 'packages/app#js'])
+    if (existsSync(path.join(app, 'dist/x'))) expect(holds('x')).toBe('x1')
   },
   TIMEOUT,
 )

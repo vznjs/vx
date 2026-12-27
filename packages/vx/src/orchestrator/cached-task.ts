@@ -232,7 +232,9 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
     const { download: _elsewhere, ...rest } = args
     const here: ExecuteArgs = { ...rest, executor: localExecutor() }
     if (args.belowRemoteOnly === true) here.belowNoop = true
-    return runMiss(here, taskPolicy(here), { hash, taskStartNs, back: err })
+    const out = await runMiss(here, taskPolicy(here), { hash, taskStartNs, back: err })
+    keepNote(here, hash, out)
+    return out
   }
 }
 

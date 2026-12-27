@@ -449,7 +449,8 @@ export async function backdateUnsaved(m: MissRun): Promise<void> {
   if (policy.unkeyedUpstream !== undefined || !policy.remoteOnly) await backdateKeptOutputs(m)
 }
 
-async function outputsListed(
+/** The files under `args`'s outputs; undefined where none can say. */
+export async function outputsListed(
   args: ExecuteArgs,
   outputs: readonly string[],
   wsOutputs: readonly string[],
