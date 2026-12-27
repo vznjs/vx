@@ -3270,17 +3270,26 @@ export class OutputGuard {
     return held
   }
 
-  /** The pages a changed later step wrote into, as this one left them: that step finds no old work of its own. */
+  /**
+   * The pages a changed later step wrote into, as this one left them: that step finds no old work
+   * of its own. Those of one behind a third step too (a minifier before the banner): it reads the
+   * pages without what comes after it. Not where that later one keeps its outputs: it may go by a
+   * record and write nothing again.
+   */
   private layBack(at: ReadonlyMap<string, string>): void {
     const { args } = this
     const { run, node } = args
-    const stamps = [...this.laterChanged].map(
-      (id) => [id, lastStamped(run.workspaceRoot, id)] as const,
-    )
+    const adders = run.overlapping?.get(node.id) ?? []
+    const between = (later: TaskNode): boolean =>
+      !keepsOutputs(later, run.cleanOutputs) &&
+      adders.some((a) => a !== later && later.addsToOutputsOf?.includes(a.id) === true)
+    const stamps = adders
+      .filter((a) => this.laterChanged.has(a.id) || between(a))
+      .map(({ id }) => [id, lastStamped(run.workspaceRoot, id)] as const)
     const files = [...at].filter(([f]) => stamps.some(([, s]) => s.has(f)) && !this.committed(f))
     if (files.length === 0) return
     // One that goes by a record of its own would take them for done.
-    for (const later of run.overlapping?.get(node.id) ?? [])
+    for (const later of adders)
       if (
         keepsOutputs(later, run.cleanOutputs) &&
         stamps.some(([id, s]) => id === later.id && files.some(([f]) => s.has(f)))

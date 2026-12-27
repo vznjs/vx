@@ -408,3 +408,23 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a step between the compiler and a banner does not read the banner of the build before',
+  async () => {
+    const min = step(
+      'min',
+      'js',
+      'for f in dist/?; do tr -d a-u < $f | tr -s "\\n" - > $f.min; done',
+      'cache: true',
+    )
+    await start(`${compiler(true, true)}, ${min}, ${banner.replace("['js']", "['min']")}`)
+    await version('v1')
+    await build('last')
+    await lib('x', 'x1')
+    expect(await build('last')).not.toContain('not saved')
+    expect(await pages()).toEqual(['x1 v1', 'y0 v1'])
+    expect(await readFile(path.join(app, 'dist/y.min'), 'utf8')).toBe('y0-')
+  },
+  TIMEOUT,
+)

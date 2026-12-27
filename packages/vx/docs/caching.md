@@ -1730,7 +1730,8 @@ next build starts clean.
 A later task whose own inputs, command or env changed finds each page as the task
 before it left it, not with its own old work: a version put in place of
 `__VERSION__` cannot be put there twice. A cached upstream lays its page back, an
-uncached one with `clean: false` starts clean.
+uncached one with `clean: false` starts clean. A task between the two (a minifier
+before a banner) reads a cached upstream's page as that one left it as well.
 
 That clean start, or one after a killed or crashed run, loses no page: what the
 command does not make again goes back as it was, as with a tool whose record lies
