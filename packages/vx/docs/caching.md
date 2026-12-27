@@ -1487,7 +1487,7 @@ says whether one is gone (none, and no stat, for outputs git tracks
 nothing under). Under `outputs.clean: false` the first attempt cleans
 nothing, so no list is taken: that opt-out keeps this gap. It cleans all
 the same when what lies there is not one run's whole build: a run was
-killed or its command crashed, a run of other inputs was stopped half way
+killed before the command had ended, or it crashed, a run of other inputs was stopped half way
 (the same inputs go on from there), part is gone, or a file is a later
 task's and no entry holds it (`tests/kept-shared-dist.test.ts`).
 A committed file under `outputs.workspaceFiles` is keyed the same way, by
@@ -1714,7 +1714,8 @@ The other way round too: a file one task made while it did both, as on another
 branch, is in doubt once the later task is back.
 
 A page an uncached upstream with `clean: false` made stays, also once this
-task wrote into it: that tool may never write it again.
+task wrote into it: that tool may never write it again. Back at an earlier
+state, a page that did not lie there then goes: its source is gone.
 
 vx keeps that list while the later task is out of the config too, as on a
 branch without it. A page such an upstream wrote again counts as its own.

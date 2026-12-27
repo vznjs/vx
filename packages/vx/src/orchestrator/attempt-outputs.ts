@@ -165,6 +165,7 @@ import {
   noteTakenFrom,
   keptAsOwn,
   leftFromHit,
+  refusedFor,
   heldAbove,
   indexTaken,
   globsHold,
@@ -1571,6 +1572,11 @@ export class OutputGuard {
     } catch {
       return // As in `noteOwn`.
     }
+    const writtenAbove = (f: string): boolean =>
+      (node.addsToOutputsOf ?? []).some((id) => {
+        const lay = preRunOf(this.args, id)?.get(f)
+        return lay !== undefined && lay.ctimeMs !== found.get(f)
+      })
     const stamped = new Map<string, string>()
     for (const f of now) {
       const st = found.has(f) ? heldStat(f) : undefined
@@ -1578,6 +1584,11 @@ export class OutputGuard {
       // With its bytes: a run that saves nothing dates it back after this.
       const was = before.get(f)
       if (wrote(f) || (was !== undefined && holdsBytesOf(was, f)))
+        stamped.set(f, addedAs(f, st, was, true))
+      // One a later step wrote again since holds this one's work still, and the save asks this note.
+      else if (was !== undefined && lateStamp(this.args, f, was)) stamped.set(f, was)
+      // One a step above wrote again in this run may hold it still (a formatter keeps a banner).
+      else if (was !== undefined && writtenAbove(f) && !refusedFor(this.args, f))
         stamped.set(f, addedAs(f, st, was, true))
     }
     this.noteTakenOver(

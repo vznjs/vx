@@ -32,7 +32,13 @@ import { OutputGuard } from './attempt-outputs.js'
 import { upstreamOutputsHere } from './attempt-request.js'
 import { GivenBack, runAttempts } from './attempt.js'
 import { forgetLaid } from './laid-rows.js'
-import { noteAsAdder, restoreHit, sweepLanded, takesFromAbove } from './hit-restore.js'
+import {
+  noteAsAdder,
+  notePagesThere,
+  restoreHit,
+  sweepLanded,
+  takesFromAbove,
+} from './hit-restore.js'
 import {
   addedInputOf,
   backdateUnsaved,
@@ -462,6 +468,8 @@ async function runMiss(
   if (landed === undefined) await m.guard.noteOwn(passed)
   if (policy.additive && node.config.cache === true)
     noteStampedKey(args.run.workspaceRoot, node.id, passed && !farAway ? hash : undefined)
+  if (policy.additive && node.config.cache === true && passed && !farAway)
+    notePagesThere(args, hash)
   noteEnded(args)
   if ('outcome' in ran) return ran.outcome
   // A failure saves no entry: its key's rows are kept as an uncached task's,

@@ -41,8 +41,8 @@ export async function noteKept(args: ExecuteArgs, hash: string): Promise<void> {
   if (Number.isFinite(sinceMs)) {
     // Stopped, not killed, the command could end its last file. Under the same
     // key what it left is of these very sources, and going on from it is how a
-    // build longer than its timeout gets done.
-    if (stopped !== 'stopped' || key !== hash) notes.half.add(args.node.id)
+    // build longer than its timeout gets done. One that had ended left nothing half way.
+    if (stopped !== 'ended' && (stopped !== 'stopped' || key !== hash)) notes.half.add(args.node.id)
     await backdateOutputs(args, policy.outputs, policy.wsOutputs, sinceMs)
   }
   notes.written.add(file)
@@ -114,7 +114,10 @@ export function keepNote(args: ExecuteArgs, hash: string, out: TaskOutcome): voi
   }
   const stopped =
     out.status === 'aborted' || out.timedOut === true || STOPPED.has(out.exitCode ?? 0)
-  if (!stopped && (out.exitCode ?? 0) <= 128) return
+  if (!stopped && (out.exitCode ?? 0) <= 128) {
+    noteWhole(args, hash)
+    return
+  }
   const notes = args.run.keyedTasks && notesOf.get(args.run.keyedTasks)
   const file = fileOf(args)
   if (notes?.written.delete(file) !== true) {
@@ -126,6 +129,18 @@ export function keepNote(args: ExecuteArgs, hash: string, out: TaskOutcome): voi
     writeNote(file, [onSourceDisk(args.run.runStartedAtMs), hash])
   }
   if (stopped) writeNote(file, [onSourceDisk(args.run.runStartedAtMs), hash, 'stopped'])
+}
+
+/**
+ * A keeper's files lie there whole: a vx killed later in the run leaves nothing half way,
+ * unless a later task was writing there too.
+ */
+export function noteWhole(args: ExecuteArgs, hash: string): void {
+  const written = args.run.keyedTasks && notesOf.get(args.run.keyedTasks)?.written
+  if (written === undefined || (args.node.outputsAddedToBy?.length ?? 0) > 0) return
+  if (!taskPolicy(args).keepOutputs) return
+  const file = fileOf(args)
+  if (written.has(file)) writeNote(file, [onSourceDisk(args.run.runStartedAtMs), hash, 'ended'])
 }
 
 const endOf = (args: ExecuteArgs): string => `${fileOf(args)}.end`
