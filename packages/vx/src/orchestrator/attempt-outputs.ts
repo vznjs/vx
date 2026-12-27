@@ -1602,6 +1602,8 @@ export class OutputGuard {
       else if (was !== undefined && writtenAbove(f) && !refusedFor(this.args, f))
         stamped.set(f, addedAs(f, st, was, true))
     }
+    // Said now: a run that failed or saves nothing leaves the page to the next one too.
+    if (this.onTop !== undefined && node.config.cache === true) this.startAboveClean()
     this.noteTakenOver(
       [...stamped.keys()].filter((f) => wrote(f) && !before.has(f)),
       found,
@@ -3000,40 +3002,44 @@ export class OutputGuard {
     const later = run.overlapping?.get(node.id) ?? []
     const stamps = later.map((a) => lastStamped(run.workspaceRoot, a.id)).filter((s) => s.size > 0)
     if (stamps.length === 0) return undefined
-    const files = [
-      ...(own.ownOutputFiles ?? (await this.outputsNow())),
-      ...(own.ownWsOutputFiles ?? (await this.wsOutputsNow())),
-    ]
     const left = leftAsFound(args)
     const made = later.map((a) => lastAdded(run.workspaceRoot, a.id))
-    const late = files.filter(
-      (f) =>
-        left(f) &&
-        stamps.some((s) => s.has(f) && holdsBytesOf(s.get(f)!, f)) &&
-        // One a later task made is none of this one's.
-        !made.some((m) => m.has(f)),
-    )
-    if (late.length === 0) return undefined
+    const isLate = (f: string): boolean =>
+      left(f) &&
+      stamps.some((s) => s.has(f) && holdsBytesOf(s.get(f)!, f)) &&
+      // One a later task made is none of this one's.
+      !made.some((m) => m.has(f))
+    /** Each with the name the entry's rows have for it. */
+    const late = new Map<string, string>()
+    for (const f of own.ownOutputFiles ?? (await this.outputsNow()))
+      if (isLate(f)) late.set(f, relPosix(node.projectDir, f))
+    for (const f of own.ownWsOutputFiles ?? (await this.wsOutputsNow()))
+      if (isLate(f)) late.set(f, WORKSPACE_OUTPUT_PREFIX + relPosix(run.workspaceRoot, f))
+    if (late.size === 0) return undefined
     const laid =
       this.before !== undefined && taskEntryHashes(run.cache, node.id).includes(this.before)
-        ? await layAside(run.cache, this.before, run.workspaceRoot)
+        ? await layAside(run.cache, this.before, new Set(late.values()), run.workspaceRoot)
         : undefined
     if (laid === undefined) {
-      noteStartsClean(args, node, true)
+      if (this.policy.keepOutputs) noteStartsClean(args, node, true)
+      if (this.policy.additive) this.startAboveClean()
       this.unsaved(
-        `${relPosix(run.workspaceRoot, late[0]!)} holds what a later task wrote into it, and no entry tells how it was before: the next build starts clean`,
+        `${relPosix(run.workspaceRoot, [...late.keys()][0]!)} holds what a later task wrote into it, and no entry tells how it was before: the next build starts clean`,
       )
       return false
     }
-    const at = new Map<string, string>()
-    for (const f of late) {
-      const inProject = f.startsWith(`${node.projectDir}/`)
-      const from = inProject
-        ? path.join(laid.project, path.relative(node.projectDir, f))
-        : path.join(laid.workspace, path.relative(run.workspaceRoot, f))
-      if (lstatOrAbsent(from) !== undefined) at.set(f, from)
-    }
+    const at = new Map([...late].map(([f, rel]): [string, string] => [f, laid.at.get(rel)!]))
     return { at, drop: laid.drop }
+  }
+
+  /** The tasks above that keep the pages this one wrote into make them anew next time. */
+  private startAboveClean(): void {
+    const { run, node } = this.args
+    for (const id of node.addsToOutputsOf ?? []) {
+      const up = run.laterWriters?.node(id)
+      if (up !== undefined && keepsOutputs(up, run.cleanOutputs))
+        noteStartsClean(this.args, up, true, 'took')
+    }
   }
 
   /**
@@ -3108,14 +3114,8 @@ export class OutputGuard {
     const mine: OwnOutputs = {}
     for (const f of this.over) return this.unsaved(this.wroteInto(f))
     if (this.onTop !== undefined) {
-      const { run, node } = this.args
-      for (const id of node.addsToOutputsOf ?? []) {
-        const up = run.laterWriters?.node(id)
-        if (up !== undefined && up.config.cache !== true && keepsOutputs(up, run.cleanOutputs))
-          noteStartsClean(this.args, up, true, 'took')
-      }
       return this.unsaved(
-        `it wrote into ${relPosix(run.workspaceRoot, this.onTop)} on top of its own work of the build before: the next build starts clean`,
+        `it wrote into ${relPosix(this.args.run.workspaceRoot, this.onTop)} on top of its own work of the build before: the next build starts clean`,
       )
     }
     // One that keeps its folder finds what a dependant added there last time:

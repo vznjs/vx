@@ -12,7 +12,6 @@
 
 import { Database } from 'bun:sqlite'
 import { lstatSync, mkdirSync, rmSync } from 'node:fs'
-import path from 'node:path'
 import { closeDb } from '../index-db/index.js'
 import { splitTaskId } from '../util/index.js'
 import {
@@ -175,28 +174,31 @@ export function taskEntryHashes(layer: CacheLayer, taskId: string): string[] {
 }
 
 /**
- * An entry this machine holds laid in a folder of its own under `.vx/tmp/`, beside the outputs
- * it may differ from; undefined when it cannot be read.
+ * Files of an entry this machine holds, laid under `.vx/tmp/`: `wanted` as its rows name them,
+ * the answer each one's place there. Undefined when the entry lacks one or cannot be read.
  */
 export async function layAside(
   layer: CacheLayer,
   hash: string,
+  wanted: ReadonlySet<string>,
   workspaceRoot: string,
-): Promise<{ project: string; workspace: string; drop: () => void } | undefined> {
-  const dir = copyStaging(workspaceRoot).temp('')
-  const at = {
-    project: path.join(dir, 'p'),
-    workspace: path.join(dir, 'w'),
-    drop: () => rmSync(dir, { recursive: true, force: true }),
+): Promise<{ at: ReadonlyMap<string, string>; drop: () => void } | undefined> {
+  const local = layer instanceof Cache ? layer : (layer as { local?: unknown }).local
+  if (!(local instanceof Cache)) return undefined
+  let dir: string | undefined
+  const drop = (): void => {
+    if (dir !== undefined) rmSync(dir, { recursive: true, force: true })
   }
   try {
-    for (const d of [at.project, at.workspace]) mkdirSync(d, { recursive: true })
-    await layer.restoreOutputs(hash, at.project, at.workspace)
-    return at
+    dir = copyStaging(workspaceRoot).temp('')
+    mkdirSync(dir, { recursive: true })
+    const at = await restoring.layFiles(storeIndexOf(local), hash, wanted, dir)
+    if (at !== undefined) return { at, drop }
   } catch {
-    at.drop()
-    return undefined
+    // Not read whole, or nowhere to put it.
   }
+  drop()
+  return undefined
 }
 
 /** The command an entry this machine holds was made by, its secrets masked. */

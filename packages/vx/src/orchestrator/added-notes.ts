@@ -271,10 +271,15 @@ interface BesideArgs {
 
 const besideOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.beside`
 
-/** Each entry of the task with the steps it shared its outputs with then, the one laid last at the end. */
-function besideRows(root: string, taskId: string): [hash: string, steps: string[]][] {
+/**
+ * Each entry of the task with the steps it shared its outputs with then, the one laid last at
+ * the end. `whole`: noted by a vx whose saves leave out what a later step wrote into its pages.
+ */
+type BesideRow = [hash: string, steps: string[], whole?: 1]
+
+function besideRows(root: string, taskId: string): BesideRow[] {
   try {
-    return JSON.parse(readFileSync(besideOf(root, taskId), 'utf8')) as [string, string[]][]
+    return JSON.parse(readFileSync(besideOf(root, taskId), 'utf8')) as BesideRow[]
   } catch {
     return []
   }
@@ -307,11 +312,12 @@ export function noteLaidBeside({ node, run }: BesideArgs, hash: string): string 
   if (steps.length === 0) return undefined
   const rows = besideRows(run.workspaceRoot, node.id)
   const last = rows.at(-1)
-  if (last?.[0] === hash && steps.every((s) => last[1].includes(s))) return hash
-  const now: [string, string[]] = [hash, steps]
+  const before = last?.[2] === 1 ? last[0] : undefined
+  if (before === hash && steps.every((s) => last![1].includes(s))) return hash
+  const now: BesideRow = [hash, steps, 1]
   const others = rows.filter(([h]) => h !== hash).slice(-99)
   writeNote(besideOf(run.workspaceRoot, node.id), [JSON.stringify([...others, now])])
-  return last?.[0]
+  return before
 }
 
 const elsewhereOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.elsewhere`

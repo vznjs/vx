@@ -16,6 +16,7 @@ import {
   rmSync,
   type Stats,
   utimesSync,
+  writeSync,
 } from 'node:fs'
 import { chmod, mkdir, rm, symlink, utimes } from 'node:fs/promises'
 import path from 'node:path'
@@ -272,6 +273,60 @@ export async function storedHere(
   return rows.every((r) => r.path.endsWith('/') || r.mode === LINK_MODE || alike.has(r.path))
 }
 
+/** The entry's tar, decoded, whichever way it is stored. */
+async function tarOf(
+  ix: StoreIndex,
+  hash: string,
+  rows: readonly OutputFileRow[],
+): Promise<ReadableStream<Uint8Array>> {
+  const blob = guard(ix, () => ix.selectBlob.get(hash)) as { bytes: Uint8Array } | null
+  const tree = treePathOf(ix, hash)
+  return blob === null && lstatOrAbsent(tree) !== undefined
+    ? packArtifactStream(treePlan(ix, hash, tree, rows))
+    : decodedTar(blob?.bytes ?? Bun.file(tarPath(ix, hash)), hash, ix.artifactCeiling)
+}
+
+/**
+ * Writes the entry's files `wanted` names (as its rows do) in `dir`, each under a name of its
+ * own; none of its links or folders. Undefined where the entry lacks one, or cannot be read.
+ */
+export async function layFiles(
+  ix: StoreIndex,
+  hash: string,
+  wanted: ReadonlySet<string>,
+  dir: string,
+): Promise<ReadonlyMap<string, string> | undefined> {
+  const rows = guard(ix, () => ix.outputs.loadOutputFilesBatch([hash]).get(hash) ?? [])
+  const left = new Map(
+    rows
+      .filter((r) => wanted.has(r.path) && !r.path.endsWith('/') && r.mode !== LINK_MODE)
+      .map((r) => [r.path, r]),
+  )
+  if (left.size !== wanted.size) return undefined
+  const laid = new Map<string, string>()
+  for await (const e of tarEntries(await tarOf(ix, hash, rows))) {
+    const rel = e.name.startsWith('outputs/') ? e.name.slice('outputs/'.length) : e.name
+    const row = left.get(rel)
+    if (row === undefined) {
+      for await (const _ of e.body);
+      continue
+    }
+    left.delete(rel)
+    const to = path.join(dir, String(laid.size))
+    const fd = openSync(to, 'wx')
+    try {
+      for await (const chunk of e.body)
+        for (let at = 0; at < chunk.byteLength;) at += writeSync(fd, chunk, at)
+    } finally {
+      closeSync(fd)
+    }
+    chmodSync(to, row.mode)
+    utimesSync(to, row.mtimeMs / 1000, row.mtimeMs / 1000)
+    laid.set(rel, to)
+  }
+  return left.size === 0 ? laid : undefined
+}
+
 /** The files among `rows` it holds of; `all`: it stops at the first it does not. */
 export async function storedAlike(
   ix: StoreIndex,
@@ -286,13 +341,7 @@ export async function storedAlike(
       rows.filter((r) => !r.path.endsWith('/') && r.mode !== LINK_MODE).map((r) => r.path),
     )
     if (left.size === 0) return alike
-    const blob = guard(ix, () => ix.selectBlob.get(hash)) as { bytes: Uint8Array } | null
-    const tree = treePathOf(ix, hash)
-    const tar =
-      blob === null && lstatOrAbsent(tree) !== undefined
-        ? packArtifactStream(treePlan(ix, hash, tree, rows))
-        : await decodedTar(blob?.bytes ?? Bun.file(tarPath(ix, hash)), hash, ix.artifactCeiling)
-    for await (const e of tarEntries(tar)) {
+    for await (const e of tarEntries(await tarOf(ix, hash, rows))) {
       const rel = e.name.startsWith('outputs/') ? e.name.slice('outputs/'.length) : e.name
       if (left.delete(rel)) {
         if (await holds(fileOf(rel), e.body).catch(() => false)) alike.add(rel)
