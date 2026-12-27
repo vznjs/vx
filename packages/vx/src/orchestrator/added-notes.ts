@@ -65,6 +65,15 @@ export function holdsBytesOf(was: string, abs: string): boolean {
   return digest !== undefined && digest !== '' && digest === digestOf(abs)
 }
 
+/** `word`, an `addedAs`, with the rights the file had. */
+export const withRights = (word: string, mode: number | undefined): string =>
+  [...word.split(':').slice(0, 5), ...(mode === undefined ? [] : [mode & 0o777])].join(':')
+
+export function rightsOf(word: string): number | undefined {
+  const mode = word.split(':')[5]
+  return mode === undefined ? undefined : Number(mode)
+}
+
 const addedOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.added`
 
 /**
@@ -434,7 +443,7 @@ export function followAdded(
       const at = dated.get(f)
       const st = at !== undefined && sameAdded(was, f, at) ? lstatOrAbsent(f) : undefined
       if (st === undefined) continue
-      files.set(f, wordOf(st, was.split(':')[2] ?? ''))
+      files.set(f, withRights(wordOf(st, was.split(':')[2] ?? ''), rightsOf(was)))
       moved = true
     }
     if (moved) writeFiles(root, note, files)

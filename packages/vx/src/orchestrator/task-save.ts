@@ -64,6 +64,7 @@ export async function saveVerdict(
 async function verdictOf(m: MissRun, ran: Attempts, check: KeyCheck): Promise<SaveVerdict> {
   const { args, policy, hash } = m
   const passed = ran.exitCode === 0
+  if (passed) m.guard.settleHit(hash)
   if (passed && policy.save && (policy.deferred || ran.result.outputs?.kind === 'deferred')) {
     const ended = nothingLeftRunning(m, ran) && nothingLacked(m, ran)
     const materialize =

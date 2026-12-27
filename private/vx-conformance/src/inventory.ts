@@ -1307,6 +1307,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'kept-shared-joined',
     'kept-shared-notes',
     'kept-shared-split',
+    'kept-shared-stamps',
     'kept-shared-three',
     'kept-shared-whose',
     'prefetch-behind-generators',

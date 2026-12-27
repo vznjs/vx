@@ -138,6 +138,8 @@ import {
   noteMade,
   type Made,
   noteHere,
+  rightsOf,
+  withRights,
   sameAdded,
   holdsBytesOf,
   allNamed,
@@ -151,6 +153,7 @@ import {
   entriesHold,
   noteTakenFrom,
   keptAsOwn,
+  leftFromHit,
   heldAbove,
   indexTaken,
   globsHold,
@@ -759,7 +762,8 @@ export class OutputGuard {
     // One that adds to it may be out of the config on this branch only: what the note
     // holds is kept up.
     if (attempt === 1 && this.policy.keepOutputs && node.config.cache !== true)
-      this.madeBefore = lastMade(args.run.workspaceRoot, node.id) ?? cachedBefore(args)
+      this.madeBefore =
+        lastMade(args.run.workspaceRoot, node.id) ?? cachedBefore(args) ?? (await this.madeAsOne())
     // One step made two: the later one may make now what this one made till then.
     const before = this.madeBefore
     const split =
@@ -832,7 +836,7 @@ export class OutputGuard {
         this.madeBefore = { made: new Set(made), unknown: new Set(), running: false }
         const laid = made.flatMap((f): [string, string][] => {
           const st = heldStat(f)
-          return st === undefined ? [] : [[f, addedAs(f, st, undefined, true)]]
+          return st === undefined ? [] : [[f, withRights(addedAs(f, st, undefined, true), st.mode)]]
         })
         noteLaid(args.run.workspaceRoot, node.id, new Map(laid))
       }
@@ -1114,7 +1118,9 @@ export class OutputGuard {
     const inEntry = keptAsOwn(args, node)
     const ours = (f: string): boolean => inEntry(f) || left?.has(f) === true
     const rewritten = (f: string): boolean => adds.some((names) => names(f))
-    const added = (f: string): boolean => rewritten(f) && !ours(f)
+    const another = (f: string): boolean => rewritten(f) && !ours(f)
+    // One in doubt may be this task's though a later one wrote it again: gone, nobody makes it.
+    const added = (f: string): boolean => another(f) && !doubted.has(f)
     // Nothing noted here yet (built outside vx, or its cache is new): all stays, as
     // under one task. A tool whose record lies elsewhere takes it for built.
     if (left === undefined && !saved) {
@@ -1134,7 +1140,7 @@ export class OutputGuard {
     // One its last run left is its own, though a dependant wrote it again: not one it
     // kept unwritten, which may be that record.
     const mine = (f: string): boolean => left?.has(f) === true && !doubted.has(f)
-    if (found.some(added) && found.some((f) => !added(f) && !mine(f))) return true
+    if (found.some(added) && found.some((f) => !another(f) && !mine(f))) return true
     const rels = files.filter(added).map((f) => relPosix(node.projectDir, f))
     const wsRels = wsFiles.filter(added).map((f) => relPosix(run.workspaceRoot, f))
     await cleanOutputPaths({
@@ -1299,8 +1305,13 @@ export class OutputGuard {
       const same = was !== undefined && sameAdded(was, f, st)
       if (wrote || same) still.add(f)
       // The very bytes it left are its own, laid again by another branch's build too.
-      if (wrote || same || (was !== undefined && holdsBytesOf(was, f)))
-        laid.set(f, addedAs(f, st, was, true))
+      if (wrote || same || (was !== undefined && holdsBytesOf(was, f))) {
+        // Those a later task gave a page this one left alone (`chmod +x`) are not its own.
+        const rights = was !== undefined && liesAs(f, found) ? rightsOf(was) : st.mode
+        laid.set(f, withRights(addedAs(f, st, was, true), rights))
+      }
+      // One a later task wrote again (a stamp): the bytes this one left, which lie no longer.
+      else if (was !== undefined) laid.set(f, was)
     }
     // What another machine sent is dated by vx, not by this task's command.
     if (isLocalExecutor(this.args.executor)) noteLaid(run.workspaceRoot, node.id, laid)
@@ -2013,10 +2024,19 @@ export class OutputGuard {
       this.deleted !== undefined ||
       this.moved !== undefined ||
       this.leftLying() !== undefined ||
+      this.forHit?.left === true ||
       // Nothing tells whose one of them is, maybe of a source that is gone: till they are deleted.
       this.anyones !== undefined ||
       this.unsure !== undefined
     )
+  }
+
+  /** Of one that ran in place of a hit: a page it ran for, and whether it left that as it lay. */
+  private forHit: ReturnType<typeof leftFromHit>
+
+  /** Its command passed in place of a hit (`takesFromAbove`), or not: saved or not, what is above it is told. */
+  settleHit(key: string): void {
+    this.forHit ??= leftFromHit(this.args, key)
   }
 
   /** One git holds stays there whatever the user deletes. */
@@ -2103,6 +2123,23 @@ export class OutputGuard {
     return [...stillDoubted(this.args, (f) => pre.has(f) && liesAs(f, pre.get(f)))][0]
   }
 
+  /**
+   * For a step not cached that kept no note since: what a cached build of another command left,
+   * as of a branch where this step and a later one are one that cleans.
+   */
+  private async madeAsOne(): Promise<Made | undefined> {
+    const { node, run } = this.args
+    const adders = run.overlapping?.get(node.id) ?? []
+    const wasBehind = ({ id }: TaskNode): boolean =>
+      hasAdded(run.workspaceRoot, id) || laidBeside(run.workspaceRoot, id, node.id).size > 0
+    if (taskEntryHashes(run.cache, node.id).length === 0 || !adders.some(wasBehind))
+      return undefined
+    if (!this.lastWasAnother()) return undefined
+    const another = this.byAnother()
+    const now = [...(await this.outputsNow()), ...(await this.wsOutputsNow())].filter(another)
+    return now.length === 0 ? undefined : { made: new Set(now), unknown: new Set(), running: false }
+  }
+
   /** Whether the last entry that lay here is of another command. */
   private lastWasAnother(): boolean {
     const last = lastHere(this.args)[0]
@@ -2186,6 +2223,7 @@ export class OutputGuard {
       const theirs = lastTheirs(run.workspaceRoot, a.id)
       const added = lastAdded(run.workspaceRoot, a.id)
       const inEntry = entriesHold(this.args, a, false)
+      const asIs = entriesHold(this.args, a)
       const names = globsHold(a.projectDir, run.workspaceRoot, a.config.outputs)
       // Of its last cached runs the entries tell.
       const beside = laidBeside(run.workspaceRoot, node.id, a.id)
@@ -2196,9 +2234,21 @@ export class OutputGuard {
       return {
         may: (abs: string): boolean => names(abs) && away(abs),
         knows: (abs: string): boolean => theirs.has(abs) || added.has(abs) || inEntry(abs),
+        left: (abs: string): boolean => {
+          const [was, st] = [added.get(abs), heldStat(abs)]
+          return (was && st && sameAdded(was, abs, st)) || asIs(abs)
+        },
       }
     })
-    return (abs) => earlier(abs) && later.some((a) => a.may(abs) && !a.knows(abs))
+    // One the later one knew, but that lies as none left it (stamped by the one step): that step
+    // did that one's work there too.
+    const laid = lastLaid(run.workspaceRoot, node.id)
+    const again = (abs: string): boolean => {
+      const was = laid.get(abs)
+      return heldStat(abs) !== undefined && (was === undefined || !holdsBytesOf(was, abs))
+    }
+    const stamped = (abs: string): boolean => again(abs) && !later.some((a) => a.left(abs))
+    return (abs) => earlier(abs) && later.some((a) => a.may(abs) && (!a.knows(abs) || stamped(abs)))
   }
 
   /**
@@ -2580,9 +2630,9 @@ export class OutputGuard {
     // Nobody knows who made it: gone, it may be lost, and with it kept no entry is made.
     const anyones = (f: string): boolean =>
       unsure?.(f) === true &&
-      (mine(f) || named(f)) &&
-      !noted.has(f) &&
-      keepers.some((k) => k.unknown(f))
+      (mine(f) || named(f) || noted.has(f)) &&
+      // What this task wrote again in a run that was not saved is in doubt still.
+      (doubted.some((d) => d.has(f)) || (!noted.has(f) && keepers.some((k) => k.unknown(f))))
     const owned = (f: string): boolean => {
       if (madeAbove(f)) return true
       if (anyones(f)) {
@@ -2817,6 +2867,15 @@ export class OutputGuard {
     // Saved without it, the entry would hold too little: a hit over a wiped
     // tree restored none of it, green (2026-12-03).
     await this.doubtFirst()
+    // Its entry is right: nothing is saved over it.
+    if (this.forHit !== undefined) {
+      const page = relPosix(this.args.run.workspaceRoot, this.forHit.page)
+      return this.unsaved(
+        this.forHit.left
+          ? `${page} is of an earlier build: the next one starts clean`
+          : `it ran as its cached result would take ${page} away, which a task before it made: that result is kept`,
+      )
+    }
     if (this.anyones !== undefined)
       return this.unsaved(
         `it wrote into ${relPosix(this.args.run.workspaceRoot, this.anyones)}, and nothing tells whether a task before it made that file: delete the outputs of both, with any record their tools keep of them, to save`,
