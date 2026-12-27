@@ -1,5 +1,6 @@
 // A build stopped or killed just as its tool had recorded its pages, the record beside `dist`:
 // what the stop left is set aside, and comes back where the next build takes it for made.
+import { existsSync } from 'node:fs'
 import { rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
@@ -9,6 +10,7 @@ import { CORE_INDEX, PLUGIN_IMPORT } from './helpers/core-index.js'
 import { pluginSource } from './helpers/plugin.js'
 import { vx } from './helpers/vx.js'
 import {
+  COMPILE,
   BANNER,
   RECORDED,
   SLOW,
@@ -257,6 +259,28 @@ it(
     await rm(path.join(app, 'lib/z'))
     expect(await build('js')).not.toContain('not saved')
     expect(dist()).toEqual(['x', 'y'])
+  },
+  TIMEOUT,
+)
+
+it.each(['.rec-js', 'dist/.rec'])(
+  'a source saved as its uncached step starts gets no old page from a cache hit behind it (%s)',
+  async (record) => {
+    const early = '[ ! -e hold ] || { touch gen; while [ -e hold ]; do sleep 0.02; done; }; '
+    const js = step('js', early + COMPILE.replaceAll('.rec-js', record), "'lib/**'", 'cache: false')
+    await start(`${js}, ${banner('js')}`)
+    await src('version', '1.0')
+    await build('banner')
+    await writeFile(path.join(app, 'hold'), '')
+    const run = vx(root, ['run', 'packages/app#banner'])
+    while (!existsSync(path.join(app, 'gen'))) await Bun.sleep(5)
+    await lib('x', 'x1')
+    await rm(path.join(app, 'hold'))
+    expect((await run).code).toBe(0)
+    for (let i = 0; i < 2; i++) {
+      expect(holds('x')).toBe('x1\n1.0')
+      await build('banner')
+    }
   },
   TIMEOUT,
 )

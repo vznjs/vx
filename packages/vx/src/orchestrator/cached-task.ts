@@ -62,6 +62,7 @@ import { forwardedSignal } from './signals.js'
 import {
   computeTaskHash,
   describeTaskInputs,
+  keepsOutputs,
   keyOf,
   keyOrDescribe,
   offerKeyRows,
@@ -121,7 +122,7 @@ export async function restoreOrMiss(
   /** Its command ran and failed: nothing runs in the hit's place. */
   ranHere = false,
 ): Promise<TaskOutcome | null> {
-  if (!ranHere && takesFromAbove(args, hash, hit)) return null
+  if (!ranHere && ((await keeperMoved(args)) || takesFromAbove(args, hash, hit))) return null
   const describing = performance.now()
   const inputs = hit.source === 'remote' ? await remoteHitInputs(args, hash, hit) : undefined
   // The re-derivation is not the restore's time.
@@ -135,6 +136,24 @@ export async function restoreOrMiss(
     warnOf(args.log)(`[vx] ${args.node.id}: ${err.message} — running it`)
     return null
   }
+}
+
+/**
+ * Whether an uncached step above that keeps its outputs built here from a source saved after
+ * its key was taken: the key of the hit names the old one, and its entry would lay the old page
+ * over the new one, which that step takes for made. The command runs on the new pages instead,
+ * and saves nothing (`upstreamInputsHeld`).
+ */
+async function keeperMoved(args: ExecuteArgs): Promise<boolean> {
+  const { node, run } = args
+  if (run.keyedTasks === undefined || !isLocalExecutor(args.executor)) return false
+  for (const id of node.addsToOutputsOf ?? []) {
+    const up = run.laterWriters?.node(id)
+    if (up === undefined || up.config.cache === true || !keepsOutputs(up, run.cleanOutputs))
+      continue
+    if ((await run.keyedTasks.movedFor(id, args)) !== undefined) return true
+  }
+  return false
 }
 
 function recordHitInputs(args: ExecuteArgs, hash: string, inputs: TaskInputComponent[]): void {
