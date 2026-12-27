@@ -160,6 +160,7 @@ import {
 } from './added-notes.js'
 import { FoundOutputs, renamed } from './found-outputs.js'
 import {
+  lateStamp,
   entriesHold,
   noteTakenFrom,
   keptAsOwn,
@@ -1443,6 +1444,11 @@ export class OutputGuard {
       return // As in `noteOwn`.
     }
     const added = new Map<string, string>()
+    let above: readonly ReadonlyMap<string, string>[] | undefined
+    const stampedAbove = (f: string): boolean => {
+      above ??= (node.addsToOutputsOf ?? []).map((id) => lastStamped(run.workspaceRoot, id))
+      return above.some((files) => files.has(f))
+    }
     // One it removed before and put back is that step's still, which takes it for made.
     const back = tookBack(run.workspaceRoot, node.id)
     if (back.size > 0) this.givenBack(back)
@@ -1460,6 +1466,8 @@ export class OutputGuard {
       const was = before.get(f)
       if ((own && wrote(f)) || (was !== undefined && sameAdded(was, f, st)) || killed)
         added.set(f, addedAs(f, st, was))
+      // One a step above wrote into (a banner) is this one's still: its tool has no need to write it.
+      else if (own && was !== undefined && stampedAbove(f)) added.set(f, was)
     }
     const took = this.tookFromAbove()
     noteTook(run.workspaceRoot, node.id, took)
@@ -1520,9 +1528,37 @@ export class OutputGuard {
     }
   }
 
+  /**
+   * A page of a cached step above that this task left alone till now and wrote itself this time may
+   * have moved here: whose it is stays in doubt till that step writes it again.
+   */
+  private noteTakenOver(
+    files: readonly string[],
+    found: ReadonlyMap<string, number | undefined>,
+  ): void {
+    const { run, node } = this.args
+    const left = files.length === 0 ? undefined : lastTheirs(run.workspaceRoot, node.id)
+    const taken = files.filter((f) => left?.has(f) === true)
+    if (taken.length === 0) return
+    for (const id of node.addsToOutputsOf ?? []) {
+      const up = run.laterWriters?.node(id)
+      if (up?.config.cache !== true || !keepsOutputs(up, run.cleanOutputs)) continue
+      const at = { ...this.args, node: up }
+      const own = lastOwnFiles(at)
+      // One that step wrote in this run is its own: this task writes into it (a banner).
+      const ran = preRunOf(this.args, id)
+      const alone = (f: string): boolean => {
+        const was = ran?.get(f)
+        return was !== undefined && was.ctimeMs === found.get(f)
+      }
+      const doubted = taken.filter((f) => own?.has(f) === true && alone(f))
+      if (doubted.length > 0) noteDoubted(at, [...doubtedOwn(at), ...doubted])
+    }
+  }
+
   private async noteStamps(
     wrote: (f: string) => boolean,
-    found: { has(f: string): boolean },
+    found: ReadonlyMap<string, number | undefined>,
     passed: boolean,
   ): Promise<void> {
     const { run, node } = this.args
@@ -1543,6 +1579,10 @@ export class OutputGuard {
       if (wrote(f) || (was !== undefined && holdsBytesOf(was, f)))
         stamped.set(f, addedAs(f, st, was, true))
     }
+    this.noteTakenOver(
+      [...stamped.keys()].filter((f) => wrote(f) && !before.has(f)),
+      found,
+    )
     noteStamped(run.workspaceRoot, node.id, stamped)
     // One it left as a step above wrote it may hold its stamp still, for a hit of another key.
     if (passed) dropInto(run.workspaceRoot, node.id, wrote)
@@ -3538,16 +3578,44 @@ export class OutputGuard {
     // Nor had it where git's version was not laid (`leftAsIs`).
     const asIs = leftAsIs.get(args.run)?.has(node.id) === true
     const added = addedLast(args)
+    // By its last note where that run saved nothing: no entry names what it made then.
+    let noted: ReadonlySet<string> | undefined
+    const own = (abs: string): boolean =>
+      this.policy.keepOutputs && (noted ??= lastOwnFiles(args) ?? new Set()).has(abs)
+    // A page it wrote into in an earlier run, as that one left it or as a later step wrote it
+    // again since: this command had no need to write it, and its entry must hold it.
+    let stamps: ReadonlyMap<string, string> | undefined
+    const stampedStill = (abs: string): boolean => {
+      const was = (stamps ??= lastStamped(args.run.workspaceRoot, node.id)).get(abs)
+      if (was === undefined || heldStat(abs) === undefined) return false
+      return holdsBytesOf(was, abs) || lateStamp(args, abs, was)
+    }
+    // Not one a later task made anew since, though an old entry of this one names it.
+    let later: ReadonlyMap<string, string>[] | undefined
+    const madeBelow = (abs: string): boolean =>
+      (later ??= (args.run.overlapping?.get(node.id) ?? []).map((a) =>
+        lastAdded(args.run.workspaceRoot, a.id),
+      )).some((files) => files.has(abs))
+    // Nor one a later task may make now: the save waits till this one writes it again.
+    let doubted: ReadonlySet<string> | undefined
+    const inDoubt = (abs: string): boolean => {
+      if (!(doubted ??= doubtedOwn(args)).has(abs)) return false
+      this.unsure ??= abs
+      return true
+    }
     const rewritten = (abs: string): boolean =>
-      rowsAt(abs).length > 0 &&
+      (rowsAt(abs).length > 0 || own(abs)) &&
+      !madeBelow(abs) &&
       (this.putBack.has(abs) ||
-        (this.policy.keepOutputs && notUpstreams(args, asIs)?.(abs) === true))
+        (this.policy.keepOutputs && notUpstreams(args, asIs)?.(abs) === true)) &&
+      !inDoubt(abs)
     return {
       left: (abs) =>
         rowsAt(abs).some(([root, row]) => args.run.cache.memo.isOutputsCurrent(root, [row])) ||
         rewritten(abs) ||
         // One a run that saved nothing made, and its tool has no need to write again.
         (this.policy.keepOutputs && added(abs)) ||
+        stampedStill(abs) ||
         noUpstreams(abs),
       wasLeft: (abs, was) =>
         // A hit takes no committed file away, whoever wrote it. Run on another

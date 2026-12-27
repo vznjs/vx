@@ -169,7 +169,10 @@ it(
     const first = await vx(root, ['run', 'packages/app#build', '--no-cache'])
     expect(first.code, first.text).toBe(0)
     await src('one', 'v2')
-    expect(await run()).toContain('not saved')
+    expect(await run()).not.toContain('not saved')
+    await rm(path.join(app, 'dist'), { recursive: true })
+    expect(await run()).toContain('1↓')
+    expect(await readFile(path.join(app, 'dist/js'), 'utf8')).toContain('banner')
   },
   TIMEOUT,
 )

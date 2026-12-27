@@ -1560,7 +1560,18 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
   let proofs: ((abs: string) => boolean)[] | undefined
   const addersProve = (abs: string): boolean => {
     proofs ??= (args.run.overlapping?.get(node.id) ?? []).map((a) => {
-      if (a.config.cache === true) return entriesHold(args, a)
+      if (a.config.cache === true) {
+        // After a run that saved nothing its note alone names them: as it left them, since a page a
+        // step wrote again may have moved to this one.
+        const added = lastAdded(args.run.workspaceRoot, a.id)
+        const held = entriesHold(args, a)
+        const lies = (f: string): boolean => {
+          const was = added.get(f)
+          const st = was === undefined ? undefined : heldStat(f)
+          return st !== undefined && sameAdded(was!, f, st)
+        }
+        return (f) => lies(f) || held(f)
+      }
       if (!ranElsewhere(args.run.workspaceRoot, a.id)) {
         const noted = lastAdded(args.run.workspaceRoot, a.id)
         return (f) => noted.has(f)
@@ -1572,6 +1583,7 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
     return proofs.some((holds) => holds(abs))
   }
   let ownEntries: ((abs: string) => boolean) | undefined
+  let addedThen: ReadonlyMap<string, string> | undefined
   let theirs: ReadonlyMap<string, string> | undefined
   const mayLeave = (abs: string, byNote: boolean): boolean => {
     if (sure(abs)) return false
@@ -1588,7 +1600,8 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
     const st = was === undefined ? undefined : heldStat(abs)
     if (st === undefined || !sameAdded(was!, abs, st)) return true
     ownEntries ??= entriesHold(args, node, false)
-    return ownEntries(abs)
+    // Its note of what it added names one a step above wrote again too: it may be its own.
+    return ownEntries(abs) || (addedThen ??= lastAdded(args.run.workspaceRoot, node.id)).has(abs)
   }
   return {
     folders,
@@ -1733,7 +1746,7 @@ export function takesFromAbove(args: ExecuteArgs, hash: string, hit: CacheEntry)
 }
 
 /** Whether a later task wrote again what this one left as `was` tells: by what that one noted of it. */
-function lateStamp({ node, run }: ExecuteArgs, f: string, was: string): boolean {
+export function lateStamp({ node, run }: ExecuteArgs, f: string, was: string): boolean {
   if (heldStat(f) === undefined || holdsBytesOf(was, f)) return false
   return (run.overlapping?.get(node.id) ?? []).some((a) => {
     const theirs = lastStamped(run.workspaceRoot, a.id).get(f)
@@ -1882,13 +1895,27 @@ function leftAloneBy(args: ExecuteArgs, d: TaskOutcome): (abs: string) => boolea
   const keeps = keepsOutputs(d.node, args.run.cleanOutputs)
   const own = keeps ? keptAsOwn(args, d.node) : entriesHold(args, d.node, true)
   let laid: ReadonlyMap<string, string> | undefined
+  let made: Made | null | undefined
+  let theirs: ReadonlyMap<string, string> | undefined
+  let stamps: ReadonlyMap<string, string>[] | undefined
   // One no entry names, written by a run of it alone: known by its note.
   const wrote = (abs: string): boolean => {
     if (!keeps || d.node.config.cache === true) return false
     laid ??= lastLaid(args.run.workspaceRoot, d.node.id)
     const was = laid.get(abs)
     const st = was === undefined ? undefined : heldStat(abs)
-    return st !== undefined && sameAdded(was!, abs, st)
+    if (st !== undefined && sameAdded(was!, abs, st)) return true
+    // A later task alone wrote it again since (a banner): the asking one left it as that step's.
+    if (st === undefined) return false
+    const { run, node } = args
+    theirs ??= lastTheirs(run.workspaceRoot, node.id)
+    if (!theirs.has(abs)) return false
+    made ??= lastMade(run.workspaceRoot, d.node.id) ?? null
+    if (made?.running !== false || !made.made.has(abs)) return false
+    stamps ??= (run.overlapping?.get(node.id) ?? []).map((a) =>
+      lastStamped(run.workspaceRoot, a.id),
+    )
+    return stamps.some((later) => later.has(abs) && holdsBytesOf(later.get(abs)!, abs))
   }
   return (abs) => liesAs(abs, pre.get(abs)) && !own(abs) && !wrote(abs)
 }
@@ -2091,10 +2118,10 @@ export function addedLater(
   let ours: (abs: string) => boolean
   if (node.config.cache === true) ours = keptAsOwn(args, node)
   else if (keepsOutputs(node, run.cleanOutputs)) {
-    // With no note of all it made, one may be its own.
-    if (before === null || before.running || before.unknown.size > 0) return () => false
+    // With no note of all it made, one may be its own, and so may each it could not tell.
+    if (before === null || before.running) return () => false
     const laid = lastLaid(root, node.id)
-    ours = (f) => before.made.has(f) || laid.has(f)
+    ours = (f) => before.made.has(f) || before.unknown.has(f) || laid.has(f)
   } else {
     const added = lastAdded(root, node.id)
     ours = (f) => added.has(f)
@@ -2111,9 +2138,18 @@ function madeByStepsAbove(args: ExecuteArgs): (abs: string) => boolean {
     found: preRunOf(args, id),
     laid: lastLaid(run.workspaceRoot, id),
   }))
+  // A cached one that ran and had no need to write a page has no row for it: its entries and note tell.
+  let owners: ((abs: string) => boolean)[] | undefined
+  const owned = (abs: string): boolean =>
+    (owners ??= (node.addsToOutputsOf ?? []).flatMap((id) => {
+      const up = run.laterWriters?.node(id)
+      const keeps = up?.config.cache === true && keepsOutputs(up, run.cleanOutputs)
+      return keeps ? [keptAsOwn(args, up)] : []
+    })).some((holds) => holds(abs))
   return (abs) =>
     rows?.(abs) === true ||
-    steps.some(({ found, laid }) => laid.has(abs) || found?.has(abs) === false)
+    steps.some(({ found, laid }) => laid.has(abs) || found?.has(abs) === false) ||
+    owned(abs)
 }
 
 /** An entry's rows are the task's own files, in another repository too. */
@@ -2193,7 +2229,13 @@ function strays(
   const left = heldFor(args)?.left
   const added = addedLast(args)
   const above = notUpstreams(args)
-  const gone = (abs: string): boolean => once(abs) && above?.(abs) === true && !spared(abs)
+  // Of a run that saved nothing, only its note names it.
+  let noted: ReadonlySet<string> | undefined
+  const own = (abs: string): boolean =>
+    keepsOutputs(args.node, args.run.cleanOutputs) &&
+    (noted ??= lastOwnFiles(args) ?? new Set()).has(abs)
+  const gone = (abs: string): boolean =>
+    (once(abs) || own(abs)) && above?.(abs) === true && !spared(abs)
   const pick = (rels: readonly string[], heldRels: readonly string[], root: string): string[] => {
     const own = new Set(heldRels)
     return rels.filter((r) => {

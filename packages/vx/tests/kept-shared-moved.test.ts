@@ -262,3 +262,25 @@ it(
   },
   TIMEOUT,
 )
+
+it.each([true, false])(
+  'pages a cached compiler had no need to write are there behind an uncached banner step and a formatter (the last run with --no-cache: %p)',
+  async (forced) => {
+    const page =
+      'for f in x y; do cmp -s lib/$f dist/.$f || { cp lib/$f dist/; cp lib/$f dist/.$f; }; done'
+    const banner = 'for f in dist/?; do grep -q made $f || echo made >> $f; done'
+    const again = 'for f in dist/?; do cp $f .t; mv .t $f; done'
+    await start(
+      `${js(`mkdir -p dist; ${page}`, true).replace(", 'src/**'", '')}, ${uncached(step('banner', 'js', banner))}, ${kept(step('last', 'banner', again))}`,
+    )
+    await build('last')
+    await lib('x', 'x1')
+    await build('last')
+    if (!forced) await lib('y', 'y1')
+    await build('last', ...(forced ? ['--no-cache'] : []))
+    const text = (f: string): Promise<string> => readFile(path.join(app, 'dist', f), 'utf8')
+    expect(await text('x')).toBe('x1\nmade\n')
+    expect(await text('y')).toBe(`y${forced ? 0 : 1}\nmade\n`)
+  },
+  TIMEOUT,
+)
