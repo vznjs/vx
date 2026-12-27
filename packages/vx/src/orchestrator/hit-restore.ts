@@ -2132,9 +2132,18 @@ function madeByStepsAbove(args: ExecuteArgs): (abs: string) => boolean {
     found: preRunOf(args, id),
     laid: lastLaid(run.workspaceRoot, id),
   }))
+  // A cached one that ran and had no need to write a page has no row for it: its entries and note tell.
+  let owners: ((abs: string) => boolean)[] | undefined
+  const owned = (abs: string): boolean =>
+    (owners ??= (node.addsToOutputsOf ?? []).flatMap((id) => {
+      const up = run.laterWriters?.node(id)
+      const keeps = up?.config.cache === true && keepsOutputs(up, run.cleanOutputs)
+      return keeps ? [keptAsOwn(args, up)] : []
+    })).some((holds) => holds(abs))
   return (abs) =>
     rows?.(abs) === true ||
-    steps.some(({ found, laid }) => laid.has(abs) || found?.has(abs) === false)
+    steps.some(({ found, laid }) => laid.has(abs) || found?.has(abs) === false) ||
+    owned(abs)
 }
 
 /** An entry's rows are the task's own files, in another repository too. */
