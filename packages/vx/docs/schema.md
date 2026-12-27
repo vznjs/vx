@@ -1947,8 +1947,8 @@ interface TaskOutputs {
   run of the same inputs goes on from what it left, any other starts clean.
 - `clean: false` after a command that crashed (another signal) starts clean.
 - `clean: false` with a state file outside `outputs.files`: a clean start leaves
-  that file, and the tool may make nothing again. vx then puts the old outputs back
-  and saves nothing; a retry has none. Name it there too.
+  that file, and the tool may make nothing again. Name it there too.
+- vx puts the old outputs back then and saves nothing. A retry gets none back.
 - `clean: false` over a file another run of this task did not leave (a later
   task's, a restore's) starts clean too.
 - `clean: false` on several tasks that fill one folder: each finds what the

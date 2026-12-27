@@ -6,7 +6,9 @@
 import { existsSync, readFileSync, type Stats } from 'node:fs'
 import path from 'node:path'
 import { lstatOrAbsent } from '../util/index.js'
+import type { ExecuteArgs } from './execute-task.js'
 import { FoundOutputs } from './found-outputs.js'
+import { lastBack, noteBack } from './kept-notes.js'
 
 /** Not there, and no file or link in the place of a folder it lay in. */
 function gone(file: string): boolean {
@@ -70,15 +72,28 @@ export class SetAside {
   }
 }
 
-const handed = new WeakMap<object, Set<string>>()
+const handed = new WeakMap<object, Map<string, ReadonlySet<string>>>()
 
-/** Pages put back for a later step of `run` whose own part changed: they hold its old work. */
-export function handBack(run: object, files: Iterable<string>): void {
-  const all = handed.get(run) ?? new Set()
-  for (const f of files) all.add(f)
-  handed.set(run, all)
+/** Pages put back for later steps of `run` whose own part changed, by page: they hold their old work. */
+export function handBack(run: object, files: ReadonlyMap<string, ReadonlySet<string>>): void {
+  handed.set(run, new Map([...(handed.get(run) ?? []), ...files]))
 }
 
 export function handedBack(run: object, file: string): boolean {
   return handed.get(run)?.has(file) === true
+}
+
+/** The ones of them put back for this step that it wrote again, or that its hit laid, are in doubt no more (`noteBack`). */
+export function settleBack(args: ExecuteArgs, anew: (file: string) => boolean): void {
+  const { run, node } = args
+  const all = handed.get(run)
+  if (all === undefined) return
+  for (const id of node.addsToOutputsOf ?? []) {
+    const up = run.laterWriters?.node(id)
+    if (up === undefined) continue
+    const at = { ...args, node: up }
+    const back = lastBack(at)
+    const still = back.filter((f) => all.get(f)?.has(node.id) !== true || !anew(f))
+    if (still.length < back.length) noteBack(at, still)
+  }
 }

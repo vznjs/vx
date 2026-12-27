@@ -1,6 +1,6 @@
 // Pages a compiler leaves alone though they must be made anew: a later step replaced something in
 // them, or the compiler's record lies outside its outputs.
-import { mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { build, change, js, lib, start } from './helpers/joined-steps.js'
@@ -380,7 +380,31 @@ it(
     await lib('x', 'x1')
     await crash('js')
     await build('js')
+    await chmod(path.join(app, 'dist'), 0o755)
     expect(await pages()).toEqual(['x1', 'y0'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page of another branch that went back is in no entry after the switch back',
+  async () => {
+    const own = compiler(false, false).replace('|| rm -f $f;', '|| rm -f $f dist/$(basename $f);')
+    const touch = step('touch', 'js', 'touch dist/?', 'cache: false')
+    await start(`${own}, ${touch}, ${banner.replace("['js']", "['touch']")}`)
+    await version('v1')
+    await build('last')
+    await lib('z')
+    await version('v2')
+    await build('last')
+    await rm(path.join(app, 'lib/z'))
+    await version('v1')
+    expect(await build('last')).toContain('↓')
+    await lib('x', 'x1')
+    expect(await build('last')).toContain('not saved')
+    await fresh()
+    await build('last')
+    expect(await pages()).toEqual(['x1 v1', 'y0 v1'])
   },
   TIMEOUT,
 )

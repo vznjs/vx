@@ -12,6 +12,7 @@
 
 import { noteElsewhere, noteLaidBeside, noteStampedKey } from './added-notes.js'
 import { keepNote, noteBack, noteEnded, noteKept } from './kept-notes.js'
+import { settleBack } from './set-aside.js'
 import { noteOwnPart, noteOwnPartOfHit, ownPartNow } from './own-part.js'
 import { tagged } from '../ui/index.js'
 import path from 'node:path'
@@ -131,6 +132,7 @@ export async function restoreOrMiss(
     const restored = await restoreHit({ args, hash, hit, cacheOpStart: opStart, taskStartNs })
     await noteOwnPartOfHit(args, hash)
     if (keepsOutputs(args.node, args.run.cleanOutputs)) noteBack(args, [])
+    settleBack(args, inEntry(args, hit))
     if (inputs !== undefined) recordHitInputs(args, hash, inputs)
     return restored
   } catch (err) {
@@ -138,6 +140,15 @@ export async function restoreOrMiss(
     warnOf(args.log)(`[vx] ${args.node.id}: ${err.message} — running it`)
     return null
   }
+}
+
+function inEntry(args: ExecuteArgs, hit: CacheEntry): (abs: string) => boolean {
+  let files: Set<string> | undefined
+  const at = (r: string): string =>
+    r.startsWith(WORKSPACE_OUTPUT_PREFIX)
+      ? path.join(args.run.workspaceRoot, r.slice(WORKSPACE_OUTPUT_PREFIX.length))
+      : path.join(args.node.projectDir, r)
+  return (abs) => (files ??= new Set(hit.outputFiles.map(at))).has(abs)
 }
 
 function recordHitInputs(args: ExecuteArgs, hash: string, inputs: TaskInputComponent[]): void {

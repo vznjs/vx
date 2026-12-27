@@ -225,7 +225,7 @@ import {
   noteHalf,
 } from './kept-notes.js'
 import { changedLater, onlyPagesSince, type OwnPart } from './own-part.js'
-import { handBack, handedBack, SetAside } from './set-aside.js'
+import { handBack, handedBack, SetAside, settleBack } from './set-aside.js'
 import { IndexWatch } from './index-watch.js'
 import { bracketLiteralHint } from './miss-save.js'
 import {
@@ -1652,6 +1652,7 @@ export class OutputGuard {
     if (this.onTop !== undefined || (this.carried !== undefined && node.config.cache === true))
       this.startAboveClean()
     if (old.size > 0) this.leftOld(old)
+    settleBack(this.args, (f) => found.has(f) && wrote(f) && !old.has(f))
     this.noteTakenOver(
       [...stamped.keys()].filter((f) => wrote(f) && !before.has(f)),
       found,
@@ -3122,14 +3123,19 @@ export class OutputGuard {
       this.putsBack = true
       // Those a later step's change alone asked for: that step tells whether it can work on them still.
       const stamps = this.startsAnew
-        ? [...this.laterChanged].map((id) => lastStamped(root, id))
+        ? [...this.laterChanged].map((id) => [id, lastStamped(root, id)] as const)
         : []
-      const its = (f: string): boolean => stamps.some((s) => s.has(f))
-      handBack(run, [...back.keys()].filter(its))
-      const rest = [...back.keys()].filter((f) => !its(f))
+      const its = new Map<string, ReadonlySet<string>>()
+      for (const f of back.keys()) {
+        const ids = stamps.flatMap(([id, s]) => (s.has(f) ? [id] : []))
+        if (ids.length > 0) its.set(f, new Set(ids))
+      }
+      handBack(run, its)
+      // Till that step, or a hit of it, makes them anew.
+      noteBack(args, [...still, ...back.keys()])
+      const rest = [...back.keys()].filter((f) => !its.has(f))
       if (rest.length === 0) return
       noteDoubted(args, [...new Set([...doubtedOwn(args), ...rest])])
-      noteBack(args, [...still, ...rest])
       this.broughtBack = rest[0]
     } finally {
       close?.()
