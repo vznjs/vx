@@ -448,7 +448,7 @@ export const madeWithout = (last: Made | undefined, step: string): ReadonlySet<s
 const kinds = new WeakMap<object, ReadonlySet<string>>()
 
 /** Whether a run before `run` left a note of this kind at all: asked once a run, a hash per task spared. */
-function anyNote(run: object, root: string, kind: string): boolean {
+export function anyNote(run: object, root: string, kind: string): boolean {
   let left = kinds.get(run)
   if (left === undefined) {
     try {

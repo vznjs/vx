@@ -1486,10 +1486,12 @@ lists the committed files it leaves; after a passing run, one lstat each
 says whether one is gone (none, and no stat, for outputs git tracks
 nothing under). Under `outputs.clean: false` the first attempt cleans
 nothing, so no list is taken: that opt-out keeps this gap. It cleans all
-the same when what lies there is not one run's whole build: a run was
-killed before the command had ended, or it crashed, a run of other inputs was stopped half way
-(the same inputs go on from there), part is gone, or a file is a later
-task's and no entry holds it (`tests/kept-shared-dist.test.ts`).
+the same when what lies there is not one run's whole build: part is gone,
+or a file is a later task's and no entry holds it
+(`tests/kept-shared-dist.test.ts`). Of a command that was stopped, crashed
+or killed half way, only what it wrote goes (the same inputs go on from a
+stopped one). If the next command leaves one of those out, it runs once
+more from clean outputs (`tests/kept-shared-lost.test.ts`).
 A committed file under `outputs.workspaceFiles` is keyed the same way, by
 its index OID beside the task's inputs, and `--affected` selects the task
 for an edit to one: left out until v57, a hit wrote the saved bytes over

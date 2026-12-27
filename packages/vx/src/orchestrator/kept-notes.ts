@@ -4,17 +4,18 @@
 // `.tsbuildinfo`) or a file's date took them for done, and the mix was saved
 // under the next key. So a note names the task, the run's start and its key
 // before its files are touched, and goes when the run ends. One still there is
-// a killed run's, or stays for a command that did not end by itself, and the
-// next first attempt starts clean.
+// a killed run's, or stays for a command that did not end by itself: what it
+// wrote goes, and if the next command leaves one of those out, it starts clean.
 
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
+import { committedFiles } from '../cache/index.js'
 import { fsClockNow, onSourceDisk, runClockDir } from '../memo/index.js'
 import { lstatOrAbsent } from '../util/index.js'
 import type { TaskNode, TaskOutcome } from '../graph/index.js'
 import type { ExecuteArgs } from './execute-task.js'
-import { type Made, forgetMade, lastMade, noteOf, writeNote } from './added-notes.js'
-import { backdateOutputs, outputsMovedSince } from './input-recheck.js'
+import { type Made, anyNote, forgetMade, lastMade, noteOf, writeNote } from './added-notes.js'
+import { backdateOutputs, outputsMovedSince, outputsWrittenSince } from './input-recheck.js'
 import { laidRows } from './laid-rows.js'
 import { taskPolicy } from './task-policy.js'
 
@@ -23,19 +24,22 @@ interface RunNotes {
   readonly written: Set<string>
   /** The tasks whose files an earlier run left half way. */
   readonly half: Set<string>
+  /** By note, when the first of the stopped runs began that this one goes on from. */
+  readonly since: Map<string, number>
 }
 const notesOf = new WeakMap<object, RunNotes>()
 
 const fileOf = (args: ExecuteArgs): string => noteOf(args.run.workspaceRoot, args.node.id)
 
 /** Before a keeper's command or restore under `hash`: a killed run's files dated back, and this run's own note. */
-export async function noteKept(args: ExecuteArgs, hash: string): Promise<void> {
+export async function noteKept(args: ExecuteArgs, hash: string, hit = false): Promise<void> {
   const policy = taskPolicy(args)
   const run = args.run.keyedTasks
   if (!policy.keepOutputs || run === undefined) return
   const file = fileOf(args)
   let notes = notesOf.get(run)
-  if (notes === undefined) notesOf.set(run, (notes = { written: new Set(), half: new Set() }))
+  if (notes === undefined)
+    notesOf.set(run, (notes = { written: new Set(), half: new Set(), since: new Map() }))
   if (notes.written.has(file)) return
   const [sinceMs, key, stopped, endedAt] = readNote(file)
   if (Number.isFinite(sinceMs)) {
@@ -43,16 +47,115 @@ export async function noteKept(args: ExecuteArgs, hash: string): Promise<void> {
     // key what it left is of these very sources, and going on from it is how a
     // build longer than its timeout gets done. One that had ended left nothing half way, unless
     // another task has written there since.
+    const goesOn = stopped === 'stopped' && key === hash
     const whole =
-      stopped === 'ended'
-        ? !(await outputsMovedSince(args, policy.outputs, policy.wsOutputs, Number(endedAt)))
-        : stopped === 'stopped' && key === hash
-    if (!whole) notes.half.add(args.node.id)
+      goesOn ||
+      (stopped === 'ended' &&
+        !(await outputsMovedSince(args, policy.outputs, policy.wsOutputs, Number(endedAt))))
+    // What a command that did not end wrote may be half a file, or of a source edited since. The
+    // rest is as the last whole build left it, and its tool's record tells of that one.
+    const cut = !whole && !hit && stopped !== 'ended' && (await cutOff(args, key, stopped, sinceMs))
+    if (!whole && !cut) notes.half.add(args.node.id)
+    if (goesOn) notes.since.set(file, sinceMs)
     await backdateOutputs(args, policy.outputs, policy.wsOutputs, sinceMs)
   }
+  // It failed so before without a file that was cut: only a clean start gives that one back.
+  if (!hit && cutNote(args)?.failed === hash) notes.half.add(args.node.id)
   notes.written.add(file)
   // The run's start: the key was taken before this, and an edit since then is not in it.
-  writeNote(file, [onSourceDisk(args.run.runStartedAtMs), hash])
+  // With no key, one that is killed before its clean leaves that to the next run.
+  writeNote(file, [startOf(args), notes.half.has(args.node.id) ? '' : hash])
+}
+
+function startOf(args: ExecuteArgs): number {
+  const notes = args.run.keyedTasks && notesOf.get(args.run.keyedTasks)
+  return notes?.since.get(fileOf(args)) ?? onSourceDisk(args.run.runStartedAtMs)
+}
+
+const cutOf = (args: ExecuteArgs): string => `${fileOf(args)}.cut`
+
+interface Cut {
+  /** Workspace-relative. */
+  readonly files: readonly string[]
+  /** The key under which a command failed without them. */
+  readonly failed?: string
+}
+
+/** Removes what a run that did not end wrote, noted for `lacksCut`; false where the outputs start clean. */
+async function cutOff(
+  args: ExecuteArgs,
+  key: string | undefined,
+  stopped: string | undefined,
+  sinceMs: number,
+): Promise<boolean> {
+  const { node, run } = args
+  if (!key || (node.addsToOutputsOf?.length ?? 0) > 0) return false
+  // Killed, vx may have been in the middle of a later task's writes there.
+  if (stopped !== 'stopped' && (node.outputsAddedToBy?.length ?? 0) > 0) return false
+  const { outputs, wsOutputs } = taskPolicy(args)
+  // Git's own go back by a clean start.
+  const git = [node.projectDir, run.workspaceRoot].map((at) =>
+    committedFiles(run.gitFilesCache, at),
+  )
+  const files = await outputsWrittenSince(args, outputs, wsOutputs, sinceMs, (f) =>
+    git.some((held) => held(f)),
+  )
+  if (files === undefined) return false
+  if (files.length === 0) return true
+  // First: killed in between, the next run still asks for them.
+  noteCut(args, [...lastCut(args), ...files])
+  // A disk with no room for the note: nothing would ask for them.
+  const noted = new Set(lastCut(args))
+  if (files.some((f) => !noted.has(f))) return false
+  try {
+    for (const f of files) rmSync(f, { force: true })
+  } catch {
+    return false
+  }
+  return true
+}
+
+const cuts = new WeakMap<ExecuteArgs['run'], Set<string>>()
+
+function cutNote(args: ExecuteArgs): Cut | undefined {
+  const { run, node } = args
+  if (cuts.get(run)?.has(node.id) !== true && !anyNote(run, run.workspaceRoot, '.cut'))
+    return undefined
+  try {
+    return JSON.parse(readFileSync(cutOf(args), 'utf8')) as Cut
+  } catch {
+    return undefined
+  }
+}
+
+/** What `cutOff` removed and no command has made good since. */
+export function lastCut(args: ExecuteArgs): readonly string[] {
+  return (cutNote(args)?.files ?? []).map((r) => path.join(args.run.workspaceRoot, r))
+}
+
+function noteCut(args: ExecuteArgs, files: readonly string[], failed?: string): void {
+  const { run, node } = args
+  cuts.set(run, (cuts.get(run) ?? new Set()).add(node.id))
+  const rels = new Set(files.map((f) => path.relative(run.workspaceRoot, f)))
+  const note: Cut = { files: [...rels], ...(failed === undefined ? {} : { failed }) }
+  writeNote(cutOf(args), [JSON.stringify(note)])
+}
+
+/** A file that a stopped run had cut short and the command has not written again: its tool takes it for made. */
+export function lacksCut(args: ExecuteArgs): string | undefined {
+  return lastCut(args).find((f) => lstatOrAbsent(f) === undefined)
+}
+
+/** The outputs start clean, or are whole. */
+export function dropCut(args: ExecuteArgs): void {
+  if (lastCut(args).length > 0) rmNote(cutOf(args))
+}
+
+/** The next attempt of `args`'s task starts clean. */
+export function startsCleanNow(args: ExecuteArgs): void {
+  const run = args.run.keyedTasks
+  if (run !== undefined) notesOf.get(run)?.half.add(args.node.id)
+  dropCut(args)
 }
 
 /** By run and note: the tasks after it for which that run says that a task starts clean next time. */
@@ -115,12 +218,16 @@ export function keepNote(args: ExecuteArgs, hash: string, out: TaskOutcome): voi
   if (ended.has(args)) noteEnded(args)
   if (mixed.has(args)) {
     const kept = args.run.keyedTasks && notesOf.get(args.run.keyedTasks)
-    if (kept?.written.delete(fileOf(args)) === true) return
+    if (kept?.written.delete(fileOf(args)) === true) {
+      writeNote(fileOf(args), [onSourceDisk(args.run.runStartedAtMs), ''])
+      return
+    }
   }
   const stopped =
     out.status === 'aborted' || out.timedOut === true || STOPPED.has(out.exitCode ?? 0)
   if (!stopped && (out.exitCode ?? 0) <= 128) {
     noteWhole(args, hash)
+    if (out.status === 'failed' && lacksCut(args) !== undefined) noteCut(args, lastCut(args), hash)
     return
   }
   const notes = args.run.keyedTasks && notesOf.get(args.run.keyedTasks)
@@ -133,7 +240,7 @@ export function keepNote(args: ExecuteArgs, hash: string, out: TaskOutcome): voi
     if (Number.isFinite(readNote(file)[0])) return
     writeNote(file, [onSourceDisk(args.run.runStartedAtMs), hash])
   }
-  if (stopped) writeNote(file, [onSourceDisk(args.run.runStartedAtMs), hash, 'stopped'])
+  if (stopped) writeNote(file, [startOf(args), hash, 'stopped'])
 }
 
 /**

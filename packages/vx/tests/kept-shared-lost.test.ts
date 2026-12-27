@@ -6,7 +6,7 @@ import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { build, start } from './helpers/joined-steps.js'
 import { app, dist, holds, removeEach, root, src, TIMEOUT } from './helpers/kept-shared-dist.js'
-import { BIN } from './helpers/vx.js'
+import { BIN, vx } from './helpers/vx.js'
 
 removeEach()
 
@@ -95,7 +95,7 @@ it(
   TIMEOUT,
 )
 
-async function killedIn(later: string): Promise<void> {
+async function killedIn(later: string, signal: 'SIGKILL' | 'SIGINT' = 'SIGKILL'): Promise<void> {
   await rm(path.join(app, 'gen'))
   await writeFile(path.join(app, 'hold'), '')
   const run = Bun.spawn([process.execPath, BIN, 'run', `packages/app#${later}`], {
@@ -105,7 +105,7 @@ async function killedIn(later: string): Promise<void> {
     stderr: 'ignore',
   })
   while (!existsSync(path.join(app, 'gen'))) await Bun.sleep(5)
-  run.kill('SIGKILL')
+  run.kill(signal)
   await run.exited
   await rm(path.join(app, 'hold'))
 }
@@ -140,6 +140,111 @@ it.each([
     await lib('y', 'y1')
     await build('js')
     expect(holds('x')).toBe('x1')
+  },
+  TIMEOUT,
+)
+
+// One page cut half way, the record not written yet.
+const SLOW = COMPILE.replace(
+  'cp $f dist/;',
+  '[ ! -e hold ] || { echo HALF > dist/$(basename $f); touch gen; while [ -e hold ]; do sleep 0.02; done; }; $&',
+)
+const slow = (cached: boolean, record = '.rec-js'): string =>
+  step('js', SLOW.replaceAll('.rec-js', record), "'lib/**'", `cache: ${cached}`)
+
+it.each([
+  ['SIGINT', false],
+  ['SIGINT', true],
+  ['SIGKILL', false],
+  ['SIGKILL', true],
+] as const)(
+  'a build stopped half way loses no other page (%s, cached: %p)',
+  async (signal, cached) => {
+    await start(slow(cached))
+    await writeFile(path.join(app, 'gen'), '')
+    await build('js')
+    await lib('x', 'x1')
+    await killedIn('js', signal)
+    await lib('x', 'x2')
+    expect(await build('js')).not.toContain('runs again')
+    expect(dist().map(holds)).toEqual(['x2', 'y0'])
+  },
+  TIMEOUT,
+)
+
+it.each([true, false])(
+  'a page a stopped build had cut is made again though its edit is undone (cached: %p)',
+  async (cached) => {
+    await start(slow(cached, 'dist/.rec'))
+    await writeFile(path.join(app, 'gen'), '')
+    await build('js')
+    await lib('x', 'x1')
+    await killedIn('js', 'SIGINT')
+    await lib('x', 'x0')
+    await lib('y', 'y1')
+    expect(await build('js')).toContain('runs again from clean outputs')
+    expect(['x', 'y'].map(holds)).toEqual(['x0', 'y1'])
+    await build('js')
+    expect(['x', 'y'].map(holds)).toEqual(['x0', 'y1'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page a stopped build had removed is made again once its source is back',
+  async () => {
+    const drop = 'for r in dist/.rec/*; do b=$(basename $r); [ -e lib/$b ] || rm -f dist/$b; done; '
+    const hold = '[ ! -e hold ] || { touch gen; while [ -e hold ]; do sleep 0.02; done; }; '
+    const forget = 'for r in dist/.rec/*; do [ -e lib/$(basename $r) ] || rm -f $r; done; '
+    const command = `mkdir -p dist/.rec; ${drop}${hold}${forget}${COMPILE.replaceAll('.rec-js', 'dist/.rec')}`
+    await start(step('js', command, "'lib/**'", 'cache: false'))
+    await writeFile(path.join(app, 'gen'), '')
+    await build('js')
+    await rm(path.join(app, 'lib/x'))
+    await killedIn('js', 'SIGINT')
+    await lib('x', 'x0')
+    await lib('y', 'y1')
+    await build('js')
+    expect(['x', 'y'].map(holds)).toEqual(['x0', 'y1'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'what the first of two stopped builds cut goes too',
+  async () => {
+    // The second one is stopped before it writes a page.
+    const early = '[ ! -e early ] || { touch gen; while [ -e hold ]; do sleep 0.02; done; }; '
+    const command = (early + SLOW).replaceAll('.rec-js', 'dist/.rec')
+    await start(step('js', command, "'lib/**'", 'cache: false'))
+    await writeFile(path.join(app, 'gen'), '')
+    await build('js')
+    await lib('x', 'x1')
+    await killedIn('js', 'SIGINT')
+    await writeFile(path.join(app, 'early'), '')
+    await killedIn('js', 'SIGINT')
+    await rm(path.join(app, 'early'))
+    await lib('x', 'x0')
+    await lib('y', 'y1')
+    await build('js')
+    expect(['x', 'y'].map(holds)).toEqual(['x0', 'y1'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a command that fails without a file a stopped build had cut gets it back in its next run',
+  async () => {
+    const command = `${SLOW.replaceAll('.rec-js', 'dist/.rec')}; cat dist/x`
+    await start(step('js', command, "'lib/**'", 'cache: false'))
+    await writeFile(path.join(app, 'gen'), '')
+    await build('js')
+    await lib('x', 'x1')
+    await killedIn('js', 'SIGINT')
+    await lib('x', 'x0')
+    expect((await vx(root, ['run', 'packages/app#js'])).code).toBe(1)
+    await build('js')
+    expect(['x', 'y'].map(holds)).toEqual(['x0', 'y0'])
   },
   TIMEOUT,
 )

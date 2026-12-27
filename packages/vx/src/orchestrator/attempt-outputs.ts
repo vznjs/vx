@@ -200,6 +200,8 @@ import {
   lastEnded,
   lastOwnFiles,
   lastGlobs,
+  dropCut,
+  lastCut,
   leftHalfWay,
   noteGlobs,
   noteMixed,
@@ -534,6 +536,7 @@ export class OutputGuard {
         ((await this.strayRecord(held)) || !(await this.unknownFound())) &&
         !(await this.cutShort(held))
       )
+    if (clean && keepOutputs) dropCut(args)
     this.committedKept = []
     this.starting = undefined
     if (attempt === 1 && keepOutputs && this.wipedNow().any)
@@ -1724,7 +1727,11 @@ export class OutputGuard {
   private missing(left = lastOwnFiles(this.args)): string[] {
     const { node, run } = this.args
     // What the last run or hit here left says it outright.
-    if (left !== undefined) return [...left].filter((f) => lstatOrAbsent(f) === undefined)
+    // One vx removed after a stopped run no person deleted.
+    let cut: ReadonlySet<string> | undefined
+    const gone = (f: string): boolean =>
+      lstatOrAbsent(f) === undefined && !(cut ??= new Set(lastCut(this.args))).has(f)
+    if (left !== undefined) return [...left].filter(gone)
     const last = lastHere(this.args)[0]
     if (last === undefined) return []
     const rows = run.cache.memo.loadOutputFilesBatch([last]).get(last) ?? []
@@ -1734,7 +1741,7 @@ export class OutputGuard {
           ? path.join(run.workspaceRoot, r.path.slice(WORKSPACE_OUTPUT_PREFIX.length))
           : path.join(node.projectDir, r.path),
       )
-      .filter((at) => lstatOrAbsent(at) === undefined)
+      .filter(gone)
   }
 
   /**
