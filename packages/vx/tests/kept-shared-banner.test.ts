@@ -186,3 +186,38 @@ it(
   },
   TIMEOUT,
 )
+
+it.each([true, false])(
+  'an incremental last step is saved with its own pages alone behind cached steps (banner cached: %p)',
+  async (cached) => {
+    const [first, mid, types] = typed(true).split(/, (?=mid:|types:)/)
+    const cleans = mid!.replace(', clean: false', '')
+    await start(
+      [
+        first!.replace('cache: false', 'cache: true'),
+        cached ? cleans : cleans.replace('cache: true', 'cache: false'),
+        types!,
+      ].join(', '),
+    )
+    const states: [edit: string, names: string][] = [
+      ['1', 'x'],
+      ['2', 'x'],
+      ['3', 'x\ny'],
+      ['4', 'x'],
+    ]
+    const holds = async ([edit, names]: [string, string]): Promise<void> => {
+      await lib('x', edit)
+      await list('list', names)
+      await build('types')
+      const pages = names.split('\n').map((f) => `${f}.d`)
+      expect(await dist()).toEqual(['.rec', 'x', 'y', ...pages].toSorted())
+    }
+    for (const s of states) await holds(s)
+    for (const s of states) {
+      for (const d of ['dist', 'rec', '../../.vx/cache/kept'])
+        await rm(path.join(app, d), { recursive: true })
+      await holds(s)
+    }
+  },
+  TIMEOUT,
+)

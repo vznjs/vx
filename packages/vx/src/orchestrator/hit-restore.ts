@@ -2080,13 +2080,17 @@ export function addedLater(
     const last = laidLast(root, node.id, taskEntryHashes(cache, node.id))
     if (last !== undefined && !now(node)(last)) return () => false
   }
-  const cached = node.config.cache === true
-  // With no note of all it made, one may be its own.
-  if (!cached && (before === null || before.running || before.unknown.size > 0)) return () => false
-  const laid = lastLaid(root, node.id)
-  const ours = cached
-    ? keptAsOwn(args, node)
-    : (f: string): boolean => before?.made.has(f) === true || laid.has(f)
+  let ours: (abs: string) => boolean
+  if (node.config.cache === true) ours = keptAsOwn(args, node)
+  else if (keepsOutputs(node, run.cleanOutputs)) {
+    // With no note of all it made, one may be its own.
+    if (before === null || before.running || before.unknown.size > 0) return () => false
+    const laid = lastLaid(root, node.id)
+    ours = (f) => before.made.has(f) || laid.has(f)
+  } else {
+    const added = lastAdded(root, node.id)
+    ours = (f) => added.has(f)
+  }
   const above = madeByStepsAbove(args)
   return (abs) => names.some((holds) => holds(abs)) && !ours(abs) && !above(abs)
 }
