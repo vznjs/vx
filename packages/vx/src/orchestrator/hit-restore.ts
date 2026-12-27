@@ -93,7 +93,11 @@ import {
   lastTook,
   lastStamped,
   noteStamped,
+  lastOldPages,
+  lastThere,
+  noteSources,
   noteStampedKey,
+  noteThere,
   stampedKey,
   noteLaidBeside,
   noteTheirs,
@@ -110,6 +114,7 @@ import {
   doubtedOwn,
   lastOwnFiles,
   noteKept,
+  noteWhole,
   noteOwnFiles,
   dropMade,
   stillDoubted,
@@ -944,6 +949,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
   noteAsAdder(args)
   if (anyOutputs) noteLaidBeside(args, hash)
   if (additive && !skipRestore) noteLaidStamps(args, hash, hit)
+  if (additive) notePagesThere(args, hash)
   // What lies here is this entry's now, not the last command's.
   if (!skipRestore && anyOutputs) dropMade(args)
   if (!skipRestore && anyOutputs && taskPolicy(args).keepOutputs) {
@@ -958,6 +964,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
     const own = new Set(laid)
     stillDoubted(args, (f) => !own.has(f))
   }
+  noteWhole(args, hash)
   return hitOutcome(restore, !skipRestore && anyOutputs)
 }
 
@@ -1718,6 +1725,14 @@ export function takesFromAbove(args: ExecuteArgs, hash: string, hit: CacheEntry)
     (into.has(f) || late.has(f) || !spared(f)) &&
     laidAbove?.(f) !== true &&
     !byGit.some((committed) => committed(f))
+  // A page of this very key's run lay there then: one that did not is of a source that is gone.
+  // Not known of that run, as of one elsewhere: one its step left alone since a source went.
+  const there = lastThere(root, node.id, hash)
+  let old: ReadonlySet<string> | undefined
+  const ofGone = (f: string): boolean =>
+    there === undefined
+      ? (old ??= new Set(makers.flatMap(({ up }) => [...lastOldPages(root, up.id)]))).has(f)
+      : !there.has(f)
   const refused = new Map<string, string>()
   for (const f of [
     ...left.rels.map((r) => path.join(node.projectDir, r)),
@@ -1726,7 +1741,7 @@ export function takesFromAbove(args: ExecuteArgs, hash: string, hit: CacheEntry)
     ...into,
     ...late,
   ]) {
-    const st = goes(f) ? heldStat(f) : undefined
+    const st = goes(f) && !ofGone(f) ? heldStat(f) : undefined
     if (st) refused.set(f, identityOf(st))
   }
   // One its last command moved away or removed for another key: that step takes it for made, and
@@ -1767,6 +1782,32 @@ export function wroteInto(args: ExecuteArgs, id: string, f: string, was: string)
   )
 }
 
+/** After an uncached keeper's command over `files`, where later steps add to its outputs (`takesFromAbove`). */
+export function noteSourcesOf(args: ExecuteArgs, files: readonly string[]): void {
+  const { node, run } = args
+  if (node.config.cache === true || (run.overlapping?.get(node.id) ?? []).length === 0) return
+  if (!keepsOutputs(node, run.cleanOutputs)) return
+  noteSources(run.workspaceRoot, node.id, files, () => {
+    const pre = preRunOf(args, node.id)
+    return [...(lastMade(run.workspaceRoot, node.id)?.made ?? [])].filter((f) => {
+      const st = heldStat(f)
+      return st !== undefined && pre?.get(f)?.ctimeMs === st.ctimeMs
+    })
+  })
+}
+
+/** Which pages of uncached steps above lie there as a run or hit of `hash` ends (`takesFromAbove`). */
+export function notePagesThere(args: ExecuteArgs, hash: string): void {
+  const { node, run } = args
+  const pages = (node.addsToOutputsOf ?? []).flatMap((id) => {
+    const up = run.laterWriters?.node(id)
+    if (up === undefined || up.config.cache === true || !keepsOutputs(up, run.cleanOutputs))
+      return []
+    return [...(lastMade(run.workspaceRoot, id)?.made ?? [])].filter((f) => heldStat(f))
+  })
+  noteThere(run.workspaceRoot, node.id, hash, pages)
+}
+
 /** The pages of uncached steps above that a hit's entry laid anew: as those a run writes again. */
 function noteLaidStamps(args: ExecuteArgs, hash: string, hit: CacheEntry): void {
   const { node, run } = args
@@ -1786,6 +1827,11 @@ function noteLaidStamps(args: ExecuteArgs, hash: string, hit: CacheEntry): void 
   noteStamped(root, node.id, stamped)
   dropInto(root, node.id, (f) => stamped.has(f))
   noteStampedKey(root, node.id, hash)
+}
+
+/** Whether a task ran in this run in place of a hit, for `f`: its entry says what the page is. */
+export function refusedFor(args: ExecuteArgs, f: string): boolean {
+  return refusedOf.get(args.run)?.get(args.node.id)?.files.has(f) === true
 }
 
 /**

@@ -14,7 +14,7 @@ import { lstatOrAbsent } from '../util/index.js'
 import type { TaskNode, TaskOutcome } from '../graph/index.js'
 import type { ExecuteArgs } from './execute-task.js'
 import { type Made, forgetMade, lastMade, noteOf, writeNote } from './added-notes.js'
-import { backdateOutputs } from './input-recheck.js'
+import { backdateOutputs, outputsMovedSince } from './input-recheck.js'
 import { laidRows } from './laid-rows.js'
 import { taskPolicy } from './task-policy.js'
 
@@ -37,12 +37,17 @@ export async function noteKept(args: ExecuteArgs, hash: string): Promise<void> {
   let notes = notesOf.get(run)
   if (notes === undefined) notesOf.set(run, (notes = { written: new Set(), half: new Set() }))
   if (notes.written.has(file)) return
-  const [sinceMs, key, stopped] = readNote(file)
+  const [sinceMs, key, stopped, endedAt] = readNote(file)
   if (Number.isFinite(sinceMs)) {
     // Stopped, not killed, the command could end its last file. Under the same
     // key what it left is of these very sources, and going on from it is how a
-    // build longer than its timeout gets done.
-    if (stopped !== 'stopped' || key !== hash) notes.half.add(args.node.id)
+    // build longer than its timeout gets done. One that had ended left nothing half way, unless
+    // another task has written there since.
+    const whole =
+      stopped === 'ended'
+        ? !(await outputsMovedSince(args, policy.outputs, policy.wsOutputs, Number(endedAt)))
+        : stopped === 'stopped' && key === hash
+    if (!whole) notes.half.add(args.node.id)
     await backdateOutputs(args, policy.outputs, policy.wsOutputs, sinceMs)
   }
   notes.written.add(file)
@@ -114,7 +119,10 @@ export function keepNote(args: ExecuteArgs, hash: string, out: TaskOutcome): voi
   }
   const stopped =
     out.status === 'aborted' || out.timedOut === true || STOPPED.has(out.exitCode ?? 0)
-  if (!stopped && (out.exitCode ?? 0) <= 128) return
+  if (!stopped && (out.exitCode ?? 0) <= 128) {
+    noteWhole(args, hash)
+    return
+  }
   const notes = args.run.keyedTasks && notesOf.get(args.run.keyedTasks)
   const file = fileOf(args)
   if (notes?.written.delete(file) !== true) {
@@ -126,6 +134,20 @@ export function keepNote(args: ExecuteArgs, hash: string, out: TaskOutcome): voi
     writeNote(file, [onSourceDisk(args.run.runStartedAtMs), hash])
   }
   if (stopped) writeNote(file, [onSourceDisk(args.run.runStartedAtMs), hash, 'stopped'])
+}
+
+/**
+ * A keeper's files lie there whole: a vx killed later in the run leaves nothing half way,
+ * unless a later task was writing there too.
+ */
+export function noteWhole(args: ExecuteArgs, hash: string): void {
+  const written = args.run.keyedTasks && notesOf.get(args.run.keyedTasks)?.written
+  if (written === undefined || (args.node.outputsAddedToBy?.length ?? 0) > 0) return
+  if (!taskPolicy(args).keepOutputs) return
+  const file = fileOf(args)
+  if (!written.has(file)) return
+  const endedAt = fsClockNow(runClockDir(args.run.cacheDir, args.run.workspaceRoot))
+  writeNote(file, [onSourceDisk(args.run.runStartedAtMs), hash, 'ended', endedAt])
 }
 
 const endOf = (args: ExecuteArgs): string => `${fileOf(args)}.end`
@@ -238,10 +260,10 @@ export function noteGlobs(args: ExecuteArgs, globs: readonly string[]): void {
 
 function readNote(
   file: string,
-): [sinceMs: number, key?: string | undefined, stopped?: string | undefined] {
+): [sinceMs: number, key?: string, stopped?: string, endedAt?: string] {
   try {
-    const [since, key, stopped] = readFileSync(file, 'utf8').split(' ')
-    return [Number.parseFloat(since!), key, stopped]
+    const [since, key, stopped, endedAt] = readFileSync(file, 'utf8').split(' ')
+    return [Number.parseFloat(since!), key!, stopped!, endedAt!]
   } catch {
     // None: the last run that touched it ended.
     return [Number.NaN]

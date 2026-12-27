@@ -566,3 +566,79 @@ export function followAdded(
     if (moved) writeFiles(root, note, files)
   }
 }
+
+const thereOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.there`
+const THERE_KEYS = 8
+
+/** By key, the pages of uncached steps above that lay there as a run or hit of it ended. */
+export function lastThere(
+  root: string,
+  taskId: string,
+  hash: string,
+): ReadonlySet<string> | undefined {
+  const rels = readThere(root, taskId).find(([key]) => key === hash)?.[1]
+  return rels && new Set(rels.map((r) => path.join(root, r)))
+}
+
+export function noteThere(
+  root: string,
+  taskId: string,
+  hash: string,
+  files: readonly string[],
+): void {
+  if (files.length === 0) return
+  const was = readThere(root, taskId)
+  const row: [string, string[]] = [hash, files.map((f) => path.relative(root, f))]
+  if (Bun.deepEquals(was.at(-1), row)) return
+  const rows = was.filter(([key]) => key !== hash)
+  rows.push(row)
+  writeNote(thereOf(root, taskId), [JSON.stringify(rows.slice(-THERE_KEYS))])
+}
+
+function readThere(root: string, taskId: string): [string, string[]][] {
+  try {
+    return JSON.parse(readFileSync(thereOf(root, taskId), 'utf8')) as [string, string[]][]
+  } catch {
+    return []
+  }
+}
+
+const sourcesOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.sources`
+
+interface Sources {
+  /** A hash of each input file's name. */
+  readonly files: readonly string[]
+  /** Workspace-relative: the pages it did not write again since one of its sources went. */
+  readonly old: readonly string[]
+}
+
+function readSources(root: string, taskId: string): Sources | undefined {
+  try {
+    return JSON.parse(readFileSync(sourcesOf(root, taskId), 'utf8')) as Sources
+  } catch {
+    return undefined
+  }
+}
+
+/** The pages of an uncached task that may be of a source that is gone: not written again since. */
+export function lastOldPages(root: string, taskId: string): ReadonlySet<string> {
+  return new Set(readSources(root, taskId)?.old.map((r) => path.join(root, r)))
+}
+
+/** After a run of one over `files`; `rested`: the pages its command left as they lay. */
+export function noteSources(
+  root: string,
+  taskId: string,
+  files: readonly string[],
+  rested: () => readonly string[],
+): void {
+  const was = readSources(root, taskId)
+  const now = new Set(files.map((f) => Bun.hash(f).toString(36)))
+  const gone = was?.files.some((f) => !now.has(f)) === true
+  const lie = gone || (was !== undefined && was.old.length > 0) ? rested() : []
+  const rels = lie.map((f) => path.relative(root, f))
+  const before = new Set(was?.old)
+  const old = gone ? rels : rels.filter((r) => before.has(r))
+  if (!gone && was?.files.length === now.size && old.length === was.old.length) return
+  writeNote(sourcesOf(root, taskId), [JSON.stringify({ files: [...now], old })])
+}
