@@ -64,6 +64,7 @@ export async function saveVerdict(
 async function verdictOf(m: MissRun, ran: Attempts, check: KeyCheck): Promise<SaveVerdict> {
   const { args, policy, hash } = m
   const passed = ran.exitCode === 0
+  if (passed) m.guard.settleHit(hash)
   if (passed && policy.save && (policy.deferred || ran.result.outputs?.kind === 'deferred')) {
     const ended = nothingLeftRunning(m, ran) && nothingLacked(m, ran)
     const materialize =
@@ -90,9 +91,7 @@ async function verdictOf(m: MissRun, ran: Attempts, check: KeyCheck): Promise<Sa
     (await upstreamInputsHeld(m, check)) &&
     (await noServerDied(m))
   ) {
-    const forHit = m.guard.ranForHit(hash)
-    if (forHit && !m.guard.editedMeanwhile) return { kind: 'none' }
-    const own = forHit ? undefined : await m.guard.own(hash)
+    const own = await m.guard.own(hash)
     if (own !== undefined) return { kind: 'save', own }
     // What a dependant reads on disk is not what this pass built from.
     if (m.guard.editedMeanwhile) check.unkeyed = true

@@ -50,13 +50,36 @@ export async function noteKept(args: ExecuteArgs, hash: string): Promise<void> {
   writeNote(file, [onSourceDisk(args.run.runStartedAtMs), hash])
 }
 
-/** A task this run built, named by one after it: its next run starts clean, or no longer does. */
-export function noteStartsClean(args: ExecuteArgs, task: TaskNode, clean: boolean): void {
-  const run = args.run.keyedTasks
-  const file = fileOf({ ...args, node: task })
-  if (run !== undefined) notesOf.get(run)?.written.delete(file)
-  if (clean) writeNote(file, [onSourceDisk(Date.now()), ''])
-  else rmSync(file, { force: true })
+/** By run and note: the tasks after it for which that run says that a task starts clean next time. */
+const askedOf = new WeakMap<object, Map<string, Set<string>>>()
+
+/**
+ * That the next run of `up`, which this run built, starts clean, as `args`'s task asks, or no
+ * longer does. A note that stands for another reason (a killed run) stays.
+ */
+export function noteStartsClean(args: ExecuteArgs, up: TaskNode, clean: boolean): void {
+  const file = fileOf({ ...args, node: up })
+  let askedBy = askedOf.get(args.run)
+  if (askedBy === undefined) askedOf.set(args.run, (askedBy = new Map()))
+  const asked = askedBy.get(file)
+  if (!clean) {
+    if (asked?.delete(args.node.id) !== true || asked.size > 0) return
+    askedBy.delete(file)
+    rmNote(file)
+    return
+  }
+  const notes = args.run.keyedTasks && notesOf.get(args.run.keyedTasks)
+  if (asked === undefined && notes?.written.delete(file) !== true && existsSync(file)) return
+  askedBy.set(file, (asked ?? new Set()).add(args.node.id))
+  writeNote(file, [onSourceDisk(Date.now()), ''])
+}
+
+function rmNote(file: string): void {
+  try {
+    rmSync(file, { force: true })
+  } catch {
+    // Another user's note: the next run starts clean once more.
+  }
 }
 
 /** Whether an earlier run left this task's files half way (`noteKept`). */

@@ -110,6 +110,7 @@ import {
   tookFiles,
 } from './kept-notes.js'
 import { laidRows } from './laid-rows.js'
+import { isLocalExecutor } from './local-executor.js'
 import { entryHolds, isAddersMark, markAdders } from './miss-save.js'
 import { decodeOutputLog } from './output-log.js'
 import {
@@ -1639,7 +1640,8 @@ const refusedOf = new WeakMap<
 export function takesFromAbove(args: ExecuteArgs, hash: string, hit: CacheEntry): boolean {
   const { node, run } = args
   const root = run.workspaceRoot
-  const spared = madeAbove(args)
+  // What a worker makes lands later.
+  const spared = isLocalExecutor(args.executor) ? madeAbove(args) : undefined
   if (spared === undefined) return false
   const makers = (node.addsToOutputsOf ?? []).flatMap((id) => {
     const up = run.laterWriters?.node(id)
@@ -1662,17 +1664,19 @@ export function takesFromAbove(args: ExecuteArgs, hash: string, hit: CacheEntry)
     return st !== undefined && sameAdded(was, f, st) ? [f] : []
   })
   const laidAbove = upstreamRows(args)
+  const byGit = [node.projectDir, root].map((at) => committedFiles(run.gitFilesCache, at))
+  const goes = (f: string): boolean =>
+    makers.some(({ made }) => made?.has(f)) &&
+    !spared(f) &&
+    laidAbove?.(f) !== true &&
+    !byGit.some((committed) => committed(f))
   const refused = new Map<string, string>()
   for (const f of [
     ...left.rels.map((r) => path.join(node.projectDir, r)),
     ...left.wsRels.map((r) => path.join(root, r)),
     ...noted,
   ]) {
-    const st =
-      makers.some(({ made }) => made?.has(f)) &&
-      !spared(f) &&
-      laidAbove?.(f) !== true &&
-      heldStat(f)
+    const st = goes(f) ? heldStat(f) : undefined
     if (st) refused.set(f, identityOf(st))
   }
   if (refused.size === 0) return false

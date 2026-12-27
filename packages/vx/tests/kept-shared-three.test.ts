@@ -125,3 +125,23 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'what only the later step makes is not left out of its entry after a build as one step',
+  async () => {
+    const two = `${js(COMPILE)}, ${gz()}`
+    await start(two)
+    await build('gz')
+    await change(js(`${COMPILE}; ${GZIP}`, true).replace(', clean: false', ''))
+    await src('one', 'b1')
+    await build('js')
+    await change(two)
+    expect(await build('gz')).toContain('not saved')
+    for (let i = 0; i < 2; i++) {
+      await rm(path.join(app, 'dist'), { recursive: true })
+      expect(await build('gz')).not.toContain('not saved')
+      expect(await dist()).toEqual(both)
+    }
+  },
+  TIMEOUT,
+)

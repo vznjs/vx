@@ -2024,28 +2024,19 @@ export class OutputGuard {
       this.deleted !== undefined ||
       this.moved !== undefined ||
       this.leftLying() !== undefined ||
-      this.fromHit !== undefined ||
+      this.forHit?.left === true ||
       // Nothing tells whose one of them is, maybe of a source that is gone: till they are deleted.
       this.anyones !== undefined ||
       this.unsure !== undefined
     )
   }
 
-  /** A page this task ran for in place of a hit, and left as it lay (a stamp it never takes off). */
-  private fromHit: string | undefined
+  /** Of one that ran in place of a hit: a page it ran for, and whether it left that as it lay. */
+  private forHit: ReturnType<typeof leftFromHit>
 
-  /** Whether it ran in place of a hit (`takesFromAbove`), whose entry is right: nothing is saved over it. */
-  ranForHit(key: string): boolean {
-    const ran = leftFromHit(this.args, key)
-    if (ran === undefined) return false
-    if (ran.left) this.fromHit = ran.page
-    const page = relPosix(this.args.run.workspaceRoot, ran.page)
-    this.unsaved(
-      ran.left
-        ? `${page} is of an earlier build: the next one starts clean`
-        : `it ran as its cached result would take ${page} away, which a task before it made: that result is kept`,
-    )
-    return true
+  /** Its command passed in place of a hit (`takesFromAbove`), or not: saved or not, what is above it is told. */
+  settleHit(key: string): void {
+    this.forHit ??= leftFromHit(this.args, key)
   }
 
   /** One git holds stays there whatever the user deletes. */
@@ -2876,6 +2867,15 @@ export class OutputGuard {
     // Saved without it, the entry would hold too little: a hit over a wiped
     // tree restored none of it, green (2026-12-03).
     await this.doubtFirst()
+    // Its entry is right: nothing is saved over it.
+    if (this.forHit !== undefined) {
+      const page = relPosix(this.args.run.workspaceRoot, this.forHit.page)
+      return this.unsaved(
+        this.forHit.left
+          ? `${page} is of an earlier build: the next one starts clean`
+          : `it ran as its cached result would take ${page} away, which a task before it made: that result is kept`,
+      )
+    }
     if (this.anyones !== undefined)
       return this.unsaved(
         `it wrote into ${relPosix(this.args.run.workspaceRoot, this.anyones)}, and nothing tells whether a task before it made that file: delete the outputs of both, with any record their tools keep of them, to save`,

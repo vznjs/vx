@@ -3,8 +3,9 @@ import { statSync } from 'node:fs'
 import { rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
-import { both, build, change, COMPILE, gz, GZIP, js, lib, start } from './helpers/joined-steps.js'
+import { build, change, gz, js, lib, start } from './helpers/joined-steps.js'
 import { app, dist, holds, removeEach, root, src, TIMEOUT } from './helpers/kept-shared-dist.js'
+import { vx } from './helpers/vx.js'
 
 removeEach()
 
@@ -255,26 +256,6 @@ it(
 )
 
 it(
-  'what only the later step makes is not left out of its entry after a build as one step',
-  async () => {
-    const two = `${js(COMPILE)}, ${gz()}`
-    await start(two)
-    await build('gz')
-    await change(js(`${COMPILE}; ${GZIP}`, true).replace(', clean: false', ''))
-    await src('one', 'b1')
-    await build('js')
-    await change(two)
-    expect(await build('gz')).toContain('not saved')
-    for (let i = 0; i < 2; i++) {
-      await rm(path.join(app, 'dist'), { recursive: true })
-      expect(await build('gz')).not.toContain('not saved')
-      expect(await dist()).toEqual(both)
-    }
-  },
-  TIMEOUT,
-)
-
-it(
   'a page whose source went is gone from the second run on, and what follows is saved',
   async () => {
     const two = `${alsoRec(js(byRecord))}, ${gz(stampOf('made'))}`
@@ -290,6 +271,35 @@ it(
       expect(await build('gz')).not.toContain('not saved')
       expect(await dist()).toEqual(['x', 'y'])
     }
+  },
+  TIMEOUT,
+)
+
+it(
+  'where the command that runs in place of a hit fails, the next run is right',
+  async () => {
+    const list = (names: string): Promise<void> => writeFile(path.join(app, 'src', 'list'), names)
+    const stamp =
+      '[ ! -e no-tool ] || exit 3; for f in dist/*; do grep -q $(basename $f) src/list || continue; grep -q made $f || echo made >> $f; done'
+    await start(`${alsoRec(js(byRecord)).replace(", 'src/**'", '')}, ${gz(stamp)}`)
+    await list('x')
+    await build('gz')
+    await list('x y')
+    await build('gz')
+    await list('x')
+    await writeFile(path.join(app, 'no-tool'), '')
+    expect((await vx(root, ['run', 'packages/app#gz'])).code).not.toBe(0)
+    for (let i = 0; i < 2; i++) {
+      await build('gz')
+      expect([holds('x'), holds('y')]).toEqual(['x0\nmade', 'y0'])
+    }
+    // Read only: nothing is saved, and what is above it starts clean alike.
+    await rm(path.join(app, 'no-tool'))
+    await list('x y')
+    await build('gz')
+    await list('x')
+    for (let i = 0; i < 2; i++) await build('gz', '--cache-policy', 'local:r')
+    expect([holds('x'), holds('y')]).toEqual(['x0\nmade', 'y0'])
   },
   TIMEOUT,
 )
