@@ -11,7 +11,7 @@
 //   outcome   miss-outcome.ts    what it all adds up to
 
 import { noteElsewhere, noteLaidBeside, noteStampedKey } from './added-notes.js'
-import { keepNote, noteEnded, noteKept, noteWhole } from './kept-notes.js'
+import { keepNote, noteEnded, noteDatedBack, noteKept, noteLater } from './kept-notes.js'
 import { tagged } from '../ui/index.js'
 import path from 'node:path'
 import { bothClocksNow, fsClockNow, runClockDir, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
@@ -122,7 +122,7 @@ export async function restoreOrMiss(
   /** Its command ran and failed: nothing runs in the hit's place. */
   ranHere = false,
 ): Promise<TaskOutcome | null> {
-  if (!ranHere && ((await keeperMoved(args)) || takesFromAbove(args, hash, hit))) return null
+  if (!ranHere && (takesFromAbove(args, hash, hit) || (await keeperMoved(args)))) return null
   const describing = performance.now()
   const inputs = hit.source === 'remote' ? await remoteHitInputs(args, hash, hit) : undefined
   // The re-derivation is not the restore's time.
@@ -140,20 +140,18 @@ export async function restoreOrMiss(
 
 /**
  * Whether an uncached step above that keeps its outputs built here from a source saved after
- * its key was taken: the key of the hit names the old one, and its entry would lay the old page
- * over the new one, which that step takes for made. The command runs on the new pages instead,
- * and saves nothing (`upstreamInputsHeld`).
+ * its key was taken, its own or of a task under it: the hit's key names the old one, and its
+ * entry would lay the old page over the new one, which that step takes for made. The command
+ * runs on the new pages instead, and saves nothing (`upstreamInputsHeld`).
  */
 async function keeperMoved(args: ExecuteArgs): Promise<boolean> {
   const { node, run } = args
   if (run.keyedTasks === undefined || !isLocalExecutor(args.executor)) return false
-  for (const id of node.addsToOutputsOf ?? []) {
+  const keeps = (node.addsToOutputsOf ?? []).some((id) => {
     const up = run.laterWriters?.node(id)
-    if (up === undefined || up.config.cache === true || !keepsOutputs(up, run.cleanOutputs))
-      continue
-    if ((await run.keyedTasks.movedFor(id, args)) !== undefined) return true
-  }
-  return false
+    return up !== undefined && up.config.cache !== true && keepsOutputs(up, run.cleanOutputs)
+  })
+  return keeps && (await run.keyedTasks.moved(args)) !== undefined
 }
 
 function recordHitInputs(args: ExecuteArgs, hash: string, inputs: TaskInputComponent[]): void {
@@ -452,6 +450,7 @@ async function runMiss(
     // The try here after a failed one far away starts from the same copies.
     if (!(err instanceof GivenBack)) {
       m.guard.dropFound()
+      noteLater(args, false)
       // A command that never began (no sandbox here) was not killed: with its
       // note left, the next run took every save since for that command's work.
       // Judged under the watch: what git laid meanwhile is no work of it either.
@@ -581,7 +580,7 @@ async function runMiss(
     const settled: Promise<SaveFacts> = new Promise<void>((r) => setImmediate(r)).then(async () => {
       const now = await saveBy(check)
       // A save withheld dates the outputs back.
-      if (!now.saved) noteWhole(args, hash)
+      if (!now.saved) noteDatedBack(args, hash)
       // A save on the run's lane parked its own settling here.
       const lane = saves.get(node.id)
       const facts: SaveFacts =

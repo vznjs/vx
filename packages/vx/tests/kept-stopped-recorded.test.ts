@@ -1,14 +1,14 @@
 // A build stopped or killed just as its tool had recorded its pages, the record beside `dist`:
 // what the stop left is set aside, and comes back where the next build takes it for made.
 import { existsSync } from 'node:fs'
-import { rm, writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { build, change, start } from './helpers/joined-steps.js'
 import { app, dist, holds, removeEach, root, src, TIMEOUT } from './helpers/kept-shared-dist.js'
 import { CORE_INDEX, PLUGIN_IMPORT } from './helpers/core-index.js'
 import { pluginSource } from './helpers/plugin.js'
-import { vx } from './helpers/vx.js'
+import { BIN, vx } from './helpers/vx.js'
 import {
   COMPILE,
   BANNER,
@@ -263,24 +263,68 @@ it(
   TIMEOUT,
 )
 
-it.each(['.rec-js', 'dist/.rec'])(
-  'a source saved as its uncached step starts gets no old page from a cache hit behind it (%s)',
-  async (record) => {
+it.each([
+  ['.rec-js', false],
+  ['dist/.rec', false],
+  ['.rec-js', true],
+])(
+  'a source saved as an uncached step starts gets no old page from a cache hit behind it (%s, of a step above: %p)',
+  async (record, above) => {
     const early = '[ ! -e hold ] || { touch gen; while [ -e hold ]; do sleep 0.02; done; }; '
-    const js = step('js', early + COMPILE.replaceAll('.rec-js', record), "'lib/**'", 'cache: false')
-    await start(`${js}, ${banner('js')}`)
+    const compile = COMPILE.replaceAll('.rec-js', record)
+    // The generator writes `lib`, which the compiler does not name as its own input.
+    const tasks = above
+      ? `make: { exec: { command: '${early}mkdir -p lib; cp in/* lib/' }, inputs: { files: ['in/**'] }, cache: false },
+         ${step('js', compile, "'src/none'", "dependsOn: ['make'], cache: false")}`
+      : step('js', early + compile, "'lib/**'", 'cache: false')
+    await start(`${tasks}, ${banner('js')}`)
+    const from = above ? 'in' : 'lib'
+    await mkdir(path.join(app, 'in'))
+    for (const f of ['x', 'y']) await writeFile(path.join(app, 'in', f), `${f}0\n`)
     await src('version', '1.0')
     await build('banner')
     await writeFile(path.join(app, 'hold'), '')
     const run = vx(root, ['run', 'packages/app#banner'])
     while (!existsSync(path.join(app, 'gen'))) await Bun.sleep(5)
-    await lib('x', 'x1')
+    await writeFile(path.join(app, from, 'x'), 'x1\n')
     await rm(path.join(app, 'hold'))
     expect((await run).code).toBe(0)
     for (let i = 0; i < 2; i++) {
       expect(holds('x')).toBe('x1\n1.0')
       await build('banner')
     }
+  },
+  TIMEOUT,
+)
+
+it(
+  'a banner step that timed out half way leaves no half banner to a vx killed after it',
+  async () => {
+    const half = BANNER.replace('do ', 'do [ ! -e half ] || { echo HALF >> $f; sleep 9; }; ')
+    const end = `end: { dependsOn: ['js'], cache: false, inputs: { files: [] }, exec: { command: '[ ! -e hold ] || { while [ -e half ]; do sleep 0.02; done; ${HOLD}; }' } }`
+    await start(
+      `${js(true).replaceAll('.rec-js', 'dist/.rec')}, ${step('banner', half, "'src/version'", "dependsOn: ['js'], cache: true").replace("' }, inputs", "', timeout: '700ms' }, inputs")}, ${end}`,
+    )
+    await src('version', '1.0')
+    await touch('gen')
+    await build('banner')
+    await lib('x', 'x1')
+    await touch('half')
+    await touch('hold')
+    await rm(path.join(app, 'gen'))
+    const run = Bun.spawn(
+      [process.execPath, BIN, 'run', 'packages/app#banner', 'packages/app#end'],
+      { cwd: root, env: { ...process.env, CI: '' }, stdout: 'ignore', stderr: 'ignore' },
+    )
+    await Bun.sleep(1800)
+    await rm(path.join(app, 'half'))
+    while (!existsSync(path.join(app, 'gen'))) await Bun.sleep(5)
+    run.kill('SIGKILL')
+    await run.exited
+    await rm(path.join(app, 'hold'))
+    await lib('y', 'y1')
+    await build('banner')
+    expect(['x', 'y'].map(holds)).toEqual(['x1\n1.0', 'y1\n1.0'])
   },
   TIMEOUT,
 )

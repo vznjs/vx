@@ -116,6 +116,18 @@ export function noteLater(args: ExecuteArgs, begins: boolean): void {
   }
 }
 
+/** After a save withheld dated the outputs back: what had ended here has so still. */
+export function noteDatedBack(args: ExecuteArgs, hash: string): void {
+  noteWhole(args, hash)
+  const notes = args.run.keyedTasks && notesOf.get(args.run.keyedTasks)
+  for (const id of args.node.addsToOutputsOf ?? []) {
+    const file = noteOf(args.run.workspaceRoot, id)
+    if (notes?.written.has(file) !== true || notes.later.get(file)?.size !== 0) continue
+    const start = [onSourceDisk(args.run.runStartedAtMs), notes.keys.get(file) ?? '']
+    writeNote(file, [...start, 'ended', endedNow(args)])
+  }
+}
+
 const endedNow = (args: ExecuteArgs): number =>
   fsClockNow(runClockDir(args.run.cacheDir, args.run.workspaceRoot))
 
@@ -389,11 +401,12 @@ export function noteMixed(args: ExecuteArgs): void {
 
 /** A keeper's command ended: one that did not end by itself leaves its note to the next run. */
 export function keepNote(args: ExecuteArgs, hash: string, out: TaskOutcome): void {
-  noteLater(args, false)
   if (ended.has(args)) noteEnded(args)
   const stopped =
     out.status === 'aborted' || out.timedOut === true || STOPPED.has(out.exitCode ?? 0)
   const whole = !stopped && (out.exitCode ?? 0) <= 128
+  // One stopped half way may have left half a page of theirs.
+  if (whole) noteLater(args, false)
   if (!isLocalExecutor(args.executor)) noteRan(args, ELSEWHERE, false)
   else if (out.status !== 'skipped') noteRan(args, hash, whole && out.status !== 'failed')
   if (mixed.has(args)) {
