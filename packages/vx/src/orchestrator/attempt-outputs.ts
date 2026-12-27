@@ -1499,9 +1499,10 @@ export class OutputGuard {
   private noteWroteInto(): void {
     const { args } = this
     const { node, run } = args
-    if (!isLocalExecutor(args.executor)) return
+    const later = run.overlapping?.get(node.id) ?? []
+    if (later.length === 0 || !isLocalExecutor(args.executor)) return
     const laid = lastLaid(run.workspaceRoot, node.id)
-    for (const a of run.overlapping?.get(node.id) ?? []) {
+    for (const a of later) {
       if (a.config.cache !== true) continue
       // The bytes it left before that one's: it makes the page whole, nothing of that one is in there.
       const whole = (f: string, was: string): boolean => {
