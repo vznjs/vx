@@ -1,9 +1,10 @@
 // Steps that take pages of the ones before them away, or write into pages of the ones after.
-import { rm, writeFile } from 'node:fs/promises'
+import { cp, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
-import { build, gz, js, lib, start } from './helpers/joined-steps.js'
+import { build, change, gz, js, lib, start } from './helpers/joined-steps.js'
 import { app, dist, holds, removeEach, root, TIMEOUT } from './helpers/kept-shared-dist.js'
+import { vx } from './helpers/vx.js'
 
 removeEach()
 
@@ -27,11 +28,20 @@ const anew = async (...more: string[]): Promise<void> => {
 const stamp = (text: string, names: string): string =>
   `for f in dist/*; do n=$(basename $f .b); if grep -q $n src/${names}; then grep -q ${text} $f || echo ${text} >> $f; elif grep -q ${text} $f; then grep -v ${text} $f > .t; cp .t $f; rm .t; fi; done`
 
-it.each([true, false])(
-  'pages a step renames are there after each run (step cached: %p)',
-  async (cached) => {
-    const rename = gz('for f in dist/?; do [ ! -e $f ] || mv $f $f.mjs; done')
-    await start(`${compiler()}, ${cached ? rename : uncached(rename)}`)
+it.each([
+  [true, ''],
+  [false, ''],
+  [true, 'tmp/'],
+])(
+  'pages a step renames are there after each run (step cached: %p, out of a folder that goes: %p)',
+  async (cached, folder) => {
+    const moves = gz(
+      `for f in dist/${folder}?; do [ ! -e $f ] || mv $f dist/$(basename $f).mjs; done${folder && '; rm -rf dist/tmp'}`,
+    )
+    const makes = compiler()
+      .replace('mkdir -p dist rec', `mkdir -p dist/${folder} rec`)
+      .replace('cp $f dist/;', `cp $f dist/${folder};`)
+    await start(`${makes}, ${cached ? moves : uncached(moves)}`)
     for (let i = 0; i < 3; i++) {
       await build('gz')
       expect(await dist()).toEqual(['x.mjs', 'y.mjs'])
@@ -48,9 +58,22 @@ it(
   async () => {
     await start(`${compiler()}, ${kept(gz('rm -f dist/y; echo own > dist/own'))}`)
     for (let i = 0; i < 3; i++) expect(await build('gz')).toContain('not saved')
+    // A copied checkout has other inodes.
+    await cp(path.join(app, 'dist'), path.join(app, 'copy'), {
+      recursive: true,
+      preserveTimestamps: true,
+    })
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await rename(path.join(app, 'copy'), path.join(app, 'dist'))
+    expect(await build('gz')).toContain('not saved')
     await anew()
     await build('gz')
     expect(await dist()).toEqual(['own', 'x'])
+    // Built from nothing without the page, the step has nothing to remove.
+    await rm(path.join(app, 'lib/y'))
+    await anew()
+    expect(await build('gz')).not.toContain('not saved')
+    expect(await build('gz')).toContain('1✓')
   },
   TIMEOUT,
 )
@@ -129,7 +152,7 @@ it(
     const inputs = (task: string, file: string): string =>
       task.replace("inputs: { files: ['src/**'] }", `inputs: { files: ['src/${file}'] }`)
     const own =
-      'for f in x y; do if grep -q $f src/own; then echo ${f}b > dist/$f.b; else rm -f dist/$f.b; fi; done'
+      '[ ! -e fail ] || exit 3; for f in x y; do if grep -q $f src/own; then echo ${f}b > dist/$f.b; else rm -f dist/$f.b; fi; done'
     await start(
       `${compiler()}, ${inputs(kept(gz(own)), 'own')}, ${inputs(kept(step('last', 'gz', stamp('made', 'list'))), 'list')}`,
     )
@@ -144,8 +167,30 @@ it(
     await anew('.vx/cache/kept')
     await put('x', '-')
     for (let i = 0; i < 2; i++) await put('x y', 'y')
+    // A run that failed between leaves no entry.
+    await writeFile(path.join(app, 'fail'), '')
+    await list('own', 'y x')
+    expect((await vx(root, ['run', 'packages/app#gz'])).code).not.toBe(0)
+    await rm(path.join(app, 'fail'))
     await put('x', '-')
     expect(await dist()).toEqual(['x', 'x.b', 'y'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page that moves to the step before is in its entry',
+  async () => {
+    const steps = (first: string, last: string): string =>
+      `${js(`mkdir -p dist; ${first}`, true)}, ${gz(last)}`
+    await start(steps('cp lib/x dist/a', 'cp lib/x dist/a.min; echo t > dist/t'))
+    await build('gz')
+    await change(steps('cp lib/x dist/a; cp lib/x dist/a.min', 'echo t > dist/t'))
+    for (let i = 0; i < 2; i++) {
+      await build('gz')
+      expect(await dist()).toEqual(['a', 'a.min', 't'])
+      await rm(path.join(app, 'dist'), { recursive: true })
+    }
   },
   TIMEOUT,
 )

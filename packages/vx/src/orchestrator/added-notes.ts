@@ -100,29 +100,29 @@ function writeFiles(root: string, note: string, files: ReadonlyMap<string, strin
 
 const tookOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.took`
 
-const folderId = (abs: string): string | undefined => {
-  const st = lstatOrAbsent(path.dirname(abs))
-  return st === undefined ? undefined : `${st.ino}:${st.birthtimeMs}`
-}
-
 /**
  * The files of an uncached task above that this one removed in an earlier run here, gone
  * still: the tool that made them may not write them again, so a run that finds nothing to
- * remove tells nothing. Not where their folder was deleted since: all is made anew.
+ * remove tells nothing. Till that task ran from nothing (`dropTook`).
  */
-export function lastTook(root: string, taskId: string): ReadonlyMap<string, string> {
-  const took = filesOf(root, tookOf(root, taskId))
-  return new Map(
-    [...took].filter(([f, id]) => lstatOrAbsent(f) === undefined && folderId(f) === id),
-  )
+export function lastTook(root: string, taskId: string): ReadonlySet<string> {
+  const took = filesOf(root, tookOf(root, taskId)).keys()
+  return new Set([...took].filter((f) => lstatOrAbsent(f) === undefined))
 }
 
 export function noteTook(root: string, taskId: string, files: readonly string[]): void {
   const before = lastTook(root, taskId)
   if (files.length === 0 && before.size === 0 && !existsSync(tookOf(root, taskId))) return
-  const took = new Map(before)
-  for (const f of files) took.set(f, folderId(f) ?? '')
-  writeFiles(root, tookOf(root, taskId), took)
+  const took = new Set([...before, ...files])
+  writeFiles(root, tookOf(root, taskId), new Map([...took].map((f) => [f, ''])))
+}
+
+/** A task above made all of its files anew: what `taskId` removed of them before tells nothing now. */
+export function dropTook(root: string, taskId: string, made: (abs: string) => boolean): void {
+  const took = filesOf(root, tookOf(root, taskId))
+  if (took.size === 0) return
+  const others = [...took].filter(([f]) => !made(f))
+  writeFiles(root, tookOf(root, taskId), new Map(others))
 }
 
 const stampedOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.stamped`
@@ -211,9 +211,16 @@ export function laidBeside(root: string, taskId: string, step: string): Readonly
   return new Set(rows.map(([hash]) => hash))
 }
 
-/** The entry of `taskId` saved or laid here last, of those it shared its outputs with others in. */
-export const laidLast = (root: string, taskId: string): string | undefined =>
-  besideRows(root, taskId).at(-1)?.[0]
+/** Of `entries`, the one of `taskId` saved or laid here last while it shared its outputs with others. */
+export function laidLast(
+  root: string,
+  taskId: string,
+  entries: readonly string[],
+): string | undefined {
+  const known = new Set(entries)
+  // A run that failed or was not saved has a row and no entry.
+  return besideRows(root, taskId).findLast(([hash]) => known.has(hash))?.[0]
+}
 
 export function noteLaidBeside({ node, run }: BesideArgs, hash: string): void {
   const later = run.overlapping?.get(node.id) ?? []

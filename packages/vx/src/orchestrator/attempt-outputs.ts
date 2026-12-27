@@ -121,6 +121,7 @@ import {
 import type { ExecuteArgs } from './execute-task.js'
 import {
   noteTook,
+  dropTook,
   addedAs,
   lastAdded,
   addedMayGo,
@@ -1463,6 +1464,15 @@ export class OutputGuard {
     noteStamped(run.workspaceRoot, node.id, stamped)
   }
 
+  /** It ran from nothing and made its files: one a later task removed before, and that is not there, it makes no more. */
+  private tookNoMore(): void {
+    const { run, node } = this.args
+    const pre = preRunOf(this.args, node.id)
+    if (pre === undefined || [...pre.keys()].some((f) => !this.committed(f))) return
+    const names = globsHold(node.projectDir, run.workspaceRoot, node.config.outputs)
+    for (const a of run.overlapping?.get(node.id) ?? []) dropTook(run.workspaceRoot, a.id, names)
+  }
+
   /** What an uncached task above that keeps its outputs made, and this command removed. */
   private tookFromAbove(): string[] {
     const { run, node } = this.args
@@ -1870,6 +1880,7 @@ export class OutputGuard {
           this.args,
           some.map((g) => String(g.ws) + g.glob),
         )
+      if (some.length > 0) this.tookNoMore()
     }
     const { starts } = this
     if (starts === undefined || starts.size + this.passedBy.size === 0) return this.unwatch()
@@ -2934,10 +2945,10 @@ export class OutputGuard {
     }
     const folder = this.folderChanged(mine, isOwn)
     if (folder !== undefined) return this.unsaved(folder)
-    const took = lastTook(this.args.run.workspaceRoot, this.args.node.id).keys().next().value
+    const took = lastTook(this.args.run.workspaceRoot, this.args.node.id).values().next().value
     if (took !== undefined)
       return this.unsaved(
-        `an earlier run of it removed ${relPosix(this.args.run.workspaceRoot, took)}, which a task before it made and no hit takes away`,
+        `an earlier run of it removed ${relPosix(this.args.run.workspaceRoot, took)}, which a task before it made and no hit takes away: once it makes that no more, delete the outputs of both to save`,
       )
     // Saved without it, the entry would hold too little: a hit over a wiped
     // tree restored none of it, green (2026-12-03).

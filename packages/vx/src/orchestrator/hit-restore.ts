@@ -1977,15 +1977,24 @@ export function leftForAdders(args: ExecuteArgs): (abs: string) => boolean {
 /**
  * Whether a file that lay before a task's command is a page a later task added, by an entry of
  * that one and none, nor a note, of this task's: one it wrote again (a banner on every file it
- * finds) is that one's still. Asked first before this run is noted.
+ * finds) is that one's still. Not once either has another command: the page may have moved from
+ * the one to the other. Asked first before this run is noted.
  */
 export function addedLater(args: ExecuteArgs, task = args.node): (abs: string) => boolean {
   const pre = preRunOf(args, task.id)
+  const { cache, workspaceRoot: root } = args.run
+  const now = ({ config }: TaskNode) => {
+    const command = config.exec?.command
+    return (h: string): boolean => entryCommand(cache, h) === command
+  }
+  if (task.config.cache === true) {
+    const last = laidLast(root, task.id, taskEntryHashes(cache, task.id))
+    if (last !== undefined && !now(task)(last)) return () => false
+  }
   const names = (args.run.overlapping?.get(task.id) ?? [])
     .filter((a) => a.config.cache === true)
-    .map((a) => entriesHold(args, a, false))
+    .map((a) => entriesHold(args, a, false, now(a)))
   if (pre === undefined || names.length === 0) return () => false
-  const root = args.run.workspaceRoot
   const [made, laid] = [lastMade(root, task.id)?.made, lastLaid(root, task.id)]
   const ours =
     task.config.cache === true
@@ -2064,7 +2073,9 @@ function strays(
   if (upstream === undefined) return none
   // Laid already, only one that the entry before this one here holds: an older one's may be the
   // dependant's by now, which would lay it again after each hit.
-  const last = lays ? undefined : laidLast(args.run.workspaceRoot, args.node.id)
+  const last = lays
+    ? undefined
+    : laidLast(args.run.workspaceRoot, args.node.id, taskEntryHashes(args.run.cache, args.node.id))
   const once = entriesHold(args, args.node, false, (h) => lays || h === last)
   const left = heldFor(args)?.left
   const added = addedLast(args)
