@@ -223,7 +223,7 @@ it(
     await lists('x')
     await build('last')
     await lists('x\ny')
-    await build('last')
+    await build('last', '--no-cache')
     await lib('x', 'x1')
     await lib('y', 'y1')
     await build('last')
@@ -240,11 +240,26 @@ it(
     await start(`${first}, ${types}, ${banners}`)
     for (const names of ['x', 'x\ny', 'x']) {
       await lists(names)
-      await build('last')
+      await build('last', ...(names === 'x' ? [] : ['--no-cache']))
       expect(await dist()).toEqual(
         names === 'x' ? ['.rec', 'x', 'x.d', 'y'] : ['.rec', 'x', 'x.d', 'y', 'y.d'],
       )
     }
+  },
+  TIMEOUT,
+)
+
+it(
+  'a step is saved though a banner step wrote the pages of an uncached one above it again',
+  async () => {
+    await start(`${first}, ${types}, ${kept(banners)}`)
+    for (const names of ['x', 'x\ny', 'x\ny']) {
+      await lists(names)
+      expect(await build('last')).not.toContain('not saved')
+    }
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await build('last')
+    expect(await dist()).toEqual(['.rec', 'x', 'x.d', 'y', 'y.d'])
   },
   TIMEOUT,
 )

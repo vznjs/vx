@@ -1881,13 +1881,27 @@ function leftAloneBy(args: ExecuteArgs, d: TaskOutcome): (abs: string) => boolea
   const keeps = keepsOutputs(d.node, args.run.cleanOutputs)
   const own = keeps ? keptAsOwn(args, d.node) : entriesHold(args, d.node, true)
   let laid: ReadonlyMap<string, string> | undefined
+  let made: Made | null | undefined
+  let theirs: ReadonlyMap<string, string> | undefined
+  let stamps: ReadonlyMap<string, string>[] | undefined
   // One no entry names, written by a run of it alone: known by its note.
   const wrote = (abs: string): boolean => {
     if (!keeps || d.node.config.cache === true) return false
     laid ??= lastLaid(args.run.workspaceRoot, d.node.id)
     const was = laid.get(abs)
     const st = was === undefined ? undefined : heldStat(abs)
-    return st !== undefined && sameAdded(was!, abs, st)
+    if (st !== undefined && sameAdded(was!, abs, st)) return true
+    // A later task alone wrote it again since (a banner): the asking one left it as that step's.
+    if (st === undefined) return false
+    const { run, node } = args
+    theirs ??= lastTheirs(run.workspaceRoot, node.id)
+    if (!theirs.has(abs)) return false
+    made ??= lastMade(run.workspaceRoot, d.node.id) ?? null
+    if (made?.running !== false || !made.made.has(abs)) return false
+    stamps ??= (run.overlapping?.get(node.id) ?? []).map((a) =>
+      lastStamped(run.workspaceRoot, a.id),
+    )
+    return stamps.some((later) => later.has(abs) && holdsBytesOf(later.get(abs)!, abs))
   }
   return (abs) => liesAs(abs, pre.get(abs)) && !own(abs) && !wrote(abs)
 }
