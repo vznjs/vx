@@ -483,7 +483,7 @@ async function outputsListed(
   }
 }
 
-/** Whether an output of `args`'s task was written after `sinceMs`, or none can say. */
+/** Whether an output of `args`'s task was written or removed after `sinceMs`, or none can say. */
 export async function outputsMovedSince(
   args: ExecuteArgs,
   outputs: readonly string[],
@@ -491,7 +491,16 @@ export async function outputsMovedSince(
   sinceMs: number,
 ): Promise<boolean> {
   const files = await outputsListed(args, outputs, wsOutputs)
-  return files?.every((f) => (lstatOrAbsent(f)?.ctimeMs ?? Infinity) <= sinceMs) !== true
+  if (files === undefined || files.length === 0) return true
+  // One removed moves the change time of its folder.
+  const at = new Set(files)
+  const tops = [args.node.projectDir, args.run.workspaceRoot]
+  for (const f of files)
+    for (let d = path.dirname(f); !tops.includes(d) && !at.has(d); d = path.dirname(d)) at.add(d)
+  // On a disk that keeps whole seconds, one of that very second may be later.
+  const before = (ctimeMs: number): boolean =>
+    ctimeMs < sinceMs || (ctimeMs === sinceMs && ctimeMs % 1000 !== 0)
+  return ![...at].every((f) => before(lstatOrAbsent(f)?.ctimeMs ?? Infinity))
 }
 
 /**

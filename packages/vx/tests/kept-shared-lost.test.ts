@@ -126,11 +126,14 @@ it.each([true, false])(
   TIMEOUT,
 )
 
-it(
-  'not where that task was writing into them, declared nowhere',
-  async () => {
-    const declared = js(true).replaceAll('.rec-js', 'dist/.rec')
-    await start(`${declared}, ${later('[ ! -e hold ] || echo HALF > dist/x; ')}`)
+it.each([
+  ['written', 'echo HALF > dist/x'],
+  ['removed', 'rm dist/x'],
+])(
+  'not where that task had %s one of them, declared nowhere',
+  async (_, does) => {
+    const declared = js().replaceAll('.rec-js', 'dist/.rec')
+    await start(`${declared}, ${later(`[ ! -e hold ] || ${does}; `)}`)
     await build('later')
     await lib('x', 'x1')
     await killedIn('later')
