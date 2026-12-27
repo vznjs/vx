@@ -775,6 +775,7 @@ export function keepUnsure(
 ): Unsure[] {
   const out: Unsure[] = []
   const all = [...files]
+  if (all.length === 0) return out
   const killed = killedRuns(root)
   for (const abs of all) {
     const st = lstatOrAbsent(abs)
