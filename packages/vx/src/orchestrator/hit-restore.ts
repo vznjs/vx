@@ -1975,7 +1975,7 @@ export function leftForAdders(args: ExecuteArgs): (abs: string) => boolean {
 }
 
 /**
- * Whether a later task that clears its own pages first added a file of this one's outputs, by
+ * Whether a later task added a file of this one's outputs, by
  * an entry of that one and none, nor a note, of this one's or a step's above. Not once either
  * has another command: the page may have moved from the one to the other. `inRun`: only of the
  * later tasks that run after this one now.
@@ -1993,7 +1993,7 @@ export function addedLater(
     return (h: string): boolean => entryCommand(cache, h) === command
   }
   const names = (run.overlapping?.get(node.id) ?? [])
-    .filter((a) => a.config.cache === true && !keepsOutputs(a, run.cleanOutputs))
+    .filter((a) => a.config.cache === true)
     .filter((a) => !inRun || node.outsideAdders?.includes(a) !== true)
     .map((a) => entriesHold(args, a, false, now(a)))
   if (names.length === 0) return () => false

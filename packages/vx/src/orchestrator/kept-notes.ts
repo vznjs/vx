@@ -61,7 +61,7 @@ export function noteStartsClean(
   args: ExecuteArgs,
   up: TaskNode,
   clean: boolean,
-  why: 'hit' | 'took' | 'over' = 'hit',
+  why: 'hit' | 'took' = 'hit',
 ): void {
   const by = `${why} ${args.node.id}`
   const file = fileOf({ ...args, node: up })
