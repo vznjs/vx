@@ -105,7 +105,7 @@ import {
   holdsBytesOf,
   sameAdded,
 } from './added-notes.js'
-import { liesAs, preRunOf } from './pre-run.js'
+import { liesAs, overNow, preRunOf } from './pre-run.js'
 import {
   doubtedOwn,
   lastOwnFiles,
@@ -2137,13 +2137,16 @@ function madeByStepsAbove(args: ExecuteArgs): (abs: string) => boolean {
   const steps = (node.addsToOutputsOf ?? []).map((id) => ({
     found: preRunOf(args, id),
     laid: lastLaid(run.workspaceRoot, id),
+    over: overNow(args, id),
   }))
-  // One a clean leaves for git (a committed page) lay there before it wrote it.
+  // One a clean leaves for git (a committed page) lay there before it wrote it. Not a later
+  // task's page, which it wrote into.
   const start = preRunOf(args, node.id)
   const wroteAbove = (abs: string): boolean => {
     const at = start?.get(abs)
     return (
       at !== undefined &&
+      !steps.some(({ over }) => over?.has(abs) === true) &&
       steps.some(({ found }) => {
         const was = found?.get(abs)
         return (
@@ -2158,7 +2161,8 @@ function madeByStepsAbove(args: ExecuteArgs): (abs: string) => boolean {
   const owned = (abs: string): boolean =>
     (owners ??= (node.addsToOutputsOf ?? []).flatMap((id) => {
       const up = run.laterWriters?.node(id)
-      return up?.config.cache === true ? [keptAsOwn(args, up)] : []
+      const keeps = up?.config.cache === true && keepsOutputs(up, run.cleanOutputs)
+      return keeps ? [keptAsOwn(args, up)] : []
     })).some((holds) => holds(abs))
   return (abs) =>
     rows?.(abs) === true ||
