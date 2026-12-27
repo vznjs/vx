@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { describe, expect, it } from 'bun:test'
+import { describe, expect, it, spyOn } from 'bun:test'
 import { GitFilesCache } from '../src/cache/index.js'
 
 describe('a committed file is told by path as git compares it', () => {
@@ -131,4 +131,24 @@ describe('a tracked file a directory replaced', () => {
       await rm(root, { recursive: true, force: true })
     }
   })
+})
+
+// A restore asks it of each file it lays, and each asked git's list again
+// about every folder above it.
+it('the files of a folder share the look at the folders above, until git lists more', () => {
+  const dir = path.resolve('/w/app')
+  const cache = new GitFilesCache()
+  cache.noteTracked([dir], [path.join(dir, 'src/a.ts')])
+  const asked = spyOn(cache as unknown as { isTracked(abs: string): boolean }, 'isTracked')
+  const committed = cache.committedIn(dir)
+  const file = (i: number) => path.join(dir, 'dist/a/b/c', `${i}.js`)
+  for (let i = 0; i < 100; i++) expect(committed(file(i))).toBe(false)
+  // Each file, and the four folders once.
+  expect(asked).toHaveBeenCalledTimes(104)
+  expect(committed(path.join(dir, 'src/a.ts'))).toBe(true)
+  asked.mockClear()
+  cache.noteTracked([], [file(7)])
+  expect(committed(file(7))).toBe(true)
+  expect(committed(file(8))).toBe(false)
+  expect(asked).toHaveBeenCalledTimes(6)
 })

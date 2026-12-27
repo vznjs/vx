@@ -496,8 +496,9 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
     const kept = new Set<string>()
     const git = args.run.gitFilesCache
     const savedOver = (abs: string): boolean => {
+      if (!seen.has(abs)) return false
       const now = idOf(abs)
-      if (!seen.has(abs) || now === seen.get(abs)) return false
+      if (now === seen.get(abs)) return false
       // Gone, it stays so where git took it away (a `git merge`): the restore itself
       // clears what blocks it, and an `rm -rf dist` is what a hit puts back.
       // A lock whose index is written lays no more files (`git commit -a` in its editor).

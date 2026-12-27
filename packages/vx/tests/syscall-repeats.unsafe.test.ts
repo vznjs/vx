@@ -795,4 +795,52 @@ describe.skipIf(strace === null)('what vx asks the kernel once', () => {
     },
     TIMEOUT,
   )
+
+  it(
+    'a restore of files git holds none of asks nothing of a save over them, nor for killed runs',
+    async () => {
+      const root = await makeWorkspace({ dir, prefix: 'plain-hit-' })
+      const names = ['p0', 'p1', 'p2']
+      for (const name of names)
+        await addProject(root, name, {
+          config: `export default { tasks: { build: {
+            exec: { command: 'mkdir -p dist && cp src/* dist/' },
+            inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+          } } }\n`,
+          files: { 'src/a.txt': name, 'src/b.txt': name },
+        })
+      await writeFile(path.join(root, '.gitignore'), 'dist\n.vx/cache\n')
+      gitInitCommit(root)
+      const vx = (...args: string[]): void => {
+        const p = Bun.spawnSync({
+          cmd: [process.execPath, path.join(SRC, 'bin.ts'), ...args],
+          cwd: root,
+          env: process.env,
+          stderr: 'pipe',
+        })
+        expect(`${p.exitCode}\n${p.stderr.toString()}`).toStartWith('0\n')
+      }
+      vx('lock')
+      vx('run', 'build', '--all')
+      for (const n of names)
+        await rm(path.join(root, 'packages', n, 'dist'), { recursive: true, force: true })
+      const calls = await trace(
+        dir,
+        `
+        process.chdir(${JSON.stringify(root)})
+        process.argv.splice(2, Infinity, 'run', 'build', '--all')
+        await import('$SRC/bin.ts')
+        `,
+      )
+      for (const n of names)
+        for (const f of ['a.txt', 'b.txt']) {
+          const file = path.join(root, 'packages', n, 'dist', f)
+          // The stamp's own.
+          expect(on(calls, file)).toEqual(['lstat'])
+          expect(await readFile(file, 'utf8')).toBe(n)
+        }
+      expect(calls.filter((c) => c.path.endsWith('/committed/running'))).toEqual([])
+    },
+    TIMEOUT,
+  )
 })
