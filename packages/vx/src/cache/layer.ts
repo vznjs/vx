@@ -559,6 +559,11 @@ export interface CacheLayer {
      * `git checkout` put there meanwhile is no output of the task's.
      */
     writtenOver?: () => string | undefined
+    /**
+     * Files (absolute) packed from elsewhere: a page a later task wrote into since, as this one
+     * left it.
+     */
+    laidAt?: ReadonlyMap<string, string> | undefined
   }): Promise<void>
   /**
    * Adopt an artifact produced elsewhere (a remote hit): stream it to

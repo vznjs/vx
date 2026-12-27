@@ -403,6 +403,7 @@ export interface CacheLayer {
     absent?: boolean
     held?: boolean
     writtenOver?: () => string | undefined
+    laidAt?: ReadonlyMap<string, string> | undefined
   }): Promise<void>
   ingest(hash: string, body: Blob | Response, meta: IngestMeta): Promise<void>
   recordInputs?(hash: string, components: readonly TaskInputComponent[]): void

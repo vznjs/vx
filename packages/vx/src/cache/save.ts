@@ -459,18 +459,22 @@ type PackArgs = Pick<
   | 'workspaceOutputDirs'
   | 'workspaceRoot'
   | 'writtenOver'
+  | 'laidAt'
 >
 
 /** Archive name → absolute source path for every declared output. */
 function outputsOf(args: PackArgs): Map<string, string> {
   const outputs = new Map<string, string>()
   for (const f of args.outputFiles) {
-    outputs.set(`outputs/${relPosix(args.projectDir, f)}`, f)
+    outputs.set(`outputs/${relPosix(args.projectDir, f)}`, args.laidAt?.get(f) ?? f)
   }
   // Caller passes workspaceRoot whenever workspaceOutputFiles is
   // non-empty; the rels are root-anchored by construction.
   for (const f of args.workspaceOutputFiles ?? []) {
-    outputs.set(`${WORKSPACE_OUTPUT_PREFIX}${relPosix(args.workspaceRoot!, f)}`, f)
+    outputs.set(
+      `${WORKSPACE_OUTPUT_PREFIX}${relPosix(args.workspaceRoot!, f)}`,
+      args.laidAt?.get(f) ?? f,
+    )
   }
   return outputs
 }

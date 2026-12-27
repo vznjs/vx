@@ -65,6 +65,20 @@ export function holdsBytesOf(was: string, abs: string): boolean {
   return digest !== undefined && digest !== '' && digest === digestOf(abs)
 }
 
+/** Whether `abs` begins or ends with all the bytes `was` tells of, and has more. */
+export function holdsWithin(was: string, abs: string): boolean {
+  const [, , digest, bytes] = was.split(':')
+  const size = Number(bytes)
+  const st = lstatOrAbsent(abs)
+  if (!digest || !(size > 0) || st?.isFile() !== true || st.size <= size) return false
+  try {
+    const now = readFileSync(abs)
+    return digest === xxh3hex(now.subarray(0, size)) || digest === xxh3hex(now.subarray(-size))
+  } catch {
+    return false
+  }
+}
+
 /** `word`, an `addedAs`, with the rights the file had. */
 export const withRights = (word: string, mode: number | undefined): string =>
   [...word.split(':').slice(0, 5), ...(mode === undefined ? [] : [mode & 0o777])].join(':')
@@ -286,16 +300,18 @@ export function laidLast(
   return besideRows(root, taskId).findLast(([hash]) => known.has(hash))?.[0]
 }
 
-export function noteLaidBeside({ node, run }: BesideArgs, hash: string): void {
+/** Answers the entry the task's last run or hit here was of: undefined where nothing tells. */
+export function noteLaidBeside({ node, run }: BesideArgs, hash: string): string | undefined {
   const later = run.overlapping?.get(node.id) ?? []
   const steps = [...(node.addsToOutputsOf ?? []), ...later.map((a) => a.id)]
-  if (steps.length === 0) return
+  if (steps.length === 0) return undefined
   const rows = besideRows(run.workspaceRoot, node.id)
   const last = rows.at(-1)
-  if (last?.[0] === hash && steps.every((s) => last[1].includes(s))) return
+  if (last?.[0] === hash && steps.every((s) => last[1].includes(s))) return hash
   const now: [string, string[]] = [hash, steps]
   const others = rows.filter(([h]) => h !== hash).slice(-99)
   writeNote(besideOf(run.workspaceRoot, node.id), [JSON.stringify([...others, now])])
+  return last?.[0]
 }
 
 const elsewhereOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.elsewhere`

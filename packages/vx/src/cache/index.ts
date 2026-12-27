@@ -42,6 +42,7 @@ export {
   doubtedSinceBoot,
   taskEntryHashes,
   entryCommand,
+  layAside,
   vxCacheEntries,
   makeIgnoredCacheDir,
 } from './cache.js'

@@ -226,7 +226,9 @@ it(
     await build('last', '--no-cache')
     await lib('x', 'x1')
     await lib('y', 'y1')
-    await build('last')
+    // No entry tells what the page was before the banner.
+    expect(await build('last')).toContain('1 not saved')
+    expect(await build('last')).not.toContain('not saved')
     await rm(path.join(app, 'dist'), { recursive: true })
     expect(await build('last')).toContain('1↓')
     expect(await dist()).toEqual(['.rec', 'x', 'x.d', 'y', 'y.d'])

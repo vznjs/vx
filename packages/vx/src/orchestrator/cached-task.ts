@@ -453,7 +453,7 @@ async function runMiss(
   if (landed === undefined && farAway) m.guard.writing(false)
   // In doubt it stays new here: the task before it is told apart from it no sooner.
   if (!policy.additive || !(await m.guard.doubtFirst(passed))) noteAsAdder(args)
-  if (node.config.cache === true) noteLaidBeside(args, hash)
+  if (node.config.cache === true) m.guard.ranAfter(noteLaidBeside(args, hash))
   else if (farAway && node.addsToOutputsOf !== undefined)
     noteElsewhere(args.run.workspaceRoot, node.id)
   if (landed === undefined) await m.guard.noteLeft(passed)

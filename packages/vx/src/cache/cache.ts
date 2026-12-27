@@ -11,7 +11,8 @@
 // wraps around this handle. Every layer speaks `CacheLayer` (layer.ts).
 
 import { Database } from 'bun:sqlite'
-import { lstatSync } from 'node:fs'
+import { lstatSync, mkdirSync, rmSync } from 'node:fs'
+import path from 'node:path'
 import { closeDb } from '../index-db/index.js'
 import { splitTaskId } from '../util/index.js'
 import {
@@ -31,6 +32,7 @@ import {
   type TaskMemo,
 } from './layer.js'
 import { LocalMemo, type RemoteHits, type StoreMemo } from '../memo/index.js'
+import { copyStaging } from './archive.js'
 import { MAX_DECOMPRESSED_ARTIFACT_BYTES } from './zstd.js'
 import { foldKey } from './key-fold.js'
 import { behindLink, type LinkedHasher } from './linked-inputs.js'
@@ -170,6 +172,31 @@ export function taskEntryHashes(layer: CacheLayer, taskId: string): string[] {
         .all(project, task) as Array<{ hash: string }>
     ).map((r) => r.hash),
   )
+}
+
+/**
+ * An entry this machine holds laid in a folder of its own under `.vx/tmp/`, beside the outputs
+ * it may differ from; undefined when it cannot be read.
+ */
+export async function layAside(
+  layer: CacheLayer,
+  hash: string,
+  workspaceRoot: string,
+): Promise<{ project: string; workspace: string; drop: () => void } | undefined> {
+  const dir = copyStaging(workspaceRoot).temp('')
+  const at = {
+    project: path.join(dir, 'p'),
+    workspace: path.join(dir, 'w'),
+    drop: () => rmSync(dir, { recursive: true, force: true }),
+  }
+  try {
+    for (const d of [at.project, at.workspace]) mkdirSync(d, { recursive: true })
+    await layer.restoreOutputs(hash, at.project, at.workspace)
+    return at
+  } catch {
+    at.drop()
+    return undefined
+  }
 }
 
 /** The command an entry this machine holds was made by, its secrets masked. */

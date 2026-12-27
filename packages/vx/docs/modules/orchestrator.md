@@ -1276,6 +1276,7 @@ export interface SaveMissArgs {
   keepsOutputs?: boolean | undefined // `outputs.clean: false`, its own or the workspace's
   measure?: boolean | undefined // a telemetry sink listens: time the save, stat its artifact
   outputsMissing?: (() => boolean) | undefined // the attempt's outputs check asked again: only empty folders it refuses save nothing
+  laidAt?: ReadonlyMap<string, string> | undefined // pages a later task wrote into, and where each lies as this one left it
   writtenOver?: (() => string | undefined) | undefined // a committed output written over since the save was decided: said, nothing saved
   onLost?: ((file: string) => void) | undefined // the save found an output changed: what is built on it is not saved either
 }

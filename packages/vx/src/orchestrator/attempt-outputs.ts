@@ -36,6 +36,7 @@ import {
   doubtedSinceBoot,
   taskEntryHashes,
   entryCommand,
+  layAside,
   indexOids,
   writeIndexBlobs,
   broughtByGit,
@@ -152,6 +153,7 @@ import {
   withRights,
   sameAdded,
   holdsBytesOf,
+  holdsWithin,
   allNamed,
   noteAllNamed,
   noteUnknown,
@@ -165,6 +167,7 @@ import {
   noteTakenFrom,
   keptAsOwn,
   leftFromHit,
+  refusedFor,
   heldAbove,
   indexTaken,
   globsHold,
@@ -229,7 +232,7 @@ import {
   wipedFolders,
   asFirstSeen,
 } from './task-hash.js'
-import { liesAs, noteOverNow, notePreRun, preRunOf } from './pre-run.js'
+import { liesAs, noteOverNow, notePreRun, preRunOf, leftAsFound } from './pre-run.js'
 import type { TaskPolicy } from './task-policy.js'
 
 /**
@@ -251,6 +254,12 @@ export interface OwnOutputs {
   ownOutputDirs?: string[]
   ownWsOutputFiles?: string[]
   ownWsOutputDirs?: string[]
+}
+
+/** Where files to pack lie as their task left them; `drop` removes that place. */
+export interface AsLeft {
+  readonly at: ReadonlyMap<string, string>
+  readonly drop: () => void
 }
 
 /** How long a save waits for the git command that is putting its outputs back. */
@@ -1571,13 +1580,26 @@ export class OutputGuard {
     } catch {
       return // As in `noteOwn`.
     }
+    const writtenAbove = (f: string): boolean =>
+      (node.addsToOutputsOf ?? []).some((id) => {
+        const lay = preRunOf(this.args, id)?.get(f)
+        return lay !== undefined && lay.ctimeMs !== found.get(f)
+      })
     const stamped = new Map<string, string>()
+    this.onTop = undefined
     for (const f of now) {
       const st = found.has(f) ? heldStat(f) : undefined
       if (st === undefined) continue
       // With its bytes: a run that saves nothing dates it back after this.
       const was = before.get(f)
+      if (was !== undefined && wrote(f) && !writtenAbove(f) && this.onItsOwn(f, was))
+        this.onTop ??= f
       if (wrote(f) || (was !== undefined && holdsBytesOf(was, f)))
+        stamped.set(f, addedAs(f, st, was, true))
+      // One a later step wrote again since holds this one's work still, and the save asks this note.
+      else if (was !== undefined && lateStamp(this.args, f, was)) stamped.set(f, was)
+      // One a step above wrote again in this run may hold it still (a formatter keeps a banner).
+      else if (was !== undefined && writtenAbove(f) && !refusedFor(this.args, f))
         stamped.set(f, addedAs(f, st, was, true))
     }
     this.noteTakenOver(
@@ -1587,6 +1609,18 @@ export class OutputGuard {
     noteStamped(run.workspaceRoot, node.id, stamped)
     // One it left as a step above wrote it may hold its stamp still, for a hit of another key.
     if (passed) dropInto(run.workspaceRoot, node.id, wrote)
+  }
+
+  /** A page of a step above it wrote its work into on top of its own of the build before (a banner's version). */
+  private onTop: string | undefined
+
+  /** Whether `f` holds, whole, what this task or one after it left there a build before, and more. */
+  private onItsOwn(f: string, was: string): boolean {
+    const { run, node } = this.args
+    const later = (run.overlapping?.get(node.id) ?? []).map((a) =>
+      lastStamped(run.workspaceRoot, a.id).get(f),
+    )
+    return [was, ...later].some((word) => word !== undefined && holdsWithin(word, f))
   }
 
   /** Pages of an uncached task above that this command put back: that one's again, whose own next run finds them. */
@@ -2946,6 +2980,62 @@ export class OutputGuard {
     takenMadeGood(args)
   }
 
+  private before: string | undefined
+
+  /** The entry this task's last run or hit here was of, before this run. */
+  ranAfter(hash: string | undefined): void {
+    this.before = hash
+  }
+
+  /**
+   * Of the files `own` saves, those a later task wrote into and this command left alone (an
+   * incremental compiler, a banner step): where each lies as this task left it, out of its entry
+   * before. As they lie they hold the later task's work, which the entry's key does not name.
+   * Undefined for none; false where no entry tells.
+   */
+  async asLeft(own: OwnOutputs): Promise<AsLeft | undefined | false> {
+    const { args } = this
+    const { node, run } = args
+    if (!isLocalExecutor(args.executor)) return undefined
+    const later = run.overlapping?.get(node.id) ?? []
+    const stamps = later.map((a) => lastStamped(run.workspaceRoot, a.id)).filter((s) => s.size > 0)
+    if (stamps.length === 0) return undefined
+    const files = [
+      ...(own.ownOutputFiles ?? (await this.outputsNow())),
+      ...(own.ownWsOutputFiles ?? (await this.wsOutputsNow())),
+    ]
+    const left = leftAsFound(args)
+    const made = later.map((a) => lastAdded(run.workspaceRoot, a.id))
+    const late = files.filter(
+      (f) =>
+        left(f) &&
+        stamps.some((s) => s.has(f) && holdsBytesOf(s.get(f)!, f)) &&
+        // One a later task made is none of this one's.
+        !made.some((m) => m.has(f)),
+    )
+    if (late.length === 0) return undefined
+    const laid =
+      this.before !== undefined && taskEntryHashes(run.cache, node.id).includes(this.before)
+        ? await layAside(run.cache, this.before, run.workspaceRoot)
+        : undefined
+    if (laid === undefined) {
+      noteStartsClean(args, node, true)
+      this.unsaved(
+        `${relPosix(run.workspaceRoot, late[0]!)} holds what a later task wrote into it, and no entry tells how it was before: the next build starts clean`,
+      )
+      return false
+    }
+    const at = new Map<string, string>()
+    for (const f of late) {
+      const inProject = f.startsWith(`${node.projectDir}/`)
+      const from = inProject
+        ? path.join(laid.project, path.relative(node.projectDir, f))
+        : path.join(laid.workspace, path.relative(run.workspaceRoot, f))
+      if (lstatOrAbsent(from) !== undefined) at.set(f, from)
+    }
+    return { at, drop: laid.drop }
+  }
+
   /**
    * What an additive run saves as its own, or undefined when it removed a
    * file it found: no entry replays a removal (`ownOutputsSince`), so the
@@ -3017,6 +3107,17 @@ export class OutputGuard {
     }
     const mine: OwnOutputs = {}
     for (const f of this.over) return this.unsaved(this.wroteInto(f))
+    if (this.onTop !== undefined) {
+      const { run, node } = this.args
+      for (const id of node.addsToOutputsOf ?? []) {
+        const up = run.laterWriters?.node(id)
+        if (up !== undefined && up.config.cache !== true && keepsOutputs(up, run.cleanOutputs))
+          noteStartsClean(this.args, up, true, 'took')
+      }
+      return this.unsaved(
+        `it wrote into ${relPosix(run.workspaceRoot, this.onTop)} on top of its own work of the build before: the next build starts clean`,
+      )
+    }
     // One that keeps its folder finds what a dependant added there last time:
     // the dependant's, or a hit put it back after its source was gone.
     const theirs =

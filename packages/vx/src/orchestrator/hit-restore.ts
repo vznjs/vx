@@ -1788,6 +1788,11 @@ function noteLaidStamps(args: ExecuteArgs, hash: string, hit: CacheEntry): void 
   noteStampedKey(root, node.id, hash)
 }
 
+/** Whether the task ran in this run in place of a hit, for `f`: its entry says what the page is. */
+export function refusedFor(args: ExecuteArgs, f: string): boolean {
+  return refusedOf.get(args.run)?.get(args.node.id)?.files.has(f) === true
+}
+
 /**
  * For a task that ran in place of a hit of this key: a page it ran for, and whether its command
  * left that one as it lay. The hit's entry is right as it is.

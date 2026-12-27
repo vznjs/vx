@@ -1716,6 +1716,14 @@ branch, is in doubt once the later task is back.
 A page an uncached upstream with `clean: false` made stays, also once this
 task wrote into it: that tool may never write it again.
 
+A later task may write into a page of a cached one before it (a banner), which
+that one then leaves alone. The entry takes the page from the entry before, so
+the banner is not in it. Where no entry tells, that build is not saved.
+
+Nor is a task saved that puts its text under its own of the build before, as a
+banner with a new version does behind an uncached `clean: false` upstream. The
+next build starts clean.
+
 vx keeps that list while the later task is out of the config too, as on a
 branch without it. A page such an upstream wrote again counts as its own.
 

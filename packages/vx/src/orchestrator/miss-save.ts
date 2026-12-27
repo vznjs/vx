@@ -273,6 +273,8 @@ export interface SaveMissArgs {
   outputsMissing?: (() => boolean) | undefined
   /** A committed output written over since the save was decided (absolute). */
   writtenOver?: (() => string | undefined) | undefined
+  /** Pages a later task wrote into, and where each lies as this one left it. */
+  laidAt?: ReadonlyMap<string, string> | undefined
   /** The save found an output changed (absolute): it is not the one a dependant's key names. */
   onLost?: ((file: string) => void) | undefined
 }
@@ -592,6 +594,7 @@ export async function saveMiss(
       workspaceRoot: a.workspaceRoot,
       ...(held ? { held } : {}),
       ...(a.writtenOver !== undefined ? { writtenOver: a.writtenOver } : {}),
+      ...(a.laidAt !== undefined ? { laidAt: a.laidAt } : {}),
       ...(wsOutputFiles.length > 0 ? { workspaceOutputFiles: wsOutputFiles } : {}),
       ...(wsTree.emptyDirs.length > 0 ? { workspaceOutputDirs: wsTree.emptyDirs } : {}),
       inputComponents: a.captured.map((c) => ({ entryHash: a.hash, ...c })),

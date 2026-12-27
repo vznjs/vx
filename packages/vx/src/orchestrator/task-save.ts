@@ -4,7 +4,7 @@
 import { printable, span } from '../util/index.js'
 import { warnOf } from '../report/index.js'
 import type { Attempts } from './attempt.js'
-import { missingOutputs, outputsStep, type OwnOutputs } from './attempt-outputs.js'
+import { type AsLeft, missingOutputs, outputsStep, type OwnOutputs } from './attempt-outputs.js'
 import {
   backdateUnsaved,
   keyStillTrue,
@@ -30,7 +30,7 @@ export type SaveVerdict =
    */
   | { kind: 'defer'; materialize?: () => Promise<void>; keyed: boolean }
   /** Passed, planned, and every check after the command held. */
-  | { kind: 'save'; own: OwnOutputs }
+  | { kind: 'save'; own: OwnOutputs; asLeft?: AsLeft }
   /** Ran here and saves nothing, and nothing reads after it: only its outputs' size. */
   | { kind: 'count' }
   /**
@@ -92,7 +92,9 @@ async function verdictOf(m: MissRun, ran: Attempts, check: KeyCheck): Promise<Sa
     (await noServerDied(m))
   ) {
     const own = await m.guard.own(hash)
-    if (own !== undefined) return { kind: 'save', own }
+    const asLeft = own === undefined ? undefined : await m.guard.asLeft(own)
+    if (own !== undefined && asLeft !== false)
+      return { kind: 'save', own, ...(asLeft !== undefined ? { asLeft } : {}) }
     // What a dependant reads on disk is not what this pass built from.
     if (m.guard.editedMeanwhile) check.unkeyed = true
   }
@@ -156,9 +158,11 @@ export async function applySave(
       return { saved: false }
     case 'save': {
       const theirs = result.foreignOutputs ?? []
-      const { landed, gone } = await outputsStep('save', ran.exitCode, ran.spentMs, () =>
+      const { asLeft } = verdict
+      const saving = outputsStep('save', ran.exitCode, ran.spentMs, () =>
         saveMiss({
           ...verdict.own,
+          ...(asLeft !== undefined ? { laidAt: asLeft.at } : {}),
           node,
           hash,
           cache: args.run.cache,
@@ -207,6 +211,9 @@ export async function applySave(
               }),
         }),
       )
+      if (asLeft !== undefined)
+        void saving.then(({ landed }) => landed).then(asLeft.drop, asLeft.drop)
+      const { landed, gone } = await saving
       // Its outputs went before the save packed them: the key names bytes no
       // longer on disk, so a dependant folding it saves nothing built on them.
       if (gone === true) check.unkeyed = true
