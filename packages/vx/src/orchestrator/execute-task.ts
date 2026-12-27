@@ -114,6 +114,8 @@ export interface RunContext {
   keyRowsKept?: (hash: string) => boolean
   /** Keeps an uncached task's key rows for `vx why` (`main.key_inputs`). */
   keepKeyRows?: (hash: string, rows: readonly TaskInputComponent[]) => void
+  /** The rows of a key the run history holds or this run keeps; none when neither does. */
+  keyRowsOf?: (hash: string) => readonly TaskInputComponent[]
   /** Forgets the key rows kept for a remote hit's ingest once the task's lookup is done. */
   dropKeyRows?: (hash: string) => void
   /**

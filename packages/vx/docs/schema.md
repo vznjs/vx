@@ -1947,8 +1947,10 @@ interface TaskOutputs {
   run of the same inputs goes on from what it left.
 - With other inputs, or after a crash or a killed vx, what that build wrote is
   removed. The rest of the last whole build stays.
-- If the command does not write a removed file again, it runs once more from
-  clean outputs.
+- If the command passes without writing such a file again, the file goes back:
+  the tool had recorded it as made.
+- Where an input is gone, or holds what an earlier run read, the command runs
+  once more from clean outputs instead.
 - `clean: false` over a file another run of this task did not leave (a later
   task's, a restore's) starts clean too.
 - `clean: false` on several tasks that fill one folder: each finds what the

@@ -333,6 +333,7 @@ rootCauses(db, runId, taskId, entries, groups?): RootCause[] // under moved upst
 recordedTasks(db, runId): Set<string>               // the run's rows as project#task, read once
 upstreamTask(name): string                           // the task an upstream row names, past a group (GROUP_VIA)
 inputWriters(db, runId, root, taskId, entries, roots, savers?): InputWriter[] // tasks running when a moved input file last changed, if not after run runId ended (stats and asks once per file); a file another task saved as its output (savers) names none
+keyRowsOf(db, hash): TaskInputComponent[]            // a key's components: its entry's, else those a run kept (keepKeyRows); [] when neither holds it
 savedOutputs(db, runId, files): { file, project, task, path }[] // the moved files a task of the run saved or restored as its output, matched by path tail
 createMissExplainer(db): MissExplainer               // what a miss's key changed since the task's last saved entry (below)
 diffKeyComponents(before, after): { entries, unchangedCount } // the join, no store
@@ -484,7 +485,7 @@ writers over a 10,000-task chain, by memory and statement count);
 
 ### Replacing this module
 
-A reader over another store implements the same thirteen signatures (the
+A reader over another store implements the same fourteen signatures (the
 join, `diffKeyComponents`, needs no store and is reused as it is, and
 `diffsOlderRun` answers only for this module's own `cacheKeyDiff`
 results, so such a reader supplies its own); the CLI verbs format, they
@@ -562,7 +563,7 @@ export interface HistoryWrites {
 }
 export function runHistory(cache: Cache): HistoryWrites
 // The key rows of keys no entry holds (`main.key_inputs`: an uncached task's,
-// a no-op's, a failure's), so `vx why` names what moved its key. A run's go in
+// a no-op's, a failure's, a keeper's), so `vx why` names what moved its key. A run's go in
 // its history transaction; `keepKeyRows` is the close's, for an exit that wrote none.
 export type KeyRows = ReadonlyMap<string, readonly { kind: string; name: string; hash: string }[]>
 export function keyRowsKept(db: Database, hash: string): boolean

@@ -477,18 +477,20 @@ async function runMiss(
       unsavedFacts.described.inputs.files.map((f) => f.path),
     )
   noteEnded(args)
-  if ('outcome' in ran) return ran.outcome
   // A failure saves no entry: its key's rows are kept as an uncached task's,
   // so `vx why` names what moved its key, on it and on the run after it.
+  // Each run's of a task that keeps its outputs too, saved or not: they tell whether
+  // what a stopped one wrote still holds (`putCutBack`).
   // Rows a describe after the key took (a fold memo's) describe it only when
   // they derive it: an edit in between kept another key's rows under it.
   if (
-    ran.exitCode !== 0 &&
+    (policy.keepOutputs || ('exitCode' in ran && ran.exitCode !== 0)) &&
     inputs.captured.length > 0 &&
     inputs.described?.hash === hash &&
     args.run.keyRowsKept?.(hash) === false
   )
     args.run.keepKeyRows?.(hash, inputs.captured)
+  if ('outcome' in ran) return ran.outcome
   if (keyedTasks !== undefined) {
     m.endedAt = fsClockNow(runClockDir(args.run.cacheDir, args.run.workspaceRoot))
     const described = inputs.described

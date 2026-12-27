@@ -42,6 +42,7 @@ export {
   rootCauses,
   upstreamTask,
   whyDidThisRerun,
+  keyRowsOf,
 } from './metrics.js'
 export type {
   CacheEntryRow,

@@ -795,7 +795,7 @@ export interface CacheKeyDiff {
  * A key's components: its entry's one `entry_inputs` row (v34), else an
  * uncached run's `key_inputs` row (v60); none when neither holds it.
  */
-function loadEntryInputs(db: Database, entryHash: string): TaskInputComponent[] {
+export function keyRowsOf(db: Database, entryHash: string): TaskInputComponent[] {
   const row = (db
     .query(
       'SELECT components, l.files AS list FROM entry_inputs i LEFT JOIN file_lists l ON l.hash = i.files WHERE entry_hash = ?',
@@ -972,8 +972,8 @@ export function cacheKeyDiff(db: Database, runId: string, taskId: string): Cache
     }
   }
 
-  const cur = loadEntryInputs(db, this_.hash)
-  const old = loadEntryInputs(db, prev.hash)
+  const cur = keyRowsOf(db, this_.hash)
+  const old = keyRowsOf(db, prev.hash)
 
   // A failed previous run kept no fingerprints; the last run that saved an
   // entry still names what moved since.
@@ -999,7 +999,7 @@ export function cacheKeyDiff(db: Database, runId: string, taskId: string): Cache
       this_.id,
     )
     if (saved) {
-      const { entries, unchangedCount } = diffKeyComponents(loadEntryInputs(db, saved.hash), cur)
+      const { entries, unchangedCount } = diffKeyComponents(keyRowsOf(db, saved.hash), cur)
       const why = prevNoWrite
         ? `the previous run did not write the local cache: ${NO_LOCAL_WRITE}`
         : `the previous run ended ${prev.status}`
@@ -1252,8 +1252,8 @@ export function rootCauses(
     let d: CacheKeyDiff['entries']
     if (kept !== undefined) d = kept
     else if (e.before !== null && e.after !== null) {
-      const before = loadEntryInputs(db, e.before)
-      const after = loadEntryInputs(db, e.after)
+      const before = keyRowsOf(db, e.before)
+      const after = keyRowsOf(db, e.after)
       // A pruned or unsaved side kept no fingerprints: nothing to name.
       d = before.length > 0 && after.length > 0 ? diffKeyComponents(before, after).entries : []
     } else {
@@ -1272,9 +1272,9 @@ function keptDiff(
   before: string,
   after: string,
 ): CacheKeyDiff['entries'] | undefined {
-  const b = loadEntryInputs(db, before)
+  const b = keyRowsOf(db, before)
   if (b.length === 0) return undefined
-  const a = loadEntryInputs(db, after)
+  const a = keyRowsOf(db, after)
   return a.length === 0 ? undefined : diffKeyComponents(b, a).entries
 }
 
@@ -1443,7 +1443,7 @@ export function createMissExplainer(db: Database): MissExplainer {
       )
       const prev = newest.get(taskId)
       if (prev === undefined) return undefined
-      const before = loadEntryInputs(db, prev)
+      const before = keyRowsOf(db, prev)
       // Pruned, or saved before fingerprints were kept: nothing to compare.
       if (before.length === 0) return undefined
       const { entries } = diffKeyComponents(before, components)

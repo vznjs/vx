@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs'
 import { rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
-import { build, start } from './helpers/joined-steps.js'
+import { build, change, start } from './helpers/joined-steps.js'
 import { app, dist, holds, removeEach, root, src, TIMEOUT } from './helpers/kept-shared-dist.js'
 import { BIN, vx } from './helpers/vx.js'
 
@@ -245,6 +245,79 @@ it(
     expect((await vx(root, ['run', 'packages/app#js'])).code).toBe(1)
     await build('js')
     expect(['x', 'y'].map(holds)).toEqual(['x0', 'y0'])
+  },
+  TIMEOUT,
+)
+
+// Every page is in the record, and the stop comes after that.
+const RECORDED = `${COMPILE}; [ ! -e hold ] || { touch gen; while [ -e hold ]; do sleep 0.02; done; }`
+
+it.each([true, false])(
+  'a build stopped once its tool had recorded its pages loses none (cached: %p)',
+  async (cached) => {
+    await start(step('js', RECORDED, "'lib/**'", `cache: ${cached}`))
+    await writeFile(path.join(app, 'gen'), '')
+    await build('js')
+    await lib('x', 'x1')
+    await killedIn('js', 'SIGINT')
+    await lib('y', 'y1')
+    expect(await build('js')).not.toContain('runs again')
+    expect(dist().map(holds)).toEqual(['x1', 'y1'])
+    // Two stops, one on top of the other, and the first file edited anew.
+    await lib('x', 'x2')
+    await killedIn('js', 'SIGINT')
+    await lib('y', 'y2')
+    await killedIn('js', 'SIGINT')
+    await lib('x', 'x3')
+    await build('js')
+    expect(dist().map(holds)).toEqual(['x3', 'y2'])
+    await rm(path.join(app, 'dist'), { recursive: true })
+    if (cached) await build('js')
+    if (cached) expect(dist().map(holds)).toEqual(['x3', 'y2'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'nor does one whose stopped build wrote all pages, and nothing is left to write',
+  async () => {
+    const all = step('js', RECORDED, "'lib/**', 'note'", 'cache: true')
+    await start(all)
+    await change(all)
+    await writeFile(path.join(app, 'gen'), '')
+    await writeFile(path.join(app, 'note'), 'm')
+    await killedIn('js', 'SIGINT')
+    await writeFile(path.join(app, 'note'), 'n')
+    await build('js')
+    expect(dist().map(holds)).toEqual(['x0', 'y0'])
+  },
+  TIMEOUT,
+)
+
+it.each([
+  ['a second stopped build wrote it', 'x1', 'x2', 'x1'],
+  ['its edit is undone', undefined, 'x1', 'x0'],
+])(
+  'a page set aside does not come back for another version of its source (%s)',
+  async (_, first, second, last) => {
+    await start(slow(true, 'dist/.rec'))
+    await writeFile(path.join(app, 'gen'), '')
+    await build('js')
+    if (first !== undefined) {
+      // This one records its page before the stop.
+      await change(
+        step('js', RECORDED.replaceAll('.rec-js', 'dist/.rec'), "'lib/**'", 'cache: true'),
+      )
+      await lib('x', first)
+      await killedIn('js', 'SIGINT')
+      await change(slow(true, 'dist/.rec'))
+    }
+    await lib('x', second)
+    await killedIn('js', 'SIGINT')
+    await lib('x', last)
+    await lib('y', 'y1')
+    await build('js')
+    expect(['x', 'y'].map(holds)).toEqual([last, 'y1'])
   },
   TIMEOUT,
 )
