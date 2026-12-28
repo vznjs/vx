@@ -8,6 +8,9 @@ import { isIndexLocked } from '../index-db/index.js'
 /** How long before the newest record a file's bytes may still have been in memory only. */
 const UNFLUSHED_MS = 60_000
 
+/** What a disk writes at once. */
+const BLOCK = 4096
+
 /** macOS has no such file, and no cut there was seen to leave zeros. */
 const BOOT_ID = '/proc/sys/kernel/random/boot_id'
 
@@ -84,6 +87,19 @@ export function cutWindow(db: Database): readonly [fromMs: number, toMs: number]
   if (row === null) return undefined
   const [from, to] = row.value.split(' ').map(Number)
   return [from!, to!]
+}
+
+/** Whether a cut left `file` empty or with a block of zeros, which is how one never written reads. */
+export function lostBytes(file: string): boolean {
+  try {
+    const bytes = readFileSync(file)
+    if (bytes.length === 0) return true
+    for (let at = 0; at < bytes.length; at += BLOCK)
+      if (bytes.subarray(at, at + BLOCK).every((b) => b === 0)) return true
+    return false
+  } catch {
+    return true
+  }
 }
 
 /** The keys saved in the last minute whose tree holds a file with a hole. */

@@ -1,8 +1,9 @@
 // A build stopped or killed just as its tool had recorded its pages, the record beside `dist`:
 // what the stop left is set aside, and comes back where the next build takes it for made.
 import { existsSync, statSync } from 'node:fs'
-import { chmod, mkdir, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { Database } from 'bun:sqlite'
 import { expect, it } from 'bun:test'
 import { build, change, start } from './helpers/joined-steps.js'
 import { app, dist, holds, removeEach, root, src, TIMEOUT } from './helpers/kept-shared-dist.js'
@@ -462,6 +463,116 @@ it(
     await lib('y', 'y1')
     await build('types')
     expect(['x', 'x.d', 'y', 'y.d'].map(holds)).toEqual(['x2', 'x2', 'y1', 'y1'])
+  },
+  TIMEOUT,
+)
+
+// Each step has a pattern of its own: nothing is shared but the folder.
+const types = (after: string): string =>
+  `types: { dependsOn: ['js'], exec: { command: '${COMPILE.replaceAll('lib/*', 'lib/*.d')}${after}' },
+     inputs: { files: ['lib/*.d'] }, outputs: { files: ['dist/*.d'], clean: false } }`
+const bundler = `js: { cache: true, exec: { command: 'mkdir -p dist; cat lib/* > dist/all.js' },
+  inputs: { files: ['lib/**'] }, outputs: { files: ['dist/*.js'] } }`
+const WAIT = '; [ ! -e hold ] || { touch gen; while [ -e hold ]; do sleep 0.02; done; }'
+const pages = async (): Promise<void> => {
+  await lib('x.d', 'x0')
+  await lib('y.d', 'y0')
+  await writeFile(path.join(app, 'gen'), '')
+}
+const typesOf = (): string[] =>
+  dist()
+    .filter((f) => f.endsWith('.d'))
+    .map((f) => `${f} ${holds(f)}`)
+
+it.each([
+  ['stopped in it', 'types', 'SIGINT', 'later'],
+  ['stopped in it, then run alone', 'types', 'SIGINT', 'types'],
+  ['killed in a later one', 'later', 'SIGKILL', 'later'],
+] as const)(
+  'a step loses no page where another writes beside them (%s)',
+  async (_, during, signal, next) => {
+    const last = `later: { dependsOn: ['js', 'types'], cache: false,
+      exec: { command: 'true${during === 'later' ? WAIT : ''}' }, inputs: { files: [] } }`
+    await start([bundler, types(during === 'types' ? WAIT : ''), last].join(', '))
+    await pages()
+    await build('later')
+    await lib('x.d', 'x1')
+    await killedIn('later', signal)
+    await lib('x.d', 'x2')
+    if (next === 'later') await build(next)
+    else await vx(root, ['run', 'packages/app#types', '--exclude-dependencies'])
+    expect(typesOf()).toEqual(['x.d x2', 'y.d y0'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'nor where the other one has none left there',
+  async () => {
+    const js = bundler.replace("'mkdir", "'[ ! -e bad ] || exit 1; mkdir")
+    const last = `later: { dependsOn: ['js', 'types'], cache: false,
+      exec: { command: 'true${WAIT}' }, inputs: { files: [] } }`
+    await start([js, types('').replace("dependsOn: ['js'], ", ''), last].join(', '))
+    await pages()
+    await build('later')
+    await killedIn('later', 'SIGKILL')
+    await touch('bad')
+    await lib('x.d', 'x1')
+    await vx(root, ['run', 'packages/app#js'])
+    expect(dist()).toEqual(['x.d', 'y.d'])
+    await vx(root, ['run', 'packages/app#js', 'packages/app#types'])
+    expect(typesOf()).toEqual(['x.d x1', 'y.d y0'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'but one alone in its folder notices a page its stopped command took away',
+  async () => {
+    const REMOVES = COMPILE.replace('cp $f dist/;', `rm -f dist/$(basename $f)${WAIT}; $&`)
+    const log =
+      "log: { exec: { command: 'echo > a.log' }, inputs: { files: [] }, outputs: { files: ['*.log'] } }"
+    const more = "cache: false, dependsOn: ['log']"
+    await start(
+      [log, step('js', REMOVES.replaceAll('.rec-js', 'dist/.rec'), "'lib/**'", more)].join(', '),
+    )
+    await writeFile(path.join(app, 'gen'), '')
+    await build('js')
+    await lib('x', 'x1')
+    await killedIn('js', 'SIGINT')
+    await lib('x', 'x0')
+    await build('js')
+    expect(['x', 'y'].map(holds)).toEqual(['x0', 'y0'])
+  },
+  TIMEOUT,
+)
+
+// The pages of the last minute may have lost their bytes: only then is a clean start worth it.
+it.skipIf(process.platform !== 'linux')(
+  'a restart of the machine takes no whole page, and one it emptied is made again',
+  async () => {
+    const restart = (): void => {
+      const db = new Database(path.join(root, '.vx/cache/cache.db'))
+      db.exec("UPDATE schema_meta SET value = 'another' WHERE key = 'boot'")
+      db.close()
+    }
+    await start(js())
+    await build('js')
+    restart()
+    await lib('x', 'x1')
+    await build('js')
+    expect(dist().map(holds)).toEqual(['x1', 'y0'])
+    // Zeros where its second block was to land.
+    const y = path.join(app, 'dist', 'y')
+    const { mtime } = await stat(y)
+    await writeFile(y, `${'y'.repeat(4096)}\0\0`)
+    await utimes(y, mtime, mtime)
+    restart()
+    await rm(path.join(app, '.rec-js'), { recursive: true })
+    await writeFile(path.join(app, 'dist', 'mark'), 'm')
+    await build('js')
+    expect(dist()).toEqual(['x', 'y'])
+    expect(dist().map(holds)).toEqual(['x1', 'y0'])
   },
   TIMEOUT,
 )

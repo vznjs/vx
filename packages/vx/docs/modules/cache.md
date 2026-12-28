@@ -63,7 +63,8 @@ the `history` module's (history.md), and the tables `index-db`'s
   and the history retention (`historyRetentionMs`, 30 days by default;
   `vx cache clean` names it).
 - `last-boot.ts` — the first open after another boot: drops what a power
-  cut may have left with its size and dates and no bytes.
+  cut may have left with its size and dates and no bytes. `lostBytes` tells such
+  a kept output by its bytes.
 - `cache-dir.ts` — the directory itself: made private, its `*` ignore,
   the manifests and the locks a clean takes (`holdCacheDir`, `holdStore`).
 - `cache.ts` — the `Cache` class: it opens a `StoreIndex` and delegates
@@ -455,7 +456,9 @@ export function flushMemos(cache: Cache): void
 // An entry_stdout row's log, its zstd frame decoded (v52); null reads as ''.
 // `vx last --log` reads the row itself.
 export function storedLog(blob: Uint8Array | null): string
-export function doubtedSinceBoot(layer: CacheLayer): ((ctimeMs: number) => boolean) | undefined // whether a file of that ctime may have lost its bytes to a power cut (a kept output's then starts clean)
+export function doubtedSinceBoot(
+  layer: CacheLayer,
+): { lost(file: string, ctimeMs: number): boolean; bootMs: number } | undefined // whether a file of that ctime lost its bytes to a power cut (a kept output's task then starts clean), and when vx first ran after it
 export function taskEntryHashes(layer: CacheLayer, taskId: string): string[] // every entry this machine holds for the task (an additive miss reads their rows)
 export function entryCommand(layer: CacheLayer, hash: string): string | undefined // the command an entry was made by, secrets masked
 // What vx wrote in a cache dir (index, artifacts, run history, its `*`

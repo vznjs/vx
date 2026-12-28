@@ -105,6 +105,7 @@ import {
   relPosix,
   rootedGlob,
   ignoredUnder,
+  mayWriteIn,
 } from '../util/index.js'
 import * as ui from '../ui/index.js'
 
@@ -1568,6 +1569,7 @@ async function runOnBus(
       probesAfterWrites: lateProbes,
       earlyHeld: earlyHeld.promise,
       processSecrets: () => (ownSecrets ??= new ProcessSecrets()),
+      othersWriteInto: (folder, id) => othersWriteInto(workspaceRoot, nodes, folder, id),
       ...overlappingOf(workspaceRoot, nodes, prepared.keyOnly, prepared.outsideWriters),
       fingerprintWatch,
       keyedProjects: keyed,
@@ -3527,6 +3529,24 @@ export function ownRunTask(workspaceRoot: string): string | undefined {
   if (outerRoot === undefined || outerRunEnded()) return undefined
   if (canonical(outerRoot) !== canonical(workspaceRoot)) return undefined
   return process.env[VX_RUN_TASK_ENV] || '<unknown>'
+}
+
+/** Whether a task but `id` may write into `folder` or below it. */
+function othersWriteInto(
+  root: string,
+  nodes: ReadonlyMap<string, TaskNode>,
+  folder: string,
+  id: string,
+): boolean {
+  const reaches = (globs: readonly string[] | undefined, from: string): boolean => {
+    const rel = relPosix(from, folder)
+    return !rel.startsWith('../') && globs?.some((g) => mayWriteIn(g, rel)) === true
+  }
+  return [...nodes.values()].some(
+    ({ id: other, projectDir, config: { outputs } }) =>
+      other !== id &&
+      (reaches(outputs?.files, projectDir) || reaches(outputs?.workspaceFiles, root)),
+  )
 }
 
 /** By task id, the dependants that add into its outputs, in the run or not; nothing when no pair overlaps. */

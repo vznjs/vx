@@ -1507,6 +1507,10 @@ bytes (a banner) is cut back to them, and the later task's files go. Where a
 page holds anything else, or a third task had written it, the outputs start
 clean.
 
+After a stop, a folder that moved with no new page in it lost one, and the
+outputs start clean. Not where another task writes into that folder too, or
+files that are not this task's lie there.
+
 A committed file under `outputs.workspaceFiles` is keyed the same way, by
 its index OID beside the task's inputs, and `--affected` selects the task
 for an edit to one: left out until v57, a hit wrote the saved bytes over
@@ -2303,8 +2307,8 @@ reached the disk (ext4 keeps the two apart). So on Linux the first run after
 another boot drops the entries of the minute before the newest save that hold
 such a file (`SEEK_HOLE` tells, nothing is read), and the output stamps and
 file hashes of that minute: those outputs are restored once, not called up to
-date, and a task that keeps its outputs (`outputs.clean: false`) starts clean once where one was
-written then. A tree no row names
+date. A task that keeps its outputs (`outputs.clean: false`) reads those of that minute once and
+starts clean where one is empty or holds a block of zeros; where all are whole it goes on from them. A tree no row names
 is an orphan the sweep reaps; only the archive form is adopted back
 after a `SCHEMA_VERSION` reset, as a tree's stdout lives in its row.
 

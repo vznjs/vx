@@ -219,6 +219,8 @@ import {
   doubtedOwn,
   takenMadeGood,
   tookFiles,
+  noteWholeSince,
+  wholeSince,
 } from './kept-notes.js'
 import { IndexWatch } from './index-watch.js'
 import { bracketLiteralHint } from './miss-save.js'
@@ -1218,21 +1220,24 @@ export class OutputGuard {
 
   /**
    * Whether the machine stopped (a power cut) in the minute after some of these
-   * files were written: they may be empty, dated as built, and a tool that
-   * goes by dates kept them. A committed one no run wrote outlives each clean.
+   * files were written and left them empty or zeros, dated as built: a tool
+   * that goes by dates kept them. A committed one no run wrote outlives each clean.
    */
   private async cutShort(held?: ReadonlyMap<string, string>): Promise<boolean> {
-    const doubted = doubtedSinceBoot(this.args.run.cache)
-    if (doubted === undefined) return false
+    const cut = doubtedSinceBoot(this.args.run.cache)
+    if (cut === undefined || wholeSince(this.args, cut.bootMs)) return false
     const theirs = (committed: (f: string) => boolean) => (f: string) =>
       !committed(f) || held?.has(f) === true
-    return [
+    const damaged = [
       ...(await this.outputsNow()).filter(theirs(this.cleanArgs.committed)),
       ...(await this.wsOutputsNow()).filter(theirs(this.wsCleanArgs.committed)),
     ].some((f) => {
       const st = lstatOrAbsent(f)
-      return st !== undefined && doubted(st.ctimeMs)
+      return st !== undefined && cut.lost(f, st.ctimeMs)
     })
+    // Read once: the pages keep their dates.
+    if (!damaged) noteWholeSince(this.args, cut.bootMs)
+    return damaged
   }
 
   /** What lay in the shared outputs before the command and no entry or note names, its upstreams having left it alone. */
