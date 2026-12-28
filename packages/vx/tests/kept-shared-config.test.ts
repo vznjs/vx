@@ -5,7 +5,7 @@ import { rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { build, change, start } from './helpers/joined-steps.js'
-import { app, dist, holds, removeEach, src, TIMEOUT } from './helpers/kept-shared-dist.js'
+import { app, dist, holds, removeEach, root, src, TIMEOUT } from './helpers/kept-shared-dist.js'
 import {
   COMPILE,
   killedIn,
@@ -16,6 +16,7 @@ import {
   step,
   touch,
 } from './helpers/recorded-steps.js'
+import { vx } from './helpers/vx.js'
 
 removeEach()
 
@@ -398,6 +399,115 @@ it(
     await lib('y', 'y1')
     await build('maps')
     expect(dist()).toEqual(['x', 'x.map', 'y', 'y.map'])
+  },
+  TIMEOUT,
+)
+
+const byHand = (): void => {
+  expect(Bun.spawnSync(['sh', '-c', TYPES], { cwd: app }).exitCode).toBe(0)
+}
+
+it.each([
+  ['x', '.vx/cache'],
+  // The entries stay, as those in the store the checkouts of a machine share.
+  ['gone', '.vx/cache/kept'],
+])(
+  'nor does an edit after vx lost its notes (%s, %s)',
+  async (how, lost) => {
+    await start(`${recorded}, ${types()}`)
+    await build('types')
+    if (how === 'gone') {
+      await lib('z', 'z0')
+      await build('types')
+    }
+    await rm(path.join(root, lost), { recursive: true })
+    if (how === 'gone') await rm(path.join(app, 'lib/z'))
+    else await lib('x', 'x1')
+    await build('types')
+    // The page of the deleted source is the compile step's, as an entry says. Its types may stay.
+    expect(dist()).toEqual(how === 'gone' ? [...all, 'z.d'] : all)
+    await build('types')
+    await lib('y', 'y1')
+    await build('types')
+    expect(dist().filter((f) => f !== 'z.d')).toEqual(all)
+    expect(holds('y.d')).toBe('y1')
+  },
+  TIMEOUT,
+)
+
+it(
+  'nor do types made by hand for a source that is new',
+  async () => {
+    await start(`${recorded}, ${types()}`)
+    await build('types')
+    await lib('z', 'z0')
+    byHand()
+    await build('types')
+    expect(dist()).toEqual([...all, 'z', 'z.d'])
+    await lib('x', 'x1')
+    await build('types')
+    expect(dist()).toEqual([...all, 'z', 'z.d'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'and a page no entry names is not left out of the next one',
+  async () => {
+    await start(`${recorded}, ${types()}`)
+    await build('types')
+    await lib('z', 'z0')
+    await vx(root, ['run', 'packages/app#types', '--no-cache'])
+    await rm(path.join(root, '.vx/cache'), { recursive: true })
+    await lib('x', 'x1')
+    await build('types')
+    for (const d of ['dist', '.rec', '.rec-js']) await rm(path.join(app, d), { recursive: true })
+    await build('types')
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await build('js')
+    expect(dist()).toEqual(['x', 'y', 'z'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'nor does a new source after a stop in the types step, two cached steps before it',
+  async () => {
+    const css = step(
+      'css',
+      'mkdir -p dist; cp src/style dist/css',
+      "'src/style'",
+      "dependsOn: ['js'], cache: true",
+    )
+    const held = types(
+      'types',
+      `[ ! -e hold ] || { touch gen; while [ -e hold ]; do sleep 0.02; done; }; ${TYPES}`,
+    )
+    await start(`${bundle}, ${css}, ${held.replace("['js']", "['css']")}`)
+    await src('style', 'a')
+    await touch('gen')
+    await build('types')
+    await lib('x', 'x1')
+    await killedIn('types', 'SIGINT')
+    await lib('y', 'y1')
+    await build('types')
+    await lib('z', 'z0')
+    await build('types')
+    expect(dist()).toEqual(['css', ...all, 'z', 'z.d'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'nor does an edit after a build that found the types with its notes lost',
+  async () => {
+    await start(`${recorded}, ${types()}`)
+    await build('types')
+    await rm(path.join(root, '.vx/cache'), { recursive: true })
+    await build('types')
+    await lib('x', 'x1')
+    await build('types')
+    expect(dist()).toEqual(all)
   },
   TIMEOUT,
 )

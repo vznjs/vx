@@ -1361,10 +1361,39 @@ export function keptAbove(args: ExecuteArgs, above: ReadonlySet<string>): (abs: 
  * nobody else removes it. Undefined with no such file.
  */
 export function keptBeside(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
-  const notes = uncachedAdders(args)
-    .flatMap((a) => notesOf(args, a))
-    .filter((n) => n.size > 0)
-  return notes.length === 0 ? undefined : (abs) => notes.some((n) => n.has(abs))
+  const steps = uncachedAdders(args)
+  if (steps.length === 0) return undefined
+  const root = args.run.workspaceRoot
+  const notes = steps.flatMap((a) => notesOf(args, a)).filter((n) => n.size > 0)
+  // Its notes may leave out some (`.vx/cache` deleted, an upgrade, its tool run by hand): each page
+  // its outputs name may be its own, but for those known to be another's.
+  const unnoted = steps.map((a) => {
+    const names = globsHold(a.projectDir, root, a.config.outputs)
+    const theirs = lastTheirs(root, a.id)
+    return (f: string): boolean => names(f) && !theirs.has(f)
+  })
+  let named: ReadonlySet<string> | undefined
+  return (abs) =>
+    notes.some((n) => n.has(abs)) ||
+    (unnoted.some((names) => names(abs)) &&
+      !(named ??= inEntries(args, cachedBeside(args))).has(abs))
+}
+
+const cachedBeside = ({ node, run }: ExecuteArgs): TaskNode[] =>
+  [node, ...(run.overlapping?.get(node.id) ?? [])].filter((t) => t.config.cache === true)
+
+/** Each file (absolute) that an entry of `tasks` names, laid here or not. */
+function inEntries({ run }: ExecuteArgs, tasks: readonly TaskNode[]): ReadonlySet<string> {
+  const files = new Set<string>()
+  for (const { id, projectDir } of tasks)
+    for (const rows of run.cache.memo.loadOutputFilesBatch(taskEntryHashes(run.cache, id)).values())
+      for (const { path: rel } of rows)
+        files.add(
+          rel.startsWith(WORKSPACE_OUTPUT_PREFIX)
+            ? path.join(run.workspaceRoot, rel.slice(WORKSPACE_OUTPUT_PREFIX.length))
+            : path.join(projectDir, rel),
+        )
+  return files
 }
 
 const uncachedAdders = ({ node, run }: ExecuteArgs): TaskNode[] =>
@@ -1392,19 +1421,25 @@ export function wholeAdders(args: ExecuteArgs, gone: readonly string[]): Readonl
   const saved = entriesHold(args, args.node, false)
   const made = lastMade(root, args.node.id)?.made
   const others = args.run.overlapping?.get(args.node.id) ?? []
+  let named: ReadonlySet<string> | undefined
   const whole = steps.filter((a) => {
     // Its notes tell of an older run, or not of all it made.
     if (ranElsewhere(root, a.id)) return false
     const last = lastMade(root, a.id)
     // One cached till now: its entries do.
     const entries = taskEntryHashes(args.run.cache, a.id).length > 0
-    if (last === undefined ? !entries && !allNamed(root, a.id) : last.running) return false
     const added = lastAdded(root, a.id)
     if ([...added.keys(), ...(last?.made ?? [])].some((f) => lstatOrAbsent(f) === undefined))
       return false
     const names = globsHold(a.projectDir, root, a.config.outputs)
     // For sure another's: also one of a task that is out of the config by now.
     const theirs = lastTheirs(root, a.id)
+    // Stopped, or with no word on all it made: only what is surely another's is none of its.
+    const untold = !entries && !(hasAdded(root, a.id) && allNamed(root, a.id))
+    if (last === undefined ? untold : last.running) {
+      named ??= inEntries(args, cachedBeside(args))
+      return gone.every((f) => !added.has(f) && (!names(f) || theirs.has(f) || named!.has(f)))
+    }
     const known = (f: string): boolean =>
       own(f) || made?.has(f) === true || others.some((o) => o !== a && keptAsOwn(args, o)(f))
     const maybe = (f: string): boolean => (last?.unknown.has(f) ? !saved(f) : !known(f))
