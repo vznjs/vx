@@ -60,6 +60,7 @@ const SHARDS: readonly (readonly string[])[] = [
     'linked-dirs',
     'memo-identity',
     'npm-nested-workspace',
+    'npm-workspace-dir-same-name',
     'pnpm-manifest-files',
     'pnpm',
     'root-workspace-dep',
