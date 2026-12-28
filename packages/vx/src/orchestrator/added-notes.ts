@@ -218,6 +218,8 @@ const addersOf = (root: string, taskId: string): string => `${noteOf(root, taskI
 export interface Adder {
   readonly id: string
   readonly projectDir: string
+  /** What an uncached one does, but for its name: a hash of its command, `define`s and outputs. */
+  readonly does?: string | undefined
 }
 
 /** The tasks that added to a task's outputs here: one may be in the config of another branch only. */
@@ -229,9 +231,10 @@ export function lastAdders(run: object, root: string, taskId: string): readonly 
 function addersNoted(root: string, taskId: string): readonly Adder[] {
   try {
     const rows = JSON.parse(readFileSync(addersOf(root, taskId), 'utf8')) as string[][]
-    return rows.map(([id, dir]) => ({
+    return rows.map(([id, dir, does]) => ({
       id: id!,
       projectDir: path.join(root, dir!),
+      does,
     }))
   } catch {
     return []
@@ -247,10 +250,15 @@ export function hasAdded(root: string, taskId: string): boolean {
 export function noteAdder(root: string, taskId: string, adder: Adder): void {
   const adders = addersNoted(root, taskId)
   const was = adders.find((a) => a.id === adder.id)
-  if (was?.projectDir === adder.projectDir) return
-  const rows = [...adders.filter((a) => a !== was), adder].map((a) => [
+  if (was?.projectDir === adder.projectDir && was.does === adder.does) return
+  writeAdders(root, taskId, [...adders.filter((a) => a !== was), adder])
+}
+
+function writeAdders(root: string, taskId: string, adders: readonly Adder[]): void {
+  const rows = adders.map((a) => [
     a.id,
     path.relative(root, a.projectDir),
+    ...(a.does === undefined ? [] : [a.does]),
   ])
   writeNote(addersOf(root, taskId), [JSON.stringify(rows)])
 }
@@ -480,35 +488,27 @@ export function noteAlone(root: string, taskId: string, command: string): void {
   const note = aloneOf(root, taskId)
   const by = xxh3hex(command)
   const was = readAlone(note)
-  const now = was === undefined || was === by ? by : `several ${by}`
-  if (was !== now) writeNote(note, [now])
+  if (was !== by && was !== 'several') writeNote(note, [was === undefined ? by : 'several'])
 }
-
-/** A hash of the command an uncached task that keeps its outputs ran last here. */
-const lastCommand = (root: string, taskId: string): string | undefined =>
-  readAlone(aloneOf(root, taskId))?.replace('several ', '') ?? lastMade(root, taskId)?.by
 
 /**
  * Of the tasks that add to each keeper's outputs: one that never ran here takes over the notes of
- * one that is out of the config, was in its place and ran its very command (a renamed task). Its
+ * one that is out of the config, was in its place and did the very same (a renamed task). Its
  * tool, up to date, writes nothing, so no run of its own would tell whose the pages are.
  */
-export function followRenames(
-  run: object,
+export function followRenames<T extends Adder>(
   root: string,
-  adders: ReadonlyMap<string, readonly (Adder & { readonly command: string | undefined })[]>,
+  adders: ReadonlyMap<string, readonly T[]>,
+  adderOf: (task: T) => Adder,
 ): void {
-  if (!anyNote(run, root, '.adders')) return
+  if (!anyNote(adders, root, '.adders')) return
   const moved = new Map<string, string>()
   for (const [keeper, here] of adders) {
     const noted = addersNoted(root, keeper)
-    const away = noted.filter((a) => !here.some((n) => n.id === a.id))
+    const away = noted.filter((a) => a.does !== undefined && !here.some((n) => n.id === a.id))
     for (const was of away) {
-      const same = (n: (typeof here)[number]): boolean =>
-        n.command !== undefined &&
-        n.projectDir === was.projectDir &&
-        lastCommand(root, was.id) === xxh3hex(n.command) &&
-        !hasAdded(root, n.id)
+      const same = (n: T): boolean =>
+        adderOf(n).does === was.does && n.projectDir === was.projectDir && !hasAdded(root, n.id)
       const fits = moved.has(was.id)
         ? here.filter((n) => n.id === moved.get(was.id))
         : here.filter(same)
@@ -518,10 +518,8 @@ export function followRenames(
       moved.set(was.id, now!.id)
       const rows = addersNoted(root, keeper)
         .filter((a) => a.id !== was.id && a.id !== now!.id)
-        .concat(now!)
-      writeNote(addersOf(root, keeper), [
-        JSON.stringify(rows.map((a) => [a.id, path.relative(root, a.projectDir)])),
-      ])
+        .concat(adderOf(now!))
+      writeAdders(root, keeper, rows)
     }
   }
 }

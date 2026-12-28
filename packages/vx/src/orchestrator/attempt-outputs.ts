@@ -566,7 +566,8 @@ export class OutputGuard {
           .filter(([f]) => laid?.(f) !== true)
           .map(([f, id]) => [f, args.run.gitFilesCache?.cleanAtListing(f) === undefined ? '' : id]),
       )
-    const spared = cleans && !additionsTaken(args) ? await this.sparedPages(held, known) : undefined
+    const spared =
+      cleans && !additionsTaken(args) ? await this.sparedPages(attempt, held, known) : undefined
     // Nor does git's version go over one: this task's entry names each that git
     // holds, whoever wrote it.
     if (spared !== undefined && held !== undefined)
@@ -1047,6 +1048,7 @@ export class OutputGuard {
    * record is one no clean takes (`strayRecord`): it names them still.
    */
   private async sparedPages(
+    attempt: number,
     held?: ReadonlyMap<string, string>,
     /** `held`, with those that a task before this one laid: none of them is a stray. */
     known = held,
@@ -1063,9 +1065,15 @@ export class OutputGuard {
       const beside = keeps ? keptBeside(this.args) : undefined
       if (beside === undefined) return undefined
       const left = lastOwnFiles(this.args)
+      const pre = attempt > 1 ? preRunOf(this.args, node.id) : undefined
       return {
         named: () => false,
-        page: (f) => beside(f) && !own(f) && left?.has(f) !== true,
+        // One a failed attempt wrote into goes with that attempt's work.
+        page: (f) =>
+          beside(f) &&
+          !own(f) &&
+          left?.has(f) !== true &&
+          (pre === undefined || liesAs(f, pre.get(f))),
         uncached: true,
       }
     }
@@ -2978,8 +2986,11 @@ export class OutputGuard {
       this.unsure ??= left
       return
     }
-    // Pages of a task that adds to this one go too: its next run is told.
-    const going = new Set(all.filter((f) => !owned(f) && !spared(f)))
+    // Pages of a task that adds to this one go too: its next run is told. Not those of an
+    // uncached one, whose tool may go by a record nobody sees (`keptBeside`).
+    const beside = keepOutputs ? keptBeside(args) : undefined
+    const stays = (f: string): boolean => beside?.(f) === true && !named(f) && !noted.has(f)
+    const going = new Set(all.filter((f) => !owned(f) && !spared(f) && !stays(f)))
     noteTakenFrom(args, [...going])
     if (tree !== undefined) {
       const rels = tree.files.filter((f) => going.has(f)).map((f) => relPosix(node.projectDir, f))

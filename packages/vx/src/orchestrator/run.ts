@@ -136,6 +136,7 @@ import {
 } from './miss-save.js'
 import { type PreparedKey, prepareKey } from './cached-task.js'
 import { followRenames } from './added-notes.js'
+import { adderOf } from './hit-restore.js'
 import { admitTasks, taintTracker } from './admission.js'
 import {
   restoreAgain,
@@ -3546,22 +3547,7 @@ function overlappingOf(
     for (const outside of n.outsideAdders ?? []) add(n.id, outside)
   }
   if (adders.size === 0) return {}
-  followRenames(
-    adders,
-    root,
-    new Map(
-      [...adders]
-        .filter(([id]) => nodes.has(id))
-        .map(([id, list]) => [
-          id,
-          list.map((n) => ({
-            id: n.id,
-            projectDir: n.projectDir,
-            command: n.config.exec?.command,
-          })),
-        ]),
-    ),
-  )
+  followRenames(root, new Map([...adders].filter(([id]) => nodes.has(id))), adderOf)
   // Only a miss asks.
   let later: ReadonlyMap<string, readonly TaskNode[]> | undefined
   let outside: typeof later

@@ -54,6 +54,7 @@ import {
   stripTrailingSlash,
   taskGlob,
   outputTreePrefixes,
+  xxh3hex,
 } from '../util/index.js'
 import type { ExecuteArgs } from './execute-task.js'
 import {
@@ -1379,15 +1380,39 @@ const notesOf = (
   lastMade(run.workspaceRoot, a.id)?.made ?? new Set<string>(),
 ]
 
-/** Of those, the ones that made none of `gone`: told to start clean, they would lose what is left. */
+/**
+ * Of those, the ones that made none of `gone` and hold all they made: told to start clean, they
+ * would lose it. A file under a step's outputs that nobody is known to have made may be its own.
+ */
 export function wholeAdders(args: ExecuteArgs, gone: readonly string[]): ReadonlySet<string> {
-  const whole = uncachedAdders(args).filter((a) => {
-    const root = args.run.workspaceRoot
+  const steps = uncachedAdders(args)
+  if (steps.length === 0) return new Set()
+  const root = args.run.workspaceRoot
+  const own = keptAsOwn(args, args.node)
+  const saved = entriesHold(args, args.node, false)
+  const made = lastMade(root, args.node.id)?.made
+  const others = args.run.overlapping?.get(args.node.id) ?? []
+  const whole = steps.filter((a) => {
     // Its notes tell of an older run, or not of all it made.
     if (ranElsewhere(root, a.id)) return false
-    if (lastMade(root, a.id) === undefined && !allNamed(root, a.id)) return false
+    const last = lastMade(root, a.id)
+    // One cached till now: its entries do.
+    const entries = taskEntryHashes(args.run.cache, a.id).length > 0
+    if (last === undefined ? !entries && !allNamed(root, a.id) : last.running) return false
+    const added = lastAdded(root, a.id)
+    if ([...added.keys(), ...(last?.made ?? [])].some((f) => lstatOrAbsent(f) === undefined))
+      return false
+    const names = globsHold(a.projectDir, root, a.config.outputs)
+    // For sure another's: also one of a task that is out of the config by now.
+    const theirs = lastTheirs(root, a.id)
+    const known = (f: string): boolean =>
+      own(f) || made?.has(f) === true || others.some((o) => o !== a && keptAsOwn(args, o)(f))
+    const maybe = (f: string): boolean => (last?.unknown.has(f) ? !saved(f) : !known(f))
+    if (gone.some((f) => names(f) && !theirs.has(f) && maybe(f))) return false
     const notes = notesOf(args, a)
-    return notes.some((n) => n.size > 0) && !gone.some((f) => notes.some((n) => n.has(f)))
+    const held = entries ? entriesHold(args, a, false) : undefined
+    const its = (f: string): boolean => held?.(f) === true || notes.some((n) => n.has(f))
+    return (entries || notes.some((n) => n.size > 0)) && !gone.some(its)
   })
   return new Set(whole.map((a) => a.id))
 }
@@ -2165,7 +2190,14 @@ export function splitOff(
 
 /** Leaves word with each task this one adds to that it ran or was laid here. */
 export function noteAsAdder({ node, run }: ExecuteArgs): void {
-  for (const id of node.addsToOutputsOf ?? []) noteAdder(run.workspaceRoot, id, node)
+  for (const id of node.addsToOutputsOf ?? []) noteAdder(run.workspaceRoot, id, adderOf(node))
+}
+
+export function adderOf({ id, projectDir, config }: TaskNode): Adder {
+  if (config.cache === true) return { id, projectDir }
+  const { exec, outputs } = config
+  const does = xxh3hex(JSON.stringify([exec?.command, exec?.env?.define, outputs]))
+  return { id, projectDir, does }
 }
 
 /**

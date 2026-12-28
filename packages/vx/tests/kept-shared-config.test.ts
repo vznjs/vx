@@ -53,6 +53,85 @@ it.each([
   TIMEOUT,
 )
 
+// Its record is an output here: a clean start makes every page anew.
+const known = types().replace("files: ['dist/**']", "files: ['dist/**', '.rec/**']")
+
+it.each([
+  ['made by hand', 'z'],
+  ['deleted by hand', 'y'],
+])(
+  'a page of the types %s comes back, its record declared',
+  async (how) => {
+    await start(`${bundle}, ${known}`)
+    await build('types')
+    if (how === 'made by hand') {
+      await lib('z', 'z0')
+      expect(Bun.spawnSync(['sh', '-c', TYPES], { cwd: app }).exitCode).toBe(0)
+    } else await rm(path.join(app, 'dist/y.d'))
+    await rm(path.join(app, 'dist/x'))
+    await lib('x', 'x1')
+    await build('types')
+    await build('types')
+    expect(dist()).toEqual(how === 'made by hand' ? [...all, 'z', 'z.d'] : all)
+  },
+  TIMEOUT,
+)
+
+it(
+  'nor is one that lay there before vx ran missing, with a step behind',
+  async () => {
+    const behind = banner('types').replace('cache: true', 'cache: false')
+    await start(`${bundle}, ${known}, ${behind}`)
+    await src('version', '-v1')
+    expect(Bun.spawnSync(['sh', '-c', TYPES], { cwd: app }).exitCode).toBe(0)
+    await lib('w', 'w0')
+    await build('banner')
+    await rm(path.join(app, 'dist/x'), { force: true })
+    await lib('w', 'w1')
+    await build('banner')
+    await build('banner')
+    expect(dist()).toEqual(['w', 'w.d', ...all])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page a failed attempt wrote into is made anew',
+  async () => {
+    const command =
+      'mkdir -p dist; cp lib/* dist/; [ ! -e fail ] || { rm fail; for f in dist/*; do echo BAD > $f; done; exit 1; }'
+    const retried = step('js', command, "'lib/**'", 'cache: true')
+    await start(`${retried.replace("' }, inputs", "', retries: 1 }, inputs")}, ${known}`)
+    await build('types')
+    await lib('x', 'x1')
+    await touch('fail')
+    await build('types')
+    expect(dist().map(holds)).toEqual(['x1', 'x1', 'y0', 'y0'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'one with the same command that writes other pages is another step',
+  async () => {
+    const as = (name: string, ext: string): string =>
+      step(
+        name,
+        'for f in lib/*; do cp $f dist/$(basename $f).$EXT; done',
+        "'lib/**'",
+        "dependsOn: ['js'], cache: false",
+      ).replace("' }, inputs", `', env: { define: { EXT: '${ext}' } } }, inputs`)
+    await start(`${bundle}, ${as('esm', 'mjs')}`)
+    await build('esm')
+    await change(`${bundle}, ${as('cjs', 'cjs')}`)
+    await build('cjs')
+    await lib('x', 'x1')
+    await build('cjs')
+    expect(dist()).toEqual(['x', 'x.cjs', 'y', 'y.cjs'])
+  },
+  TIMEOUT,
+)
+
 it(
   'a source saved while the compile step runs costs no types at the next build',
   async () => {
@@ -128,7 +207,6 @@ it(
   'a command that empties the folder itself has the types made anew, their record declared',
   async () => {
     const wipes = step('js', 'rm -rf dist; mkdir dist; cp lib/* dist/', "'lib/**'", 'cache: true')
-    const known = types().replace("files: ['dist/**']", "files: ['dist/**', '.rec/**']")
     await start(`${wipes}, ${known}`)
     await build('types')
     await rm(path.join(app, 'dist/x'))
@@ -171,6 +249,80 @@ it(
       expect(dist()).toEqual(['css', ...all])
       expect(holds('x.d')).toBe(text)
     }
+  },
+  TIMEOUT,
+)
+
+it.each([
+  ['an edit', false, false],
+  ['an edit, a step behind', false, true],
+  ['the first one taken out of the config', true, false],
+])(
+  'nor do two cached steps before it (%s)',
+  async (_, out, behind) => {
+    const css = step('css', 'mkdir -p dist; cp src/style dist/css', "'src/style'", 'cache: true')
+    const after = bundle.replace('cache: true', "dependsOn: ['css'], cache: true")
+    const last = behind ? 'banner' : 'types'
+    const rest = `${types()}${behind ? `, ${banner('types').replace('cache: true', 'cache: false')}` : ''}`
+    await start(`${css}, ${after}, ${rest}`)
+    await src('style', 'a')
+    await src('version', '-v1')
+    await build(last)
+    await lib('x', 'x1')
+    await build(last)
+    if (out) {
+      await change(`${bundle}, ${rest}`)
+      await build(last)
+      await lib('x', 'x2')
+      await build(last)
+    }
+    expect(dist().filter((f) => f !== 'css')).toEqual(all)
+    expect(holds('x.d')).toStartWith(out ? 'x2' : 'x1')
+  },
+  TIMEOUT,
+)
+
+it(
+  'nor does a compile step taken out of the config, a cached one between them',
+  async () => {
+    const css = step('css', 'mkdir -p dist; cp src/style dist/css', "'src/style'", 'cache: true')
+    const between = css.replace('cache: true', "dependsOn: ['js'], cache: true")
+    const last = types().replace("['js']", "['css']")
+    await start(`${bundle}, ${between}, ${last}`)
+    await src('style', 'a')
+    await build('types')
+    await change(`${css}, ${last}`)
+    await build('types')
+    await lib('x', 'x1')
+    await build('types')
+    expect(dist()).toEqual(['css', 'x.d', 'y.d'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'nor does an edit after a types step lost its cache, two steps behind',
+  async () => {
+    const css = step('css', 'mkdir -p dist; cp src/style dist/css', "'src/style'", 'cache: true')
+    const cached = types()
+      .replace("['js']", "['css']")
+      .replace('cache: false', 'cache: true')
+      .replace("files: ['dist/**']", "files: ['dist/**', '.rec/**']")
+    const pub = step(
+      'pub',
+      'cp src/one dist/pub',
+      "'src/one'",
+      "dependsOn: ['types'], cache: false",
+    )
+    const after = `${pub}, ${bundle.replace('cache: true', "dependsOn: ['pub'], cache: true")}`
+    await start(`${css}, ${cached}, ${after}`)
+    await src('style', 'a')
+    await build('js')
+    await change(`${css}, ${types().replace("['js']", "['css']")}, ${after}`)
+    await build('js')
+    await lib('x', 'x1')
+    await build('js')
+    expect(dist()).toEqual(['css', 'pub', ...all])
   },
   TIMEOUT,
 )
