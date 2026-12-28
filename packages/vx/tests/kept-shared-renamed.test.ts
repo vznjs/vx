@@ -4,7 +4,7 @@ import { rm } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { build, change, start } from './helpers/joined-steps.js'
-import { app, dist, holds, removeEach, src, TIMEOUT } from './helpers/kept-shared-dist.js'
+import { app, dist, holds, removeEach, root, src, TIMEOUT } from './helpers/kept-shared-dist.js'
 import { lib, step, TYPES } from './helpers/recorded-steps.js'
 
 removeEach()
@@ -205,6 +205,117 @@ it(
     await rm(path.join(app, 'src/x.css'))
     await build('last')
     expect(dist()).toEqual(['x.m', 'y.css', 'y.m'])
+  },
+  TIMEOUT,
+)
+
+it.each([
+  [
+    'a hashed copy, the page removed',
+    last('for f in dist/?; do [ ! -e $f ] || { cp $f $f-1a.m; rm $f; }; done', 'js'),
+    ['-1a.m'],
+  ],
+  [
+    'a packed copy, a later step renames the page',
+    `${step('gz', 'for f in dist/?; do [ ! -e $f ] || cp $f $f.gz; done; true', '', "dependsOn: ['js'], cache: false").replace(', clean: false', '')},
+     ${step('last', rename('$f.m'), '', "dependsOn: ['gz'], cache: true")}`,
+    ['.gz', '.m'],
+  ],
+])(
+  'what a step makes of a page that is gone stays, and goes with its source (%s)',
+  async (_, steps, ends) => {
+    await start(`${step('js', BY('.r/'), "'lib/**'", 'cache: false')}, ${steps}`)
+    const pages = (names: string[]): string[] => names.flatMap((f) => ends.map((e) => f + e))
+    await lib('z', 'z0')
+    for (let i = 0; i < 4; i++) {
+      if (i === 2) await lib('x', 'x1')
+      await build('last')
+      expect(dist()).toEqual(pages(['x', 'y', 'z']))
+    }
+    for (const e of ends) expect(holds(`x${e}`)).toStartWith('x1')
+    await rm(path.join(app, 'lib/z'))
+    await build('last')
+    await build('last')
+    // The last step of the packed ones keeps its outputs, an old one's too.
+    expect(dist().filter((f) => f !== 'z.m')).toEqual(pages(['x', 'y']))
+  },
+  TIMEOUT,
+)
+
+it(
+  'compiled pages stay as the notes of two steps that write into them are lost',
+  async () => {
+    const into = (text: string): string =>
+      `for f in dist/?; do grep -q ${text} $f || echo ${text} >> $f; done`
+    await start(
+      [
+        step('css', 'mkdir -p dist; cp src/style dist/css', "'src/style'", 'cache: true'),
+        step('js', BY('.r/'), "'lib/**'", "dependsOn: ['css'], cache: false"),
+        last(into('banner'), 'js').replace('last:', 'ban:').replace('cache: false', 'cache: true'),
+        step('last', into('alias'), '', "dependsOn: ['ban'], cache: true"),
+      ].join(', '),
+    )
+    await src('style', 'a')
+    await build('last')
+    await rm(path.join(root, '.vx/cache'), { recursive: true })
+    await build('last')
+    await src('style', 'b')
+    await build('last')
+    expect(dist()).toEqual(['css', 'x', 'y'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'an old copy under a hashed name goes as its page is written again',
+  async () => {
+    const both =
+      'mkdir -p dist .r; for f in lib/*; do b=$(basename $f); cmp -s $f .r/$b || { cp $f dist/$b.js; cp $f .r/$b; [ -e .r/$b.d ] || { echo d > dist/$b.d.ts; echo > .r/$b.d; }; }; done'
+    const hash =
+      'for b in x y; do for e in js d.ts; do f=dist/$b.$e; [ ! -e $f ] || { h=$(cksum < $f | cut -c1-4); cp $f dist/$b-$h.m$e; rm $f; }; done; done'
+    await start(`${step('js', both, "'lib/**'", 'cache: false')}, ${last(hash, 'js')}`)
+    for (let i = 0; i < 4; i++) {
+      await lib('x', `x${i}`)
+      await build('last')
+      await build('last')
+      expect(
+        dist()
+          .map((f) => f.replace(/-\d+/, ''))
+          .toSorted(),
+      ).toEqual(['x.md.ts', 'x.mjs', 'y.md.ts', 'y.mjs'])
+    }
+  },
+  TIMEOUT,
+)
+
+it(
+  'one file a last step makes of all pages it removes stays',
+  async () => {
+    const roll =
+      'for f in dist/x dist/y; do [ ! -e $f ] || { cat $f >> dist/all; rm $f; }; done; true'
+    await start(`${step('js', BY('.r/'), "'lib/**'", 'cache: false')}, ${last(roll, 'js')}`)
+    for (let i = 0; i < 3; i++) {
+      await build('last')
+      expect(dist()).toEqual(['all'])
+    }
+  },
+  TIMEOUT,
+)
+
+it(
+  'pages of one name in two folders each stay under their hashed name',
+  async () => {
+    const js =
+      'for f in lib/*; do b=$(basename $f); mkdir -p dist/$b .r; cmp -s $f .r/$b || { cp $f dist/$b/index.js; cp $f .r/$b; }; done'
+    const hash =
+      'for d in dist/*; do [ ! -e $d/index.js ] || { mv $d/index.js $d/index-1a.js; echo map >> $d/index-1a.js; }; done'
+    await start(`${step('js', js, "'lib/**'", 'cache: false')}, ${last(hash, 'js')}`)
+    for (let i = 0; i < 4; i++) {
+      if (i === 2) await lib('x', 'x1')
+      await build('last')
+      expect(holds('x/index-1a.js')).toStartWith(i < 2 ? 'x' : 'x1')
+      expect(holds('y/index-1a.js')).toStartWith('y')
+    }
   },
   TIMEOUT,
 )
