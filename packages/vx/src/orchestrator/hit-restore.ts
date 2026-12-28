@@ -607,8 +607,12 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         const left = beside === undefined ? undefined : lastOwnFiles(args)
         // Of files that lay there before any note, that run could not tell its own from that step's.
         const doubted = beside === undefined ? undefined : doubtedOwn(args)
+        const made = taskPolicy(args).keepOutputs ? madeByAwayUncached(args) : undefined
+        // Under another command this task may have made them itself (`awayStays`).
+        const away = made !== undefined && !underAnother(args, hash) ? made : undefined
         let theirs = (abs: string): boolean =>
           outside.some((holds) => holds(abs)) ||
+          away?.(abs) === true ||
           (beside?.(abs) === true &&
             once?.(abs) !== true &&
             (left?.has(abs) !== true || doubted?.has(abs) === true))
@@ -1450,7 +1454,7 @@ export function wholeAdders(args: ExecuteArgs, gone: readonly string[]): Readonl
       own(f) || made?.has(f) === true || others.some((o) => o !== a && keptAsOwn(args, o)(f))
     // One it found in its first run is this step's where that one's own note says so.
     const maybe = (f: string): boolean =>
-      last?.unknown.has(f) ? !saved(f) && made?.has(f) !== true : !known(f)
+      last?.unknown.has(f) ? !saved(f) && made?.has(f) !== true && !own(f) : !known(f)
     if (gone.some((f) => names(f) && !theirs.has(f) && maybe(f))) return false
     const notes = notesOf(args, a)
     const held = entries ? entriesHold(args, a, false) : undefined
@@ -1769,10 +1773,15 @@ export function keptAsOwn(args: ExecuteArgs, task: TaskNode): (abs: string) => b
  */
 export function noteTakenFrom(args: ExecuteArgs, files: readonly string[]): void {
   if (files.length === 0) return
-  const whole = wholeAdders(args, files)
   const { workspaceRoot, overlapping } = args.run
   const away = awayAdders(args).map((a) => asNode(args, a))
-  for (const w of [...(overlapping?.get(args.node.id) ?? []), ...away]) {
+  const adders = [...(overlapping?.get(args.node.id) ?? []), ...away]
+  if (adders.length === 0) return
+  const whole = wholeAdders(args, files)
+  const own = keptAsOwn(args, args.node)
+  const made = lastMade(workspaceRoot, args.node.id)?.made
+  const mine = (f: string): boolean => made?.has(f) === true || own(f)
+  for (const w of adders) {
     const unknown = lastUnknown(workspaceRoot, w.id)
     const added = lastAdded(workspaceRoot, w.id)
     const named = entriesHold(args, w, false)
@@ -1780,7 +1789,18 @@ export function noteTakenFrom(args: ExecuteArgs, files: readonly string[]): void
       added.has(f) ||
       unknown?.files.some(([rel]) => path.join(workspaceRoot, rel) === f) === true ||
       named(f)
-    if ((unknown === undefined && !whole.has(w.id)) || files.some(lost))
+    // One that was never cached tells of all it made by its own notes (`asNode`: its config is
+    // not known here where it is out of this one).
+    const noted =
+      taskEntryHashes(args.run.cache, w.id).length === 0 && !ranElsewhere(workspaceRoot, w.id)
+    const last = noted ? lastMade(workspaceRoot, w.id) : undefined
+    const told =
+      noted &&
+      (last === undefined
+        ? hasAdded(workspaceRoot, w.id) && allNamed(workspaceRoot, w.id)
+        : !last.running &&
+          files.every((f) => !last.made.has(f) && (!last.unknown.has(f) || mine(f))))
+    if ((unknown === undefined && !told && !whole.has(w.id)) || files.some(lost))
       noteTaken(workspaceRoot, w.id)
   }
 }
@@ -2191,9 +2211,9 @@ export function heldByAdders(args: ExecuteArgs): ((abs: string) => boolean) | un
 }
 
 /** The tasks that added to this one's outputs here and are out of the config now, as on another branch. */
-function awayAdders(args: ExecuteArgs): readonly Adder[] {
-  const here = new Set((args.run.overlapping?.get(args.node.id) ?? []).map((a) => a.id))
-  return lastAdders(args.run, args.run.workspaceRoot, args.node.id).filter((a) => !here.has(a.id))
+function awayAdders({ node, run }: ExecuteArgs, id: string = node.id): readonly Adder[] {
+  const here = new Set((run.overlapping?.get(id) ?? []).map((a) => a.id))
+  return lastAdders(run, run.workspaceRoot, id).filter((a) => !here.has(a.id))
 }
 
 const asNode = (args: ExecuteArgs, { id, projectDir }: Adder): TaskNode => ({
@@ -2201,6 +2221,50 @@ const asNode = (args: ExecuteArgs, { id, projectDir }: Adder): TaskNode => ({
   id,
   projectDir,
 })
+
+/**
+ * `taskEntryHashes` from the newest that lay in this checkout on: another
+ * worktree shares the store, and its last build says nothing of what is gone here.
+ */
+export function lastHere(args: ExecuteArgs): string[] {
+  const { cache } = args.run
+  const hashes = taskEntryHashes(cache, args.node.id)
+  const at = hashes.findIndex((h) =>
+    (cache.memo.loadOutputFilesBatch([h]).get(h) ?? []).some((r) => r.ino !== undefined),
+  )
+  return at <= 0 ? hashes : hashes.slice(at)
+}
+
+/** Whether the last entry that lay here is of another command than the one laid now. */
+function underAnother(args: ExecuteArgs, hash: string): boolean {
+  const [last] = lastHere(args)
+  const { cache } = args.run
+  const now = entryCommand(cache, hash) ?? args.node.config.exec?.command
+  return last !== undefined && entryCommand(cache, last) !== now
+}
+
+/**
+ * What an uncached task with `clean: false` that added here made, now out of the config, and this one never did. No
+ * entry gives it back, and its tool may go by a record of its own: it stays for that task's
+ * return, as on another branch. Undefined where there is none, or where an uncached task that
+ * never ran here may have taken its place.
+ */
+export function madeByAwayUncached(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
+  const { workspaceRoot: root } = args.run
+  // One that ran between this task and one above it added to that one's.
+  const away = [args.node.id, ...(args.node.addsToOutputsOf ?? [])]
+    .flatMap((id) => awayAdders(args, id))
+    .filter((a) => a.keeps === true)
+  if (away.length === 0) return undefined
+  const adders = args.run.overlapping?.get(args.node.id) ?? []
+  if (adders.some((a) => a.config.cache !== true && !hasAdded(root, a.id))) return undefined
+  const notes = away.flatMap(({ id }) => [
+    lastAdded(root, id),
+    lastMade(root, id)?.made ?? new Set<string>(),
+  ])
+  const own = keptAsOwn(args, args.node)
+  return (abs) => notes.some((n) => n.has(abs)) && !own(abs)
+}
 
 /**
  * Whether a file lies as a task left it that added to this one's outputs here and is out of
@@ -2247,14 +2311,15 @@ export function splitOff(
 
 /** Leaves word with each task this one adds to that it ran or was laid here. */
 export function noteAsAdder({ node, run }: ExecuteArgs): void {
-  for (const id of node.addsToOutputsOf ?? []) noteAdder(run.workspaceRoot, id, adderOf(node))
+  for (const id of node.addsToOutputsOf ?? [])
+    noteAdder(run.workspaceRoot, id, adderOf(node), run.overlapping?.get(id))
 }
 
 export function adderOf({ id, projectDir, config }: TaskNode): Adder {
   if (config.cache === true) return { id, projectDir }
   const { exec, outputs } = config
   const does = xxh3hex(JSON.stringify([exec?.command, exec?.env?.define, outputs]))
-  return { id, projectDir, does }
+  return { id, projectDir, does, keeps: outputs?.clean === false ? true : undefined }
 }
 
 /**

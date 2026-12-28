@@ -220,6 +220,8 @@ export interface Adder {
   readonly projectDir: string
   /** What an uncached one does, but for its name: a hash of its command, `define`s and outputs. */
   readonly does?: string | undefined
+  /** One such with `clean: false`, unless another may do its work since. */
+  readonly keeps?: true | undefined
 }
 
 /** The tasks that added to a task's outputs here: one may be in the config of another branch only. */
@@ -231,10 +233,11 @@ export function lastAdders(run: object, root: string, taskId: string): readonly 
 function addersNoted(root: string, taskId: string): readonly Adder[] {
   try {
     const rows = JSON.parse(readFileSync(addersOf(root, taskId), 'utf8')) as string[][]
-    return rows.map(([id, dir, does]) => ({
+    return rows.map(([id, dir, does, keeps]) => ({
       id: id!,
       projectDir: path.join(root, dir!),
       does,
+      keeps: keeps === undefined ? undefined : true,
     }))
   } catch {
     return []
@@ -246,12 +249,27 @@ export function hasAdded(root: string, taskId: string): boolean {
   return existsSync(addedOf(root, taskId))
 }
 
-/** `adder` ran or was laid here beside what task `taskId` left. */
-export function noteAdder(root: string, taskId: string, adder: Adder): void {
+/**
+ * `adder` ran or was laid here beside what task `taskId` left. A new uncached one may have taken
+ * the place of those out of the config (not in `here`): their pages are kept for them no more.
+ */
+export function noteAdder(
+  root: string,
+  taskId: string,
+  adder: Adder,
+  here: readonly { readonly id: string }[] = [],
+): void {
   const adders = addersNoted(root, taskId)
   const was = adders.find((a) => a.id === adder.id)
-  if (was?.projectDir === adder.projectDir && was.does === adder.does) return
-  writeAdders(root, taskId, [...adders.filter((a) => a !== was), adder])
+  if (was?.projectDir === adder.projectDir && was.does === adder.does && was.keeps === adder.keeps)
+    return
+  const others = adders.filter((a) => a !== was)
+  const replaces = was === undefined && adder.does !== undefined
+  const goes = (a: Adder): boolean => replaces && !here.some((h) => h.id === a.id)
+  writeAdders(root, taskId, [
+    ...others.map((a) => (goes(a) ? { ...a, keeps: undefined } : a)),
+    adder,
+  ])
 }
 
 function writeAdders(root: string, taskId: string, adders: readonly Adder[]): void {
@@ -259,6 +277,7 @@ function writeAdders(root: string, taskId: string, adders: readonly Adder[]): vo
     a.id,
     path.relative(root, a.projectDir),
     ...(a.does === undefined ? [] : [a.does]),
+    ...(a.keeps === undefined ? [] : ['keeps']),
   ])
   writeNote(addersOf(root, taskId), [JSON.stringify(rows)])
 }

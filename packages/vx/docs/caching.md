@@ -1748,8 +1748,13 @@ state, a page that did not lie there then goes: its source is gone.
 vx keeps that list while the later task is out of the config too, as on a
 branch without it. A page such an upstream wrote again counts as its own.
 
-Pages of a task that is only in the config of another branch go before a
-cached upstream builds, as with a hit. Back there, that task makes them again.
+Pages of a cached task that is only in the config of another branch go before a
+cached upstream builds, as with a hit. Back there, its entry lays them again.
+
+Those of an uncached one with `clean: false` stay for its return, in no entry:
+its tool may write only what changed. For good out of the config, they go with
+the outputs: delete those once. They also go when a new uncached task fills the
+folder, or this one runs another command: it may do that work now.
 
 When one cached `clean: false` task is split into two, pages the old command
 made may belong to either. vx saves nothing over them and says so: delete the
