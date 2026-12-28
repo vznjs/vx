@@ -92,6 +92,7 @@ import {
   laidLast,
   dropInto,
   lastInto,
+  lastJoined,
   tookAs,
   type Took,
   lastStamped,
@@ -3121,6 +3122,7 @@ export async function renamedBy(args: ExecuteArgs, w: TaskNode): Promise<(abs: s
   const kept = [...taken].filter(([, { stays }]) => stays)
   const stems = new Set(kept.map(([f]) => stemOf(f)))
   const named = new Set(kept.flatMap(([, { to }]) => to))
+  if (kept.length > 0) for (const f of lastJoined(args.run.workspaceRoot, w.id)) named.add(f)
   return (abs) => named.has(abs) || stems.has(stemOf(abs))
 }
 

@@ -121,6 +121,7 @@ import {
 import type { ExecuteArgs } from './execute-task.js'
 import {
   noteTook,
+  noteJoined,
   dropTook,
   addedAs,
   lastAdded,
@@ -229,6 +230,7 @@ import {
   noteWholeSince,
   wholeSince,
 } from './kept-notes.js'
+import { hashArgsOf } from './execute-args.js'
 import { IndexWatch } from './index-watch.js'
 import { bracketLiteralHint } from './miss-save.js'
 import {
@@ -240,6 +242,7 @@ import {
   pageStaysGone,
   goneOutputs,
   goneSources,
+  inputFilesOf,
   inputGone,
   stemOf,
   wipedFolders,
@@ -1609,13 +1612,20 @@ export class OutputGuard {
         added.set(f, was)
     }
     const took = this.tookFromAbove()
-    const madeOf = took.length > 0 ? this.madeOf(took, [...added.keys()].filter(wrote)) : undefined
+    const made = took.length > 0 ? this.madeOf(took, [...added.keys()].filter(wrote)) : undefined
     const sources = took.length > 0 ? await sourcesAbove(this.args, node) : undefined
     const takenAs = (f: string): Took => ({
-      to: madeOf?.get(f) ?? [],
+      to: made?.of.get(f) ?? [],
       sourced: sources?.has(stemOf(f)) === true,
     })
     noteTook(run.workspaceRoot, node.id, new Map(took.map((f) => [f, takenAs(f)])))
+    if (made !== undefined && made.rest.length > 0) {
+      // The only file it made is of the pages, whatever its name.
+      const alone = made.rest.length === 1 && made.of.size === 0
+      const inputs = alone ? [] : await inputFilesOf(hashArgsOf(this.args))
+      const named = (f: string): string[] => inputs.filter((p) => stemOf(p) === stemOf(f))
+      noteJoined(run.workspaceRoot, node.id, new Map(made.rest.map((f) => [f, named(f)])))
+    }
     // Its next run starts clean, and what it made of these is gone: only that step's command,
     // told that it is not done, writes them again. Not a step that made none of them.
     const taken = [...tookOfUncached(this.args, node).keys()]
@@ -1791,12 +1801,12 @@ export class OutputGuard {
 
   /**
    * Which of `wrote` this command made of each page it `took`: that page renamed, or one with its
-   * name and more behind it (`x-1a2b.js` of `x.js`). One file that fits none is of them all.
+   * name and more behind it (`x-1a2b.js` of `x.js`). `rest` fits none: a bundle of them all, say.
    */
   private madeOf(
     took: readonly string[],
     wrote: readonly string[],
-  ): ReadonlyMap<string, readonly string[]> {
+  ): { of: ReadonlyMap<string, readonly string[]>; rest: readonly string[] } {
     // A rename keeps all three; an inode alone may be one a removed page gave free.
     const idOf = (st: { ino: number; size: number; mtimeMs: number }): string =>
       `${st.ino}:${st.size}:${st.mtimeMs}`
@@ -1825,11 +1835,13 @@ export class OutputGuard {
       return undefined
     }
     const made = new Map<string, string[]>()
+    const rest: string[] = []
     for (const f of wrote) {
       const page = pageOf(f)
-      if (page !== undefined) made.set(page, [...(made.get(page) ?? []), f])
+      if (page === undefined) rest.push(f)
+      else made.set(page, [...(made.get(page) ?? []), f])
     }
-    return made.size === 0 && wrote.length === 1 ? new Map(took.map((f) => [f, wrote])) : made
+    return { of: made, rest }
   }
 
   /** What a task above that keeps its outputs made, and this command removed. */

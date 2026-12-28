@@ -150,6 +150,34 @@ export function noteTook(root: string, taskId: string, files: ReadonlyMap<string
   writeFiles(root, tookOf(root, taskId), new Map(took))
 }
 
+const joinedOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.joined`
+
+/**
+ * What this task made of all the pages it removed (a bundle and its map), none of one page alone.
+ * One named like inputs of its own may be of those: not told once they are all gone.
+ */
+export function lastJoined(root: string, taskId: string): string[] {
+  const there = (rel: string): boolean => lstatOrAbsent(path.join(root, rel)) !== undefined
+  return [...filesOf(root, joinedOf(root, taskId))].flatMap(([f, of]) =>
+    of === '' || of.split('\0').some(there) ? [f] : [],
+  )
+}
+
+/** `files`: each with the inputs that have its name. */
+export function noteJoined(
+  root: string,
+  taskId: string,
+  files: ReadonlyMap<string, readonly string[]>,
+): void {
+  if (files.size === 0) return
+  // One of another run may hold pages nobody writes again.
+  const joined = new Map(
+    [...filesOf(root, joinedOf(root, taskId))].filter(([f]) => lstatOrAbsent(f) !== undefined),
+  )
+  for (const [f, of] of files) joined.set(f, of.map((p) => path.relative(root, p)).join('\0'))
+  writeFiles(root, joinedOf(root, taskId), joined)
+}
+
 /** A task above made all of its files anew: what `taskId` removed of them before tells nothing now. */
 export function dropTook(root: string, taskId: string, made: (abs: string) => boolean): void {
   const took = filesOf(root, tookOf(root, taskId))

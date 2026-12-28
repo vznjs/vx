@@ -290,16 +290,31 @@ it(
   TIMEOUT,
 )
 
-it(
-  'one file a last step makes of all pages it removes stays',
-  async () => {
-    const roll =
-      'for f in dist/x dist/y; do [ ! -e $f ] || { cat $f >> dist/all; rm $f; }; done; true'
-    await start(`${step('js', BY('.r/'), "'lib/**'", 'cache: false')}, ${last(roll, 'js')}`)
+it.each([
+  ['one file', '', ['all']],
+  ['two files', 'cp dist/all dist/all.map;', ['all', 'all.map']],
+  ['one file, and copies its own inputs', 'cp src/*.txt dist/;', ['a.txt', 'all', 'b.txt']],
+  [
+    'one file, and pages of its own inputs',
+    'for f in src/*.txt; do cp $f dist/$(basename $f .txt).html; done;',
+    ['a.html', 'all', 'b.html'],
+  ],
+  ['a file named like an input', '[ ! -e dist/all ] || mv dist/all dist/a.js;', ['a.js']],
+])(
+  'what a last step makes of all pages it removes stays (%s)',
+  async (_, more, files) => {
+    const roll = `for f in dist/x dist/y; do [ ! -e $f ] || { cat $f >> dist/all; rm $f; }; done; ${more} true`
+    await start(
+      `${step('js', BY('.r/'), "'lib/**'", 'cache: false')}, ${last(roll, 'js').replace('files: []', "files: ['src/*.txt']")}`,
+    )
+    for (const f of ['a.txt', 'b.txt']) await src(f, f)
     for (let i = 0; i < 3; i++) {
       await build('last')
-      expect(dist()).toEqual(['all'])
+      expect(dist()).toEqual(files)
     }
+    await rm(path.join(app, 'src/b.txt'))
+    await build('last')
+    expect(dist()).toEqual(files.filter((f) => !f.startsWith('b.')))
   },
   TIMEOUT,
 )
