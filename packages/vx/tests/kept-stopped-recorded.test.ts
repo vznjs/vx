@@ -576,3 +576,32 @@ it.skipIf(process.platform !== 'linux')(
   },
   TIMEOUT,
 )
+
+it.each([
+  ['its pages in the record', 'SIGINT', RECORDED],
+  ['the notes lost before', 'SIGINT', RECORDED],
+  ['a page half written', 'SIGINT', SLOW],
+  ['a page half written', 'SIGKILL', SLOW],
+] as const)(
+  'nor does an uncached step behind a cached one lose any (%s, %p)',
+  async (how, signal, command) => {
+    const pub = step('pub', 'mkdir -p dist; cp src/page dist/a', "'src/page'", 'cache: true')
+    await start(
+      `${pub}, ${step('js', `cat dist/a || exit 1; ${command}`, "'lib/**'", "dependsOn: ['pub'], cache: false")}`,
+    )
+    await touch('gen')
+    await src('page', 'p0')
+    await build('js')
+    if (how === 'the notes lost before')
+      await rm(path.join(root, '.vx/cache/kept'), { recursive: true })
+    // Both steps run in the stopped build, and the first has nothing to do in the next.
+    await src('page', 'p1')
+    await lib('x', 'x1')
+    await killedIn('js', signal)
+    await lib('y', 'y1')
+    expect(await build('js')).not.toContain('runs again')
+    expect(dist()).toEqual(['a', 'x', 'y'])
+    expect(dist().map(holds)).toEqual(['p1', 'x1', 'y1'])
+  },
+  TIMEOUT,
+)
