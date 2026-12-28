@@ -233,3 +233,28 @@ it.each(['', ', clean: false'])(
   },
   TIMEOUT,
 )
+
+it(
+  'renamed pages stay after an edit where one step behind changes their rights and the next writes into them',
+  async () => {
+    await start(
+      `${step('js', BY('.r/'), "'lib/**'", 'cache: false')},
+       ${last(rename('$f.m'), 'js')},
+       ${step('one', 'for f in dist/x*; do [ ! -f $f ] || chmod +x $f; done', '', "dependsOn: ['last'], cache: false").replace(', clean: false', '')},
+       ${step('two', 'for f in dist/*; do [ ! -f $f ] || { sed s/@/a/ $f > t; cat t > $f; }; done', "'package.json'", "dependsOn: ['one'], cache: true").replace(', clean: false', '')}`,
+    )
+    for (const x of ['x1', 'x2', 'x3']) {
+      for (let i = 0; i < 2; i++) {
+        await build('two')
+        expect(dist()).toEqual(['x.m', 'y.m'])
+      }
+      await lib('x', x)
+    }
+    await rm(path.join(app, 'lib/y'))
+    await build('two')
+    await build('two')
+    expect(dist()).toEqual(['x.m'])
+    expect(holds('x.m')).toStartWith('x3')
+  },
+  TIMEOUT,
+)

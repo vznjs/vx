@@ -1458,9 +1458,15 @@ export class OutputGuard {
     noteOver(run.workspaceRoot, node.id, 'new')
   }
 
-  /** The pages these tasks, by default the later ones, made of ones they removed: nobody makes them again. */
+  /**
+   * The pages these tasks, by default all that share its outputs, made of ones they removed: nobody
+   * makes them again.
+   */
   private async madeOnce(
-    tasks: readonly TaskNode[] = this.args.run.overlapping?.get(this.args.node.id) ?? [],
+    tasks: readonly TaskNode[] = [
+      ...this.andAbove(),
+      ...(this.args.run.overlapping?.get(this.args.node.id) ?? []),
+    ],
   ): Promise<(abs: string) => boolean> {
     const { node } = this.args
     const made = await Promise.all(tasks.map((a) => madeOfTaken(this.args, a, a.id !== node.id)))
