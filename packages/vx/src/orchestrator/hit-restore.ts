@@ -1435,12 +1435,15 @@ export function wholeAdders(args: ExecuteArgs, gone: readonly string[]): Readonl
   // An entry of a cached step names it.
   const saved = (f: string): boolean => (entryPages ??= inEntries(args, cachedBeside(args))).has(f)
   const whole = steps.filter((a) => {
-    // Its notes tell of an older run, or not of all it made.
-    if (ranElsewhere(root, a.id)) return false
     const last = lastMade(root, a.id)
+    const added = lastAdded(root, a.id)
+    const names = globsHold(a.projectDir, root, a.config.outputs)
+    // For sure another's: also one of a task that is out of the config by now.
+    const theirs = lastTheirs(root, a.id)
+    const noneIts = (): boolean =>
+      gone.every((f) => !added.has(f) && (!names(f) || theirs.has(f) || saved(f)))
     // One cached till now: its entries do.
     const entries = taskEntryHashes(args.run.cache, a.id).length > 0
-    const added = lastAdded(root, a.id)
     const all = [...added.keys(), ...(last?.made ?? [])]
     // One is gone, by hand perhaps. A clean start brings it back only where the step's record, a
     // file of its own beside the folder, goes too: else its tool takes the rest for built.
@@ -1450,13 +1453,12 @@ export function wholeAdders(args: ExecuteArgs, gone: readonly string[]): Readonl
       )
       if (all.some((f) => !shared.some((holds) => holds(f)))) return false
     }
-    const names = globsHold(a.projectDir, root, a.config.outputs)
-    // For sure another's: also one of a task that is out of the config by now.
-    const theirs = lastTheirs(root, a.id)
+    // Its last run was a worker's: its notes tell of an older one.
+    if (ranElsewhere(root, a.id)) return noneIts()
     // Stopped, or with no word on all it made: only what is surely another's is none of its.
     const untold = !entries && !(hasAdded(root, a.id) && allNamed(root, a.id))
     if (last === undefined ? untold : last.running) {
-      return gone.every((f) => !added.has(f) && (!names(f) || theirs.has(f) || saved(f)))
+      return noneIts()
     }
     const known = (f: string): boolean =>
       own(f) || made?.has(f) === true || others.some((o) => o !== a && keptAsOwn(args, o)(f))

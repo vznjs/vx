@@ -14,32 +14,12 @@ import {
   src,
   TIMEOUT,
 } from './helpers/kept-shared-dist.js'
+import { runsElsewhere } from './helpers/runs-elsewhere.js'
 import { vx } from './helpers/vx.js'
 import { gitIn } from './helpers/workspace.js'
 import { addedAs, sameAdded } from '../src/orchestrator/added-notes.js'
 
 removeEach()
-
-// `build` runs on another machine from here on.
-async function buildElsewhere(): Promise<void> {
-  await writeFile(
-    path.join(root, '.vx/elsewhere.mjs'),
-    `import { definePlugin } from '${path.resolve(import.meta.dir, '../src/index.ts')}'
-export default definePlugin({ dir: '${root}', dirname: '${root}' }, { executor: () => ({
-  name: 'elsewhere',
-  accepts: (task) => task.taskId.endsWith('#build'),
-  async execute(req) {
-    const p = Bun.spawn(['sh', '-c', req.command], { cwd: req.cwd, env: req.env, stdout: 'ignore' })
-    return { exitCode: await p.exited, durationMs: 1, stdout: '', stderr: '', violations: [] }
-  },
-}) })`,
-  )
-  await writeFile(
-    path.join(root, '.vx/workspace.mjs'),
-    `import elsewhere from './elsewhere.mjs'
-export default { plugins: [elsewhere], run: { rules: { exclusiveOutputs: false } } }`,
-  )
-}
 
 it(
   'what a step not cached made on another machine stays when the step before it runs alone',
@@ -50,7 +30,7 @@ it(
       build: ${step('if [ -e far ]; then echo > dist/new; else echo > dist/old; fi', "dependsOn: ['first']")} }`)
     await run()
     await writeFile(path.join(app, 'far'), '')
-    await buildElsewhere()
+    await runsElsewhere('build')
     await run()
     expect(dist()).toContain('new')
     const alone = await vx(root, ['run', 'packages/app#first'])
@@ -215,7 +195,7 @@ for (const where of ['here', 'on another machine'])
       const all = dist()
       const clean = await vx(root, ['cache', 'clean'])
       expect(clean.code, clean.text).toBe(0)
-      if (where !== 'here') await buildElsewhere()
+      if (where !== 'here') await runsElsewhere('build')
       await run()
       await run()
       await rm(path.join(app, 'dist'), { recursive: true })
