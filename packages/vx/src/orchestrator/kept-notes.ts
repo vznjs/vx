@@ -454,7 +454,7 @@ const UNKNOWN = '?'
 const ELSEWHERE = '!'
 
 /** The keys a tool's own record may tell of: of the last run that passed here, and of each run and restore since. */
-function lastRan(args: ExecuteArgs): readonly string[] {
+export function lastRan(args: ExecuteArgs): readonly string[] {
   try {
     return readFileSync(ranOf(args), 'utf8').split(' ')
   } catch {

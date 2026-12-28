@@ -212,6 +212,7 @@ import {
   noteMixed,
   noteStartsClean,
   noteOwnFiles,
+  lastRan,
   dropOwnNotes,
   cachedBefore,
   dropMade,
@@ -239,7 +240,7 @@ import {
   wipedFolders,
   asFirstSeen,
 } from './task-hash.js'
-import { liesAs, noteOverNow, notePreRun, preRunOf } from './pre-run.js'
+import { liesAs, noteOverNow, notePreRun, noteRanBefore, preRunOf } from './pre-run.js'
 import type { TaskPolicy } from './task-policy.js'
 
 /** The files a save stores as the task's own; absent fields mean all it declares. */
@@ -877,6 +878,7 @@ export class OutputGuard {
           ? undefined
           : (this.wsStampedBefore ?? (await stampWorkspaceOutputs(wsCleanArgs)))
       notePreRun(args, new Map([...(proj ?? []), ...(ws ?? [])]))
+      if (this.madeBefore !== undefined) noteRanBefore(args, lastRan(args))
       // One on another machine touches nothing here until it is over.
       if (this.madeBefore !== undefined && isLocalExecutor(args.executor))
         noteMade(args.run.workspaceRoot, node.id, { ...this.madeBefore, running: true })
@@ -1500,10 +1502,18 @@ export class OutputGuard {
       return // As in `noteOwn`.
     }
     const added = new Map<string, string>()
+    let theirs: ReadonlyMap<string, string> | undefined
     let above: readonly ReadonlyMap<string, string>[] | undefined
     const stampedAbove = (f: string): boolean => {
       above ??= (node.addsToOutputsOf ?? []).map((id) => lastStamped(run.workspaceRoot, id))
       return above.some((files) => files.has(f))
+    }
+    let after: readonly ReadonlyMap<string, string>[] | undefined
+    const stampedAfter = (f: string): boolean => {
+      after ??= (run.overlapping?.get(node.id) ?? []).map((a) =>
+        lastStamped(run.workspaceRoot, a.id),
+      )
+      return after.some((files) => files.has(f))
     }
     // One it removed before and put back is that step's still, which takes it for made.
     const back = tookBack(run.workspaceRoot, node.id)
@@ -1524,6 +1534,17 @@ export class OutputGuard {
         added.set(f, addedAs(f, st, was))
       // One a step above wrote into (a banner) is this one's still: its tool has no need to write it.
       else if (own && was !== undefined && stampedAbove(f)) added.set(f, was)
+      // One its tool, run by hand, wrote since: no other task did.
+      else if (
+        own &&
+        was !== undefined &&
+        node.config.cache !== true &&
+        this.policy.keepOutputs &&
+        st.ctimeMs < onSourceDisk(run.runStartedAtMs) &&
+        !(theirs ??= lastTheirs(run.workspaceRoot, node.id)).has(f) &&
+        !stampedAfter(f)
+      )
+        added.set(f, was)
     }
     const took = this.tookFromAbove()
     noteTook(run.workspaceRoot, node.id, took)

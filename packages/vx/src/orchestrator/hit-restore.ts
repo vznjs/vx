@@ -110,7 +110,7 @@ import {
   holdsBytesOf,
   sameAdded,
 } from './added-notes.js'
-import { liesAs, overNow, preRunOf } from './pre-run.js'
+import { keyMoved, liesAs, overNow, preRunOf } from './pre-run.js'
 import {
   doubtedOwn,
   lastOwnFiles,
@@ -2107,7 +2107,10 @@ function leftAloneBy(args: ExecuteArgs, d: TaskOutcome): (abs: string) => boolea
     const was = laid.get(abs)
     const st = was === undefined ? undefined : heldStat(abs)
     if (st !== undefined && sameAdded(was!, abs, st)) return true
-    // A later task alone wrote it again since (a banner): the asking one left it as that step's.
+    // A later task alone wrote it again since (a banner), or no task did: that step's tool, run by
+    // hand or watching in another terminal. The asking one left it as that step's. Where that step
+    // had nothing new to build, or the asking one has a new command, that one may have been run by
+    // hand and have written it.
     if (st === undefined) return false
     const { run, node } = args
     theirs ??= lastTheirs(run.workspaceRoot, node.id)
@@ -2117,7 +2120,12 @@ function leftAloneBy(args: ExecuteArgs, d: TaskOutcome): (abs: string) => boolea
     stamps ??= (run.overlapping?.get(node.id) ?? []).map((a) =>
       lastStamped(run.workspaceRoot, a.id),
     )
-    return stamps.some((later) => later.has(abs) && holdsBytesOf(later.get(abs)!, abs))
+    const wroteIt = stamps.filter((later) => later.has(abs))
+    if (wroteIt.length === 0)
+      return (
+        keyMoved(run, d.node.id, d.hash) && node.config.cache === true && !underAnother(args, '')
+      )
+    return wroteIt.some((later) => holdsBytesOf(later.get(abs)!, abs))
   }
   return (abs) => liesAs(abs, pre.get(abs)) && !own(abs) && !wrote(abs)
 }

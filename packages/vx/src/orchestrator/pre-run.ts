@@ -26,6 +26,23 @@ export function preRunOf(
   return stamps.get(args.run)?.get(taskId)
 }
 
+const ran = new WeakMap<object, Map<string, readonly string[]>>()
+
+/** The keys an uncached task's folder was made from before it ran in this run. */
+export function noteRanBefore(args: ExecuteArgs, keys: readonly string[]): void {
+  let byTask = ran.get(args.run)
+  if (byTask === undefined) ran.set(args.run, (byTask = new Map()))
+  byTask.set(args.node.id, keys)
+}
+
+/** Whether an uncached task ran here before, each time under another key than `hash` (`?`, `!`: one unknown). */
+export function keyMoved(run: object, taskId: string, hash: string | undefined): boolean {
+  const keys = ran.get(run)?.get(taskId) ?? []
+  return (
+    hash !== undefined && keys.length > 0 && !keys.some((k) => k === hash || k === '?' || k === '!')
+  )
+}
+
 const over = new WeakMap<object, Map<string, ReadonlySet<string>>>()
 
 /** The pages of later tasks that a task wrote into in this run. */
