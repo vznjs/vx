@@ -6,14 +6,12 @@ import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { build, change, start } from './helpers/joined-steps.js'
 import { app, dist, holds, removeEach, root, src, TIMEOUT } from './helpers/kept-shared-dist.js'
-import { COMPILE, js, lib, step } from './helpers/recorded-steps.js'
+import { COMPILE, js, lib, step, TYPES } from './helpers/recorded-steps.js'
 import { runsElsewhere } from './helpers/runs-elsewhere.js'
 import { vx } from './helpers/vx.js'
 
 removeEach()
 
-const TYPES =
-  'mkdir -p .rec; for f in lib/*; do b=$(basename $f); cmp -s $f .rec/$b || { cp $f dist/$b.d; cp $f .rec/; }; done'
 const COMMANDS: Record<string, [command: string, files: string]> = {
   js: ['mkdir -p dist; cp lib/* dist/', "'lib/**'"],
   types: [TYPES, "'lib/**'"],
@@ -248,36 +246,6 @@ it(
   TIMEOUT,
 )
 
-/** Writes what differs from its record. */
-const BY = (record: string): string =>
-  `mkdir -p dist .r; for f in lib/*; do b=$(basename $f); cmp -s $f ${record}$b || { cp $f dist/$b; cp $f ${record}$b; }; done`
-it.each([
-  ['a bundler', 'cp lib/* dist/', 'renames', ['x.d', 'x.m', 'y.d', 'y.m']],
-  ['a bundler', 'cp lib/* dist/', 'deletes', ['x', 'x.d', 'y.d']],
-  ['tsc', BY('.r/'), 'deletes', ['x', 'x.d', 'y.d']],
-  ['tsc', BY('.r/'), 'renames', ['x.d', 'x.m', 'y.d', 'y.m']],
-  ['tsc, its record in dist', BY('dist/.r-'), 'renames', ['x.d', 'x.m', 'y.d', 'y.m']],
-])(
-  'the types stay in the next builds behind %s as a last step takes its pages (%#)',
-  async (_, command, does, pages) => {
-    const last =
-      does === 'deletes' ? 'rm -f dist/y' : 'for f in x y; do mv dist/$f dist/$f.m; done; true'
-    await start(
-      [
-        step('js', `mkdir -p dist; ${command}`, "'lib/**'", 'cache: false'),
-        step('types', TYPES, "'lib/**'", "dependsOn: ['js'], cache: false"),
-        step('last', last, '', "dependsOn: ['types'], cache: false").replace(', clean: false', ''),
-      ].join(', '),
-    )
-    for (let i = 0; i < 3; i++) {
-      if (i === 2) await lib('x', 'x1')
-      await build('last')
-      expect(dist().filter((f) => !f.startsWith('.'))).toEqual(pages)
-    }
-  },
-  TIMEOUT,
-)
-
 it(
   'the types stay in a build here after one of their step on another machine',
   async () => {
@@ -291,122 +259,6 @@ it(
     await build('all')
     expect(dist()).toEqual(['x', 'x.d', 'y.d'])
     expect(holds('x.d')).toBe('x1')
-  },
-  TIMEOUT,
-)
-
-it.each([['with no edit'], ['after an edit'], ['its record declared, a page deleted by hand']])(
-  'the types stay once their step is no longer cached, behind one that deletes a page (%s)',
-  async (when) => {
-    const task = (command: string, files: string, more: string): string =>
-      `{ exec: { command: '${command}' }, inputs: { files: ['lib/**'] }, outputs: { files: [${files}]${more} }`
-    const steps = (types: string): string =>
-      `js: ${task(COMMANDS['js']![0], "'dist/?'", ' }, cache: true')}, types: ${types},
-       all: ${task('rm -f dist/y dist/y.d', "'dist/**'", ", clean: false }, dependsOn: ['js', 'types'], cache: true")}`
-    const types = `mkdir -p dist; ${TYPES}`
-    await start(steps(task(types, "'dist/*.d', '.rec/**'", ', clean: false }, cache: true')))
-    await lib('z', 'z0')
-    await build('all')
-    const byHand = when.endsWith('by hand')
-    if (byHand) await rm(path.join(app, 'dist/z.d'))
-    await change(
-      steps(
-        task(
-          types,
-          byHand ? "'dist/*.d', '.rec/**'" : "'dist/*.d'",
-          ', clean: false }, cache: false',
-        ),
-      ),
-    )
-    if (when === 'after an edit') await lib('x', 'x1')
-    await build('all')
-    await build('all')
-    expect(dist()).toEqual(['x', 'x.d', 'z', 'z.d'])
-    expect(holds('x.d')).toStartWith(when === 'after an edit' ? 'x1' : 'x')
-  },
-  TIMEOUT,
-)
-
-const last = (command: string, after: string): string =>
-  step('last', command, '', `dependsOn: ['${after}'], cache: false`).replace(', clean: false', '')
-const rename = (to: string): string => `for f in dist/?; do [ ! -e $f ] || mv $f ${to}; done`
-it.each([
-  ['renames', '.r/', '.m', last(rename('$f.m'), 'js')],
-  ['gives a hash', 'dist/.r-', '-1a', last(rename('$f-1a'), 'js')],
-  [
-    'renames before one that deletes a page',
-    '.r/',
-    '.m',
-    `${step('ren', rename('$f.m'), '', "dependsOn: ['js'], cache: true")}, ${last('rm -f dist/y.m', 'ren')}`,
-  ],
-])(
-  'pages a step %s stay behind the tsc that made them (%#)',
-  async (does, record, to, steps) => {
-    await start(`${step('js', BY(record), "'lib/**'", 'cache: false')}, ${steps}`)
-    await lib('z', 'z0')
-    const pages = (does.includes('deletes') ? ['x', 'z'] : ['x', 'y', 'z']).map((f) => f + to)
-    const held = (): string[] => dist().filter((f) => !f.startsWith('.'))
-    for (let i = 0; i < 4; i++) {
-      if (i === 2) await lib('x', 'x1')
-      await build('last')
-      expect(held()).toEqual(pages)
-    }
-    expect(holds(`x${to}`)).toStartWith('x1')
-    if (to !== '.m' || does !== 'renames') return
-    await rm(path.join(app, 'lib/z'))
-    await build('last')
-    expect(held()).toEqual(['x.m', 'y.m'])
-  },
-  TIMEOUT,
-)
-
-it(
-  'a page a cached step deletes stays deleted once the step that made it is no longer cached',
-  async () => {
-    const js = step('js', BY('.r/'), "'lib/**'", 'cache: true')
-    const del = step('last', 'rm -f dist/y', '', "dependsOn: ['js'], cache: true")
-    await start(`${js.replace("'dist/**'", "'dist/**', '.r/**'")}, ${del}`)
-    await build('last')
-    await change(`${js.replace('cache: true', 'cache: false')}, ${del}`)
-    await build('last')
-    expect(dist()).toEqual(['x'])
-    // As in a fresh clone.
-    for (const d of ['dist', '.r']) await rm(path.join(app, d), { recursive: true })
-    await build('last')
-    expect(dist()).toEqual(['x'])
-  },
-  TIMEOUT,
-)
-
-it(
-  'a page named otherwise than its source stays once a last step renamed it',
-  async () => {
-    const bundle =
-      'mkdir -p dist .r; cat lib/* > .r/now; cmp -s .r/now dist/.r || { cp .r/now dist/k; cp .r/now dist/.r; }'
-    await start(`${step('js', bundle, "'lib/**'", 'cache: false')}, ${last(rename('$f.m'), 'js')}`)
-    for (let i = 0; i < 4; i++) {
-      if (i === 2) await lib('x', 'x1')
-      await build('last')
-      expect(dist()).toEqual(['.r', 'k.m'])
-    }
-    expect(holds('k.m')).toStartWith('x1')
-  },
-  TIMEOUT,
-)
-
-it(
-  'a renamed page of a step cached no longer goes with its source',
-  async () => {
-    const js = step('js', BY('.r/'), "'lib/**'", 'cache: true')
-    const ren = last(rename('$f.m'), 'js')
-    await start(`${js.replace("'dist/**'", "'dist/**', '.r/**'")}, ${ren}`)
-    await build('last')
-    await change(`${js.replace('cache: true', 'cache: false')}, ${ren}`)
-    await build('last')
-    expect(dist()).toEqual(['x.m', 'y.m'])
-    await rm(path.join(app, 'lib/y'))
-    await build('last')
-    expect(dist()).toEqual(['x.m'])
   },
   TIMEOUT,
 )

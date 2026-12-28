@@ -110,22 +110,18 @@ function writeFiles(root: string, note: string, files: ReadonlyMap<string, strin
 const NO_SOURCE = '\0'
 const tookOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.took`
 
-/**
- * The files of an uncached task above that this one removed in an earlier run here, gone
- * still: the tool that made them may not write them again, so a run that finds nothing to
- * remove tells nothing. Till that task ran from nothing (`dropTook`).
- */
-export function lastTook(root: string, taskId: string): ReadonlySet<string> {
-  return new Set(tookAs(root, taskId).keys())
-}
-
 /** A file a later task removed: what it became where it was renamed, and whether a source had its name. */
 export interface Took {
   to: string | undefined
   sourced: boolean
 }
 
-/** `lastTook`, each with what is known of it. */
+/**
+ * The files of a task above that this one removed in an earlier run here, gone
+ * still: the tool that made them may not write them again, so a run that finds nothing to
+ * remove tells nothing. Till that task ran from nothing (`dropTook`). Of a cached one's
+ * nothing is heeded till it is uncached (`tookOfUncached`).
+ */
 export function tookAs(root: string, taskId: string): ReadonlyMap<string, Took> {
   const took = [...filesOf(root, tookOf(root, taskId))]
   return new Map(
@@ -139,7 +135,7 @@ export function tookAs(root: string, taskId: string): ReadonlyMap<string, Took> 
   )
 }
 
-/** Of what `lastTook` told once: what lies there again. */
+/** Of what `tookAs` told once: what lies there again. */
 export function tookBack(root: string, taskId: string): ReadonlySet<string> {
   const took = [...filesOf(root, tookOf(root, taskId)).keys()]
   return new Set(took.filter((f) => lstatOrAbsent(f) !== undefined))
