@@ -309,3 +309,34 @@ it(
   },
   TIMEOUT,
 )
+
+it.each([
+  ['a cleaned cache, then two edits', false],
+  ['a hit after it', true],
+])(
+  "a banner step's entry takes no compiled page along (%s)",
+  async (_, hit) => {
+    const css = step('css', 'mkdir -p dist; cp src/page dist/a', "'src/page'", 'cache: true')
+    const compile = step('js', COMPILE, "'lib/**'", "dependsOn: ['css'], cache: false")
+    const stamp = banner('js').replace('dist/*;', 'dist/[xyz];')
+    await start(`${css}, ${compile}, ${stamp}`)
+    await src('version', '-v1')
+    await src('page', 'p0')
+    await build('banner')
+    await rm(path.join(root, '.vx/cache/kept'), { recursive: true })
+    if (hit) {
+      await rm(path.join(app, 'dist/a'))
+      await build('banner')
+    }
+    await src('page', 'p1')
+    await build('banner')
+    expect(dist()).toEqual(['a', 'x', 'y'])
+    for (const name of ['z', 'x']) {
+      await lib(name, `${name}1`)
+      await build('banner')
+      expect(dist()).toEqual(['a', 'x', 'y', 'z'])
+      expect(holds('y')).toContain('-v1')
+    }
+  },
+  TIMEOUT,
+)

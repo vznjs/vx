@@ -1376,11 +1376,13 @@ export function keptBeside(args: ExecuteArgs): ((abs: string) => boolean) | unde
     const theirs = lastTheirs(root, a.id)
     return (f: string): boolean => names(f) && !theirs.has(f)
   })
+  // A step after it may only have written into the page (a banner): its entry names that one too.
+  const before = (t: TaskNode): boolean => !steps.some((a) => t.addsToOutputsOf?.includes(a.id))
   let named: ReadonlySet<string> | undefined
   return (abs) =>
     notes.some((n) => n.has(abs)) ||
     (unnoted.some((names) => names(abs)) &&
-      !(named ??= inEntries(args, cachedBeside(args))).has(abs))
+      !(named ??= inEntries(args, cachedBeside(args).filter(before))).has(abs))
 }
 
 const cachedBeside = ({ node, run }: ExecuteArgs): TaskNode[] =>
@@ -2040,10 +2042,22 @@ export function noteBeside(args: ExecuteArgs, found: readonly string[]): void {
   if (addsToOutputsOf?.some((id) => excludedUpstream?.some((u) => u.node.id === id))) return
   const before = lastTheirs(args.run.workspaceRoot, args.node.id)
   const theirs = new Map<string, string>()
+  const { node, run } = args
+  // Found there before any note, a page that only steps after this one name may be this one's: a
+  // banner step names each page it wrote into.
+  const unknown =
+    node.config.cache === true ? undefined : lastMade(run.workspaceRoot, node.id)?.unknown
+  let above: ReadonlySet<string> | undefined
+  const doubted = (f: string): boolean =>
+    unknown?.has(f) === true &&
+    !(above ??= inEntries(
+      args,
+      cachedBeside(args).filter((t) => t.addsToOutputsOf?.includes(node.id) !== true),
+    )).has(f)
   for (const f of found) {
     // Named by no other task, it is this one's.
     const st = held.held(f) ? heldStat(f) : undefined
-    if (st === undefined) continue
+    if (st === undefined || doubted(f)) continue
     // One noted before stays so while nobody wrote it, whatever an old entry of this task names.
     const was = before.get(f)
     if (!held.unsure(f) || (was !== undefined && sameAdded(was, f, st)))
