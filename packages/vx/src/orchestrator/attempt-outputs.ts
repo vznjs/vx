@@ -123,6 +123,7 @@ import type { ExecuteArgs } from './execute-task.js'
 import {
   noteTook,
   noteJoined,
+  lastJoined,
   noteHollow,
   lastHollow,
   dropTook,
@@ -1882,11 +1883,16 @@ export class OutputGuard {
     const made = (node.addsToOutputsOf ?? []).flatMap((id) => {
       const up = run.laterWriters?.node(id)
       if (up === undefined) return []
+      // What that one made of pages it took itself: moved up by it, then renamed here.
+      const taken = [...tookOfUncached(this.args, up).values()]
+      const joined = taken.length > 0 ? lastJoined(run.workspaceRoot, id) : []
+      const moved = new Set([...taken.flatMap(({ to }) => to), ...joined])
+      const its = (f: string): boolean => moved.has(f)
       // Heeded only once that one is cached no longer (`tookOfUncached`).
       if (up.config.cache === true)
-        return keepsOutputs(up, run.cleanOutputs) ? [entriesHold(this.args, up, false)] : []
+        return keepsOutputs(up, run.cleanOutputs) ? [its, entriesHold(this.args, up, false)] : [its]
       const [laid, last] = [lastLaid(run.workspaceRoot, id), lastMade(run.workspaceRoot, id)?.made]
-      return [(f: string): boolean => laid.has(f) || last?.has(f) === true]
+      return [its, (f: string): boolean => laid.has(f) || last?.has(f) === true]
     })
     return gone.filter((f) => made.some((holds) => holds(f)))
   }

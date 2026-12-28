@@ -122,3 +122,30 @@ it.each([
   },
   TIMEOUT,
 )
+
+it.each([
+  ['moves', 'cache: false', 'for f in dist/in/*; do [ ! -e $f ] || mv $f dist/; done'],
+  ['moves', 'cache: true', 'for f in dist/in/*; do [ ! -e $f ] || mv $f dist/; done'],
+  [
+    'joins',
+    'cache: false',
+    'for f in dist/in/*; do [ ! -e $f ] || { cat $f >> dist/a; cat $f >> dist/b; rm $f; }; done',
+  ],
+])(
+  'what a last step renames of pages a step before it %s stays (%s)',
+  async (does, cache, middle) => {
+    const compile = BY('.r/').replaceAll('dist', 'dist/in')
+    await start(
+      `${step('js', compile, "'lib/**'", 'cache: false')},
+       ${step('mid', middle, '', `dependsOn: ['js'], ${cache}`).replace(', clean: false', '')},
+       ${last(rename('$f.m'), 'mid')}`,
+    )
+    const pages = does === 'moves' ? ['x.m', 'y.m'] : ['a.m', 'b.m']
+    for (let i = 0; i < 4; i++) {
+      if (i === 2 && does === 'moves') await lib('x', 'x1')
+      await build('last')
+      expect(dist().filter((f) => f !== 'in')).toEqual(pages)
+    }
+  },
+  TIMEOUT,
+)
