@@ -245,3 +245,32 @@ it(
   },
   TIMEOUT,
 )
+
+/** Writes what differs from its record. */
+const BY = (record: string): string =>
+  `mkdir -p dist .r; for f in lib/*; do b=$(basename $f); cmp -s $f ${record}$b || { cp $f dist/$b; cp $f ${record}$b; }; done`
+it.each([
+  ['a bundler', 'cp lib/* dist/', 'renames', ['x.d', 'x.m', 'y.d', 'y.m']],
+  ['a bundler', 'cp lib/* dist/', 'deletes', ['x', 'x.d', 'y.d']],
+  ['tsc', BY('.r/'), 'deletes', ['x', 'x.d', 'y.d']],
+  ['tsc, its record in dist', BY('dist/.r-'), 'renames', ['x.d', 'x.m', 'y.d', 'y.m']],
+])(
+  'the types stay in the next builds behind %s as a last step takes its pages (%#)',
+  async (_, command, does, pages) => {
+    const last =
+      does === 'deletes' ? 'rm -f dist/y' : 'for f in x y; do mv dist/$f dist/$f.m; done; true'
+    await start(
+      [
+        step('js', `mkdir -p dist; ${command}`, "'lib/**'", 'cache: false'),
+        step('types', TYPES, "'lib/**'", "dependsOn: ['js'], cache: false"),
+        step('last', last, '', "dependsOn: ['types'], cache: false").replace(', clean: false', ''),
+      ].join(', '),
+    )
+    for (let i = 0; i < 3; i++) {
+      if (i === 2) await lib('x', 'x1')
+      await build('last')
+      expect(dist().filter((f) => !f.startsWith('.'))).toEqual(pages)
+    }
+  },
+  TIMEOUT,
+)
