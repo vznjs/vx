@@ -463,7 +463,7 @@ export function lastRan(args: ExecuteArgs): readonly string[] {
 }
 
 export function noteRan(args: ExecuteArgs, hash: string, passed: boolean): void {
-  if (!taskPolicy(args).keepOutputs || !mayCut(args)) return
+  if (!taskPolicy(args).keepOutputs) return
   let before: readonly string[] = passed ? [] : lastRan(args)
   if (!passed && before.length === 0) before = [UNKNOWN]
   if (!before.includes(hash)) writeNote(ranOf(args), [...before, hash])

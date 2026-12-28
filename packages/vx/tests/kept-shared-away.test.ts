@@ -1,11 +1,12 @@
 // A step out of the config, as on another branch, beside others that fill its `dist`: what it left
 // there, and what the others left, is there when it comes back. And one run beside vx, by hand.
-import { rm } from 'node:fs/promises'
+import { readdirSync } from 'node:fs'
+import { chmod, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { build, change, start } from './helpers/joined-steps.js'
 import { app, dist, holds, removeEach, root, src, TIMEOUT } from './helpers/kept-shared-dist.js'
-import { COMPILE, lib, step } from './helpers/recorded-steps.js'
+import { COMPILE, js, lib, step } from './helpers/recorded-steps.js'
 import { vx } from './helpers/vx.js'
 
 removeEach()
@@ -207,6 +208,25 @@ it.each(['a new command', 'an edited input'])(
     for (const d of ['dist', '.rec']) await rm(path.join(app, d), { recursive: true })
     await build('ban')
     expect(holds('x.d')).toContain('banner')
+  },
+  TIMEOUT,
+)
+
+it.each(['cache cleaned', 'first use'])(
+  'the types stay once every file got a new change time, after a build with no notes (%s)',
+  async (how) => {
+    // Its record is an output of the first step: started clean, that makes each page anew.
+    const first = js(true).replace("files: ['dist/**']", "files: ['dist/**', '.rec-js/**']")
+    await start(`${first}, ${step('all', TYPES, "'lib/**'", "dependsOn: ['js'], cache: false")}`)
+    await build('all')
+    if (how === 'first use') await rm(path.join(root, '.vx/cache'), { recursive: true })
+    else await vx(root, ['cache', 'clean'])
+    await build('all')
+    // As `chown -R` or a copy does.
+    for (const d of ['dist', '.rec-js'])
+      for (const f of readdirSync(path.join(app, d))) await chmod(path.join(app, d, f), 0o600)
+    await build('all')
+    expect(dist()).toEqual(['x', 'x.d', 'y', 'y.d'])
   },
   TIMEOUT,
 )

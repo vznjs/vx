@@ -582,16 +582,18 @@ it.each([
   ['the notes lost before', 'SIGINT', RECORDED],
   ['a page half written', 'SIGINT', SLOW],
   ['a page half written', 'SIGKILL', SLOW],
+  ['cached till then', 'SIGINT', RECORDED],
 ] as const)(
   'nor does an uncached step behind a cached one lose any (%s, %p)',
   async (how, signal, command) => {
     const pub = step('pub', 'mkdir -p dist; cp src/page dist/a', "'src/page'", 'cache: true')
-    await start(
-      `${pub}, ${step('js', `cat dist/a || exit 1; ${command}`, "'lib/**'", "dependsOn: ['pub'], cache: false")}`,
-    )
+    const steps = (cached: boolean): string =>
+      `${pub}, ${step('js', `cat dist/a || exit 1; ${command}`, "'lib/**'", `dependsOn: ['pub'], cache: ${cached}`)}`
+    await start(steps(how === 'cached till then'))
     await touch('gen')
     await src('page', 'p0')
     await build('js')
+    if (how === 'cached till then') await change(steps(false))
     if (how === 'the notes lost before')
       await rm(path.join(root, '.vx/cache/kept'), { recursive: true })
     // Both steps run in the stopped build, and the first has nothing to do in the next.
