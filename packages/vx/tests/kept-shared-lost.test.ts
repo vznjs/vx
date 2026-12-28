@@ -408,3 +408,29 @@ it(
   },
   TIMEOUT,
 )
+
+it.each([['--force'], ['--no-cache']])(
+  'nor does a %s run after vx lost its notes, with a step between that clears its outputs',
+  async (flag) => {
+    const ban = banner('js').replace(', clean: false', '').replace('cache: true', 'cache: false')
+    const min = step(
+      'min',
+      'for f in dist/*; do grep -q min $f || echo min >> $f; done',
+      "'src/version'",
+      "dependsOn: ['banner'], cache: true",
+    )
+    await start(`${js()}, ${ban}, ${min}`)
+    await src('version', '-v1')
+    await build('min')
+    // The entries stay, as in the store the checkouts of a machine share.
+    await rm(path.join(root, '.vx/cache/kept'), { recursive: true })
+    await build('min')
+    await build('min', flag)
+    await build('min')
+    await lib('y', 'y1')
+    await build('min')
+    expect(dist()).toEqual(['x', 'y'])
+    expect(holds('y')).toStartWith('y1')
+  },
+  TIMEOUT,
+)
