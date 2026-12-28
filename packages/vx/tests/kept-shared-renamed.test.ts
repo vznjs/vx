@@ -1,11 +1,13 @@
 // A later step of a shared `dist` renames or deletes pages that a step before it made, whose tool
 // (`tsc --incremental`) does not write them again: they, and what was made of them, stay as built.
-import { rm } from 'node:fs/promises'
+import { rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { build, change, start } from './helpers/joined-steps.js'
 import { app, dist, holds, removeEach, root, src, TIMEOUT } from './helpers/kept-shared-dist.js'
 import { lib, step, TYPES } from './helpers/recorded-steps.js'
+import { vx } from './helpers/vx.js'
+import { gitIn } from './helpers/workspace.js'
 
 removeEach()
 
@@ -257,7 +259,7 @@ it(
     )
     await src('style', 'a')
     await build('last')
-    await rm(path.join(root, '.vx/cache'), { recursive: true })
+    await rm(path.join(root, '.vx/cache/kept'), { recursive: true })
     await build('last')
     await src('style', 'b')
     await build('last')
@@ -315,6 +317,87 @@ it(
       await build('last')
       expect(holds('x/index-1a.js')).toStartWith(i < 2 ? 'x' : 'x1')
       expect(holds('y/index-1a.js')).toStartWith('y')
+    }
+  },
+  TIMEOUT,
+)
+
+it(
+  'renamed pages stay as a cached step before their tsc starts clean',
+  async () => {
+    const js = step('js', BY('.r/'), "'lib/**'", "dependsOn: ['types'], cache: false")
+    const types = step('types', `mkdir -p dist; ${TYPES}`, "'lib/**'", 'cache: true').replace(
+      "'dist/**'",
+      "'dist/**', '.rec/**'",
+    )
+    const ren = step('ren', rename('$f.m'), '', "dependsOn: ['js'], cache: true")
+    const del = last('rm -f dist/z.*', 'ren').replace('cache: false', 'cache: true')
+    await start(`${types}, ${js}, ${ren}, ${del}`)
+    await lib('z', 'z0')
+    for (const edit of ['', 'x1', '', '', 'x2', '']) {
+      if (edit !== '') await lib('x', edit)
+      await build('last')
+      expect(dist().filter((f) => f.endsWith('.m'))).toEqual(['x.m', 'y.m'])
+    }
+    expect(holds('x.m')).toBe('x2')
+  },
+  TIMEOUT,
+)
+
+it(
+  "a colleague's hit after a step left the config empties no dist in the build behind it",
+  async () => {
+    const steps = (gz: boolean): string =>
+      [
+        step('types', `mkdir -p dist; ${TYPES}`, "'lib/**'", 'cache: false'),
+        step('js', BY('.r/'), "'lib/**'", "dependsOn: ['types'], cache: true").replace(
+          "'dist/**'",
+          "'dist/**', '.r/**'",
+        ),
+        ...(gz
+          ? [
+              step(
+                'gz',
+                'for f in dist/?; do cp $f $f.gz; done',
+                '',
+                "dependsOn: ['js'], cache: false",
+              ),
+            ]
+          : []),
+        step(
+          'last',
+          'for f in dist/?; do grep -q banner $f || echo banner >> $f; done',
+          '',
+          `dependsOn: ['${gz ? 'gz' : 'js'}'], cache: true`,
+        ),
+      ].join(', ')
+    await start(steps(true))
+    // Both checkouts read one store.
+    const env = { VX_CACHE_DIR: undefined, XDG_CACHE_HOME: `${root}-home` }
+    const run = async (at = root): Promise<void> => {
+      const r = await vx(at, ['run', 'packages/app#last'], { env })
+      expect(r.code, r.text).toBe(0)
+    }
+    const clone = `${root}-clone`
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\ndist\n.r*\n')
+    try {
+      await run()
+      await change(steps(false))
+      await lib('x', 'x1')
+      await run()
+      await run()
+      gitIn(root)('add', '-A')
+      gitIn(root)('commit', '-q', '-m', 'edit')
+      gitIn(root)('clone', '-q', root, clone)
+      await writeFile(path.join(clone, 'packages/app/lib/x'), 'x2\n')
+      await run(clone)
+      await lib('x', 'x2')
+      for (let i = 0; i < 3; i++) {
+        await run()
+        expect(dist().filter((f) => !f.endsWith('.gz'))).toEqual(['x', 'x.d', 'y', 'y.d'])
+      }
+    } finally {
+      for (const d of [clone, `${root}-home`]) await rm(d, { recursive: true, force: true })
     }
   },
   TIMEOUT,

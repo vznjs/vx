@@ -1927,7 +1927,12 @@ export function takesFromAbove(args: ExecuteArgs, hash: string, hit: CacheEntry)
   const byTask = refusedOf.get(run) ?? new Map()
   refusedOf.set(run, byTask.set(node.id, { hash, files: refused, late, above }))
   // Should the command fail, or leave them as they lay: then the next run's restore is right.
-  for (const up of above) noteStartsClean(args, up, true)
+  // Not one with no file of its own beside these: its record, declared nowhere, outlives that
+  // clean and calls them done.
+  const names = globsHold(node.projectDir, root, node.config.outputs)
+  for (const up of above)
+    if ([...(lastMade(root, up.id)?.made ?? [])].some((f) => !names(f)))
+      noteStartsClean(args, up, true)
   return true
 }
 
