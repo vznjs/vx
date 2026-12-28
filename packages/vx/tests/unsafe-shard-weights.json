@@ -179,7 +179,7 @@
   "suite-coverage.unsafe.test.ts": 2274,
   "supply-chain.unsafe.test.ts": 83,
   "symlinks-in-repo.unsafe.test.ts": 125,
-  "syscall-repeats.unsafe.test.ts": 19137,
+  "syscall-repeats.unsafe.test.ts": 22000,
   "telemetry-print-region.unsafe.test.ts": 1469,
   "terminal.unsafe.test.ts": 13473,
   "test-hook-cleanup.unsafe.test.ts": 139,

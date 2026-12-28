@@ -801,13 +801,14 @@ function thinOutputs(
 export async function markWrittenOutputs(
   a: UnsavedArgs & Pick<SaveMissArgs, 'hash' | 'cache'>,
 ): Promise<{ thin: boolean; files: string[] }> {
-  const { outputFiles, wsOutputFiles } = await resolveUnsaved(a)
+  const stats = new Map<string, Stats>()
+  const { outputFiles, wsOutputFiles } = await resolveUnsaved(a, stats)
   markWritten(a, outputFiles, wsOutputFiles)
   const stamped = a.cache.memo.stampUnstored?.(
     a.hash,
     a.node.projectDir,
     a.workspaceRoot,
-    statsOf(outputFiles),
+    new Map(outputFiles.map((f) => [f, stats.get(f)!])),
     statsOf(wsOutputFiles),
     true,
   )
@@ -828,6 +829,8 @@ export async function unsavedOutputBytes(
 
 export async function resolveUnsaved(
   a: Pick<UnsavedArgs, 'node' | 'workspaceRoot' | 'nestedProjectDirs' | 'outputs' | 'wsOutputs'>,
+  /** Takes the stat of each of `outputFiles`. */
+  stats?: Map<string, Stats>,
 ): Promise<{ outputFiles: string[]; wsOutputFiles: string[] }> {
   const endResolve = span('miss: resolve outputs')
   const outputFiles = await resolveOutputs({
@@ -839,6 +842,7 @@ export async function resolveUnsaved(
       workspaceRoot: a.workspaceRoot,
       declared: a.node.config.inputs,
     },
+    stats,
   })
   const wsOutputFiles = await resolveWorkspaceOutputs({
     workspaceRoot: a.workspaceRoot,
