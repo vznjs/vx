@@ -1441,8 +1441,15 @@ export function wholeAdders(args: ExecuteArgs, gone: readonly string[]): Readonl
     // One cached till now: its entries do.
     const entries = taskEntryHashes(args.run.cache, a.id).length > 0
     const added = lastAdded(root, a.id)
-    if ([...added.keys(), ...(last?.made ?? [])].some((f) => lstatOrAbsent(f) === undefined))
-      return false
+    const all = [...added.keys(), ...(last?.made ?? [])]
+    // One is gone, by hand perhaps. A clean start brings it back only where the step's record, a
+    // file of its own beside the folder, goes too: else its tool takes the rest for built.
+    if (all.some((f) => lstatOrAbsent(f) === undefined)) {
+      const shared = [args.node, ...others.filter((o) => o !== a)].map((o) =>
+        globsHold(o.projectDir, root, o.config.outputs),
+      )
+      if (all.some((f) => !shared.some((holds) => holds(f)))) return false
+    }
     const names = globsHold(a.projectDir, root, a.config.outputs)
     // For sure another's: also one of a task that is out of the config by now.
     const theirs = lastTheirs(root, a.id)
