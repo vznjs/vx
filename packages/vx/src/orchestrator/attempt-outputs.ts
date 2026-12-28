@@ -198,6 +198,7 @@ import {
   upstreamUnsure,
   noteBeside,
   wroteInto,
+  madeOfTaken,
   renamedBy,
   sourcesAbove,
   tookOfUncached,
@@ -1075,11 +1076,13 @@ export class OutputGuard {
       // Of files that lay there before any note, that run could not tell its own from that step's.
       const doubted = doubtedOwn(this.args)
       const pre = attempt > 1 ? preRunOf(this.args, node.id) : undefined
+      const steps = run.overlapping?.get(node.id) ?? []
+      const renamed = await Promise.all(steps.map((a) => renamedBy(this.args, a)))
       return {
         named: () => false,
         // One a failed attempt wrote into goes with that attempt's work.
         page: (f) =>
-          beside(f) &&
+          (beside(f) || renamed.some((is) => is(f))) &&
           !own(f) &&
           made?.has(f) !== true &&
           (left?.has(f) !== true || doubted.has(f)) &&
@@ -1606,14 +1609,10 @@ export class OutputGuard {
         added.set(f, was)
     }
     const took = this.tookFromAbove()
-    const byInode = new Map(
-      took.length > 0 ? [...added.keys()].map((f) => [this.look(f)?.ino, f]) : [],
-    )
-    const inoOf = (f: string): number | undefined =>
-      (this.stampedBefore?.get(f) ?? this.wsStampedBefore?.get(f))?.ino
+    const madeOf = took.length > 0 ? this.madeOf(took, [...added.keys()].filter(wrote)) : undefined
     const sources = took.length > 0 ? await sourcesAbove(this.args, node) : undefined
     const takenAs = (f: string): Took => ({
-      to: byInode.get(inoOf(f)),
+      to: madeOf?.get(f) ?? [],
       sourced: sources?.has(stemOf(f)) === true,
     })
     noteTook(run.workspaceRoot, node.id, new Map(took.map((f) => [f, takenAs(f)])))
@@ -1788,6 +1787,49 @@ export class OutputGuard {
       dropTook(run.workspaceRoot, a.id, names)
       dropInto(run.workspaceRoot, a.id, names)
     }
+  }
+
+  /**
+   * Which of `wrote` this command made of each page it `took`: that page renamed, or one with its
+   * name and more behind it (`x-1a2b.js` of `x.js`). One file that fits none is of them all.
+   */
+  private madeOf(
+    took: readonly string[],
+    wrote: readonly string[],
+  ): ReadonlyMap<string, readonly string[]> {
+    // A rename keeps all three; an inode alone may be one a removed page gave free.
+    const idOf = (st: { ino: number; size: number; mtimeMs: number }): string =>
+      `${st.ino}:${st.size}:${st.mtimeMs}`
+    const byId = new Map<string, string>()
+    const byName = new Map<string, string[]>()
+    for (const page of took) {
+      const was = this.stampedBefore?.get(page) ?? this.wsStampedBefore?.get(page)
+      if (was !== undefined) byId.set(idOf(was), page)
+      byName.set(stemOf(page), [...(byName.get(stemOf(page)) ?? []), page])
+    }
+    // Of `x.js` and `x.d.ts`, `x-1a2b.d.cts` is of the one with as many ends.
+    const ends = (f: string): number => path.basename(f).split('.').length
+    const pageOf = (f: string): string | undefined => {
+      const st = this.look(f)
+      const renamed = st === undefined ? undefined : byId.get(idOf(st))
+      if (renamed !== undefined) return renamed
+      const stem = stemOf(f)
+      for (let n = stem.length; n > 0; n--) {
+        const pages =
+          n === stem.length || /[^a-z\d]/i.test(stem[n]!) ? byName.get(stem.slice(0, n)) : undefined
+        if (pages === undefined) continue
+        const near = pages.filter((p) => path.dirname(p) === path.dirname(f))
+        const of = near.length > 0 ? near : pages
+        return of.find((p) => ends(p) === ends(f)) ?? of[0]
+      }
+      return undefined
+    }
+    const made = new Map<string, string[]>()
+    for (const f of wrote) {
+      const page = pageOf(f)
+      if (page !== undefined) made.set(page, [...(made.get(page) ?? []), f])
+    }
+    return made.size === 0 && wrote.length === 1 ? new Map(took.map((f) => [f, wrote])) : made
   }
 
   /** What a task above that keeps its outputs made, and this command removed. */
@@ -2920,7 +2962,7 @@ export class OutputGuard {
     const adders = [node, ...(run.overlapping?.get(node.id) ?? [])]
     for (const w of later) {
       if (keepsOutputs(w, run.cleanOutputs)) continue
-      const renamed = await renamedBy(this.args, w)
+      const renamed = await madeOfTaken(this.args, w)
       // One a task between them keeps, and has no need to write: its tool's record
       // names it still.
       const between = adders
@@ -3027,7 +3069,7 @@ export class OutputGuard {
       !(await this.cutShort())
     )
       return
-    const renamed = await renamedBy(this.args, node)
+    const renamed = await madeOfTaken(this.args, node)
     const asked = upstreamOwns(args)
     if (asked === undefined) return
     // Asked of each page several times, and nothing is written till they are cleared.
@@ -3093,7 +3135,8 @@ export class OutputGuard {
       mayGo && noted.has(f) && (unsure?.(f) === true || below.some((left) => left(f)))
     // Nobody knows who made it: gone, it may be lost, and with it kept no entry is made.
     const anyones = (f: string): boolean =>
-      unsure?.(f) === true &&
+      // One a step behind wrote again as well is as unsure.
+      (unsure?.(f) === true || below.some((left) => left(f))) &&
       (mine(f) || named(f) || noted.has(f)) &&
       // What this task wrote again in a run that was not saved is in doubt still.
       (doubted.some((d) => d.has(f)) || (!noted.has(f) && keepers.some((k) => k.unknown(f))))

@@ -106,13 +106,12 @@ function writeFiles(root: string, note: string, files: ReadonlyMap<string, strin
   writeNote(note, [JSON.stringify(rows)])
 }
 
-/** Before a row's file, as no path holds it. */
-const NO_SOURCE = '\0'
+const NO_SOURCE = '?'
 const tookOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.took`
 
-/** A file a later task removed: what it became where it was renamed, and whether a source had its name. */
+/** A file a later task removed: what was made of it, and whether a source had its name. */
 export interface Took {
-  to: string | undefined
+  to: readonly string[]
   sourced: boolean
 }
 
@@ -128,9 +127,9 @@ export function tookAs(root: string, taskId: string): ReadonlyMap<string, Took> 
     took
       .filter(([f]) => lstatOrAbsent(f) === undefined)
       .map(([f, was]) => {
-        const sourced = !was.startsWith(NO_SOURCE)
-        const to = sourced ? was : was.slice(NO_SOURCE.length)
-        return [f, { to: to === '' ? undefined : path.join(root, to), sourced }]
+        const parts = was.split('\0')
+        const to = parts.filter((rel) => rel !== '' && rel !== NO_SOURCE)
+        return [f, { to: to.map((rel) => path.join(root, rel)), sourced: parts[0] !== NO_SOURCE }]
       }),
   )
 }
@@ -146,7 +145,7 @@ export function noteTook(root: string, taskId: string, files: ReadonlyMap<string
   if (files.size === 0 && before.size === 0 && !existsSync(tookOf(root, taskId))) return
   const took = [...before, ...files].map(([f, { to, sourced }]): [string, string] => [
     f,
-    `${sourced ? '' : NO_SOURCE}${to === undefined ? '' : path.relative(root, to)}`,
+    [sourced ? '' : NO_SOURCE, ...to.map((abs) => path.relative(root, abs))].join('\0'),
   ])
   writeFiles(root, tookOf(root, taskId), new Map(took))
 }

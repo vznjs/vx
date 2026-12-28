@@ -3111,11 +3111,48 @@ export async function sourcesAbove(
  * and nobody would make either again. Not where the page's source, by its name, is gone.
  */
 export async function renamedBy(args: ExecuteArgs, w: TaskNode): Promise<(abs: string) => boolean> {
-  const took = tookOfUncached(args, w)
-  if (took.size === 0) return () => false
-  const sources = await sourcesAbove(args, w)
-  const kept = [...took].filter(([f, { sourced }]) => !sourced || sources?.has(stemOf(f)) !== false)
+  const taken = await takenBy(args, w)
+  if (taken.size === 0) return () => false
+  const kept = [...taken].filter(([, { stays }]) => stays)
   const stems = new Set(kept.map(([f]) => stemOf(f)))
-  const named = new Set(kept.map(([, { to }]) => to))
+  const named = new Set(kept.flatMap(([, { to }]) => to))
   return (abs) => named.has(abs) || stems.has(stemOf(abs))
+}
+
+/** `renamedBy` of `w`, and what it made of a page that another task then removed (`x.js.gz`). */
+export async function madeOfTaken(
+  args: ExecuteArgs,
+  w: TaskNode,
+): Promise<(abs: string) => boolean> {
+  const renamed = await renamedBy(args, w)
+  const pages = new Set<string>()
+  for (const a of args.run.overlapping?.get(w.id) ?? [])
+    for (const [f, { stays }] of await takenBy(args, a)) if (stays) pages.add(f)
+  if (pages.size === 0) return renamed
+  return (abs) => {
+    if (renamed(abs)) return true
+    for (
+      let i = abs.lastIndexOf('.');
+      i > abs.lastIndexOf(path.sep);
+      i = abs.lastIndexOf('.', i - 1)
+    )
+      if (pages.has(abs.slice(0, i))) return true
+    return false
+  }
+}
+
+/** The pages `w` removed that nobody makes again, and whether each one's source is still there. */
+async function takenBy(
+  args: ExecuteArgs,
+  w: TaskNode,
+): Promise<ReadonlyMap<string, Took & { stays: boolean }>> {
+  const took = tookOfUncached(args, w)
+  if (took.size === 0) return new Map()
+  const sources = await sourcesAbove(args, w)
+  return new Map(
+    [...took].map(([f, was]) => {
+      const stays = !was.sourced || sources?.has(stemOf(f)) !== false
+      return [f, { ...was, stays }]
+    }),
+  )
 }
