@@ -1809,7 +1809,9 @@ export class OutputGuard {
    */
   private fileGone(): boolean {
     const { node, run } = this.args
-    if (lastOwnFiles(this.args) !== undefined) return this.partGone()
+    const left = lastOwnFiles(this.args)
+    if (left !== undefined)
+      return this.partGone(left) && (node.config.cache === true || this.recordKnown(left))
     // Its entry is of when it was cached, or of another repository's step: builds since saved none,
     // and the page of a source deleted since is gone for good.
     if (node.config.cache !== true) return false
@@ -1843,6 +1845,21 @@ export class OutputGuard {
         )
       )
     })
+  }
+
+  /**
+   * Whether a clean start of a step no longer cached brings back what is gone of the files it `left`:
+   * a later step may have taken it, and where no file of its own beside the shared folder goes too,
+   * its tool takes all pages for built.
+   */
+  private recordKnown(left: ReadonlySet<string>): boolean {
+    const { node, run } = this.args
+    const others = run.overlapping?.get(node.id) ?? []
+    if (others.length === 0) return true
+    const [names, ...shared] = [node, ...others].map((o) =>
+      globsHold(o.projectDir, run.workspaceRoot, o.config.outputs),
+    )
+    return [...left].some((f) => names!(f) && !shared.some((holds) => holds(f)))
   }
 
   /**

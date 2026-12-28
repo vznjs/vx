@@ -293,3 +293,35 @@ it(
   },
   TIMEOUT,
 )
+
+it.each([['with no edit'], ['after an edit'], ['its record declared, a page deleted by hand']])(
+  'the types stay once their step is no longer cached, behind one that deletes a page (%s)',
+  async (when) => {
+    const task = (command: string, files: string, more: string): string =>
+      `{ exec: { command: '${command}' }, inputs: { files: ['lib/**'] }, outputs: { files: [${files}]${more} }`
+    const steps = (types: string): string =>
+      `js: ${task(COMMANDS['js']![0], "'dist/?'", ' }, cache: true')}, types: ${types},
+       all: ${task('rm -f dist/y dist/y.d', "'dist/**'", ", clean: false }, dependsOn: ['js', 'types'], cache: true")}`
+    const types = `mkdir -p dist; ${TYPES}`
+    await start(steps(task(types, "'dist/*.d', '.rec/**'", ', clean: false }, cache: true')))
+    await lib('z', 'z0')
+    await build('all')
+    const byHand = when.endsWith('by hand')
+    if (byHand) await rm(path.join(app, 'dist/z.d'))
+    await change(
+      steps(
+        task(
+          types,
+          byHand ? "'dist/*.d', '.rec/**'" : "'dist/*.d'",
+          ', clean: false }, cache: false',
+        ),
+      ),
+    )
+    if (when === 'after an edit') await lib('x', 'x1')
+    await build('all')
+    await build('all')
+    expect(dist()).toEqual(['x', 'x.d', 'z', 'z.d'])
+    expect(holds('x.d')).toStartWith(when === 'after an edit' ? 'x1' : 'x')
+  },
+  TIMEOUT,
+)
