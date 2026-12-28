@@ -340,3 +340,71 @@ it.each([
   },
   TIMEOUT,
 )
+
+it.each([false, true])(
+  'a compile step that gets `cache: true` keeps its pages as another step goes, less one whose source went (%p)',
+  async (gone) => {
+    const types = step('types', 'mkdir -p dist; cp lib/x dist/x.d', "'lib/**'", 'cache: false')
+    const compile = (cached: boolean): string =>
+      step('js', COMPILE, "'lib/**'", `dependsOn: ['types'], cache: ${cached}`).replace(
+        "files: ['dist/**']",
+        cached ? "files: ['dist/**', '.rec-js/**']" : '$&',
+      )
+    const stamp = banner('js').replace('dist/*;', 'dist/[x-z];')
+    const copy = step(
+      'last',
+      'cp src/version dist/v',
+      "'src/version'",
+      "dependsOn: ['banner'], cache: true",
+    )
+    const [last, more] = gone ? ['banner', ''] : ['last', `, ${copy}`]
+    await start(`${types}, ${compile(false)}, ${stamp}${more}`)
+    await src('version', '-v1')
+    if (gone) await lib('z', 'z0')
+    await build(last)
+    if (gone) await rm(path.join(app, 'lib/z'))
+    await change(`${types}, ${compile(true)}, ${stamp}${more}`)
+    await build(last)
+    await change(`${types}, ${compile(true)}, ${stamp}`)
+    for (const text of ['x1', 'x2']) {
+      await lib('x', text)
+      await build('banner')
+      expect(dist()).toEqual([...(gone ? [] : ['v']), 'x', 'x.d', 'y'])
+      expect(holds('x')).toBe(`${text}\n-v1`)
+    }
+  },
+  TIMEOUT,
+)
+
+it(
+  'a compile step that gets `cache: true` after a build from nothing leaves the types',
+  async () => {
+    const compile = (cached: boolean): string =>
+      cached ? js(true).replace("files: ['dist/**']", "files: ['dist/**', '.rec-js/**']") : js()
+    const types = step(
+      'types',
+      COMPILE.replaceAll('.rec-js', '.rec').replace('cp $f dist/', 'cp $f dist/$(basename $f).d'),
+      "'lib/**'",
+      "dependsOn: ['js'], cache: false",
+    )
+    const last = step(
+      'last',
+      'cp src/version dist/v',
+      "'src/version'",
+      "dependsOn: ['types'], cache: true",
+    )
+    await start(`${compile(false)}, ${types}, ${last}`)
+    await src('version', 'v1')
+    await build('last')
+    for (const d of ['dist', '.rec', '.rec-js']) await rm(path.join(app, d), { recursive: true })
+    await build('last')
+    await change(`${compile(true)}, ${types}, ${last}`)
+    for (const text of ['y0', 'y1']) {
+      await lib('y', text)
+      await build('last')
+      expect(dist()).toEqual(['v', 'x', 'x.d', 'y', 'y.d'])
+      expect(holds('y.d')).toBe(text)
+    }
+  },
+  TIMEOUT,
+)

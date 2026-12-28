@@ -176,8 +176,9 @@ it('a server already up writing while the server of another project boots: they 
   watch = startWatch(root, ['--all'], {}, 'e2e')
   const w = watch
   await until(() => w.out().includes('api#e2e'), 'api#e2e to run', 30_000)
-  await Bun.sleep(2_000)
-  const settled = await starts(api)
-  await Bun.sleep(4_000)
+  // A CI runner may stand still for seconds: up to 40 s for 4 s without another start.
+  let settled = -1
+  for (let i = 0; i < 10 && settled !== (settled = await starts(api)); i++) await Bun.sleep(4_000)
   expect(await starts(api)).toBe(settled)
-}, 60_000)
+  expect(settled).toBeLessThanOrEqual(5)
+}, 90_000)

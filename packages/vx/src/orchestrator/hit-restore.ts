@@ -1448,7 +1448,9 @@ export function wholeAdders(args: ExecuteArgs, gone: readonly string[]): Readonl
     }
     const known = (f: string): boolean =>
       own(f) || made?.has(f) === true || others.some((o) => o !== a && keptAsOwn(args, o)(f))
-    const maybe = (f: string): boolean => (last?.unknown.has(f) ? !saved(f) : !known(f))
+    // One it found in its first run is this step's where that one's own note says so.
+    const maybe = (f: string): boolean =>
+      last?.unknown.has(f) ? !saved(f) && made?.has(f) !== true : !known(f)
     if (gone.some((f) => names(f) && !theirs.has(f) && maybe(f))) return false
     const notes = notesOf(args, a)
     const held = entries ? entriesHold(args, a, false) : undefined
@@ -2303,8 +2305,17 @@ export function addedLater(
     if (last !== undefined && !now(node)(last)) return () => false
   }
   let ours: (abs: string) => boolean
-  if (node.config.cache === true) ours = keptAsOwn(args, node)
-  else if (keepsOutputs(node, run.cleanOutputs)) {
+  if (node.config.cache === true) {
+    const own = keptAsOwn(args, node)
+    // Not cached till this run, it made those pages all the same. With one it did not write again
+    // among them, that may be of a source that is gone: then it is to start clean.
+    const laid = lastOwnFiles(args) === undefined ? lastLaid(root, node.id) : undefined
+    const pre = laid && preRunOf(args, node.id)
+    const again =
+      pre !== undefined &&
+      [...laid!.keys()].every((f) => heldStat(f) === undefined || !liesAs(f, pre.get(f)))
+    ours = (f) => own(f) || (again && laid!.has(f))
+  } else if (keepsOutputs(node, run.cleanOutputs)) {
     // With no note of all it made, one may be its own, and so may each it could not tell.
     if (before === null || before.running) return () => false
     const laid = lastLaid(root, node.id)
