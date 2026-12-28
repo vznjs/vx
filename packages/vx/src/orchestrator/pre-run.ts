@@ -87,9 +87,14 @@ export function leftAsFound(args: ExecuteArgs): (abs: string) => boolean {
   return (abs) => liesAs(abs, pre?.get(abs))
 }
 
-export function liesAs(abs: string, was: OutputStamp | undefined): boolean {
+/** `look`: how a file is stated, where a look taken before still holds. */
+export function liesAs(
+  abs: string,
+  was: OutputStamp | undefined,
+  look: (abs: string) => OutputStamp | undefined = lstatOrAbsent,
+): boolean {
   if (was === undefined) return false
-  const st = lstatOrAbsent(abs)
+  const st = look(abs)
   return (
     st !== undefined &&
     st.size === was.size &&
