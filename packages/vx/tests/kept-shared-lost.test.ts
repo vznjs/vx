@@ -375,3 +375,36 @@ it.each([false, true])(
   },
   TIMEOUT,
 )
+
+it(
+  'a compile step that gets `cache: true` after a build from nothing leaves the types',
+  async () => {
+    const compile = (cached: boolean): string =>
+      cached ? js(true).replace("files: ['dist/**']", "files: ['dist/**', '.rec-js/**']") : js()
+    const types = step(
+      'types',
+      COMPILE.replaceAll('.rec-js', '.rec').replace('cp $f dist/', 'cp $f dist/$(basename $f).d'),
+      "'lib/**'",
+      "dependsOn: ['js'], cache: false",
+    )
+    const last = step(
+      'last',
+      'cp src/version dist/v',
+      "'src/version'",
+      "dependsOn: ['types'], cache: true",
+    )
+    await start(`${compile(false)}, ${types}, ${last}`)
+    await src('version', 'v1')
+    await build('last')
+    for (const d of ['dist', '.rec', '.rec-js']) await rm(path.join(app, d), { recursive: true })
+    await build('last')
+    await change(`${compile(true)}, ${types}, ${last}`)
+    for (const text of ['y0', 'y1']) {
+      await lib('y', text)
+      await build('last')
+      expect(dist()).toEqual(['v', 'x', 'x.d', 'y', 'y.d'])
+      expect(holds('y.d')).toBe(text)
+    }
+  },
+  TIMEOUT,
+)

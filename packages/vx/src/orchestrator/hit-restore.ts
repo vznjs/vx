@@ -1448,7 +1448,9 @@ export function wholeAdders(args: ExecuteArgs, gone: readonly string[]): Readonl
     }
     const known = (f: string): boolean =>
       own(f) || made?.has(f) === true || others.some((o) => o !== a && keptAsOwn(args, o)(f))
-    const maybe = (f: string): boolean => (last?.unknown.has(f) ? !saved(f) : !known(f))
+    // One it found in its first run is this step's where that one's own note says so.
+    const maybe = (f: string): boolean =>
+      last?.unknown.has(f) ? !saved(f) && made?.has(f) !== true : !known(f)
     if (gone.some((f) => names(f) && !theirs.has(f) && maybe(f))) return false
     const notes = notesOf(args, a)
     const held = entries ? entriesHold(args, a, false) : undefined
