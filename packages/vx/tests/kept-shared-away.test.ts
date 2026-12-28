@@ -1,12 +1,13 @@
 // A step out of the config, as on another branch, beside others that fill its `dist`: what it left
 // there, and what the others left, is there when it comes back. And one run beside vx, by hand.
 import { readdirSync } from 'node:fs'
-import { chmod, rm } from 'node:fs/promises'
+import { chmod, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { build, change, start } from './helpers/joined-steps.js'
 import { app, dist, holds, removeEach, root, src, TIMEOUT } from './helpers/kept-shared-dist.js'
 import { COMPILE, js, lib, step } from './helpers/recorded-steps.js'
+import { runsElsewhere } from './helpers/runs-elsewhere.js'
 import { vx } from './helpers/vx.js'
 
 removeEach()
@@ -16,6 +17,7 @@ const TYPES =
 const COMMANDS: Record<string, [command: string, files: string]> = {
   js: ['mkdir -p dist; cp lib/* dist/', "'lib/**'"],
   types: [TYPES, "'lib/**'"],
+  del: ['rm -f dist/y', "'package.json'"],
   css: ['cp src/style dist/css', "'src/style'"],
   ban: [
     'for f in dist/x dist/y; do grep -q banner $f || echo banner >> $f; done',
@@ -271,6 +273,55 @@ it.each([
       await build('last')
       expect(dist().filter((f) => !f.startsWith('.'))).toEqual(pages)
     }
+  },
+  TIMEOUT,
+)
+
+it(
+  'the types stay in a build here after one of their step on another machine',
+  async () => {
+    await start(chain('js+ types del+'))
+    const here = await readFile(path.join(root, '.vx/workspace.mjs'), 'utf8')
+    await build('all')
+    await runsElsewhere('types')
+    await build('all')
+    await writeFile(path.join(root, '.vx/workspace.mjs'), here)
+    await lib('x', 'x1')
+    await build('all')
+    expect(dist()).toEqual(['x', 'x.d', 'y.d'])
+    expect(holds('x.d')).toBe('x1')
+  },
+  TIMEOUT,
+)
+
+it.each([['with no edit'], ['after an edit'], ['its record declared, a page deleted by hand']])(
+  'the types stay once their step is no longer cached, behind one that deletes a page (%s)',
+  async (when) => {
+    const task = (command: string, files: string, more: string): string =>
+      `{ exec: { command: '${command}' }, inputs: { files: ['lib/**'] }, outputs: { files: [${files}]${more} }`
+    const steps = (types: string): string =>
+      `js: ${task(COMMANDS['js']![0], "'dist/?'", ' }, cache: true')}, types: ${types},
+       all: ${task('rm -f dist/y dist/y.d', "'dist/**'", ", clean: false }, dependsOn: ['js', 'types'], cache: true")}`
+    const types = `mkdir -p dist; ${TYPES}`
+    await start(steps(task(types, "'dist/*.d', '.rec/**'", ', clean: false }, cache: true')))
+    await lib('z', 'z0')
+    await build('all')
+    const byHand = when.endsWith('by hand')
+    if (byHand) await rm(path.join(app, 'dist/z.d'))
+    await change(
+      steps(
+        task(
+          types,
+          byHand ? "'dist/*.d', '.rec/**'" : "'dist/*.d'",
+          ', clean: false }, cache: false',
+        ),
+      ),
+    )
+    if (when === 'after an edit') await lib('x', 'x1')
+    await build('all')
+    await build('all')
+    expect(dist()).toEqual(['x', 'x.d', 'z', 'z.d'])
+    expect(holds('x.d')).toStartWith(when === 'after an edit' ? 'x1' : 'x')
   },
   TIMEOUT,
 )
