@@ -1114,7 +1114,7 @@ interface Held {
   /** Held by an upstream, or committed. */
   readonly upstreams: (abs: string) => boolean
   readonly held: (abs: string) => boolean
-  readonly unsure: (abs: string) => boolean
+  readonly unsure: (abs: string, look?: (abs: string) => Stats | undefined) => boolean
   /** `unsure`, and what this task's last run noted as its own though a later task's globs name it. */
   readonly left: (abs: string) => boolean
   /** No upstream's: none holds it, and each that ran here found it and left it. */
@@ -1693,8 +1693,8 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
   // found it before it ran and left it as it was, and none of its own
   // entries holds it as it is (an incremental `tsc`'s file): one it wrote
   // this run, or ran elsewhere, stays its own.
-  const left = new Map<string, (abs: string) => boolean>()
-  const leftBy = (d: TaskOutcome): ((abs: string) => boolean) => {
+  const left = new Map<string, ReturnType<typeof leftAloneBy>>()
+  const leftBy = (d: TaskOutcome): ReturnType<typeof leftAloneBy> => {
     let f = left.get(d.node.id)
     if (f === undefined) left.set(d.node.id, (f = leftAloneBy(args, d)))
     return f
@@ -1749,10 +1749,10 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
   let ownEntries: ((abs: string) => boolean) | undefined
   let addedThen: ReadonlyMap<string, string> | undefined
   let theirs: ReadonlyMap<string, string> | undefined
-  const mayLeave = (abs: string, byNote: boolean): boolean => {
+  const mayLeave = (abs: string, byNote: boolean, look = heldStat): boolean => {
     if (sure(abs)) return false
     const naming = named.filter((n) => n.holds(abs))
-    if (naming.length > 0 && !naming.every((n) => leftBy(n.d)(abs))) return false
+    if (naming.length > 0 && !naming.every((n) => leftBy(n.d)(abs, look))) return false
     if (isAddition(abs)) {
       if (byNote && leftOwn(abs)) return true
       // One this task's last note names was its own, written again by a dependant since.
@@ -1761,7 +1761,7 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
     // Known for another's since a run before, and not written since, where no entry says otherwise.
     theirs ??= lastTheirs(args.run.workspaceRoot, node.id)
     const was = theirs.get(abs)
-    const st = was === undefined ? undefined : heldStat(abs)
+    const st = was === undefined ? undefined : look(abs)
     if (st === undefined || !sameAdded(was!, abs, st)) return true
     ownEntries ??= entriesHold(args, node, false)
     // Its note of what it added names one a step above wrote again too: it may be its own.
@@ -1778,7 +1778,7 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
     kept: (abs) => sure(abs) || byGlobs(abs) || (isAddition(abs) && addersHold(abs)),
     notUpstreams: (abs) => !sure(abs) && noneNames(abs),
     noneAbove: (abs) => !rows(abs) && noneNames(abs),
-    unsure: (abs) => mayLeave(abs, false),
+    unsure: (abs, look) => mayLeave(abs, false, look),
     left: (abs) => mayLeave(abs, true),
   }
 }
@@ -1942,15 +1942,22 @@ export function takesFromAbove(args: ExecuteArgs, hash: string, hit: CacheEntry)
 
 /** Whether a later task wrote again what this one left as `was` tells: by what that one noted of it. */
 export function lateStamp({ node, run }: ExecuteArgs, f: string, was: string): boolean {
-  if (heldStat(f) === undefined || holdsBytesOf(was, f)) return false
+  const st = heldStat(f)
+  if (st === undefined || holdsBytesOf(was, f, st)) return false
   return (run.overlapping?.get(node.id) ?? []).some((a) => {
     const theirs = lastStamped(run.workspaceRoot, a.id).get(f)
-    return theirs !== undefined && holdsBytesOf(theirs, f)
+    return theirs !== undefined && holdsBytesOf(theirs, f, st)
   })
 }
 
 /** Whether a task that ran here this run found a file as `was` (an `addedAs`) tells, and wrote it. */
-export function wroteInto(args: ExecuteArgs, id: string, f: string, was: string): boolean {
+export function wroteInto(
+  args: ExecuteArgs,
+  id: string,
+  f: string,
+  was: string,
+  look: (abs: string) => Stats | undefined = heldStat,
+): boolean {
   const found = preRunOf(args, id)?.get(f)
   // Not by its dates: a run that saves nothing sets them back after the note.
   const [ino, , , size] = was.split(':')
@@ -1958,7 +1965,7 @@ export function wroteInto(args: ExecuteArgs, id: string, f: string, was: string)
     found !== undefined &&
     String(found.ino) === ino &&
     String(found.size) === size &&
-    !liesAs(f, found)
+    !liesAs(f, found, look)
   )
 }
 
@@ -2122,14 +2129,17 @@ export function noteBeside(
     if (st === undefined || doubted(f)) continue
     // One noted before stays so while nobody wrote it, whatever an old entry of this task names.
     const was = before.get(f)
-    if (!held.unsure(f) || (was !== undefined && sameAdded(was, f, st)))
+    if (!held.unsure(f, look) || (was !== undefined && sameAdded(was, f, st)))
       theirs.set(f, addedAs(f, st, was))
   }
   noteTheirs(args.run.workspaceRoot, args.node.id, theirs)
 }
 
 /** Whether `d`, which ran here, found a file before it ran and left it, with no entry of its own holding it. */
-function leftAloneBy(args: ExecuteArgs, d: TaskOutcome): (abs: string) => boolean {
+function leftAloneBy(
+  args: ExecuteArgs,
+  d: TaskOutcome,
+): (abs: string, look?: (abs: string) => Stats | undefined) => boolean {
   const pre = preRunOf(args, d.node.id)
   if (pre === undefined) return () => false
   // One that keeps its folder wrote its files in earlier runs: they stay its
@@ -2141,11 +2151,11 @@ function leftAloneBy(args: ExecuteArgs, d: TaskOutcome): (abs: string) => boolea
   let theirs: ReadonlyMap<string, string> | undefined
   let stamps: ReadonlyMap<string, string>[] | undefined
   // One no entry names, written by a run of it alone: known by its note.
-  const wrote = (abs: string): boolean => {
+  const wrote = (abs: string, look: (abs: string) => Stats | undefined): boolean => {
     if (!keeps || d.node.config.cache === true) return false
     laid ??= lastLaid(args.run.workspaceRoot, d.node.id)
     const was = laid.get(abs)
-    const st = was === undefined ? undefined : heldStat(abs)
+    const st = was === undefined ? undefined : look(abs)
     if (st !== undefined && sameAdded(was!, abs, st)) return true
     // A later task alone wrote it again since (a banner), or no task did: that step's tool, run by
     // hand or watching in another terminal. The asking one left it as that step's. Where that step
@@ -2165,9 +2175,9 @@ function leftAloneBy(args: ExecuteArgs, d: TaskOutcome): (abs: string) => boolea
       return (
         keyMoved(run, d.node.id, d.hash) && node.config.cache === true && !underAnother(args, '')
       )
-    return wroteIt.some((later) => holdsBytesOf(later.get(abs)!, abs))
+    return wroteIt.some((later) => holdsBytesOf(later.get(abs)!, abs, st))
   }
-  return (abs) => liesAs(abs, pre.get(abs)) && !own(abs) && !wrote(abs)
+  return (abs, look = heldStat) => liesAs(abs, pre.get(abs), look) && !own(abs) && !wrote(abs, look)
 }
 
 /**

@@ -1112,6 +1112,12 @@ export class OutputGuard {
     const git = this.args.run.gitFilesCache
     if (git === undefined || git.stagedOids.size === 0) return false
     const stray = (f: string): boolean => git.stagedOids.has(f) && held?.has(f) !== true
+    // git names no change there: no need to list what lies there.
+    const near = [
+      ...changedUnder(git.stagedOids, this.args.node.projectDir, this.policy.outputs),
+      ...changedUnder(git.stagedOids, this.args.run.workspaceRoot, this.policy.wsOutputs),
+    ]
+    if (!near.some(stray)) return false
     return (await this.outputsNow()).some(stray) || (await this.wsOutputsNow()).some(stray)
   }
 
@@ -1292,7 +1298,7 @@ export class OutputGuard {
 
   /** After a keeper's command: the files that are its own, made under it or its own before. */
   async noteOwn(passed = true): Promise<void> {
-    this.looked = { stats: new Map() }
+    this.looked = { stats: new Map(), gone: new Set() }
     try {
       await this.noteHollow()
       await this.writeNotes(passed)
@@ -1309,15 +1315,20 @@ export class OutputGuard {
     | {
         files?: Promise<string[]>
         wsFiles?: Promise<string[]>
-        readonly stats: Map<string, Stats | undefined>
+        readonly stats: Map<string, Stats>
+        readonly gone: Set<string>
       }
     | undefined
 
   private readonly look = (f: string): Stats | undefined => {
-    const stats = this.looked?.stats
-    if (stats === undefined) return heldStat(f)
-    if (!stats.has(f)) stats.set(f, heldStat(f))
-    return stats.get(f)
+    if (this.looked === undefined) return heldStat(f)
+    const { stats, gone } = this.looked
+    const was = stats.get(f)
+    if (was !== undefined || gone.has(f)) return was
+    const st = heldStat(f)
+    if (st === undefined) gone.add(f)
+    else stats.set(f, st)
+    return st
   }
 
   /** Which files the command left empty or with holes, for `cutShort` of this task and those beside. */
@@ -1458,9 +1469,15 @@ export class OutputGuard {
     noteOver(run.workspaceRoot, node.id, 'new')
   }
 
-  /** The pages these tasks, by default the later ones, made of ones they removed: nobody makes them again. */
+  /**
+   * The pages these tasks, by default all that share its outputs, made of ones they removed: nobody
+   * makes them again.
+   */
   private async madeOnce(
-    tasks: readonly TaskNode[] = this.args.run.overlapping?.get(this.args.node.id) ?? [],
+    tasks: readonly TaskNode[] = [
+      ...this.andAbove(),
+      ...(this.args.run.overlapping?.get(this.args.node.id) ?? []),
+    ],
   ): Promise<(abs: string) => boolean> {
     const { node } = this.args
     const made = await Promise.all(tasks.map((a) => madeOfTaken(this.args, a, a.id !== node.id)))
@@ -1548,7 +1565,7 @@ export class OutputGuard {
       const same = was !== undefined && sameAdded(was, f, st)
       if (wrote || same) still.add(f)
       // The very bytes it left are its own, laid again by another branch's build too.
-      if (wrote || same || (was !== undefined && holdsBytesOf(was, f))) {
+      if (wrote || same || (was !== undefined && holdsBytesOf(was, f, st))) {
         // Those a later task gave a page this one left alone (`chmod +x`) are not its own.
         const rights = was !== undefined && liesAs(f, found, this.look) ? rightsOf(was) : st.mode
         laid.set(f, withRights(addedAs(f, st, was, true), rights))
@@ -1748,7 +1765,7 @@ export class OutputGuard {
         return left !== undefined && holdsBytesOf(left, f) && !holdsBytesOf(was, f)
       }
       const into = [...lastStamped(run.workspaceRoot, a.id)].filter(
-        ([f, was]) => wroteInto(args, node.id, f, was) && !whole(f, was),
+        ([f, was]) => wroteInto(args, node.id, f, was, this.look) && !whole(f, was),
       )
       noteInto(
         run.workspaceRoot,
@@ -1811,7 +1828,7 @@ export class OutputGuard {
       if (st === undefined) continue
       // With its bytes: a run that saves nothing dates it back after this.
       const was = before.get(f)
-      if (wrote(f) || (was !== undefined && holdsBytesOf(was, f)))
+      if (wrote(f) || (was !== undefined && holdsBytesOf(was, f, st)))
         stamped.set(f, addedAs(f, st, was, true))
       // One a later step wrote again since holds this one's work still, and the save asks this note.
       else if (was !== undefined && lateStamp(this.args, f, was)) stamped.set(f, was)
@@ -1945,7 +1962,8 @@ export class OutputGuard {
   private outputsNow(): Promise<string[]> | [] {
     if (this.policy.outputs.length === 0) return []
     if (this.looked === undefined) return resolveOutputs(this.cleanArgs)
-    return (this.looked.files ??= resolveOutputs(this.cleanArgs))
+    const { stats } = this.looked
+    return (this.looked.files ??= resolveOutputs({ ...this.cleanArgs, stats }))
   }
 
   private wsOutputsNow(): Promise<string[]> | [] {

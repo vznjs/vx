@@ -1159,8 +1159,17 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     const free = new Set<string>()
     let lists = 0
     const since = this.trackedSince(dir)
+    // Folders git was asked of already: a file there needs no list of all under `dir`.
+    const asked = new Set<string>()
+    const wasAsked = (at: string): boolean => {
+      if (asked.has(at)) return true
+      if (this.top === null || !this.covers(at) || nestedRepoOf(at, this.top) !== undefined)
+        return false
+      asked.add(at)
+      return true
+    }
     return (abs) => {
-      if (!listed) {
+      if (!listed && !wasAsked(path.dirname(abs))) {
         listed = true
         // A project at or in a checked-out submodule: the outer index holds
         // its gitlink alone, at or above `dir`, so no file under `dir` read

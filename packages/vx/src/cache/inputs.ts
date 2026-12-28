@@ -1657,6 +1657,8 @@ export async function resolveOutputs(args: {
   outputs: readonly string[]
   nestedProjectDirs: string[]
   inputs?: OwnInputs | undefined
+  /** Given, it takes each file's stat as the scan took it. */
+  stats?: Map<string, Stats> | undefined
 }): Promise<string[]> {
   return (await scanOutputs(args)).files
 }
@@ -1757,6 +1759,7 @@ async function scanOutputs(
     nestedProjectDirs: string[]
     inputs?: OwnInputs | undefined
     clearing?: boolean
+    stats?: Map<string, Stats> | undefined
   },
   emptyDirs?: Set<string>,
   special?: SpecialProbe,
@@ -1782,6 +1785,7 @@ async function scanOutputs(
       special,
       absent,
       args.clearing,
+      args.stats,
     )),
   ]
   // Containment enforced HERE, not only at the loader: `cleanOutputs` deletes
@@ -2483,13 +2487,13 @@ export async function stampOutputs(
   },
   emptyDirs?: Set<string>,
 ): Promise<Map<string, OutputStamp>> {
-  return stampFiles(
-    await filesAnd(
-      args.projectDir,
-      emptyDirs,
-      async (dirs) => (await scanOutputs(args, dirs)).files,
-    ),
+  const stats = new Map<string, Stats>()
+  const files = await filesAnd(
+    args.projectDir,
+    emptyDirs,
+    async (dirs) => (await scanOutputs({ ...args, stats }, dirs)).files,
   )
+  return stampFiles(files, stats)
 }
 
 /** `stampOutputs` for root-anchored `outputs.workspaceFiles`. */
@@ -2513,11 +2517,16 @@ export function stampCommitted(
   return stampFiles(files.filter(committed))
 }
 
-function stampFiles(files: readonly string[]): Map<string, OutputStamp> {
+function stampFiles(
+  files: readonly string[],
+  stats?: ReadonlyMap<string, Stats>,
+): Map<string, OutputStamp> {
   const out = new Map<string, OutputStamp>()
   for (const f of files) {
     // Gone between the walk and the stat: not a file the task found.
-    const stamp = stampFound(f)
+    const st = stats?.get(f)
+    // On a disk that keeps whole seconds the bytes are read too: beside a stat of just now.
+    const stamp = st !== undefined && stampGrainMs(st.ctimeMs) === 0 ? asStamp(st) : stampFound(f)
     if (stamp !== undefined) out.set(f, stamp)
   }
   return out
@@ -2539,12 +2548,18 @@ export function stampFound(file: string): OutputStamp | undefined {
 /** `file`'s stamp, or undefined when it is not there. */
 export function stampOf(file: string): OutputStamp | undefined {
   try {
-    const st = lstatSync(file)
-    return { size: st.size, mtimeMs: st.mtimeMs, ino: st.ino, ctimeMs: st.ctimeMs }
+    return asStamp(lstatSync(file))
   } catch {
     return undefined
   }
 }
+
+const asStamp = ({ size, mtimeMs, ino, ctimeMs }: Stats): OutputStamp => ({
+  size,
+  mtimeMs,
+  ino,
+  ctimeMs,
+})
 
 /**
  * The files an additive task ADDED or CHANGED under its outputs: not in
@@ -4996,6 +5011,7 @@ async function scanUnion(
   special?: SpecialProbe,
   absent?: ReadonlySet<string>,
   clearing = false,
+  stats?: Map<string, Stats>,
 ): Promise<Set<string>> {
   const matches = new Set<string>()
   const links: string[] = []
@@ -5013,6 +5029,7 @@ async function scanUnion(
     const st = lstatOrAbsent(abs)
     if (st !== undefined && (st.isFile() || st.isSymbolicLink())) {
       matches.add(abs)
+      stats?.set(abs, st)
       if (st.isSymbolicLink()) links.push(abs)
     } else if (st?.isDirectory() === true) {
       dirs?.add(abs)

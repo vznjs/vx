@@ -85,10 +85,18 @@ export function sameAdded(was: string, abs: string, st: AddedStat): boolean {
   return dated && alike()
 }
 
-/** Whether `abs` holds the bytes `was` tells of, whoever wrote them last. */
-export function holdsBytesOf(was: string, abs: string): boolean {
-  const digest = was.split(':')[2]
-  return digest !== undefined && digest !== '' && digest === digestOf(abs)
+/**
+ * Whether `abs` holds the bytes `was` tells of, whoever wrote them last. With `st`, its stat now,
+ * they are read only where that does not tell.
+ */
+export function holdsBytesOf(was: string, abs: string, st?: AddedStat): boolean {
+  const [ino, ctime, digest, size] = was.split(':')
+  if (digest === undefined || digest === '') return false
+  if (st !== undefined) {
+    if (size !== undefined && Number(size) !== st.size) return false
+    if (stampGrainMs(st.ctimeMs) === 0 && `${ino}:${ctime}` === identityOf(st)) return true
+  }
+  return digest === digestOf(abs)
 }
 
 /** `word`, an `addedAs`, with the rights the file had. */

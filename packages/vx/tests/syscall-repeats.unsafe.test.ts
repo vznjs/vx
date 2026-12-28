@@ -881,4 +881,45 @@ describe.skipIf(strace === null)('what vx asks the kernel once', () => {
     },
     TIMEOUT,
   )
+
+  it(
+    'a page of a folder an uncached step fills and a cached one stamps: an edit elsewhere looks at it few times',
+    async () => {
+      const root = await makeWorkspace({ dir, prefix: 'stamped-dist-', workspaceFile: false })
+      await writeFile(
+        path.join(root, '.vx/workspace.mjs'),
+        'export default { plugins: [], run: { rules: { exclusiveOutputs: false } } }',
+      )
+      const step = (command: string, more: string): string => `{ exec: { command: '${command}' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'], clean: false }, ${more} }`
+      const compile =
+        'mkdir -p dist rec; for f in a b; do cmp -s src/$f rec/$f || cp src/$f dist/; cp src/$f rec/; done'
+      const stamp = 'for f in dist/*; do grep -q banner $f || echo banner >> $f; done'
+      const proj = await addProject(root, 'p', {
+        config: `export default { tasks: {
+          js: ${step(compile, 'cache: false')},
+          ban: ${step(stamp, "dependsOn: ['js'], cache: true")},
+        } }\n`,
+        files: { 'src/a': 'a\n', 'src/b': 'b\n' },
+      })
+      await writeFile(path.join(root, '.gitignore'), 'dist\nrec\n.vx/cache\n')
+      gitInitCommit(root)
+      const script = `
+        process.chdir(${JSON.stringify(root)})
+        process.argv.splice(2, Infinity, 'run', 'ban', '--all')
+        await import('$SRC/bin.ts')
+      `
+      await trace(dir, script.replace("'run', 'ban', '--all'", "'lock'"))
+      await trace(dir, script)
+      await writeFile(path.join(proj, 'src/a'), 'a1\n')
+      await trace(dir, script)
+      await writeFile(path.join(proj, 'src/a'), 'a2\n')
+      const calls = on(await trace(dir, script), path.join(proj, 'dist/b'))
+      expect(await readFile(path.join(proj, 'dist/b'), 'utf8')).toBe('b\nbanner\n')
+      // It took 33, and two reads of the bytes, which its size or its date tells of. The save's one stays.
+      expect(calls.filter((c) => c === 'lstat').length).toBeLessThanOrEqual(19)
+      expect(calls.filter((c) => c === 'openat').length).toBeLessThanOrEqual(1)
+    },
+    TIMEOUT,
+  )
 })

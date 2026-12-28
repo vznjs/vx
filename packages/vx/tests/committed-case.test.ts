@@ -152,3 +152,41 @@ it('the files of a folder share the look at the folders above, until git lists m
   expect(committed(file(8))).toBe(false)
   expect(asked).toHaveBeenCalledTimes(6)
 })
+
+// After its command a step asks which pages of a shared `dist` are committed, from the workspace
+// root too: git then listed every file of the repository, in a run that had asked of one project.
+it('a file in a folder git was asked of needs no list of the whole repository', async () => {
+  const { mkdtemp, mkdir, realpath, rm, writeFile } = await import('node:fs/promises')
+  const os = await import('node:os')
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'vx-committed-asked-')))
+  const at = (rel: string) => path.join(root, rel)
+  const git = (cwd: string, ...args: string[]) =>
+    Bun.spawnSync(['git', '-c', 'user.email=a@b', '-c', 'user.name=a', ...args], {
+      cwd,
+      env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+    })
+  const spawns = spyOn(Bun, 'spawnSync')
+  try {
+    git(root, 'init', '-q')
+    for (const d of ['p/src', 'p/vendor', 'q']) await mkdir(at(d), { recursive: true })
+    for (const f of ['p/src/a', 'p/vendor/lib', 'q/b']) await writeFile(at(f), 'x')
+    git(at('p/vendor'), 'init', '-q')
+    git(at('p/vendor'), 'add', '.')
+    git(at('p/vendor'), 'commit', '-qm', 'sub')
+    git(root, 'add', '.')
+    const cache = new GitFilesCache()
+    cache.noteGitlinks(root, [at('p/vendor')])
+    cache.noteTracked([at('p')], [at('p/src/a'), at('p/vendor')])
+    const committed = cache.committedIn(root)
+    spawns.mockClear()
+    expect([committed(at('p/dist/x')), committed(at('p/src/a'))]).toEqual([false, true])
+    expect(spawns).toHaveBeenCalledTimes(0)
+    // CONTROL: one elsewhere, and one of a repository inside.
+    expect([committed(at('q/b')), committed(at('q/c'))]).toEqual([true, false])
+    expect(spawns).toHaveBeenCalledTimes(1)
+    expect(committed(at('p/vendor/lib'))).toBe(true)
+  } finally {
+    spawns.mockRestore()
+    await rm(root, { recursive: true, force: true })
+  }
+})
