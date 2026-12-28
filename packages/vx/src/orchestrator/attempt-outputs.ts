@@ -130,6 +130,7 @@ import {
   lastLaid,
   lastTheirs,
   lastTook,
+  tookAs,
   dropInto,
   noteInto,
   tookBack,
@@ -225,6 +226,7 @@ import {
   noteWholeSince,
   wholeSince,
 } from './kept-notes.js'
+import { hashArgsOf } from './execute-args.js'
 import { IndexWatch } from './index-watch.js'
 import { bracketLiteralHint } from './miss-save.js'
 import {
@@ -236,7 +238,9 @@ import {
   pageStaysGone,
   goneOutputs,
   goneSources,
+  inputFilesOf,
   inputGone,
+  stemOf,
   wipedFolders,
   asFirstSeen,
 } from './task-hash.js'
@@ -1594,15 +1598,17 @@ export class OutputGuard {
         added.set(f, was)
     }
     const took = this.tookFromAbove()
-    noteTook(run.workspaceRoot, node.id, took)
+    const byInode = new Map(
+      took.length > 0 ? [...added.keys()].map((f) => [this.look(f)?.ino, f]) : [],
+    )
+    const inoOf = (f: string): number | undefined =>
+      (this.stampedBefore?.get(f) ?? this.wsStampedBefore?.get(f))?.ino
+    noteTook(run.workspaceRoot, node.id, new Map(took.map((f) => [f, byInode.get(inoOf(f))])))
     // Its next run starts clean, and what it made of these is gone: only that step's command,
     // told that it is not done, writes them again. Not a step that made none of them.
     const taken = [...lastTook(run.workspaceRoot, node.id)]
     if (!this.policy.keepOutputs && taken.length > 0) {
       const names = globsHold(node.projectDir, run.workspaceRoot, node.config.outputs)
-      const inoOf = (f: string): number | undefined =>
-        (this.stampedBefore?.get(f) ?? this.wsStampedBefore?.get(f))?.ino
-      const inos = new Set([...added.keys()].map((f) => this.look(f)?.ino))
       for (const id of node.addsToOutputsOf ?? []) {
         const up = run.laterWriters?.node(id)
         if (up === undefined || up.config.cache === true || !keepsOutputs(up, run.cleanOutputs))
@@ -1611,14 +1617,9 @@ export class OutputGuard {
         const its = made === undefined ? taken : taken.filter((f) => made.has(f))
         if (its.length === 0) continue
         const all = [...(made ?? [])]
-        // A record nobody declared outlives that clean, and calls the pages left here done: only
-        // where one of these was renamed, none is left, or that step has a file of its own beside.
-        if (
-          its.some((f) => inoOf(f) !== undefined && inos.has(inoOf(f))) ||
-          all.every((f) => this.look(f) === undefined) ||
-          !all.every(names)
-        )
-          noteStartsClean(this.args, up, true, 'took')
+        // A record nobody declared outlives that clean, and calls the pages it took done: only where
+        // that step has a file of its own beside.
+        if (!all.every(names)) noteStartsClean(this.args, up, true, 'took')
       }
     }
     const first = !hasAdded(run.workspaceRoot, node.id)
@@ -2878,6 +2879,32 @@ export class OutputGuard {
   }
 
   /**
+   * What `w` made of a page that it removed (`x.js` renamed to `x.mjs`), where the uncached task
+   * above has not written that one again though its source is there: its tool's record, which nobody
+   * declared, calls it done, and nobody would make either again.
+   */
+  private async renamedBy(w: TaskNode): Promise<(abs: string) => boolean> {
+    const { run } = this.args
+    const took = tookAs(run.workspaceRoot, w.id)
+    if (took.size === 0) return () => false
+    // By name, up to the first dot. Undefined where a task above names no inputs: nothing tells.
+    let sources: Set<string> | undefined = new Set()
+    for (const id of w.addsToOutputsOf ?? []) {
+      const up = run.laterWriters?.node(id)
+      if (up === undefined || up.config.cache === true || !keepsOutputs(up, run.cleanOutputs))
+        continue
+      if (up.config.inputs === undefined) sources = undefined
+      if (sources === undefined) break
+      for (const f of await inputFilesOf(hashArgsOf({ ...this.args, node: up })))
+        sources.add(stemOf(f))
+    }
+    const kept = [...took].filter(([f]) => sources?.has(stemOf(f)) !== false)
+    const stems = new Set(kept.map(([f]) => stemOf(f)))
+    const named = new Set(kept.map(([, to]) => to))
+    return (abs) => named.has(abs) || stems.has(stemOf(abs))
+  }
+
+  /**
    * Before the first attempt: removes what tasks that run after this one
    * added to an upstream's outputs in an earlier run. The upstream is up to
    * date beside them, and a clean checkout would not hold them yet.
@@ -2902,6 +2929,7 @@ export class OutputGuard {
     const adders = [node, ...(run.overlapping?.get(node.id) ?? [])]
     for (const w of later) {
       if (keepsOutputs(w, run.cleanOutputs)) continue
+      const renamed = await this.renamedBy(w)
       // One a task between them keeps, and has no need to write: its tool's record
       // names it still.
       const between = adders
@@ -2916,6 +2944,7 @@ export class OutputGuard {
         )
       const stays = (abs: string): boolean =>
         fromAbove(abs) ||
+        renamed(abs) ||
         between.some((holds) => holds(abs)) ||
         (outside.includes(w) && nextCommit!(w.projectDir, abs))
       const left = ownLeftovers(
@@ -3007,6 +3036,7 @@ export class OutputGuard {
       !(await this.cutShort())
     )
       return
+    const renamed = await this.renamedBy(node)
     const asked = upstreamOwns(args)
     if (asked === undefined) return
     // Asked of each page several times, and nothing is written till they are cleared.
@@ -3122,7 +3152,7 @@ export class OutputGuard {
     const away = keepOutputs ? this.awayStays() : undefined
     const stays = (f: string): boolean =>
       (beside?.(f) === true || away?.(f) === true) && !named(f) && !noted.has(f)
-    const going = new Set(all.filter((f) => !owned(f) && !spared(f) && !stays(f)))
+    const going = new Set(all.filter((f) => !owned(f) && !spared(f) && !stays(f) && !renamed(f)))
     noteTakenFrom(args, [...going])
     if (tree !== undefined) {
       const rels = tree.files.filter((f) => going.has(f)).map((f) => relPosix(node.projectDir, f))

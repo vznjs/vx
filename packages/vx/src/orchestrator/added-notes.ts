@@ -114,8 +114,17 @@ const tookOf = (root: string, taskId: string): string => `${noteOf(root, taskId)
  * remove tells nothing. Till that task ran from nothing (`dropTook`).
  */
 export function lastTook(root: string, taskId: string): ReadonlySet<string> {
-  const took = filesOf(root, tookOf(root, taskId)).keys()
-  return new Set([...took].filter((f) => lstatOrAbsent(f) === undefined))
+  return new Set(tookAs(root, taskId).keys())
+}
+
+/** `lastTook`, each with the file it became where it was renamed, else `undefined`. */
+export function tookAs(root: string, taskId: string): ReadonlyMap<string, string | undefined> {
+  const took = [...filesOf(root, tookOf(root, taskId))]
+  return new Map(
+    took
+      .filter(([f]) => lstatOrAbsent(f) === undefined)
+      .map(([f, to]) => [f, to === '' ? undefined : path.join(root, to)]),
+  )
 }
 
 /** Of what `lastTook` told once: what lies there again. */
@@ -124,11 +133,18 @@ export function tookBack(root: string, taskId: string): ReadonlySet<string> {
   return new Set(took.filter((f) => lstatOrAbsent(f) !== undefined))
 }
 
-export function noteTook(root: string, taskId: string, files: readonly string[]): void {
-  const before = lastTook(root, taskId)
-  if (files.length === 0 && before.size === 0 && !existsSync(tookOf(root, taskId))) return
-  const took = new Set([...before, ...files])
-  writeFiles(root, tookOf(root, taskId), new Map([...took].map((f) => [f, ''])))
+export function noteTook(
+  root: string,
+  taskId: string,
+  files: ReadonlyMap<string, string | undefined>,
+): void {
+  const before = tookAs(root, taskId)
+  if (files.size === 0 && before.size === 0 && !existsSync(tookOf(root, taskId))) return
+  const took = [...before, ...files].map(([f, to]): [string, string] => [
+    f,
+    to === undefined ? '' : path.relative(root, to),
+  ])
+  writeFiles(root, tookOf(root, taskId), new Map(took))
 }
 
 /** A task above made all of its files anew: what `taskId` removed of them before tells nothing now. */
