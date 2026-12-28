@@ -236,6 +236,8 @@ export interface RunContext {
    * By task id, the dependants that add into that task's outputs.
    */
   overlapping?: ReadonlyMap<string, readonly TaskNode[]>
+  /** Whether a task of the run but `id` may write into `folder` (absolute) or below it. */
+  othersWriteInto?: (folder: string, id: string) => boolean
   /**
    * The later writers of what a task reads (`laterWritersOf`), in the run and
    * outside it, and what a task depends on (`tasksUnder`); set with `overlapping`.

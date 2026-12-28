@@ -34,7 +34,7 @@ import { LocalMemo, type RemoteHits, type StoreMemo } from '../memo/index.js'
 import { MAX_DECOMPRESSED_ARTIFACT_BYTES } from './zstd.js'
 import { foldKey } from './key-fold.js'
 import { behindLink, type LinkedHasher } from './linked-inputs.js'
-import { cutWindow } from './last-boot.js'
+import { cutWindow, lostBytes } from './last-boot.js'
 import { WalCheckpointer } from './checkpointer.js'
 import * as lookup from './lookup.js'
 import * as restoring from './restore.js'
@@ -138,17 +138,24 @@ function ownHasher(memo: TaskMemo): memo is LocalMemo {
 }
 
 /**
- * Whether a file written at `ctimeMs` may have lost its bytes to a stop of the
- * machine (`last-boot.ts`); undefined where none is known.
+ * Whether a file changed at `ctimeMs` lost bytes to a stop of the machine
+ * (`last-boot.ts`), and when vx first ran after it; undefined where none is
+ * known. A whole one is told apart: a tool whose record names it would not
+ * write it again.
  */
-export function doubtedSinceBoot(layer: CacheLayer): ((ctimeMs: number) => boolean) | undefined {
+export function doubtedSinceBoot(
+  layer: CacheLayer,
+): { lost(file: string, ctimeMs: number): boolean; bootMs: number } | undefined {
   const local = layer instanceof Cache ? layer : (layer as { local?: unknown }).local
   if (!(local instanceof Cache)) return undefined
   const ix = storeIndexOf(local)
   const cut = guard(ix, () => cutWindow(ix.db))
   if (cut === undefined) return undefined
   const [from, to] = cut
-  return (ctimeMs) => ctimeMs >= from && ctimeMs <= to
+  return {
+    lost: (file, ctimeMs) => ctimeMs >= from && ctimeMs <= to && lostBytes(file),
+    bootMs: to,
+  }
 }
 
 /**

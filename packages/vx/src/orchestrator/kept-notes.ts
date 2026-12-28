@@ -595,6 +595,16 @@ export function noteWhole(args: ExecuteArgs, hash: string): void {
   writeNote(file, [onSourceDisk(args.run.runStartedAtMs), hash, 'ended', endedNow(args)])
 }
 
+const bootOf = (args: ExecuteArgs): string => `${fileOf(args)}.boot`
+
+/** This task's files were read since the machine stopped, and none had lost its bytes. */
+export function noteWholeSince(args: ExecuteArgs, bootMs: number): void {
+  writeNote(bootOf(args), [bootMs])
+}
+
+export const wholeSince = (args: ExecuteArgs, bootMs: number): boolean =>
+  readNote(bootOf(args))[0] === bootMs
+
 const endOf = (args: ExecuteArgs): string => `${fileOf(args)}.end`
 
 /** When the last command here of a keeper others add to ended: what it left is older, what they add newer. */

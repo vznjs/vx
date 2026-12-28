@@ -506,11 +506,29 @@ export async function outputsWrittenSince(
       .filter((f) => since(lstatOrAbsent(f)?.birthtimeMs ?? 0))
       .map((f) => path.dirname(f)),
   )
+  const shared = sharedWith(args, files, folders)
   const lost = [...folders].some((d) => {
     const at = lstatOrAbsent(d)?.ctimeMs ?? 0
-    return since(at) && !grew.has(d) && !asLeft(d, at)
+    return since(at) && !grew.has(d) && !asLeft(d, at) && !shared(d)
   })
   return lost ? undefined : written
+}
+
+/** Whether another task writes into a folder of `files`, or left files there: that it moved tells nothing of them. */
+function sharedWith(
+  { node, run }: ExecuteArgs,
+  files: readonly string[],
+  folders: ReadonlySet<string>,
+): (folder: string) => boolean {
+  const own = new Set([...files, ...folders])
+  return (d) => {
+    if (run.othersWriteInto?.(d, node.id) === true) return true
+    try {
+      return readdirSync(d).some((n) => !own.has(path.join(d, n)))
+    } catch {
+      return false
+    }
+  }
 }
 
 /** The folders `files` lie in, below the project's and the workspace's. */
@@ -533,7 +551,12 @@ export async function outputsMovedSince(
   const files = await outputsListed(args, outputs, wsOutputs)
   if (files === undefined || files.length === 0) return true
   // One removed moves the change time of its folder.
-  const at = [...files, ...foldersOf(args, files)]
+  const folders = foldersOf(args, files)
+  const { outputsAddedToBy = [], addsToOutputsOf = [] } = args.node
+  // Of steps that fill one folder on purpose, notes tell whose page each is.
+  const joined = outputsAddedToBy.length + addsToOutputsOf.length > 0
+  const shared = sharedWith(args, files, folders)
+  const at = [...files, ...[...folders].filter((d) => joined || !shared(d))]
   // On a disk that keeps whole seconds, one of that very second may be later.
   const before = (ctimeMs: number): boolean =>
     ctimeMs < sinceMs || (ctimeMs === sinceMs && ctimeMs % 1000 !== 0)
