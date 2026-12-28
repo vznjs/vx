@@ -17,6 +17,7 @@ import {
   touch,
 } from './helpers/recorded-steps.js'
 import { vx } from './helpers/vx.js'
+import { gitIn } from './helpers/workspace.js'
 
 removeEach()
 
@@ -508,6 +509,53 @@ it(
     await lib('x', 'x1')
     await build('types')
     expect(dist()).toEqual(all)
+  },
+  TIMEOUT,
+)
+
+it.each([
+  ['two steps', false],
+  ['a cached copy behind', true],
+])(
+  "nor does a hit from a colleague's build, where dist is older than vx's notes (%s)",
+  async (_, behind) => {
+    const pub = step(
+      'pub',
+      'mkdir -p dist; cp src/page dist/a',
+      "'src/page'",
+      "dependsOn: ['types'], cache: true",
+    )
+    const last = behind ? 'pub' : 'types'
+    await start(`${recorded}, ${types()}${behind ? `, ${pub}` : ''}`)
+    await src('page', 'p')
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\ndist\n.rec*\n')
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'lib')
+    await build(last)
+    await rm(path.join(root, '.vx/cache'), { recursive: true })
+    // Both checkouts read one store.
+    const env = { VX_CACHE_DIR: undefined, XDG_CACHE_HOME: `${root}-home` }
+    const run = async (at: string): Promise<string> => {
+      const r = await vx(at, ['run', `packages/app#${last}`], { env })
+      expect(r.code, r.text).toBe(0)
+      return r.text
+    }
+    const clone = `${root}-clone`
+    try {
+      await run(root)
+      gitIn(root)('clone', '-q', root, clone)
+      await writeFile(path.join(clone, 'packages/app/lib/x'), 'x1\n')
+      await run(clone)
+      await lib('x', 'x1')
+      expect(await run(root)).toContain('↓')
+      const pages = behind ? ['a', ...all] : all
+      expect(dist()).toEqual(pages)
+      await run(root)
+      expect(dist()).toEqual(pages)
+      expect(holds('x.d')).toBe('x1')
+    } finally {
+      for (const d of [clone, `${root}-home`]) await rm(d, { recursive: true, force: true })
+    }
   },
   TIMEOUT,
 )

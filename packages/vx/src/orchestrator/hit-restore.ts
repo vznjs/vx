@@ -605,9 +605,13 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         // run that saved none.
         const once = beside === undefined ? undefined : entriesHold(args, node, false)
         const left = beside === undefined ? undefined : lastOwnFiles(args)
+        // Of files that lay there before any note, that run could not tell its own from that step's.
+        const doubted = beside === undefined ? undefined : doubtedOwn(args)
         let theirs = (abs: string): boolean =>
           outside.some((holds) => holds(abs)) ||
-          (beside?.(abs) === true && once?.(abs) !== true && left?.has(abs) !== true)
+          (beside?.(abs) === true &&
+            once?.(abs) !== true &&
+            (left?.has(abs) !== true || doubted?.has(abs) === true))
         const poppedTo = (root: string, rels: readonly string[]): void => {
           const pages = pagesOfPopped(
             args,
@@ -1418,10 +1422,11 @@ export function wholeAdders(args: ExecuteArgs, gone: readonly string[]): Readonl
   if (steps.length === 0) return new Set()
   const root = args.run.workspaceRoot
   const own = keptAsOwn(args, args.node)
-  const saved = entriesHold(args, args.node, false)
   const made = lastMade(root, args.node.id)?.made
   const others = args.run.overlapping?.get(args.node.id) ?? []
-  let named: ReadonlySet<string> | undefined
+  let entryPages: ReadonlySet<string> | undefined
+  // An entry of a cached step names it.
+  const saved = (f: string): boolean => (entryPages ??= inEntries(args, cachedBeside(args))).has(f)
   const whole = steps.filter((a) => {
     // Its notes tell of an older run, or not of all it made.
     if (ranElsewhere(root, a.id)) return false
@@ -1437,8 +1442,7 @@ export function wholeAdders(args: ExecuteArgs, gone: readonly string[]): Readonl
     // Stopped, or with no word on all it made: only what is surely another's is none of its.
     const untold = !entries && !(hasAdded(root, a.id) && allNamed(root, a.id))
     if (last === undefined ? untold : last.running) {
-      named ??= inEntries(args, cachedBeside(args))
-      return gone.every((f) => !added.has(f) && (!names(f) || theirs.has(f) || named!.has(f)))
+      return gone.every((f) => !added.has(f) && (!names(f) || theirs.has(f) || saved(f)))
     }
     const known = (f: string): boolean =>
       own(f) || made?.has(f) === true || others.some((o) => o !== a && keptAsOwn(args, o)(f))
@@ -1447,7 +1451,9 @@ export function wholeAdders(args: ExecuteArgs, gone: readonly string[]): Readonl
     const notes = notesOf(args, a)
     const held = entries ? entriesHold(args, a, false) : undefined
     const its = (f: string): boolean => held?.(f) === true || notes.some((n) => n.has(f))
-    return (entries || notes.some((n) => n.size > 0)) && !gone.some(its)
+    // Its first run may have written none, and found its pages there in doubt.
+    const some = entries || notes.some((n) => n.size > 0) || (last?.unknown.size ?? 0) > 0
+    return some && !gone.some(its)
   })
   return new Set(whole.map((a) => a.id))
 }
