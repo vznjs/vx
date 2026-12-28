@@ -1438,10 +1438,38 @@ export class OutputGuard {
     const over = new Set(wrote.filter(theirs))
     // A later task's hard link to a page changes with that one: nobody wrote into it.
     const own = new Set(wrote.filter((f) => !over.has(f)).map((f) => this.look(f)?.ino))
-    this.over = new Set([...over].filter((f) => !own.has(this.look(f)?.ino)))
+    const into = [...over].filter((f) => !own.has(this.look(f)?.ino))
+    if (into.length === 0) return
+    // Nor is one nobody would make again for its next run to take away.
+    const once = await this.madeOnce()
+    // One it made now of a page it removed (moved up) is its own, whoever wrote into the last one.
+    const gone = this.goneSince()
+    const took = gone.length > 0 ? this.tookFromAbove(gone, await sourcesAbove(args, node)) : []
+    const sizeOf = (f: string): number | undefined =>
+      (this.stampedBefore?.get(f) ?? this.wsStampedBefore?.get(f))?.size
+    const moved = new Set(
+      [...this.madeOf(took, into).of].flatMap(([page, to]) =>
+        to.filter((f) => this.look(f)?.size === sizeOf(page)),
+      ),
+    )
+    this.over = new Set(into.filter((f) => !once(f) && !moved.has(f)))
     if (this.over.size === 0) return
     noteOverNow(args, this.over)
     noteOver(run.workspaceRoot, node.id, 'new')
+  }
+
+  /** The pages these tasks, by default the later ones, made of ones they removed: nobody makes them again. */
+  private async madeOnce(
+    tasks: readonly TaskNode[] = this.args.run.overlapping?.get(this.args.node.id) ?? [],
+  ): Promise<(abs: string) => boolean> {
+    const { node } = this.args
+    const made = await Promise.all(tasks.map((a) => madeOfTaken(this.args, a, a.id !== node.id)))
+    return (abs) => made.some((of) => of(abs))
+  }
+
+  private andAbove(): TaskNode[] {
+    const { run, node } = this.args
+    return [node, ...(node.addsToOutputsOf ?? []).flatMap((id) => run.laterWriters?.node(id) ?? [])]
   }
 
   private wroteInto(page: string): string {
@@ -2973,8 +3001,10 @@ export class OutputGuard {
     const { node, run } = args
     const keeper = this.policy.keepOutputs && node.config.cache === true
     const away = keeper ? heldByAwayAdders(args) : undefined
-    const later =
+    const added =
       this.wroteOver === 'known' || this.owesClean ? addedLater(args, undefined, true) : undefined
+    const once = added === undefined ? undefined : await this.madeOnce()
+    const later = added && ((f: string): boolean => added(f) && once?.(f) !== true)
     if (away === undefined && later === undefined) return
     const own = keptAsOwn(args, node)
     const awayStays = keeper ? this.awayStays() : undefined
@@ -3043,9 +3073,12 @@ export class OutputGuard {
       return above.held.has(abs) || above.kept(abs)
     }
     const adders = [node, ...(run.overlapping?.get(node.id) ?? [])]
+    // Of any of them: one after it may have written into such a page (a banner) and hold it as its own.
+    const once = await this.madeOnce([...this.andAbove(), ...later])
     for (const w of later) {
       if (keepsOutputs(w, run.cleanOutputs)) continue
-      const renamed = await madeOfTaken(this.args, w)
+      const its = await madeOfTaken(this.args, w)
+      const renamed = (f: string): boolean => its(f) || once(f)
       // One a task between them keeps, and has no need to write: its tool's record
       // names it still.
       const between = adders
@@ -3152,7 +3185,7 @@ export class OutputGuard {
       !(await this.cutShort())
     )
       return
-    const renamed = await madeOfTaken(this.args, node)
+    const renamed = await this.madeOnce(this.andAbove())
     const asked = upstreamOwns(args)
     if (asked === undefined) return
     // Asked of each page several times, and nothing is written till they are cleared.

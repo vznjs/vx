@@ -3132,12 +3132,17 @@ export async function sourcesAbove(
  * What `w` made of a page that it removed (`x.js` renamed to `x.mjs`), where the uncached task
  * above has not written that one again: its tool's record, which nobody declared, calls it done,
  * and nobody would make either again. Not where the page's source, by its name, is gone.
+ * `exact`: only what was noted as made, not each file with the page's name (another task's then).
  */
-export async function renamedBy(args: ExecuteArgs, w: TaskNode): Promise<(abs: string) => boolean> {
+export async function renamedBy(
+  args: ExecuteArgs,
+  w: TaskNode,
+  exact = false,
+): Promise<(abs: string) => boolean> {
   const taken = await takenBy(args, w)
   if (taken.size === 0) return () => false
   const kept = [...taken].filter(([, { stays }]) => stays)
-  const stems = new Set(kept.map(([f]) => stemOf(f)))
+  const stems = new Set(exact ? [] : kept.map(([f]) => stemOf(f)))
   const named = new Set(kept.flatMap(([, { to }]) => to))
   if (kept.length > 0) for (const f of lastJoined(args.run.workspaceRoot, w.id)) named.add(f)
   return (abs) => named.has(abs) || stems.has(stemOf(abs))
@@ -3152,8 +3157,9 @@ const lastEnd = (f: string): string => path.extname(f).slice(1)
 export async function madeOfTaken(
   args: ExecuteArgs,
   w: TaskNode,
+  exact = false,
 ): Promise<(abs: string) => boolean> {
-  const renamed = await renamedBy(args, w)
+  const renamed = await renamedBy(args, w, exact)
   /** By name without ends, the last ends of the pages. */
   const pages = new Map<string, Set<string>>()
   for (const a of args.run.overlapping?.get(w.id) ?? [])

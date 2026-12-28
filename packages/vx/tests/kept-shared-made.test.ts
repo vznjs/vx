@@ -180,3 +180,56 @@ it.each([
   },
   TIMEOUT,
 )
+
+it.each(['cache: false', 'cache: true'])(
+  'pages moved behind a step that writes each page it finds anew stay (%s)',
+  async (cache) => {
+    const each = (glob: string, command: string): string =>
+      `for f in ${glob}; do [ ! -f $f ] || { ${command}; }; done`
+    const min = step(
+      'min',
+      each('dist/* dist/in/*', 'cp $f .m; cat .m > $f'),
+      '',
+      `dependsOn: ['js'], ${cache}`,
+    )
+    await start(
+      `${step('js', BY('.r/').replaceAll('dist', 'dist/in'), "'lib/**'", 'cache: false')},
+       ${cache === 'cache: true' ? min : min.replace(', clean: false', '')},
+       ${last(each('dist/in/*', 'mv $f dist/'), 'min')}`,
+    )
+    for (let i = 0; i < 6; i++) {
+      if (i === 3) await lib('x', 'x1')
+      await build('last')
+      expect(dist().filter((f) => f !== 'in')).toEqual(['x', 'y'])
+    }
+    expect(holds('x')).toBe('x1')
+  },
+  TIMEOUT,
+)
+
+it.each(['', ', clean: false'])(
+  'moved pages stay after an edit where a cached step behind writes into them (%p)',
+  async (clean) => {
+    const move = 'for f in dist/in/*; do [ ! -e $f ] || mv $f dist/; done'
+    const banner = 'for f in dist/*; do [ ! -f $f ] || grep -q banner $f || echo banner >> $f; done'
+    await start(
+      `${step('js', BY('.r/').replaceAll('dist', 'dist/in'), "'lib/**'", 'cache: false')},
+       ${last(move, 'js')},
+       ${step('ban', banner, "'package.json'", "dependsOn: ['last'], cache: true").replace(', clean: false', clean)}`,
+    )
+    for (const x of ['x1', 'x2', 'x3']) {
+      for (let i = 0; i < 2; i++) {
+        await build('ban')
+        expect(dist().filter((f) => f !== 'in')).toEqual(['x', 'y'])
+      }
+      await lib('x', x)
+    }
+    await rm(path.join(app, 'lib/y'))
+    await build('ban')
+    await build('ban')
+    // A step that keeps its outputs keeps an old one's page too, as before.
+    if (clean === '') expect(dist()).not.toContain('y')
+    expect(holds('x')).toStartWith('x3')
+  },
+  TIMEOUT,
+)
