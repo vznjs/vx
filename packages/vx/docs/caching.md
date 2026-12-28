@@ -1731,8 +1731,9 @@ The other way round too: a file one task made while it did both, as on another
 branch, is in doubt once the later task is back.
 
 What an uncached task after it with `clean: false` made stays too, whether
-this one runs or hits (`bun build` cached, `tsc` for types not): its tool may
-write only what changed. This one's entry leaves those files out.
+this one runs, starts clean or hits (`bun build` cached, `tsc` for types not):
+its tool may write only what changed. This one's entry leaves those files out.
+A new name for that task keeps them, while its command is the same.
 
 A page an uncached upstream with `clean: false` made stays, also once this
 task wrote into it: that tool may never write it again. Back at an earlier

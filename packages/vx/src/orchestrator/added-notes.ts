@@ -1,7 +1,15 @@
 // Which files the last run of a task left in outputs it shares with the tasks
 // before it: a run that saved no entry has no other list of them.
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import path from 'node:path'
 import { lstatOrAbsent, xxh3hex } from '../util/index.js'
 import { stampGrainMs } from '../memo/index.js'
@@ -472,7 +480,61 @@ export function noteAlone(root: string, taskId: string, command: string): void {
   const note = aloneOf(root, taskId)
   const by = xxh3hex(command)
   const was = readAlone(note)
-  if (was !== by && was !== 'several') writeNote(note, [was === undefined ? by : 'several'])
+  const now = was === undefined || was === by ? by : `several ${by}`
+  if (was !== now) writeNote(note, [now])
+}
+
+/** A hash of the command an uncached task that keeps its outputs ran last here. */
+const lastCommand = (root: string, taskId: string): string | undefined =>
+  readAlone(aloneOf(root, taskId))?.replace('several ', '') ?? lastMade(root, taskId)?.by
+
+/**
+ * Of the tasks that add to each keeper's outputs: one that never ran here takes over the notes of
+ * one that is out of the config, was in its place and ran its very command (a renamed task). Its
+ * tool, up to date, writes nothing, so no run of its own would tell whose the pages are.
+ */
+export function followRenames(
+  run: object,
+  root: string,
+  adders: ReadonlyMap<string, readonly (Adder & { readonly command: string | undefined })[]>,
+): void {
+  if (!anyNote(run, root, '.adders')) return
+  const moved = new Map<string, string>()
+  for (const [keeper, here] of adders) {
+    const noted = addersNoted(root, keeper)
+    const away = noted.filter((a) => !here.some((n) => n.id === a.id))
+    for (const was of away) {
+      const same = (n: (typeof here)[number]): boolean =>
+        n.command !== undefined &&
+        n.projectDir === was.projectDir &&
+        lastCommand(root, was.id) === xxh3hex(n.command) &&
+        !hasAdded(root, n.id)
+      const fits = moved.has(was.id)
+        ? here.filter((n) => n.id === moved.get(was.id))
+        : here.filter(same)
+      if (fits.length !== 1) continue
+      const [now] = fits
+      if (!moved.has(was.id)) moveNotes(root, was.id, now!.id)
+      moved.set(was.id, now!.id)
+      const rows = addersNoted(root, keeper)
+        .filter((a) => a.id !== was.id && a.id !== now!.id)
+        .concat(now!)
+      writeNote(addersOf(root, keeper), [
+        JSON.stringify(rows.map((a) => [a.id, path.relative(root, a.projectDir)])),
+      ])
+    }
+  }
+}
+
+function moveNotes(root: string, from: string, to: string): void {
+  const [was, now] = [noteOf(root, from), noteOf(root, to)]
+  try {
+    for (const f of readdirSync(path.dirname(was)))
+      if (path.parse(f).name === path.basename(was))
+        renameSync(path.join(path.dirname(was), f), `${now}${path.extname(f)}`)
+  } catch {
+    // A tree vx cannot write: as `writeNote`.
+  }
 }
 
 /** Whose command did till now; asked once: what is noted from then on tells more. */

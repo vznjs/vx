@@ -859,12 +859,13 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
               keep,
             })
       }
-      if (staleRels.length + staleDirs.length + staleWsRels.length + staleWsDirs.length > 0)
-        tookFiles(args)
-      noteTakenFrom(args, [
+      const gone = [
         ...staleRels.map((r) => path.join(node.projectDir, r)),
         ...staleWsRels.map((r) => path.join(args.run.workspaceRoot, r)),
-      ])
+      ]
+      if (staleRels.length + staleDirs.length + staleWsRels.length + staleWsDirs.length > 0)
+        tookFiles(args, wholeAdders(args, gone))
+      noteTakenFrom(args, gone)
       if (staleRels.length > 0 || staleDirs.length > 0) {
         await cleanOutputPaths({
           projectDir: node.projectDir,
@@ -1359,15 +1360,36 @@ export function keptAbove(args: ExecuteArgs, above: ReadonlySet<string>): (abs: 
  * nobody else removes it. Undefined with no such file.
  */
 export function keptBeside(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
-  const { node, run } = args
-  const notes = (run.overlapping?.get(node.id) ?? [])
-    .filter((a) => a.config.cache !== true && keepsOutputs(a, run.cleanOutputs))
-    .flatMap((a) => [
-      lastAdded(run.workspaceRoot, a.id),
-      lastMade(run.workspaceRoot, a.id)?.made ?? new Set<string>(),
-    ])
+  const notes = uncachedAdders(args)
+    .flatMap((a) => notesOf(args, a))
     .filter((n) => n.size > 0)
   return notes.length === 0 ? undefined : (abs) => notes.some((n) => n.has(abs))
+}
+
+const uncachedAdders = ({ node, run }: ExecuteArgs): TaskNode[] =>
+  (run.overlapping?.get(node.id) ?? []).filter(
+    (a) => a.config.cache !== true && keepsOutputs(a, run.cleanOutputs),
+  )
+
+const notesOf = (
+  { run }: ExecuteArgs,
+  a: TaskNode,
+): { has: (f: string) => boolean; size: number }[] => [
+  lastAdded(run.workspaceRoot, a.id),
+  lastMade(run.workspaceRoot, a.id)?.made ?? new Set<string>(),
+]
+
+/** Of those, the ones that made none of `gone`: told to start clean, they would lose what is left. */
+export function wholeAdders(args: ExecuteArgs, gone: readonly string[]): ReadonlySet<string> {
+  const whole = uncachedAdders(args).filter((a) => {
+    const root = args.run.workspaceRoot
+    // Its notes tell of an older run, or not of all it made.
+    if (ranElsewhere(root, a.id)) return false
+    if (lastMade(root, a.id) === undefined && !allNamed(root, a.id)) return false
+    const notes = notesOf(args, a)
+    return notes.some((n) => n.size > 0) && !gone.some((f) => notes.some((n) => n.has(f)))
+  })
+  return new Set(whole.map((a) => a.id))
 }
 
 /** Whether an uncached keeper made a file, by its note of all it made; with none, by its globs. */
@@ -1677,6 +1699,7 @@ export function keptAsOwn(args: ExecuteArgs, task: TaskNode): (abs: string) => b
  */
 export function noteTakenFrom(args: ExecuteArgs, files: readonly string[]): void {
   if (files.length === 0) return
+  const whole = wholeAdders(args, files)
   const { workspaceRoot, overlapping } = args.run
   const away = awayAdders(args).map((a) => asNode(args, a))
   for (const w of [...(overlapping?.get(args.node.id) ?? []), ...away]) {
@@ -1687,7 +1710,8 @@ export function noteTakenFrom(args: ExecuteArgs, files: readonly string[]): void
       added.has(f) ||
       unknown?.files.some(([rel]) => path.join(workspaceRoot, rel) === f) === true ||
       named(f)
-    if (unknown === undefined || files.some(lost)) noteTaken(workspaceRoot, w.id)
+    if ((unknown === undefined && !whole.has(w.id)) || files.some(lost))
+      noteTaken(workspaceRoot, w.id)
   }
 }
 
@@ -2339,7 +2363,7 @@ function strays(
       if (!upstream(abs) || (left?.(abs) === true && added(abs))) return true
       if (!gone(abs)) return false
       // The dependant's too, where both write one path: its tool starts anew.
-      tookFiles(args)
+      tookFiles(args, wholeAdders(args, [abs]))
       noteTakenFrom(args, [abs])
       return true
     })

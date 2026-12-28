@@ -721,12 +721,14 @@ const takenOf = (root: string, taskId: string): string => `${noteOf(root, taskId
 const takenBefore = new WeakMap<ExecuteArgs, boolean>()
 
 /** By run: the tasks whose clean or restore took files away, a dependant's additions among them. */
-const tookOf = new WeakMap<object, Set<string>>()
+const tookOf = new WeakMap<object, Map<string, ReadonlySet<string>>>()
 
-export function tookFiles(args: ExecuteArgs): void {
-  const took = tookOf.get(args.run)
-  if (took === undefined) tookOf.set(args.run, new Set([args.node.id]))
-  else took.add(args.node.id)
+/** `whole`: the dependants that lost none. */
+export function tookFiles(args: ExecuteArgs, whole: ReadonlySet<string> = new Set()): void {
+  const took = tookOf.get(args.run) ?? new Map<string, ReadonlySet<string>>()
+  tookOf.set(args.run, took)
+  const { id } = args.node
+  took.set(id, new Set([...whole].filter((d) => took.get(id)?.has(d) !== false)))
 }
 
 /** For the next run of a task that lost files to one before it. */
@@ -739,7 +741,7 @@ export function additionsTaken(args: ExecuteArgs): boolean {
   const above = args.node.addsToOutputsOf ?? []
   if (above.length === 0) return false
   const took = tookOf.get(args.run)
-  if (took !== undefined && above.some((id) => took.has(id))) return true
+  if (above.some((id) => took?.get(id)?.has(args.node.id) === false)) return true
   let before = takenBefore.get(args)
   if (before === undefined)
     takenBefore.set(args, (before = existsSync(takenOf(args.run.workspaceRoot, args.node.id))))
