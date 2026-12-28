@@ -28,9 +28,10 @@ export default defineProject({
       dependsOn: ['install'],
       exec: {
         command: 'bun src/cli.ts',
-        // One CI shard (conformance.yml) takes about 90 s. The whole suite
+        // A vx CI shard (conformance.yml) now takes about 5 min, and ran past
+        // 5m twice on 12-28; the job itself stops at 8 min. The whole suite
         // in one run takes ~2 h of CPU: run it sharded, or `bun src/cli.ts`.
-        timeout: '5m',
+        timeout: '7m',
         env: { define: NO_TRANSPILER_CACHE },
       },
       inputs: { files: SUITE },

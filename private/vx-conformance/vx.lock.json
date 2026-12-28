@@ -17,7 +17,7 @@
       ],
       "exec": {
         "command": "bun src/cli.ts",
-        "timeout": "5m",
+        "timeout": "7m",
         "env": {
           "define": {
             "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0"
