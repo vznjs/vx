@@ -251,6 +251,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'vx-lockfile/link-to-workspace',
     'vx-lockfile/linked-dirs',
     'vx-lockfile/npm-nested-workspace',
+    'vx-lockfile/npm-workspace-dir-same-name',
     'vx-lockfile/outside-dir-dep',
     'vx-lockfile/overrides-precise',
     'vx-lockfile/root-workspace-dep',
