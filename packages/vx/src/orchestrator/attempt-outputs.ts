@@ -1641,9 +1641,10 @@ export class OutputGuard {
       )
         added.set(f, was)
     }
-    const took = this.tookFromAbove()
+    const gone = this.goneSince()
+    const sources = gone.length > 0 ? await sourcesAbove(this.args, node) : undefined
+    const took = this.tookFromAbove(gone, sources)
     const made = took.length > 0 ? this.madeOf(took, [...added.keys()].filter(wrote)) : undefined
-    const sources = took.length > 0 ? await sourcesAbove(this.args, node) : undefined
     const takenAs = (f: string): Took => ({
       to: made?.of.get(f) ?? [],
       sourced: sources?.has(stemOf(f)) === true,
@@ -1874,24 +1875,40 @@ export class OutputGuard {
     return { of: made, rest }
   }
 
-  /** What a task above that keeps its outputs made, and this command removed. */
-  private tookFromAbove(): string[] {
-    const { run, node } = this.args
+  private goneSince(): string[] {
     const found = [...(this.stampedBefore?.keys() ?? []), ...(this.wsStampedBefore?.keys() ?? [])]
-    const gone = found.filter((f) => this.look(f) === undefined)
+    return found.filter((f) => this.look(f) === undefined)
+  }
+
+  /**
+   * Which of the files `gone` since the command began a task above made. Of one that clears its
+   * own, only those named like a `source` still there: it makes them of the pages it finds.
+   */
+  private tookFromAbove(gone: string[], sources: ReadonlySet<string> | undefined): string[] {
+    const { run, node } = this.args
     if (gone.length === 0) return gone
+    const root = run.workspaceRoot
     const made = (node.addsToOutputsOf ?? []).flatMap((id) => {
       const up = run.laterWriters?.node(id)
       if (up === undefined) return []
       // What that one made of pages it took itself: moved up by it, then renamed here.
       const taken = [...tookOfUncached(this.args, up).values()]
-      const joined = taken.length > 0 ? lastJoined(run.workspaceRoot, id) : []
+      const joined = taken.length > 0 ? lastJoined(root, id) : []
       const moved = new Set([...taken.flatMap(({ to }) => to), ...joined])
       const its = (f: string): boolean => moved.has(f)
-      // Heeded only once that one is cached no longer (`tookOfUncached`).
-      if (up.config.cache === true)
-        return keepsOutputs(up, run.cleanOutputs) ? [its, entriesHold(this.args, up, false)] : [its]
-      const [laid, last] = [lastLaid(run.workspaceRoot, id), lastMade(run.workspaceRoot, id)?.made]
+      const keeps = keepsOutputs(up, run.cleanOutputs)
+      // Of a cached one heeded only once it is cached no longer (`tookOfUncached`).
+      const held = up.config.cache === true ? entriesHold(this.args, up, false) : undefined
+      if (keeps && held !== undefined) return [its, held]
+      if (!keeps) {
+        const added = held === undefined ? lastAdded(root, id) : undefined
+        return [
+          its,
+          (f: string): boolean =>
+            sources?.has(stemOf(f)) !== false && (held?.(f) ?? added?.has(f)) === true,
+        ]
+      }
+      const [laid, last] = [lastLaid(root, id), lastMade(root, id)?.made]
       return [its, (f: string): boolean => laid.has(f) || last?.has(f) === true]
     })
     return gone.filter((f) => made.some((holds) => holds(f)))

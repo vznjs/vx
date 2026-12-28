@@ -391,7 +391,7 @@
   "kept-shared-banner.test.ts": 50000,
   "kept-shared-lost.test.ts": 54500,
   "kept-stopped-recorded.test.ts": 53500,
-  "kept-shared-made.test.ts": 18500,
+  "kept-shared-made.test.ts": 27000,
   "kept-shared-moved.test.ts": 46000,
   "kept-shared-away.test.ts": 38400,
   "kept-shared-renamed.test.ts": 37000,

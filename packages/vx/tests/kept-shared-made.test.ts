@@ -149,3 +149,34 @@ it.each([
   },
   TIMEOUT,
 )
+
+it.each([
+  ['a hash', 'cache: false', 'mv $f $f-1a', ['x.min.d-1a', 'y.min.d-1a']],
+  ['a hash', 'cache: true', 'mv $f $f-1a', ['x.min.d-1a', 'y.min.d-1a']],
+  ['one bundle', 'cache: false', 'cat $f >> dist/all; rm $f', ['all']],
+])(
+  'minified pages a last step gives %s stay, the plain ones removed before (%s)',
+  async (to, cache, does, pages) => {
+    const each = (glob: string, command: string): string =>
+      `for f in dist/${glob}; do [ ! -e $f ] || { ${command}; }; done`
+    const min = step(
+      'min',
+      each('?.d', 'cp $f ${f%.d}.min.d'),
+      '',
+      `dependsOn: ['types'], ${cache}`,
+    )
+    const plain = step('plain', each('?.d', 'rm $f'), '', "dependsOn: ['min'], cache: false")
+    await start(
+      `${step('types', `mkdir -p dist; ${TYPES}`, "'lib/**'", 'cache: false')},
+       ${cache === 'cache: true' ? min : min.replace(', clean: false', '')},
+       ${plain}, ${last(each('*.min.d', does), 'plain')}`,
+    )
+    for (let i = 0; i < 4; i++) {
+      if (i === 2) await lib('x', 'x1')
+      await build('last')
+      expect(dist()).toEqual(pages)
+    }
+    if (to === 'a hash') expect(holds('x.min.d-1a')).toBe('x1')
+  },
+  TIMEOUT,
+)

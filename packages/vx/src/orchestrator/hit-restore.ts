@@ -3101,8 +3101,11 @@ export function tookOfUncached(
   const above = addsToOutputsOf.flatMap((up) => run.laterWriters?.node(up) ?? [])
   const keepers = above.filter((up) => keepsOutputs(up, run.cleanOutputs))
   if (keepers.every((up) => up.config.cache === true)) return new Map()
+  // One behind an uncached one works on the pages that one wrote now: its next entry lacks others.
+  const uncached = keepers.filter((up) => up.config.cache !== true).map((up) => up.id)
   const cached = keepers
     .filter((up) => up.config.cache === true)
+    .filter((up) => !uncached.some((u) => up.addsToOutputsOf?.includes(u)))
     .map((up) => entriesHold(args, up, false))
   return new Map([...took].filter(([f]) => !cached.some((holds) => holds(f))))
 }
