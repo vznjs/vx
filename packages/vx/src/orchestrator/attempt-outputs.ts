@@ -1058,6 +1058,8 @@ export class OutputGuard {
       const beside = keeps ? keptBeside(this.args) : undefined
       if (beside === undefined) return undefined
       const left = lastOwnFiles(this.args)
+      // Of files that lay there before any note, that run could not tell its own from that step's.
+      const doubted = doubtedOwn(this.args)
       const pre = attempt > 1 ? preRunOf(this.args, node.id) : undefined
       return {
         named: () => false,
@@ -1065,7 +1067,7 @@ export class OutputGuard {
         page: (f) =>
           beside(f) &&
           !own(f) &&
-          left?.has(f) !== true &&
+          (left?.has(f) !== true || doubted.has(f)) &&
           (pre === undefined || liesAs(f, pre.get(f))),
         uncached: true,
       }
