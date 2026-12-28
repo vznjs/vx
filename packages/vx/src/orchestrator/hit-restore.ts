@@ -92,7 +92,8 @@ import {
   laidLast,
   dropInto,
   lastInto,
-  lastTook,
+  tookAs,
+  type Took,
   lastStamped,
   noteStamped,
   lastOldPages,
@@ -140,6 +141,8 @@ import {
   heldStat,
   keepsOutputs,
   asFirstSeen,
+  inputFilesOf,
+  stemOf,
 } from './task-hash.js'
 import { taskPolicy } from './task-policy.js'
 import { expandGroupUpstream } from './upstream.js'
@@ -595,6 +598,15 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         wsOutputs.length > 0 ? 'workspace' : 'project',
       ) ?? (() => {})
     try {
+      // Beside a step that keeps its folder, what a later one made of a page it took.
+      const overlapping = args.run.overlapping?.get(node.id) ?? []
+      const stayed =
+        overlapping.length > 0 && taskPolicy(args).keepOutputs
+          ? await Promise.all([node, ...overlapping].map((a) => renamedBy(args, a)))
+          : []
+      const itsOwn = stayed.length > 0 ? entriesHold(args, node, false) : undefined
+      const renamed = (abs: string): boolean =>
+        stayed.some((is) => is(abs)) && itsOwn?.(abs) !== true
       if (!additive) {
         // A file of a dependant that is not in this run stays: nothing here lays
         // it again, and a committed record that names it stays too.
@@ -614,6 +626,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         let theirs = (abs: string): boolean =>
           outside.some((holds) => holds(abs)) ||
           away?.(abs) === true ||
+          renamed(abs) ||
           (beside?.(abs) === true &&
             once?.(abs) !== true &&
             (left?.has(abs) !== true || doubted?.has(abs) === true))
@@ -722,8 +735,12 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         }
         // One file with the entry's own, on a Mac's disk: cleared, it took that along.
         leftovers = {
-          rels: noTwins(node.projectDir, leftovers.rels, heldRels),
-          wsRels: noTwins(args.run.workspaceRoot, leftovers.wsRels, heldWsRels),
+          rels: noTwins(node.projectDir, leftovers.rels, heldRels).filter(
+            (r) => !renamed(path.join(node.projectDir, r)),
+          ),
+          wsRels: noTwins(args.run.workspaceRoot, leftovers.wsRels, heldWsRels).filter(
+            (r) => !renamed(path.join(args.run.workspaceRoot, r)),
+          ),
         }
         const blocking = {
           rels: inTheWay(leftovers.rels, heldRels),
@@ -1900,7 +1917,7 @@ export function takesFromAbove(args: ExecuteArgs, hash: string, hit: CacheEntry)
   }
   // One its last command moved away or removed for another key: that step takes it for made, and
   // only this command, which found it gone, may put it back.
-  const took = stampedKey(root, node.id) === hash ? [] : [...lastTook(root, node.id)]
+  const took = stampedKey(root, node.id) === hash ? [] : [...tookOfUncached(args, node).keys()]
   const gone = makers.length === 0 ? [] : took.filter((f) => !held.has(f))
   for (const f of gone) refused.set(f, 'gone')
   if (refused.size === 0) return false
@@ -3051,4 +3068,54 @@ function noTwins(root: string, found: string[], held: readonly string[]): string
 function notHeld(found: readonly string[], held: readonly string[]): string[] {
   const keep = new Set(held.map(fold))
   return found.filter((f) => !keep.has(fold(f)))
+}
+
+/** `tookAs`, less what a cached task above made: that one's entry lays it again. */
+export function tookOfUncached(
+  args: ExecuteArgs,
+  { id, addsToOutputsOf = [] }: TaskNode,
+): ReadonlyMap<string, Took> {
+  const { run } = args
+  const took = tookAs(run.workspaceRoot, id)
+  if (took.size === 0) return took
+  const above = addsToOutputsOf.flatMap((up) => run.laterWriters?.node(up) ?? [])
+  const keepers = above.filter((up) => keepsOutputs(up, run.cleanOutputs))
+  if (keepers.every((up) => up.config.cache === true)) return new Map()
+  const cached = keepers
+    .filter((up) => up.config.cache === true)
+    .map((up) => entriesHold(args, up, false))
+  return new Map([...took].filter(([f]) => !cached.some((holds) => holds(f))))
+}
+
+/** The names, up to the first dot, of what the tasks above `w` read. Undefined: one names no inputs. */
+export async function sourcesAbove(
+  args: ExecuteArgs,
+  w: TaskNode,
+): Promise<ReadonlySet<string> | undefined> {
+  const { run } = args
+  const sources = new Set<string>()
+  for (const id of w.addsToOutputsOf ?? []) {
+    const up = run.laterWriters?.node(id)
+    if (up === undefined || !keepsOutputs(up, run.cleanOutputs)) continue
+    if (up.config.inputs === undefined) return undefined
+    const nestedProjectDirs = [...(run.nestedDirsOf?.(up.projectDir) ?? [])]
+    for (const f of await inputFilesOf({ ...run, node: up, upstream: [], nestedProjectDirs }))
+      sources.add(stemOf(f))
+  }
+  return sources
+}
+
+/**
+ * What `w` made of a page that it removed (`x.js` renamed to `x.mjs`), where the uncached task
+ * above has not written that one again: its tool's record, which nobody declared, calls it done,
+ * and nobody would make either again. Not where the page's source, by its name, is gone.
+ */
+export async function renamedBy(args: ExecuteArgs, w: TaskNode): Promise<(abs: string) => boolean> {
+  const took = tookOfUncached(args, w)
+  if (took.size === 0) return () => false
+  const sources = await sourcesAbove(args, w)
+  const kept = [...took].filter(([f, { sourced }]) => !sourced || sources?.has(stemOf(f)) !== false)
+  const stems = new Set(kept.map(([f]) => stemOf(f)))
+  const named = new Set(kept.map(([, { to }]) => to))
+  return (abs) => named.has(abs) || stems.has(stemOf(abs))
 }

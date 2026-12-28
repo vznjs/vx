@@ -106,43 +106,47 @@ function writeFiles(root: string, note: string, files: ReadonlyMap<string, strin
   writeNote(note, [JSON.stringify(rows)])
 }
 
+/** Before a row's file, as no path holds it. */
+const NO_SOURCE = '\0'
 const tookOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.took`
 
-/**
- * The files of an uncached task above that this one removed in an earlier run here, gone
- * still: the tool that made them may not write them again, so a run that finds nothing to
- * remove tells nothing. Till that task ran from nothing (`dropTook`).
- */
-export function lastTook(root: string, taskId: string): ReadonlySet<string> {
-  return new Set(tookAs(root, taskId).keys())
+/** A file a later task removed: what it became where it was renamed, and whether a source had its name. */
+export interface Took {
+  to: string | undefined
+  sourced: boolean
 }
 
-/** `lastTook`, each with the file it became where it was renamed, else `undefined`. */
-export function tookAs(root: string, taskId: string): ReadonlyMap<string, string | undefined> {
+/**
+ * The files of a task above that this one removed in an earlier run here, gone
+ * still: the tool that made them may not write them again, so a run that finds nothing to
+ * remove tells nothing. Till that task ran from nothing (`dropTook`). Of a cached one's
+ * nothing is heeded till it is uncached (`tookOfUncached`).
+ */
+export function tookAs(root: string, taskId: string): ReadonlyMap<string, Took> {
   const took = [...filesOf(root, tookOf(root, taskId))]
   return new Map(
     took
       .filter(([f]) => lstatOrAbsent(f) === undefined)
-      .map(([f, to]) => [f, to === '' ? undefined : path.join(root, to)]),
+      .map(([f, was]) => {
+        const sourced = !was.startsWith(NO_SOURCE)
+        const to = sourced ? was : was.slice(NO_SOURCE.length)
+        return [f, { to: to === '' ? undefined : path.join(root, to), sourced }]
+      }),
   )
 }
 
-/** Of what `lastTook` told once: what lies there again. */
+/** Of what `tookAs` told once: what lies there again. */
 export function tookBack(root: string, taskId: string): ReadonlySet<string> {
   const took = [...filesOf(root, tookOf(root, taskId)).keys()]
   return new Set(took.filter((f) => lstatOrAbsent(f) !== undefined))
 }
 
-export function noteTook(
-  root: string,
-  taskId: string,
-  files: ReadonlyMap<string, string | undefined>,
-): void {
+export function noteTook(root: string, taskId: string, files: ReadonlyMap<string, Took>): void {
   const before = tookAs(root, taskId)
   if (files.size === 0 && before.size === 0 && !existsSync(tookOf(root, taskId))) return
-  const took = [...before, ...files].map(([f, to]): [string, string] => [
+  const took = [...before, ...files].map(([f, { to, sourced }]): [string, string] => [
     f,
-    to === undefined ? '' : path.relative(root, to),
+    `${sourced ? '' : NO_SOURCE}${to === undefined ? '' : path.relative(root, to)}`,
   ])
   writeFiles(root, tookOf(root, taskId), new Map(took))
 }

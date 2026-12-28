@@ -7,6 +7,9 @@ import { BIN } from './vx.js'
 
 export const COMPILE =
   'mkdir -p dist .rec-js; for f in lib/*; do cmp -s $f .rec-js/$(basename $f) || { cp $f dist/; cp $f .rec-js/; }; done'
+/** One page more of each source beside it, by a record of its own. */
+export const TYPES =
+  'mkdir -p .rec; for f in lib/*; do b=$(basename $f); cmp -s $f .rec/$b || { cp $f dist/$b.d; cp $f .rec/; }; done'
 export const BANNER =
   'for f in dist/*; do grep -qF "$(cat src/version)" $f || cat src/version >> $f; done'
 export const step = (name: string, command: string, files: string, more: string): string =>
