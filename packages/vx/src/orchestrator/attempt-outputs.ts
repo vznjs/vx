@@ -1250,6 +1250,34 @@ export class OutputGuard {
 
   /** After a keeper's command: the files that are its own, made under it or its own before. */
   async noteOwn(passed = true): Promise<void> {
+    this.looked = { stats: new Map() }
+    try {
+      await this.writeNotes(passed)
+    } finally {
+      this.looked = undefined
+    }
+  }
+
+  /**
+   * The outputs as the command left them, looked at once for all that `noteOwn` notes: nothing
+   * writes there till it is done.
+   */
+  private looked:
+    | {
+        files?: Promise<string[]>
+        wsFiles?: Promise<string[]>
+        readonly stats: Map<string, Stats | undefined>
+      }
+    | undefined
+
+  private readonly look = (f: string): Stats | undefined => {
+    const stats = this.looked?.stats
+    if (stats === undefined) return heldStat(f)
+    if (!stats.has(f)) stats.set(f, heldStat(f))
+    return stats.get(f)
+  }
+
+  private async writeNotes(passed: boolean): Promise<void> {
     const { args } = this
     // A task that adds to another's finds that one's files too: no work of its own.
     const foundAt =
@@ -1260,9 +1288,9 @@ export class OutputGuard {
         ),
         ...this.spared,
       ])
-    const wrote = (f: string): boolean => foundAt.get(f) !== lstatOrAbsent(f)?.ctimeMs
+    const wrote = (f: string): boolean => foundAt.get(f) !== this.look(f)?.ctimeMs
     // Pages the clean left, and the command did not (`rm -rf dist` in it).
-    const lost = [...this.spared.keys()].filter((f) => heldStat(f) === undefined)
+    const lost = [...this.spared.keys()].filter((f) => this.look(f) === undefined)
     if (lost.length > 0) {
       tookFiles(args, wholeAdders(args, lost))
       noteTakenFrom(args, lost)
@@ -1335,7 +1363,7 @@ export class OutputGuard {
     const { node, run } = args
     const pre = preRunOf(args, node.id)
     if (pre === undefined || !run.overlapping?.has(node.id)) return
-    if (this.ranWithout.some((f) => heldStat(f) !== undefined))
+    if (this.ranWithout.some((f) => this.look(f) !== undefined))
       noteOver(run.workspaceRoot, node.id, undefined)
     else if (this.owesClean) noteOver(run.workspaceRoot, node.id, 'known')
     let now: string[]
@@ -1345,7 +1373,9 @@ export class OutputGuard {
       return // As in `noteOwn`.
     }
     const theirs = addedLater(args, this.madeBefore ?? null)
-    this.over = new Set(now.filter((f) => pre.has(f) && !liesAs(f, pre.get(f)) && theirs(f)))
+    this.over = new Set(
+      now.filter((f) => pre.has(f) && !liesAs(f, pre.get(f), this.look) && theirs(f)),
+    )
     if (this.over.size === 0) return
     noteOverNow(args, this.over)
     noteOver(run.workspaceRoot, node.id, 'new')
@@ -1380,7 +1410,7 @@ export class OutputGuard {
   private noteWroteHere(files: readonly string[], known?: ReadonlyMap<string, string>): void {
     if ((this.args.node.outputsAddedToBy?.length ?? 0) === 0) return
     const words = files.flatMap((f): [string, string][] => {
-      const st = known?.has(f) === true ? undefined : heldStat(f)
+      const st = known?.has(f) === true ? undefined : this.look(f)
       const word = known?.get(f) ?? (st && addedAs(f, st, undefined, true))
       return word === undefined ? [] : [[f, word]]
     })
@@ -1418,17 +1448,18 @@ export class OutputGuard {
       return notes.some((n) => n.theirs.has(f)) && !notes.some((n) => n.holds(f))
     }
     for (const f of now) {
-      const st = heldStat(f)
+      const st = this.look(f)
       if (st === undefined) continue
       const was = before.get(f)
       const found = pre.get(f)
-      const wrote = !liesAs(f, found) && (found === undefined || was !== undefined || known(f))
+      const wrote =
+        !liesAs(f, found, this.look) && (found === undefined || was !== undefined || known(f))
       const same = was !== undefined && sameAdded(was, f, st)
       if (wrote || same) still.add(f)
       // The very bytes it left are its own, laid again by another branch's build too.
       if (wrote || same || (was !== undefined && holdsBytesOf(was, f))) {
         // Those a later task gave a page this one left alone (`chmod +x`) are not its own.
-        const rights = was !== undefined && liesAs(f, found) ? rightsOf(was) : st.mode
+        const rights = was !== undefined && liesAs(f, found, this.look) ? rightsOf(was) : st.mode
         laid.set(f, withRights(addedAs(f, st, was, true), rights))
       }
       // One a later task wrote again (a stamp): the bytes this one left, which lie no longer.
@@ -1437,7 +1468,7 @@ export class OutputGuard {
     // What another machine sent is dated by vx, not by this task's command.
     if (isLocalExecutor(this.args.executor)) noteLaid(run.workspaceRoot, node.id, laid)
     this.noteWroteHere(
-      now.filter((f) => !this.over.has(f) && !liesAs(f, pre.get(f))),
+      now.filter((f) => !this.over.has(f) && !liesAs(f, pre.get(f), this.look)),
       laid,
     )
     // By path alone: a later task may write each of them again.
@@ -1447,12 +1478,14 @@ export class OutputGuard {
       now.filter((f) => {
         // One it found and wrote again too, whoever made it: a page too many beats one lost.
         if (this.over.has(f)) return false
-        return last?.made.has(f) === true || !liesAs(f, pre.get(f))
+        return last?.made.has(f) === true || !liesAs(f, pre.get(f), this.look)
       }),
     )
     // What an earlier command made and this run left may be a step's that is yet to be declared.
     const earlier = last === undefined ? undefined : this.madeByEarlier(last)
-    const older = new Set([...own].filter((f) => earlier?.(f) === true && liesAs(f, pre.get(f))))
+    const older = new Set(
+      [...own].filter((f) => earlier?.(f) === true && liesAs(f, pre.get(f), this.look)),
+    )
     const away =
       later.length === 0
         ? ['*']
@@ -1462,7 +1495,7 @@ export class OutputGuard {
     const alone = new Map<string, Set<string>>()
     for (const id of new Set([...away, ...(last?.alone?.keys() ?? [])])) {
       const files = [...own].filter((f) =>
-        liesAs(f, pre.get(f))
+        liesAs(f, pre.get(f), this.look)
           ? // Not one a later task wrote again since.
             last?.alone?.get(id)?.has(f) === true && still.has(f)
           : away.includes(id),
@@ -1511,9 +1544,10 @@ export class OutputGuard {
     noteBeside(
       this.args,
       now.filter((f) => !wrote(f)),
+      this.look,
     )
     for (const f of now) {
-      const st = heldStat(f)
+      const st = this.look(f)
       if (st === undefined) continue
       // One it found and wrote again is the other task's, which may lay it anew.
       const own = !back.has(f) && (before.has(f) || !found(f))
@@ -1546,7 +1580,7 @@ export class OutputGuard {
       // Also, with no note till now, each that no task of this run laid: it may be of an older run
       // of this one (`.vx/cache` deleted, an upgrade).
       const older = (f: string): boolean =>
-        first && (heldStat(f)?.ctimeMs ?? 0) < onSourceDisk(run.runStartedAtMs)
+        first && (this.look(f)?.ctimeMs ?? 0) < onSourceDisk(run.runStartedAtMs)
       const unnamed = (f: string): boolean =>
         !added.has(f) && (wrote(f) || before.has(f) || older(f))
       noteAllNamed(run.workspaceRoot, node.id, namedBefore && !now.some(unnamed))
@@ -1555,7 +1589,7 @@ export class OutputGuard {
     // Laid by an entry of its own since, it is known.
     const files = [...this.unknownBeside].filter((f) => found(f) && !this.namedBeside.has(f))
     const rows = files.flatMap((f): [string, number][] => {
-      const st = lstatOrAbsent(f)
+      const st = this.look(f)
       return st === undefined ? [] : [[relPosix(run.workspaceRoot, f), st.mtimeMs]]
     })
     noteUnknown(run.workspaceRoot, node.id, {
@@ -1639,7 +1673,7 @@ export class OutputGuard {
       })
     const stamped = new Map<string, string>()
     for (const f of now) {
-      const st = found.has(f) ? heldStat(f) : undefined
+      const st = found.has(f) ? this.look(f) : undefined
       if (st === undefined) continue
       // With its bytes: a run that saves nothing dates it back after this.
       const was = before.get(f)
@@ -1671,7 +1705,7 @@ export class OutputGuard {
       noteMade(root, id, { ...last, made: new Set([...last.made, ...files]) })
       const laid = new Map(lastLaid(root, id))
       for (const f of files) {
-        const st = laid.has(f) ? undefined : heldStat(f)
+        const st = laid.has(f) ? undefined : this.look(f)
         if (st !== undefined) laid.set(f, withRights(addedAs(f, st, undefined, true), st.mode))
       }
       noteLaid(root, id, laid)
@@ -1694,7 +1728,7 @@ export class OutputGuard {
   private tookFromAbove(): string[] {
     const { run, node } = this.args
     const found = [...(this.stampedBefore?.keys() ?? []), ...(this.wsStampedBefore?.keys() ?? [])]
-    const gone = found.filter((f) => heldStat(f) === undefined)
+    const gone = found.filter((f) => this.look(f) === undefined)
     if (gone.length === 0) return gone
     const made = (node.addsToOutputsOf ?? []).flatMap((id) => {
       const up = run.laterWriters?.node(id)
@@ -1705,11 +1739,15 @@ export class OutputGuard {
   }
 
   private outputsNow(): Promise<string[]> | [] {
-    return this.policy.outputs.length === 0 ? [] : resolveOutputs(this.cleanArgs)
+    if (this.policy.outputs.length === 0) return []
+    if (this.looked === undefined) return resolveOutputs(this.cleanArgs)
+    return (this.looked.files ??= resolveOutputs(this.cleanArgs))
   }
 
   private wsOutputsNow(): Promise<string[]> | [] {
-    return this.policy.wsOutputs.length === 0 ? [] : resolveWorkspaceOutputs(this.wsCleanArgs)
+    if (this.policy.wsOutputs.length === 0) return []
+    if (this.looked === undefined) return resolveWorkspaceOutputs(this.wsCleanArgs)
+    return (this.looked.wsFiles ??= resolveWorkspaceOutputs(this.wsCleanArgs))
   }
 
   /**
@@ -1981,18 +2019,20 @@ export class OutputGuard {
     const starts: NonNullable<OutputGuard['starts']> = new Map()
     const git = run.gitFilesCache
     if (git === undefined) return starts
-    const { outputs, wsOutputs } = this.policy
     const found =
       only ??
       (cleaned
         ? this.committedKept
         : [
-            ...(outputs.length > 0 ? await resolveOutputs(this.cleanArgs) : []).filter(
-              this.cleanArgs.committed,
-            ),
-            ...(wsOutputs.length > 0 ? await resolveWorkspaceOutputs(this.wsCleanArgs) : []).filter(
-              this.wsCleanArgs.committed,
-            ),
+            // An additive task's were listed just now, for their stamps.
+            ...(this.stampedBefore === undefined
+              ? await this.outputsNow()
+              : [...this.stampedBefore.keys()]
+            ).filter(this.cleanArgs.committed),
+            ...(this.wsStampedBefore === undefined
+              ? await this.wsOutputsNow()
+              : [...this.wsStampedBefore.keys()]
+            ).filter(this.wsCleanArgs.committed),
           ])
     const now = unvouched(this.args, found)
     const theirs = wroteBefore(this.args)
@@ -2067,8 +2107,8 @@ export class OutputGuard {
     for (const [base, globs] of only !== undefined
       ? []
       : ([
-          [node.projectDir, outputs],
-          [run.workspaceRoot, wsOutputs],
+          [node.projectDir, this.policy.outputs],
+          [run.workspaceRoot, this.policy.wsOutputs],
         ] as const)) {
       const { positive, negative } = splitNegations(globs)
       if (positive.length === 0) continue
@@ -2898,8 +2938,15 @@ export class OutputGuard {
       !(await this.cutShort())
     )
       return
-    const upstreams = upstreamOwns(args)
-    if (upstreams === undefined) return
+    const asked = upstreamOwns(args)
+    if (asked === undefined) return
+    // Asked of each page several times, and nothing is written till they are cleared.
+    const answers = new Map<string, boolean>()
+    const upstreams = (f: string): boolean => {
+      let is = answers.get(f)
+      if (is === undefined) answers.set(f, (is = asked(f)))
+      return is
+    }
     // The globs of one that ran name this task's files too: those lie as an
     // entry of this task left them.
     const mine = entriesHold(args, node)
@@ -2973,20 +3020,18 @@ export class OutputGuard {
       )
     }
     // Cleared in part, a tool's state file stays and tells of files that went.
-    if (keepOutputs) {
-      if (await this.strayRecord(held)) return
-      const found = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
-      if (!additionsTaken(args) && found.some((f) => unsure?.(f) === true && !mine(f))) return
-    }
+    if (keepOutputs && (await this.strayRecord(held))) return
+    const tree = outputs.length > 0 ? await resolveOutputTree(cleanArgs) : undefined
+    const wsTree = wsOutputs.length > 0 ? await resolveWorkspaceOutputTree(wsCleanArgs) : undefined
+    const all = [...(tree?.files ?? []), ...(wsTree?.files ?? [])]
+    if (keepOutputs && !additionsTaken(args) && all.some((f) => unsure?.(f) === true && !mine(f)))
+      return
     this.lookedBeside = true
     // An empty folder is an earlier run's too, but for one a task above made.
     const keep = upstreamFolders(args)
     const aboveIs = folderAbove(args)
     const emptyOf = (root: string, dirs: readonly string[]): string[] =>
       dirs.filter((d) => aboveIs?.(d) === false).map((d) => relPosix(root, d))
-    const tree = outputs.length > 0 ? await resolveOutputTree(cleanArgs) : undefined
-    const wsTree = wsOutputs.length > 0 ? await resolveWorkspaceOutputTree(wsCleanArgs) : undefined
-    const all = [...(tree?.files ?? []), ...(wsTree?.files ?? [])]
     for (const f of all) look(f)
     // A task above took some, so a record beside the folder goes: this one's pages go with it,
     // but where one of the files in it may be the record.

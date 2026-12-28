@@ -7,6 +7,7 @@
 // so the two cannot drift. Stale-hit-critical: a line moved here changes
 // which bytes a green run replays. The mirror of miss-save.ts.
 
+import type { Stats } from 'node:fs'
 import { lstatSync, readdirSync, renameSync } from 'node:fs'
 import path from 'node:path'
 import {
@@ -2056,7 +2057,11 @@ function madeAbove(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
 }
 
 /** Notes which of the files a task found beside its own, and did not write, are another's for sure. */
-export function noteBeside(args: ExecuteArgs, found: readonly string[]): void {
+export function noteBeside(
+  args: ExecuteArgs,
+  found: readonly string[],
+  look: (abs: string) => Stats | undefined = heldStat,
+): void {
   const held = heldFor(args)
   if (held === undefined) return
   // One left out of this run (`--exclude-dependencies`) says nothing of what is its.
@@ -2078,7 +2083,7 @@ export function noteBeside(args: ExecuteArgs, found: readonly string[]): void {
     )).has(f)
   for (const f of found) {
     // Named by no other task, it is this one's.
-    const st = held.held(f) ? heldStat(f) : undefined
+    const st = held.held(f) ? look(f) : undefined
     if (st === undefined || doubted(f)) continue
     // One noted before stays so while nobody wrote it, whatever an old entry of this task names.
     const was = before.get(f)

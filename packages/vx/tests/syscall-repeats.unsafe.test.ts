@@ -843,4 +843,42 @@ describe.skipIf(strace === null)('what vx asks the kernel once', () => {
     },
     TIMEOUT,
   )
+
+  it(
+    'a page of a folder two steps fill, one of them uncached: the notes after its command look once',
+    async () => {
+      const root = await makeWorkspace({ dir, prefix: 'shared-dist-', workspaceFile: false })
+      await writeFile(
+        path.join(root, '.vx/workspace.mjs'),
+        'export default { plugins: [], run: { rules: { exclusiveOutputs: false } } }',
+      )
+      const step = (command: string, more: string): string => `{ exec: { command: '${command}' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'], clean: false }, ${more} }`
+      const types = 'for f in a b; do [ -e dist/$f.d ] || cp src/$f dist/$f.d; done'
+      const proj = await addProject(root, 'p', {
+        config: `export default { tasks: {
+          js: ${step('mkdir -p dist; cp src/* dist/', 'cache: true')},
+          types: ${step(types, "dependsOn: ['js']")},
+        } }\n`,
+        files: { 'src/a': 'a', 'src/b': 'b' },
+      })
+      await writeFile(path.join(root, '.gitignore'), 'dist\n.vx/cache\n')
+      gitInitCommit(root)
+      const script = `
+        process.chdir(${JSON.stringify(root)})
+        process.argv.splice(2, Infinity, 'run', 'types', '--all')
+        await import('$SRC/bin.ts')
+      `
+      await trace(dir, script.replace("'run', 'types', '--all'", "'lock'"))
+      await trace(dir, script)
+      const calls = await trace(dir, script)
+      // Before the command a listing and a stamp of each page; after it one of each for all
+      // notes, which took eight more; then what the run keeps of an unsaved task's outputs.
+      for (const f of ['a.d', 'b.d']) {
+        const looks = on(calls, path.join(proj, 'dist', f)).filter((c) => c === 'lstat')
+        expect(looks.length).toBeLessThanOrEqual(9)
+      }
+    },
+    TIMEOUT,
+  )
 })
