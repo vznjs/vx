@@ -359,3 +359,54 @@ it.each([
   },
   TIMEOUT,
 )
+
+it(
+  'a page a cached step deletes stays deleted once the step that made it is no longer cached',
+  async () => {
+    const js = step('js', BY('.r/'), "'lib/**'", 'cache: true')
+    const del = step('last', 'rm -f dist/y', '', "dependsOn: ['js'], cache: true")
+    await start(`${js.replace("'dist/**'", "'dist/**', '.r/**'")}, ${del}`)
+    await build('last')
+    await change(`${js.replace('cache: true', 'cache: false')}, ${del}`)
+    await build('last')
+    expect(dist()).toEqual(['x'])
+    // As in a fresh clone.
+    for (const d of ['dist', '.r']) await rm(path.join(app, d), { recursive: true })
+    await build('last')
+    expect(dist()).toEqual(['x'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page named otherwise than its source stays once a last step renamed it',
+  async () => {
+    const bundle =
+      'mkdir -p dist .r; cat lib/* > .r/now; cmp -s .r/now dist/.r || { cp .r/now dist/k; cp .r/now dist/.r; }'
+    await start(`${step('js', bundle, "'lib/**'", 'cache: false')}, ${last(rename('$f.m'), 'js')}`)
+    for (let i = 0; i < 4; i++) {
+      if (i === 2) await lib('x', 'x1')
+      await build('last')
+      expect(dist()).toEqual(['.r', 'k.m'])
+    }
+    expect(holds('k.m')).toStartWith('x1')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a renamed page of a step cached no longer goes with its source',
+  async () => {
+    const js = step('js', BY('.r/'), "'lib/**'", 'cache: true')
+    const ren = last(rename('$f.m'), 'js')
+    await start(`${js.replace("'dist/**'", "'dist/**', '.r/**'")}, ${ren}`)
+    await build('last')
+    await change(`${js.replace('cache: true', 'cache: false')}, ${ren}`)
+    await build('last')
+    expect(dist()).toEqual(['x.m', 'y.m'])
+    await rm(path.join(app, 'lib/y'))
+    await build('last')
+    expect(dist()).toEqual(['x.m'])
+  },
+  TIMEOUT,
+)

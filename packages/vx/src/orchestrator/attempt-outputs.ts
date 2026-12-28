@@ -131,6 +131,7 @@ import {
   lastTheirs,
   lastTook,
   tookAs,
+  type Took,
   dropInto,
   noteInto,
   tookBack,
@@ -329,6 +330,23 @@ interface Spared {
   named: (f: string) => boolean
   /** Only uncached dependants' pages stay: one that loses some has to know. */
   uncached?: true
+}
+
+/** `tookAs`, less what a cached task above made: that one's entry lays it again. */
+function tookOfUncached(
+  args: ExecuteArgs,
+  { id, addsToOutputsOf = [] }: TaskNode,
+): ReadonlyMap<string, Took> {
+  const { run } = args
+  const took = tookAs(run.workspaceRoot, id)
+  if (took.size === 0) return took
+  const above = addsToOutputsOf.flatMap((up) => run.laterWriters?.node(up) ?? [])
+  const keepers = above.filter((up) => keepsOutputs(up, run.cleanOutputs))
+  if (keepers.every((up) => up.config.cache === true)) return new Map()
+  const cached = keepers
+    .filter((up) => up.config.cache === true)
+    .map((up) => entriesHold(args, up, false))
+  return new Map([...took].filter(([f]) => !cached.some((holds) => holds(f))))
 }
 
 export class OutputGuard {
@@ -1603,7 +1621,12 @@ export class OutputGuard {
     )
     const inoOf = (f: string): number | undefined =>
       (this.stampedBefore?.get(f) ?? this.wsStampedBefore?.get(f))?.ino
-    noteTook(run.workspaceRoot, node.id, new Map(took.map((f) => [f, byInode.get(inoOf(f))])))
+    const sources = took.length > 0 ? await this.sourcesAbove(node) : undefined
+    const takenAs = (f: string): Took => ({
+      to: byInode.get(inoOf(f)),
+      sourced: sources?.has(stemOf(f)) === true,
+    })
+    noteTook(run.workspaceRoot, node.id, new Map(took.map((f) => [f, takenAs(f)])))
     // Its next run starts clean, and what it made of these is gone: only that step's command,
     // told that it is not done, writes them again. Not a step that made none of them.
     const taken = [...lastTook(run.workspaceRoot, node.id)]
@@ -1777,7 +1800,7 @@ export class OutputGuard {
     }
   }
 
-  /** What an uncached task above that keeps its outputs made, and this command removed. */
+  /** What a task above that keeps its outputs made, and this command removed. */
   private tookFromAbove(): string[] {
     const { run, node } = this.args
     const found = [...(this.stampedBefore?.keys() ?? []), ...(this.wsStampedBefore?.keys() ?? [])]
@@ -1785,10 +1808,14 @@ export class OutputGuard {
     if (gone.length === 0) return gone
     const made = (node.addsToOutputsOf ?? []).flatMap((id) => {
       const up = run.laterWriters?.node(id)
-      if (up === undefined || up.config.cache === true) return []
-      return [lastLaid(run.workspaceRoot, id), lastMade(run.workspaceRoot, id)?.made]
+      if (up === undefined) return []
+      // Heeded only once that one is cached no longer (`tookOfUncached`).
+      if (up.config.cache === true)
+        return keepsOutputs(up, run.cleanOutputs) ? [entriesHold(this.args, up, false)] : []
+      const [laid, last] = [lastLaid(run.workspaceRoot, id), lastMade(run.workspaceRoot, id)?.made]
+      return [(f: string): boolean => laid.has(f) || last?.has(f) === true]
     })
-    return gone.filter((f) => made.some((files) => files?.has(f) === true))
+    return gone.filter((f) => made.some((holds) => holds(f)))
   }
 
   private outputsNow(): Promise<string[]> | [] {
@@ -2878,29 +2905,35 @@ export class OutputGuard {
     run.gitFilesCache?.markWorkspaceOutputsChanged(run.workspaceRoot, wsRels)
   }
 
-  /**
-   * What `w` made of a page that it removed (`x.js` renamed to `x.mjs`), where the uncached task
-   * above has not written that one again though its source is there: its tool's record, which nobody
-   * declared, calls it done, and nobody would make either again.
-   */
-  private async renamedBy(w: TaskNode): Promise<(abs: string) => boolean> {
+  /** The names, up to the first dot, of what the tasks above `w` read. Undefined: one names no inputs. */
+  private async sourcesAbove(w: TaskNode): Promise<ReadonlySet<string> | undefined> {
     const { run } = this.args
-    const took = tookAs(run.workspaceRoot, w.id)
-    if (took.size === 0) return () => false
-    // By name, up to the first dot. Undefined where a task above names no inputs: nothing tells.
-    let sources: Set<string> | undefined = new Set()
+    const sources = new Set<string>()
     for (const id of w.addsToOutputsOf ?? []) {
       const up = run.laterWriters?.node(id)
-      if (up === undefined || up.config.cache === true || !keepsOutputs(up, run.cleanOutputs))
-        continue
-      if (up.config.inputs === undefined) sources = undefined
-      if (sources === undefined) break
-      for (const f of await inputFilesOf(hashArgsOf({ ...this.args, node: up })))
+      if (up === undefined || !keepsOutputs(up, run.cleanOutputs)) continue
+      if (up.config.inputs === undefined) return undefined
+      const nestedProjectDirs = run.nestedDirsOf?.(up.projectDir) ?? this.args.nestedProjectDirs
+      for (const f of await inputFilesOf(hashArgsOf({ ...this.args, node: up, nestedProjectDirs })))
         sources.add(stemOf(f))
     }
-    const kept = [...took].filter(([f]) => sources?.has(stemOf(f)) !== false)
+    return sources
+  }
+
+  /**
+   * What `w` made of a page that it removed (`x.js` renamed to `x.mjs`), where the uncached task
+   * above has not written that one again: its tool's record, which nobody declared, calls it done,
+   * and nobody would make either again. Not where the page's source, by its name, is gone.
+   */
+  private async renamedBy(w: TaskNode): Promise<(abs: string) => boolean> {
+    const took = tookOfUncached(this.args, w)
+    if (took.size === 0) return () => false
+    const sources = await this.sourcesAbove(w)
+    const kept = [...took].filter(
+      ([f, { sourced }]) => !sourced || sources?.has(stemOf(f)) !== false,
+    )
     const stems = new Set(kept.map(([f]) => stemOf(f)))
-    const named = new Set(kept.map(([, to]) => to))
+    const named = new Set(kept.map(([, { to }]) => to))
     return (abs) => named.has(abs) || stems.has(stemOf(abs))
   }
 
@@ -3351,7 +3384,7 @@ export class OutputGuard {
     if (folder !== undefined) return this.unsaved(folder)
     // Once it is one step with those above it, all it leaves is in its own hands.
     const took = this.policy.additive
-      ? lastTook(this.args.run.workspaceRoot, this.args.node.id).values().next().value
+      ? tookOfUncached(this.args, this.args.node).keys().next().value
       : undefined
     if (took !== undefined)
       return this.unsaved(
