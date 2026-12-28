@@ -45,6 +45,7 @@ export {
   vxCacheEntries,
   makeIgnoredCacheDir,
 } from './cache.js'
+export { hollowAsMade } from './last-boot.js'
 export { historyRetentionMs } from './prune.js'
 export { ABSENT_INPUT, absentOr, CACHE_VERSION, foldHead } from './key-fold.js'
 export {

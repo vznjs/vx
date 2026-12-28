@@ -5,15 +5,12 @@ import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { build, change, start } from './helpers/joined-steps.js'
 import { app, dist, holds, removeEach, root, src, TIMEOUT } from './helpers/kept-shared-dist.js'
-import { lib, step, TYPES } from './helpers/recorded-steps.js'
+import { BY, last, lib, rename, step, TYPES } from './helpers/recorded-steps.js'
 import { vx } from './helpers/vx.js'
 import { gitIn } from './helpers/workspace.js'
 
 removeEach()
 
-/** Writes what differs from its record. */
-const BY = (record: string): string =>
-  `mkdir -p dist .r; for f in lib/*; do b=$(basename $f); cmp -s $f ${record}$b || { cp $f dist/$b; cp $f ${record}$b; }; done`
 it.each([
   ['a bundler', 'cp lib/* dist/', 'renames', ['x.d', 'x.m', 'y.d', 'y.m']],
   ['a bundler', 'cp lib/* dist/', 'deletes', ['x', 'x.d', 'y.d']],
@@ -73,9 +70,6 @@ it.each([['with no edit'], ['after an edit'], ['its record declared, a page dele
   TIMEOUT,
 )
 
-const last = (command: string, after: string): string =>
-  step('last', command, '', `dependsOn: ['${after}'], cache: false`).replace(', clean: false', '')
-const rename = (to: string): string => `for f in dist/?; do [ ! -e $f ] || mv $f ${to}; done`
 it.each([
   ['renames', '.r/', '.m', last(rename('$f.m'), 'js')],
   ['gives a hash', 'dist/.r-', '-1a', last(rename('$f-1a'), 'js')],
@@ -211,39 +205,6 @@ it(
   TIMEOUT,
 )
 
-it.each([
-  [
-    'a hashed copy, the page removed',
-    last('for f in dist/?; do [ ! -e $f ] || { cp $f $f-1a.m; rm $f; }; done', 'js'),
-    ['-1a.m'],
-  ],
-  [
-    'a packed copy, a later step renames the page',
-    `${step('gz', 'for f in dist/?; do [ ! -e $f ] || cp $f $f.gz; done; true', '', "dependsOn: ['js'], cache: false").replace(', clean: false', '')},
-     ${step('last', rename('$f.m'), '', "dependsOn: ['gz'], cache: true")}`,
-    ['.gz', '.m'],
-  ],
-])(
-  'what a step makes of a page that is gone stays, and goes with its source (%s)',
-  async (_, steps, ends) => {
-    await start(`${step('js', BY('.r/'), "'lib/**'", 'cache: false')}, ${steps}`)
-    const pages = (names: string[]): string[] => names.flatMap((f) => ends.map((e) => f + e))
-    await lib('z', 'z0')
-    for (let i = 0; i < 4; i++) {
-      if (i === 2) await lib('x', 'x1')
-      await build('last')
-      expect(dist()).toEqual(pages(['x', 'y', 'z']))
-    }
-    for (const e of ends) expect(holds(`x${e}`)).toStartWith('x1')
-    await rm(path.join(app, 'lib/z'))
-    await build('last')
-    await build('last')
-    // The last step of the packed ones keeps its outputs, an old one's too.
-    expect(dist().filter((f) => f !== 'z.m')).toEqual(pages(['x', 'y']))
-  },
-  TIMEOUT,
-)
-
 it(
   'compiled pages stay as the notes of two steps that write into them are lost',
   async () => {
@@ -285,20 +246,6 @@ it(
           .map((f) => f.replace(/-\d+/, ''))
           .toSorted(),
       ).toEqual(['x.md.ts', 'x.mjs', 'y.md.ts', 'y.mjs'])
-    }
-  },
-  TIMEOUT,
-)
-
-it(
-  'one file a last step makes of all pages it removes stays',
-  async () => {
-    const roll =
-      'for f in dist/x dist/y; do [ ! -e $f ] || { cat $f >> dist/all; rm $f; }; done; true'
-    await start(`${step('js', BY('.r/'), "'lib/**'", 'cache: false')}, ${last(roll, 'js')}`)
-    for (let i = 0; i < 3; i++) {
-      await build('last')
-      expect(dist()).toEqual(['all'])
     }
   },
   TIMEOUT,

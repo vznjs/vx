@@ -92,6 +92,8 @@ import {
   laidLast,
   dropInto,
   lastInto,
+  lastJoined,
+  noteHollow,
   tookAs,
   type Took,
   lastStamped,
@@ -191,6 +193,8 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
       : given
   const { hit } = restore
   if (anyOutputs) noteHeld(args, hit.outputRows ?? [])
+  if (taskPolicy(args).keepOutputs || (node.addsToOutputsOf ?? []).length > 0)
+    noteEmpty(args, hit.outputRows ?? [])
   // Asked already when the scheduler tried to settle it in place: a second
   // lstat per output directory of every restored hit.
   const stale = args.run.staleTrees
@@ -2495,6 +2499,17 @@ function noteHeld(args: ExecuteArgs, rows: readonly { path: string }[]): void {
   )
 }
 
+/** The files an entry holds empty: no stop of the machine emptied them (`cutShort`). */
+function noteEmpty(args: ExecuteArgs, rows: readonly { path: string; size: number }[]): void {
+  const { workspaceRoot } = args.run
+  const prefix = WORKSPACE_OUTPUT_PREFIX
+  const at = ({ path: p }: { path: string }): string =>
+    p.startsWith(prefix)
+      ? path.join(workspaceRoot, p.slice(prefix.length))
+      : path.join(args.node.projectDir, p)
+  noteHollow(workspaceRoot, rows.filter((r) => r.size === 0).map(at), rows.map(at))
+}
+
 /**
  * `rows` less what another repository took into its git since: no restore
  * writes those, so they do not make the tree stale.
@@ -3086,8 +3101,11 @@ export function tookOfUncached(
   const above = addsToOutputsOf.flatMap((up) => run.laterWriters?.node(up) ?? [])
   const keepers = above.filter((up) => keepsOutputs(up, run.cleanOutputs))
   if (keepers.every((up) => up.config.cache === true)) return new Map()
+  // One behind an uncached one works on the pages that one wrote now: its next entry lacks others.
+  const uncached = keepers.filter((up) => up.config.cache !== true).map((up) => up.id)
   const cached = keepers
     .filter((up) => up.config.cache === true)
+    .filter((up) => !uncached.some((u) => up.addsToOutputsOf?.includes(u)))
     .map((up) => entriesHold(args, up, false))
   return new Map([...took].filter(([f]) => !cached.some((holds) => holds(f))))
 }
@@ -3114,35 +3132,46 @@ export async function sourcesAbove(
  * What `w` made of a page that it removed (`x.js` renamed to `x.mjs`), where the uncached task
  * above has not written that one again: its tool's record, which nobody declared, calls it done,
  * and nobody would make either again. Not where the page's source, by its name, is gone.
+ * `exact`: only what was noted as made, not each file with the page's name (another task's then).
  */
-export async function renamedBy(args: ExecuteArgs, w: TaskNode): Promise<(abs: string) => boolean> {
+export async function renamedBy(
+  args: ExecuteArgs,
+  w: TaskNode,
+  exact = false,
+): Promise<(abs: string) => boolean> {
   const taken = await takenBy(args, w)
   if (taken.size === 0) return () => false
   const kept = [...taken].filter(([, { stays }]) => stays)
-  const stems = new Set(kept.map(([f]) => stemOf(f)))
+  const stems = new Set(exact ? [] : kept.map(([f]) => stemOf(f)))
   const named = new Set(kept.flatMap(([, { to }]) => to))
+  if (kept.length > 0) for (const f of lastJoined(args.run.workspaceRoot, w.id)) named.add(f)
   return (abs) => named.has(abs) || stems.has(stemOf(abs))
 }
 
-/** `renamedBy` of `w`, and what it made of a page that another task then removed (`x.js.gz`). */
+const lastEnd = (f: string): string => path.extname(f).slice(1)
+
+/**
+ * `renamedBy` of `w`, and what it made of a page that another task then removed: by that page's
+ * name without its ends (`x.js.gz`, `x.min.js` and its map of `x.js`), but no `x.css`.
+ */
 export async function madeOfTaken(
   args: ExecuteArgs,
   w: TaskNode,
+  exact = false,
 ): Promise<(abs: string) => boolean> {
-  const renamed = await renamedBy(args, w)
-  const pages = new Set<string>()
+  const renamed = await renamedBy(args, w, exact)
+  /** By name without ends, the last ends of the pages. */
+  const pages = new Map<string, Set<string>>()
   for (const a of args.run.overlapping?.get(w.id) ?? [])
-    for (const [f, { stays }] of await takenBy(args, a)) if (stays) pages.add(f)
+    for (const [f, { stays }] of await takenBy(args, a))
+      if (stays) pages.set(stemOf(f), (pages.get(stemOf(f)) ?? new Set()).add(lastEnd(f)))
   if (pages.size === 0) return renamed
   return (abs) => {
     if (renamed(abs)) return true
-    for (
-      let i = abs.lastIndexOf('.');
-      i > abs.lastIndexOf(path.sep);
-      i = abs.lastIndexOf('.', i - 1)
-    )
-      if (pages.has(abs.slice(0, i))) return true
-    return false
+    const ends = [...(pages.get(stemOf(abs)) ?? [])]
+    const its = path.basename(abs).split('.').slice(1)
+    // `x.d.mts` of `x.d.ts`.
+    return ends.some((end) => end === '' || its.some((e) => e.endsWith(end)))
   }
 }
 

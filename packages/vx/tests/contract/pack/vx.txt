@@ -330,6 +330,7 @@ types/cache/git-inputs.d.ts
 types/cache/index.d.ts
 types/cache/inputs.d.ts
 types/cache/key-fold.d.ts
+types/cache/last-boot.d.ts
 types/cache/layer.d.ts
 types/cache/layered-cache.d.ts
 types/cache/linked-inputs.d.ts

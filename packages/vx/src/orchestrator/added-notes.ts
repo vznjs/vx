@@ -34,6 +34,24 @@ export interface AddedStat {
   readonly mtimeMs: number
 }
 
+const hollowOf = (root: string): string => path.join(root, '.vx', 'cache', 'kept', 'hollow')
+
+/** The files a command here made empty or with a hole: a stop of the machine did not do it. */
+export function lastHollow(root: string): ReadonlySet<string> {
+  return new Set(filesOf(root, hollowOf(root)).keys())
+}
+
+/** `made`: of `found`, the hollow ones. */
+export function noteHollow(root: string, made: readonly string[], found: readonly string[]): void {
+  const before = lastHollow(root)
+  if (before.size === 0 && made.length === 0) return
+  const now = new Set(before)
+  for (const f of found) now.delete(f)
+  for (const f of made) now.add(f)
+  if (now.size === before.size && [...now].every((f) => before.has(f))) return
+  writeFiles(root, hollowOf(root), new Map([...now].map((f) => [f, ''])))
+}
+
 /**
  * What a note says of `abs`, now `st`: its bytes too where a write in the same whole second
  * would keep its stamp, or where its write time is one a tool gave it. `was`, an earlier
@@ -148,6 +166,34 @@ export function noteTook(root: string, taskId: string, files: ReadonlyMap<string
     [sourced ? '' : NO_SOURCE, ...to.map((abs) => path.relative(root, abs))].join('\0'),
   ])
   writeFiles(root, tookOf(root, taskId), new Map(took))
+}
+
+const joinedOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.joined`
+
+/**
+ * What this task made of all the pages it removed (a bundle and its map), none of one page alone.
+ * One named like inputs of its own may be of those: not told once they are all gone.
+ */
+export function lastJoined(root: string, taskId: string): string[] {
+  const there = (rel: string): boolean => lstatOrAbsent(path.join(root, rel)) !== undefined
+  return [...filesOf(root, joinedOf(root, taskId))].flatMap(([f, of]) =>
+    of === '' || of.split('\0').some(there) ? [f] : [],
+  )
+}
+
+/** `files`: each with the inputs that have its name. */
+export function noteJoined(
+  root: string,
+  taskId: string,
+  files: ReadonlyMap<string, readonly string[]>,
+): void {
+  if (files.size === 0) return
+  // One of another run may hold pages nobody writes again.
+  const joined = new Map(
+    [...filesOf(root, joinedOf(root, taskId))].filter(([f]) => lstatOrAbsent(f) !== undefined),
+  )
+  for (const [f, of] of files) joined.set(f, of.map((p) => path.relative(root, p)).join('\0'))
+  writeFiles(root, joinedOf(root, taskId), joined)
 }
 
 /** A task above made all of its files anew: what `taskId` removed of them before tells nothing now. */

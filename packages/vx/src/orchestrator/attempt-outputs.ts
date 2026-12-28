@@ -34,6 +34,7 @@ import {
   stampOutputs,
   stampWorkspaceOutputs,
   doubtedSinceBoot,
+  hollowAsMade,
   taskEntryHashes,
   entryCommand,
   indexOids,
@@ -121,6 +122,10 @@ import {
 import type { ExecuteArgs } from './execute-task.js'
 import {
   noteTook,
+  noteJoined,
+  lastJoined,
+  noteHollow,
+  lastHollow,
   dropTook,
   addedAs,
   lastAdded,
@@ -227,8 +232,10 @@ import {
   takenMadeGood,
   tookFiles,
   noteWholeSince,
+  lastWrote,
   wholeSince,
 } from './kept-notes.js'
+import { hashArgsOf } from './execute-args.js'
 import { IndexWatch } from './index-watch.js'
 import { bracketLiteralHint } from './miss-save.js'
 import {
@@ -240,6 +247,7 @@ import {
   pageStaysGone,
   goneOutputs,
   goneSources,
+  inputFilesOf,
   inputGone,
   stemOf,
   wipedFolders,
@@ -1241,20 +1249,24 @@ export class OutputGuard {
 
   /**
    * Whether the machine stopped (a power cut) in the minute after some of these
-   * files were written and left them empty or zeros, dated as built: a tool
-   * that goes by dates kept them. A committed one no run wrote outlives each clean.
+   * files were written and left them empty or with holes, dated as built: a tool
+   * that goes by dates kept them. Not one its command made so, or that came after it
+   * (`touch`, another machine's `dist` unpacked). A committed one no run wrote outlives each clean.
    */
   private async cutShort(held?: ReadonlyMap<string, string>): Promise<boolean> {
     const cut = doubtedSinceBoot(this.args.run.cache)
     if (cut === undefined || wholeSince(this.args, cut.bootMs)) return false
     const theirs = (committed: (f: string) => boolean) => (f: string) =>
       !committed(f) || held?.has(f) === true
+    const wroteMs = lastWrote(this.args)
+    let hollow: ReadonlySet<string> | undefined
     const damaged = [
       ...(await this.outputsNow()).filter(theirs(this.cleanArgs.committed)),
       ...(await this.wsOutputsNow()).filter(theirs(this.wsCleanArgs.committed)),
     ].some((f) => {
       const st = lstatOrAbsent(f)
-      return st !== undefined && cut.lost(f, st.ctimeMs)
+      if (st === undefined || st.ctimeMs > wroteMs || !cut.lost(f, st.ctimeMs)) return false
+      return !(hollow ??= lastHollow(this.args.run.workspaceRoot)).has(f)
     })
     // Read once: the pages keep their dates.
     if (!damaged) noteWholeSince(this.args, cut.bootMs)
@@ -1282,6 +1294,7 @@ export class OutputGuard {
   async noteOwn(passed = true): Promise<void> {
     this.looked = { stats: new Map() }
     try {
+      await this.noteHollow()
       await this.writeNotes(passed)
     } finally {
       this.looked = undefined
@@ -1305,6 +1318,24 @@ export class OutputGuard {
     if (stats === undefined) return heldStat(f)
     if (!stats.has(f)) stats.set(f, heldStat(f))
     return stats.get(f)
+  }
+
+  /** Which files the command left empty or with holes, for `cutShort` of this task and those beside. */
+  private async noteHollow(): Promise<void> {
+    const { node, run } = this.args
+    const { keepOutputs, additive } = this.policy
+    if (!keepOutputs && !additive && (node.addsToOutputsOf ?? []).length === 0) return
+    let now: string[]
+    try {
+      now = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
+    } catch {
+      return // As in `noteOwn`.
+    }
+    const made = now.filter((f) => {
+      const st = this.look(f)
+      return st !== undefined && hollowAsMade(f, st)
+    })
+    noteHollow(run.workspaceRoot, made, now)
   }
 
   private async writeNotes(passed: boolean): Promise<void> {
@@ -1403,12 +1434,42 @@ export class OutputGuard {
       return // As in `noteOwn`.
     }
     const theirs = addedLater(args, this.madeBefore ?? null)
-    this.over = new Set(
-      now.filter((f) => pre.has(f) && !liesAs(f, pre.get(f), this.look) && theirs(f)),
+    const wrote = now.filter((f) => pre.has(f) && !liesAs(f, pre.get(f), this.look))
+    const over = new Set(wrote.filter(theirs))
+    // A later task's hard link to a page changes with that one: nobody wrote into it.
+    const own = new Set(wrote.filter((f) => !over.has(f)).map((f) => this.look(f)?.ino))
+    const into = [...over].filter((f) => !own.has(this.look(f)?.ino))
+    if (into.length === 0) return
+    // Nor is one nobody would make again for its next run to take away.
+    const once = await this.madeOnce()
+    // One it made now of a page it removed (moved up) is its own, whoever wrote into the last one.
+    const gone = this.goneSince()
+    const took = gone.length > 0 ? this.tookFromAbove(gone, await sourcesAbove(args, node)) : []
+    const sizeOf = (f: string): number | undefined =>
+      (this.stampedBefore?.get(f) ?? this.wsStampedBefore?.get(f))?.size
+    const moved = new Set(
+      [...this.madeOf(took, into).of].flatMap(([page, to]) =>
+        to.filter((f) => this.look(f)?.size === sizeOf(page)),
+      ),
     )
+    this.over = new Set(into.filter((f) => !once(f) && !moved.has(f)))
     if (this.over.size === 0) return
     noteOverNow(args, this.over)
     noteOver(run.workspaceRoot, node.id, 'new')
+  }
+
+  /** The pages these tasks, by default the later ones, made of ones they removed: nobody makes them again. */
+  private async madeOnce(
+    tasks: readonly TaskNode[] = this.args.run.overlapping?.get(this.args.node.id) ?? [],
+  ): Promise<(abs: string) => boolean> {
+    const { node } = this.args
+    const made = await Promise.all(tasks.map((a) => madeOfTaken(this.args, a, a.id !== node.id)))
+    return (abs) => made.some((of) => of(abs))
+  }
+
+  private andAbove(): TaskNode[] {
+    const { run, node } = this.args
+    return [node, ...(node.addsToOutputsOf ?? []).flatMap((id) => run.laterWriters?.node(id) ?? [])]
   }
 
   private wroteInto(page: string): string {
@@ -1608,14 +1669,22 @@ export class OutputGuard {
       )
         added.set(f, was)
     }
-    const took = this.tookFromAbove()
-    const madeOf = took.length > 0 ? this.madeOf(took, [...added.keys()].filter(wrote)) : undefined
-    const sources = took.length > 0 ? await sourcesAbove(this.args, node) : undefined
+    const gone = this.goneSince()
+    const sources = gone.length > 0 ? await sourcesAbove(this.args, node) : undefined
+    const took = this.tookFromAbove(gone, sources)
+    const made = took.length > 0 ? this.madeOf(took, [...added.keys()].filter(wrote)) : undefined
     const takenAs = (f: string): Took => ({
-      to: madeOf?.get(f) ?? [],
+      to: made?.of.get(f) ?? [],
       sourced: sources?.has(stemOf(f)) === true,
     })
     noteTook(run.workspaceRoot, node.id, new Map(took.map((f) => [f, takenAs(f)])))
+    if (made !== undefined && made.rest.length > 0) {
+      // The only file it made is of the pages, whatever its name.
+      const alone = made.rest.length === 1 && made.of.size === 0
+      const inputs = alone ? [] : await inputFilesOf(hashArgsOf(this.args))
+      const named = (f: string): string[] => inputs.filter((p) => stemOf(p) === stemOf(f))
+      noteJoined(run.workspaceRoot, node.id, new Map(made.rest.map((f) => [f, named(f)])))
+    }
     // Its next run starts clean, and what it made of these is gone: only that step's command,
     // told that it is not done, writes them again. Not a step that made none of them.
     const taken = [...tookOfUncached(this.args, node).keys()]
@@ -1791,12 +1860,12 @@ export class OutputGuard {
 
   /**
    * Which of `wrote` this command made of each page it `took`: that page renamed, or one with its
-   * name and more behind it (`x-1a2b.js` of `x.js`). One file that fits none is of them all.
+   * name and more behind it (`x-1a2b.js` of `x.js`). `rest` fits none: a bundle of them all, say.
    */
   private madeOf(
     took: readonly string[],
     wrote: readonly string[],
-  ): ReadonlyMap<string, readonly string[]> {
+  ): { of: ReadonlyMap<string, readonly string[]>; rest: readonly string[] } {
     // A rename keeps all three; an inode alone may be one a removed page gave free.
     const idOf = (st: { ino: number; size: number; mtimeMs: number }): string =>
       `${st.ino}:${st.size}:${st.mtimeMs}`
@@ -1825,27 +1894,50 @@ export class OutputGuard {
       return undefined
     }
     const made = new Map<string, string[]>()
+    const rest: string[] = []
     for (const f of wrote) {
       const page = pageOf(f)
-      if (page !== undefined) made.set(page, [...(made.get(page) ?? []), f])
+      if (page === undefined) rest.push(f)
+      else made.set(page, [...(made.get(page) ?? []), f])
     }
-    return made.size === 0 && wrote.length === 1 ? new Map(took.map((f) => [f, wrote])) : made
+    return { of: made, rest }
   }
 
-  /** What a task above that keeps its outputs made, and this command removed. */
-  private tookFromAbove(): string[] {
-    const { run, node } = this.args
+  private goneSince(): string[] {
     const found = [...(this.stampedBefore?.keys() ?? []), ...(this.wsStampedBefore?.keys() ?? [])]
-    const gone = found.filter((f) => this.look(f) === undefined)
+    return found.filter((f) => this.look(f) === undefined)
+  }
+
+  /**
+   * Which of the files `gone` since the command began a task above made. Of one that clears its
+   * own, only those named like a `source` still there: it makes them of the pages it finds.
+   */
+  private tookFromAbove(gone: string[], sources: ReadonlySet<string> | undefined): string[] {
+    const { run, node } = this.args
     if (gone.length === 0) return gone
+    const root = run.workspaceRoot
     const made = (node.addsToOutputsOf ?? []).flatMap((id) => {
       const up = run.laterWriters?.node(id)
       if (up === undefined) return []
-      // Heeded only once that one is cached no longer (`tookOfUncached`).
-      if (up.config.cache === true)
-        return keepsOutputs(up, run.cleanOutputs) ? [entriesHold(this.args, up, false)] : []
-      const [laid, last] = [lastLaid(run.workspaceRoot, id), lastMade(run.workspaceRoot, id)?.made]
-      return [(f: string): boolean => laid.has(f) || last?.has(f) === true]
+      // What that one made of pages it took itself: moved up by it, then renamed here.
+      const taken = [...tookOfUncached(this.args, up).values()]
+      const joined = taken.length > 0 ? lastJoined(root, id) : []
+      const moved = new Set([...taken.flatMap(({ to }) => to), ...joined])
+      const its = (f: string): boolean => moved.has(f)
+      const keeps = keepsOutputs(up, run.cleanOutputs)
+      // Of a cached one heeded only once it is cached no longer (`tookOfUncached`).
+      const held = up.config.cache === true ? entriesHold(this.args, up, false) : undefined
+      if (keeps && held !== undefined) return [its, held]
+      if (!keeps) {
+        const added = held === undefined ? lastAdded(root, id) : undefined
+        return [
+          its,
+          (f: string): boolean =>
+            sources?.has(stemOf(f)) !== false && (held?.(f) ?? added?.has(f)) === true,
+        ]
+      }
+      const [laid, last] = [lastLaid(root, id), lastMade(root, id)?.made]
+      return [its, (f: string): boolean => laid.has(f) || last?.has(f) === true]
     })
     return gone.filter((f) => made.some((holds) => holds(f)))
   }
@@ -2618,6 +2710,20 @@ export class OutputGuard {
     return made === undefined || this.lastWasAnother() ? undefined : made
   }
 
+  /**
+   * The pages of the uncached keepers that add here. A step out of the config may have written into
+   * them (a banner); gone, their tools' records name them still, and nobody would make them.
+   */
+  private madeByUncached(): ((abs: string) => boolean) | undefined {
+    const { run, node } = this.args
+    const made = (run.overlapping?.get(node.id) ?? []).flatMap((a) =>
+      a.config.cache !== true && keepsOutputs(a, run.cleanOutputs)
+        ? (lastMade(run.workspaceRoot, a.id)?.made ?? [])
+        : [],
+    )
+    return made.length === 0 ? undefined : (abs) => made.some((of) => of.has(abs))
+  }
+
   /** Whether the last entry that lay here is of another command. */
   private lastWasAnother(): boolean {
     const last = lastHere(this.args)[0]
@@ -2895,11 +3001,18 @@ export class OutputGuard {
     const { node, run } = args
     const keeper = this.policy.keepOutputs && node.config.cache === true
     const away = keeper ? heldByAwayAdders(args) : undefined
-    const later =
+    const added =
       this.wroteOver === 'known' || this.owesClean ? addedLater(args, undefined, true) : undefined
+    const once = added === undefined ? undefined : await this.madeOnce()
+    const later = added && ((f: string): boolean => added(f) && once?.(f) !== true)
     if (away === undefined && later === undefined) return
     const own = keptAsOwn(args, node)
-    const stays = keeper ? this.awayStays() : undefined
+    const awayStays = keeper ? this.awayStays() : undefined
+    const uncached = keeper ? this.madeByUncached() : undefined
+    const stays =
+      awayStays === undefined && uncached === undefined
+        ? undefined
+        : (f: string): boolean => awayStays?.(f) === true || (uncached?.(f) === true && !own(f))
     // One that adds to others finds theirs too, which that task may have written again.
     const above = upstreamOwns(args)
     const theirs = (f: string): boolean =>
@@ -2960,9 +3073,12 @@ export class OutputGuard {
       return above.held.has(abs) || above.kept(abs)
     }
     const adders = [node, ...(run.overlapping?.get(node.id) ?? [])]
+    // Of any of them: one after it may have written into such a page (a banner) and hold it as its own.
+    const once = await this.madeOnce([...this.andAbove(), ...later])
     for (const w of later) {
       if (keepsOutputs(w, run.cleanOutputs)) continue
-      const renamed = await madeOfTaken(this.args, w)
+      const its = await madeOfTaken(this.args, w)
+      const renamed = (f: string): boolean => its(f) || once(f)
       // One a task between them keeps, and has no need to write: its tool's record
       // names it still.
       const between = adders
@@ -3069,7 +3185,7 @@ export class OutputGuard {
       !(await this.cutShort())
     )
       return
-    const renamed = await madeOfTaken(this.args, node)
+    const renamed = await this.madeOnce(this.andAbove())
     const asked = upstreamOwns(args)
     if (asked === undefined) return
     // Asked of each page several times, and nothing is written till they are cleared.
