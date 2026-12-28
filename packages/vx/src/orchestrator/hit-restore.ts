@@ -2424,8 +2424,15 @@ function madeByStepsAbove(args: ExecuteArgs): (abs: string) => boolean {
   const owned = (abs: string): boolean =>
     (owners ??= (node.addsToOutputsOf ?? []).flatMap((id) => {
       const up = run.laterWriters?.node(id)
-      const keeps = up?.config.cache === true && keepsOutputs(up, run.cleanOutputs)
-      return keeps ? [keptAsOwn(args, up)] : []
+      if (up === undefined || !keepsOutputs(up, run.cleanOutputs)) return []
+      if (up.config.cache === true) return [keptAsOwn(args, up)]
+      // Of an uncached one its note tells. Those it is not sure of may be a later step's old
+      // pages, which no entry should hold: they count only where this task saves none.
+      const last = lastMade(run.workspaceRoot, id)
+      const doubted = node.config.cache !== true
+      return last === undefined || last.running
+        ? []
+        : [(f: string): boolean => last.made.has(f) || (doubted && last.unknown.has(f))]
     })).some((holds) => holds(abs))
   return (abs) =>
     rows?.(abs) === true ||
