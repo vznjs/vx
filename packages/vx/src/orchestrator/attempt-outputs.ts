@@ -1544,6 +1544,7 @@ export class OutputGuard {
         if (up !== undefined && up.config.cache !== true && keepsOutputs(up, run.cleanOutputs))
           noteStartsClean(this.args, up, true, 'took')
       }
+    const first = !hasAdded(run.workspaceRoot, node.id)
     const namedBefore = allNamed(run.workspaceRoot, node.id)
     noteAddedFiles(run.workspaceRoot, node.id, added)
     noteHere(run.workspaceRoot, node.id)
@@ -1551,7 +1552,12 @@ export class OutputGuard {
     // Nobody looked, and nothing says so: the next run has to.
     if (!this.lookedBeside && was === undefined) {
       // Also one of the last note that someone wrote since: the tool, run by hand.
-      const unnamed = (f: string): boolean => !added.has(f) && (wrote(f) || before.has(f))
+      // Also, with no note till now, each that no task of this run laid: it may be of an older run
+      // of this one (`.vx/cache` deleted, an upgrade).
+      const older = (f: string): boolean =>
+        first && (heldStat(f)?.ctimeMs ?? 0) < onSourceDisk(run.runStartedAtMs)
+      const unnamed = (f: string): boolean =>
+        !added.has(f) && (wrote(f) || before.has(f) || older(f))
       noteAllNamed(run.workspaceRoot, node.id, namedBefore && !now.some(unnamed))
       return
     }
