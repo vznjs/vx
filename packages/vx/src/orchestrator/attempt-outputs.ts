@@ -179,6 +179,8 @@ import {
   ranAbove,
   heldByAdders,
   heldByAwayAdders,
+  madeByAwayUncached,
+  lastHere,
   splitOff,
   leftForAdders,
   addedLater,
@@ -239,19 +241,6 @@ import {
 } from './task-hash.js'
 import { liesAs, noteOverNow, notePreRun, preRunOf } from './pre-run.js'
 import type { TaskPolicy } from './task-policy.js'
-
-/**
- * `taskEntryHashes` from the newest that lay in this checkout on: another
- * worktree shares the store, and its last build says nothing of what is gone here.
- */
-function lastHere(args: ExecuteArgs): string[] {
-  const { cache } = args.run
-  const hashes = taskEntryHashes(cache, args.node.id)
-  const at = hashes.findIndex((h) =>
-    (cache.memo.loadOutputFilesBatch([h]).get(h) ?? []).some((r) => r.ino !== undefined),
-  )
-  return at <= 0 ? hashes : hashes.slice(at)
-}
 
 /** The files a save stores as the task's own; absent fields mean all it declares. */
 export interface OwnOutputs {
@@ -1142,7 +1131,9 @@ export class OutputGuard {
     const theirs = adders.filter((a) => a.config.cache === true).map((a) => entriesHold(args, a))
     const left = lastOwnFiles(args)
     const beside = keptBeside(args)
-    const kept = (f: string): boolean => beside?.(f) === true && left?.has(f) !== true
+    const stays = this.awayStays()
+    const kept = (f: string): boolean =>
+      (beside?.(f) === true && left?.has(f) !== true) || stays?.(f) === true
     const saved = taskEntryHashes(run.cache, node.id).length > 0
     // A dependant's entry names this task's files too where it wrote them again:
     // with none of its own left (evicted), its save would take them for the dependant's.
@@ -2449,6 +2440,15 @@ export class OutputGuard {
     return now.length === 0 ? undefined : { made: new Set(now), unknown: new Set(), running: false }
   }
 
+  /**
+   * The pages an uncached task out of the config left here for its return (`madeByAwayUncached`).
+   * Under another command this task may make them itself by now: one step made of two.
+   */
+  private awayStays(): ((abs: string) => boolean) | undefined {
+    const made = madeByAwayUncached(this.args)
+    return made === undefined || this.lastWasAnother() ? undefined : made
+  }
+
   /** Whether the last entry that lay here is of another command. */
   private lastWasAnother(): boolean {
     const last = lastHere(this.args)[0]
@@ -2730,14 +2730,19 @@ export class OutputGuard {
       this.wroteOver === 'known' || this.owesClean ? addedLater(args, undefined, true) : undefined
     if (away === undefined && later === undefined) return
     const own = keptAsOwn(args, node)
+    const stays = keeper ? this.awayStays() : undefined
     // One that adds to others finds theirs too, which that task may have written again.
     const above = upstreamOwns(args)
     const theirs = (f: string): boolean =>
-      later?.(f) === true || (!own(f) && above?.(f) !== true && away?.(f) === true)
+      later?.(f) === true ||
+      (!own(f) && above?.(f) !== true && away?.(f) === true && stays?.(f) !== true)
     const files = (await this.outputsNow()).filter((f) => !cleanArgs.committed(f) && theirs(f))
     const wsFiles = (await this.wsOutputsNow()).filter(
       (f) => !wsCleanArgs.committed(f) && theirs(f),
     )
+    if (stays !== undefined)
+      for (const f of [...(await this.outputsNow()), ...(await this.wsOutputsNow())])
+        if (stays(f)) this.spared.set(f, heldStat(f)?.ctimeMs)
     if (files.length + wsFiles.length === 0) return
     // First: a run stopped half way has taken some.
     noteTakenFrom(args, [...files, ...wsFiles])
@@ -3000,7 +3005,9 @@ export class OutputGuard {
     // Pages of a task that adds to this one go too: its next run is told. Not those of an
     // uncached one, whose tool may go by a record nobody sees (`keptBeside`).
     const beside = keepOutputs ? keptBeside(args) : undefined
-    const stays = (f: string): boolean => beside?.(f) === true && !named(f) && !noted.has(f)
+    const away = keepOutputs ? this.awayStays() : undefined
+    const stays = (f: string): boolean =>
+      (beside?.(f) === true || away?.(f) === true) && !named(f) && !noted.has(f)
     const going = new Set(all.filter((f) => !owned(f) && !spared(f) && !stays(f)))
     noteTakenFrom(args, [...going])
     if (tree !== undefined) {
