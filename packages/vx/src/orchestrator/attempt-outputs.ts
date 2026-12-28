@@ -1054,9 +1054,19 @@ export class OutputGuard {
     const own = entriesHold(this.args, node, false)
     if (!(held !== undefined && (await this.fromEdit(held))) && !(await this.strayRecord(known))) {
       // An uncached one's record may lie where no output names it (`keptBeside`).
-      const keeps = node.config.cache === true && this.policy.keepOutputs
+      const keeps = this.policy.keepOutputs
       const beside = keeps ? keptBeside(this.args) : undefined
       if (beside === undefined) return undefined
+      const root = run.workspaceRoot
+      const last = node.config.cache === true ? undefined : lastMade(root, node.id)
+      // Nobody knows what a killed one wrote: it goes, whole or not.
+      if (node.config.cache !== true && last?.running !== false) return undefined
+      const made = last?.made
+      // A later step that writes into these (a banner) may keep its record there: made anew, they
+      // need it gone.
+      const into = (a: TaskNode): boolean =>
+        [...lastStamped(root, a.id).keys()].some((f) => made?.has(f) === true)
+      if (made !== undefined && adders.some(into)) return undefined
       const left = lastOwnFiles(this.args)
       // Of files that lay there before any note, that run could not tell its own from that step's.
       const doubted = doubtedOwn(this.args)
@@ -1067,6 +1077,7 @@ export class OutputGuard {
         page: (f) =>
           beside(f) &&
           !own(f) &&
+          made?.has(f) !== true &&
           (left?.has(f) !== true || doubted.has(f)) &&
           (pre === undefined || liesAs(f, pre.get(f))),
         uncached: true,
@@ -1585,13 +1596,31 @@ export class OutputGuard {
     const took = this.tookFromAbove()
     noteTook(run.workspaceRoot, node.id, took)
     // Its next run starts clean, and what it made of these is gone: only that step's command,
-    // told that it is not done, writes them again.
-    if (!this.policy.keepOutputs && lastTook(run.workspaceRoot, node.id).size > 0)
+    // told that it is not done, writes them again. Not a step that made none of them.
+    const taken = [...lastTook(run.workspaceRoot, node.id)]
+    if (!this.policy.keepOutputs && taken.length > 0) {
+      const names = globsHold(node.projectDir, run.workspaceRoot, node.config.outputs)
+      const inoOf = (f: string): number | undefined =>
+        (this.stampedBefore?.get(f) ?? this.wsStampedBefore?.get(f))?.ino
+      const inos = new Set([...added.keys()].map((f) => this.look(f)?.ino))
       for (const id of node.addsToOutputsOf ?? []) {
         const up = run.laterWriters?.node(id)
-        if (up !== undefined && up.config.cache !== true && keepsOutputs(up, run.cleanOutputs))
+        if (up === undefined || up.config.cache === true || !keepsOutputs(up, run.cleanOutputs))
+          continue
+        const made = lastMade(run.workspaceRoot, id)?.made
+        const its = made === undefined ? taken : taken.filter((f) => made.has(f))
+        if (its.length === 0) continue
+        const all = [...(made ?? [])]
+        // A record nobody declared outlives that clean, and calls the pages left here done: only
+        // where one of these was renamed, none is left, or that step has a file of its own beside.
+        if (
+          its.some((f) => inoOf(f) !== undefined && inos.has(inoOf(f))) ||
+          all.every((f) => this.look(f) === undefined) ||
+          !all.every(names)
+        )
           noteStartsClean(this.args, up, true, 'took')
       }
+    }
     const first = !hasAdded(run.workspaceRoot, node.id)
     const namedBefore = allNamed(run.workspaceRoot, node.id)
     noteAddedFiles(run.workspaceRoot, node.id, added)
