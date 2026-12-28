@@ -1502,7 +1502,7 @@ export function goneSources({
 }
 
 /** A file's name up to its first dot: `src/two.ts` makes `dist/two.js` and `dist/two.d.ts`. */
-const stemOf = (abs: string): string => path.basename(abs).split('.', 1)[0]!
+export const stemOf = (abs: string): string => path.basename(abs).split('.', 1)[0]!
 
 /** Whether one of `goneSources` is a file the task's inputs name: a page's source. */
 export const inputGone = (args: Parameters<typeof goneSources>[0]): boolean =>

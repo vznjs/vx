@@ -255,6 +255,7 @@ it.each([
   ['a bundler', 'cp lib/* dist/', 'renames', ['x.d', 'x.m', 'y.d', 'y.m']],
   ['a bundler', 'cp lib/* dist/', 'deletes', ['x', 'x.d', 'y.d']],
   ['tsc', BY('.r/'), 'deletes', ['x', 'x.d', 'y.d']],
+  ['tsc', BY('.r/'), 'renames', ['x.d', 'x.m', 'y.d', 'y.m']],
   ['tsc, its record in dist', BY('dist/.r-'), 'renames', ['x.d', 'x.m', 'y.d', 'y.m']],
 ])(
   'the types stay in the next builds behind %s as a last step takes its pages (%#)',
@@ -322,6 +323,39 @@ it.each([['with no edit'], ['after an edit'], ['its record declared, a page dele
     await build('all')
     expect(dist()).toEqual(['x', 'x.d', 'z', 'z.d'])
     expect(holds('x.d')).toStartWith(when === 'after an edit' ? 'x1' : 'x')
+  },
+  TIMEOUT,
+)
+
+const last = (command: string, after: string): string =>
+  step('last', command, '', `dependsOn: ['${after}'], cache: false`).replace(', clean: false', '')
+const rename = (to: string): string => `for f in dist/?; do [ ! -e $f ] || mv $f ${to}; done`
+it.each([
+  ['renames', '.r/', '.m', last(rename('$f.m'), 'js')],
+  ['gives a hash', 'dist/.r-', '-1a', last(rename('$f-1a'), 'js')],
+  [
+    'renames before one that deletes a page',
+    '.r/',
+    '.m',
+    `${step('ren', rename('$f.m'), '', "dependsOn: ['js'], cache: true")}, ${last('rm -f dist/y.m', 'ren')}`,
+  ],
+])(
+  'pages a step %s stay behind the tsc that made them (%#)',
+  async (does, record, to, steps) => {
+    await start(`${step('js', BY(record), "'lib/**'", 'cache: false')}, ${steps}`)
+    await lib('z', 'z0')
+    const pages = (does.includes('deletes') ? ['x', 'z'] : ['x', 'y', 'z']).map((f) => f + to)
+    const held = (): string[] => dist().filter((f) => !f.startsWith('.'))
+    for (let i = 0; i < 4; i++) {
+      if (i === 2) await lib('x', 'x1')
+      await build('last')
+      expect(held()).toEqual(pages)
+    }
+    expect(holds(`x${to}`)).toStartWith('x1')
+    if (to !== '.m' || does !== 'renames') return
+    await rm(path.join(app, 'lib/z'))
+    await build('last')
+    expect(held()).toEqual(['x.m', 'y.m'])
   },
   TIMEOUT,
 )
