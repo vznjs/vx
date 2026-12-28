@@ -231,6 +231,7 @@ import {
   takenMadeGood,
   tookFiles,
   noteWholeSince,
+  lastWrote,
   wholeSince,
 } from './kept-notes.js'
 import { hashArgsOf } from './execute-args.js'
@@ -1248,20 +1249,22 @@ export class OutputGuard {
   /**
    * Whether the machine stopped (a power cut) in the minute after some of these
    * files were written and left them empty or with holes, dated as built: a tool
-   * that goes by dates kept them. Not one its command made so. A committed one no run wrote outlives each clean.
+   * that goes by dates kept them. Not one its command made so, or that came after it
+   * (`touch`, another machine's `dist` unpacked). A committed one no run wrote outlives each clean.
    */
   private async cutShort(held?: ReadonlyMap<string, string>): Promise<boolean> {
     const cut = doubtedSinceBoot(this.args.run.cache)
     if (cut === undefined || wholeSince(this.args, cut.bootMs)) return false
     const theirs = (committed: (f: string) => boolean) => (f: string) =>
       !committed(f) || held?.has(f) === true
+    const wroteMs = lastWrote(this.args)
     let hollow: ReadonlySet<string> | undefined
     const damaged = [
       ...(await this.outputsNow()).filter(theirs(this.cleanArgs.committed)),
       ...(await this.wsOutputsNow()).filter(theirs(this.wsCleanArgs.committed)),
     ].some((f) => {
       const st = lstatOrAbsent(f)
-      if (st === undefined || !cut.lost(f, st.ctimeMs)) return false
+      if (st === undefined || st.ctimeMs > wroteMs || !cut.lost(f, st.ctimeMs)) return false
       return !(hollow ??= lastHollow(this.args.run.workspaceRoot)).has(f)
     })
     // Read once: the pages keep their dates.
@@ -2654,6 +2657,20 @@ export class OutputGuard {
     return made === undefined || this.lastWasAnother() ? undefined : made
   }
 
+  /**
+   * The pages of the uncached keepers that add here. A step out of the config may have written into
+   * them (a banner); gone, their tools' records name them still, and nobody would make them.
+   */
+  private madeByUncached(): ((abs: string) => boolean) | undefined {
+    const { run, node } = this.args
+    const made = (run.overlapping?.get(node.id) ?? []).flatMap((a) =>
+      a.config.cache !== true && keepsOutputs(a, run.cleanOutputs)
+        ? (lastMade(run.workspaceRoot, a.id)?.made ?? [])
+        : [],
+    )
+    return made.length === 0 ? undefined : (abs) => made.some((of) => of.has(abs))
+  }
+
   /** Whether the last entry that lay here is of another command. */
   private lastWasAnother(): boolean {
     const last = lastHere(this.args)[0]
@@ -2935,7 +2952,12 @@ export class OutputGuard {
       this.wroteOver === 'known' || this.owesClean ? addedLater(args, undefined, true) : undefined
     if (away === undefined && later === undefined) return
     const own = keptAsOwn(args, node)
-    const stays = keeper ? this.awayStays() : undefined
+    const awayStays = keeper ? this.awayStays() : undefined
+    const uncached = keeper ? this.madeByUncached() : undefined
+    const stays =
+      awayStays === undefined && uncached === undefined
+        ? undefined
+        : (f: string): boolean => awayStays?.(f) === true || (uncached?.(f) === true && !own(f))
     // One that adds to others finds theirs too, which that task may have written again.
     const above = upstreamOwns(args)
     const theirs = (f: string): boolean =>

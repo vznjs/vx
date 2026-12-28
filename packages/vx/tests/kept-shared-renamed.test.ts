@@ -245,6 +245,36 @@ it.each([
 )
 
 it(
+  'minified pages stay once a last step removes the plain ones, and go with their source',
+  async () => {
+    const min =
+      'for f in dist/?.d; do [ ! -e $f ] || cp $f ${f%.d}.min.d; done; cp src/*.css dist/; true'
+    const plain = 'for f in dist/?.d; do [ ! -e $f ] || rm $f; done; true'
+    await start(
+      `${step('types', `mkdir -p dist; ${TYPES}`, "'lib/**'", 'cache: false')},
+       ${step('min', min, "'src/*.css'", "dependsOn: ['types'], cache: false").replace(', clean: false', '')},
+       ${last(plain, 'min')}`,
+    )
+    await src('x.css', 'c')
+    await src('y.css', 'c')
+    for (let i = 0; i < 4; i++) {
+      if (i === 2) await lib('x', 'x1')
+      await build('last')
+      expect(dist()).toEqual(['x.css', 'x.min.d', 'y.css', 'y.min.d'])
+    }
+    expect(holds('x.min.d')).toBe('x1')
+    // Of a source of its own, whatever name that has.
+    await rm(path.join(app, 'src/x.css'))
+    await build('last')
+    expect(dist()).toEqual(['x.min.d', 'y.css', 'y.min.d'])
+    await rm(path.join(app, 'lib/y'))
+    await build('last')
+    expect(dist()).toEqual(['x.min.d', 'y.css'])
+  },
+  TIMEOUT,
+)
+
+it(
   'compiled pages stay as the notes of two steps that write into them are lost',
   async () => {
     const into = (text: string): string =>

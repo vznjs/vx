@@ -2319,7 +2319,7 @@ file hashes of that minute: those outputs are restored once, not called up to
 date. A task that keeps its outputs (`outputs.clean: false`) looks at those of that minute once and
 starts clean where the stop left one empty or with a hole. A file a command
 made so (`.nojekyll`, a sparse archive) is noted as the command ends, and is
-no reason to start clean; where all are whole it goes on from them. A tree no row names
+no reason to start clean, nor is one changed after it (`touch`, a `dist` unpacked in the next CI job); where all are whole it goes on from them. A tree no row names
 is an orphan the sweep reaps; only the archive form is adopted back
 after a `SCHEMA_VERSION` reset, as a tree's stdout lives in its row.
 

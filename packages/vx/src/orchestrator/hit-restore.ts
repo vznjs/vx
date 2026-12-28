@@ -3140,25 +3140,29 @@ export async function renamedBy(args: ExecuteArgs, w: TaskNode): Promise<(abs: s
   return (abs) => named.has(abs) || stems.has(stemOf(abs))
 }
 
-/** `renamedBy` of `w`, and what it made of a page that another task then removed (`x.js.gz`). */
+const lastEnd = (f: string): string => path.extname(f).slice(1)
+
+/**
+ * `renamedBy` of `w`, and what it made of a page that another task then removed: by that page's
+ * name without its ends (`x.js.gz`, `x.min.js` and its map of `x.js`), but no `x.css`.
+ */
 export async function madeOfTaken(
   args: ExecuteArgs,
   w: TaskNode,
 ): Promise<(abs: string) => boolean> {
   const renamed = await renamedBy(args, w)
-  const pages = new Set<string>()
+  /** By name without ends, the last ends of the pages. */
+  const pages = new Map<string, Set<string>>()
   for (const a of args.run.overlapping?.get(w.id) ?? [])
-    for (const [f, { stays }] of await takenBy(args, a)) if (stays) pages.add(f)
+    for (const [f, { stays }] of await takenBy(args, a))
+      if (stays) pages.set(stemOf(f), (pages.get(stemOf(f)) ?? new Set()).add(lastEnd(f)))
   if (pages.size === 0) return renamed
   return (abs) => {
     if (renamed(abs)) return true
-    for (
-      let i = abs.lastIndexOf('.');
-      i > abs.lastIndexOf(path.sep);
-      i = abs.lastIndexOf('.', i - 1)
-    )
-      if (pages.has(abs.slice(0, i))) return true
-    return false
+    const ends = [...(pages.get(stemOf(abs)) ?? [])]
+    const its = path.basename(abs).split('.').slice(1)
+    // `x.d.mts` of `x.d.ts`.
+    return ends.some((end) => end === '' || its.some((e) => e.endsWith(end)))
   }
 }
 

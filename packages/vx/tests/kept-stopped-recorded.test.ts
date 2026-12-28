@@ -3,7 +3,7 @@
 import { existsSync, statSync } from 'node:fs'
 import { chmod, mkdir, rm, stat, truncate, utimes, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { Database } from 'bun:sqlite'
+import { anotherBoot } from './helpers/another-boot.js'
 import { expect, it } from 'bun:test'
 import { build, change, start } from './helpers/joined-steps.js'
 import { app, dist, holds, removeEach, root, src, TIMEOUT } from './helpers/kept-shared-dist.js'
@@ -551,14 +551,9 @@ it(
 it.skipIf(process.platform !== 'linux')(
   'a restart of the machine takes no whole page, and one it emptied is made again',
   async () => {
-    const restart = (): void => {
-      const db = new Database(path.join(root, '.vx/cache/cache.db'))
-      db.exec("UPDATE schema_meta SET value = 'another' WHERE key = 'boot'")
-      db.close()
-    }
     await start(js())
     await build('js')
-    restart()
+    anotherBoot(root)
     await lib('x', 'x1')
     await build('js')
     expect(dist().map(holds)).toEqual(['x1', 'y0'])
@@ -568,7 +563,7 @@ it.skipIf(process.platform !== 'linux')(
     await writeFile(y, 'y'.repeat(4096))
     await truncate(y, 4098)
     await utimes(y, mtime, mtime)
-    restart()
+    anotherBoot(root, true)
     await rm(path.join(app, '.rec-js'), { recursive: true })
     await writeFile(path.join(app, 'dist', 'mark'), 'm')
     await build('js')
@@ -583,6 +578,7 @@ it.skipIf(process.platform !== 'linux').each([
   ['a sparse file', 'truncate -s 9000 dist/.nojekyll', false],
   ['blocks of zeros', 'head -c 9000 /dev/zero > dist/.nojekyll', false],
   ['an empty file of a cached step behind it', '', false],
+  ['an empty file from outside vx', '', false],
   ['an empty file of its own entry', 'touch dist/.nojekyll', true],
 ])(
   'nor does a restart take any where %s was made so',
@@ -594,6 +590,7 @@ it.skipIf(process.platform !== 'linux').each([
     const pages = ['.nojekyll', 'x', 'y']
     for (const x of ['x1', 'x2', 'x3']) {
       await build(behind ? 'mark' : 'js')
+      if (how.includes('outside')) await writeFile(path.join(app, 'dist/.nojekyll'), '')
       expect(dist()).toEqual(pages)
       // The notes a hit alone takes.
       if (cached && x === 'x1') {
@@ -601,9 +598,7 @@ it.skipIf(process.platform !== 'linux').each([
         await rm(path.join(app, 'dist'), { recursive: true })
         await build('js')
       }
-      const db = new Database(path.join(root, '.vx/cache/cache.db'))
-      db.exec("UPDATE schema_meta SET value = 'another' WHERE key = 'boot'")
-      db.close()
+      anotherBoot(root)
       await lib('x', x)
     }
   },

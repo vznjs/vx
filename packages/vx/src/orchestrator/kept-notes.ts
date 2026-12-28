@@ -56,6 +56,8 @@ interface RunNotes {
   readonly later: Map<string, Set<string>>
   /** By note, the key its task ran or was restored under. */
   readonly keys: Map<string, string>
+  /** By note, `lastWrote` as it was before. */
+  readonly wrote: Map<string, number>
 }
 const notesOf = new WeakMap<object, RunNotes>()
 
@@ -78,6 +80,7 @@ export async function noteKept(args: ExecuteArgs, hash: string, hit = false): Pr
         since: new Map(),
         later: new Map(),
         keys: new Map(),
+        wrote: new Map(),
       }),
     )
   if (notes.written.has(file)) return
@@ -108,6 +111,9 @@ export async function noteKept(args: ExecuteArgs, hash: string, hit = false): Pr
   // It failed so before without a file that was cut: only a clean start gives that one back.
   if (!hit && cutNote(args)?.failed === hash) notes.half.add(args.node.id)
   notes.written.add(file)
+  // Gone till this ends: after a power cut an old time would tell its pages for later ones.
+  notes.wrote.set(file, readNote(wroteOf(args.run.workspaceRoot, args.node.id))[0])
+  rmSync(wroteOf(args.run.workspaceRoot, args.node.id), { force: true })
   // The run's start: the key was taken before this, and an edit since then is not in it.
   // With no key, one that is killed before its clean leaves that to the next run.
   const word = notes.half.has(args.node.id) ? '' : hash
@@ -583,6 +589,8 @@ export function keepNote(args: ExecuteArgs, hash: string, out: TaskOutcome): voi
   const whole = !stopped && (out.exitCode ?? 0) <= 128
   // One stopped half way may have left half a page of theirs.
   if (whole) noteLater(args, false)
+  if (!taskPolicy(args).keepOutputs && (args.node.addsToOutputsOf ?? []).length > 0)
+    writeNote(wroteOf(args.run.workspaceRoot, args.node.id), [endedNow(args)])
   noteWritten(args, hash, whole && out.status !== 'failed' && out.status !== 'skipped')
   if (!isLocalExecutor(args.executor)) noteRan(args, ELSEWHERE, false)
   else if (out.status !== 'skipped') noteRan(args, hash, whole && out.status !== 'failed')
@@ -609,7 +617,9 @@ export function keepNote(args: ExecuteArgs, hash: string, out: TaskOutcome): voi
     if (Number.isFinite(readNote(file)[0])) return
     writeNote(file, [onSourceDisk(args.run.runStartedAtMs), hash])
   }
-  if (stopped) writeNote(file, [startOf(args), hash, 'stopped'])
+  if (!stopped) return
+  writeNote(file, [startOf(args), hash, 'stopped'])
+  writeNote(wroteOf(args.run.workspaceRoot, args.node.id), [endedNow(args)])
 }
 
 /** A keeper's files lie there whole: a vx killed later in the run leaves nothing half way (`noteLater`). */
@@ -619,7 +629,24 @@ export function noteWhole(args: ExecuteArgs, hash: string): void {
   if (!taskPolicy(args).keepOutputs) return
   const file = fileOf(args)
   if (!written.has(file)) return
-  writeNote(file, [onSourceDisk(args.run.runStartedAtMs), hash, 'ended', endedNow(args)])
+  const now = endedNow(args)
+  writeNote(file, [onSourceDisk(args.run.runStartedAtMs), hash, 'ended', now])
+  writeNote(wroteOf(args.run.workspaceRoot, args.node.id), [now])
+}
+
+const wroteOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.wrote`
+
+/** When the last command (stopped or not) or restore here was done of a keeper, or of one that adds to it. Unlike `fileOf`'s, it outlives the run. */
+export function lastWrote(args: ExecuteArgs): number {
+  const { node, run } = args
+  const notes = run.keyedTasks && notesOf.get(run.keyedTasks)
+  const at = notes?.wrote.get(fileOf(args)) ?? readNote(wroteOf(run.workspaceRoot, node.id))[0]
+  if (!Number.isFinite(at)) return Number.POSITIVE_INFINITY
+  // None of these has run since: each comes after this one.
+  const later = (run.overlapping?.get(node.id) ?? []).map(
+    (a) => readNote(wroteOf(run.workspaceRoot, a.id))[0],
+  )
+  return Math.max(at, ...later.filter((ms) => Number.isFinite(ms)))
 }
 
 const bootOf = (args: ExecuteArgs): string => `${fileOf(args)}.boot`

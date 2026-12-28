@@ -7,6 +7,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, rm, stat, truncate, unlink, utimes, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
+import { anotherBoot } from './helpers/another-boot.js'
 import {
   app,
   dist,
@@ -224,9 +225,7 @@ it.skipIf(process.platform !== 'linux')(
     await writeFile(one, '')
     await truncate(one, 3)
     await utimes(one, mtime, mtime)
-    const db = new Database(path.join(root, '.vx/cache/cache.db'))
-    db.exec("UPDATE schema_meta SET value = 'another' WHERE key = 'boot'")
-    db.close()
+    anotherBoot(root, true)
     await src('two', 'v2')
     await run()
     expect([holds('one.js'), holds('two.js')]).toEqual(['v1', 'v2'])

@@ -21,6 +21,7 @@ const COMMANDS: Record<string, [command: string, files: string]> = {
     'for f in dist/x dist/y; do grep -q banner $f || echo banner >> $f; done',
     "'package.json'",
   ],
+  head: ['for f in dist/*.d; do grep -q head $f || echo head >> $f; done', "'package.json'"],
 }
 /** Steps in this order, each after the one before; `+`: cached. */
 const chain = (steps: string): string => {
@@ -65,6 +66,24 @@ it.each([
     await build('all')
     expect(dist().filter((f) => f !== 'css')).toEqual(['x', 'x.d', 'y', 'y.d', 'z', 'z.d'])
     expect([holds('x.d'), holds('y.d')]).toEqual([x, 'y1'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'compiled pages stay as a step that wrote into them leaves, then an edit',
+  async () => {
+    await start(chain('js+ types head+'))
+    await build('all')
+    await change(chain('js+ types'))
+    for (const x of ['x1', 'x2']) {
+      await lib('x', x)
+      for (let i = 0; i < 2; i++) {
+        await build('all')
+        expect(dist()).toEqual(['x', 'x.d', 'y', 'y.d'])
+        expect(holds('x.d')).toBe(x)
+      }
+    }
   },
   TIMEOUT,
 )
