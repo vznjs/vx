@@ -177,18 +177,44 @@ interface Cut {
 const asideDir = (args: ExecuteArgs): string => `${fileOf(args)}.aside`
 const asideOf = (args: ExecuteArgs, rel: string): string => path.join(asideDir(args), xxh3hex(rel))
 
+/** A cached task that adds to others' outputs starts clean: its entry is to hold its own files alone. */
+const mayCut = ({ node }: ExecuteArgs): boolean =>
+  node.config.cache !== true || (node.addsToOutputsOf?.length ?? 0) === 0
+
+/**
+ * Whether what a run under `key` read is known, and each run before it (`putCutBack`). Asked for a
+ * task behind others alone: most of its pages stay when it starts clean.
+ */
+function runsKnown(args: ExecuteArgs, key: string): boolean {
+  if ((args.node.addsToOutputsOf?.length ?? 0) === 0) return true
+  const ran = lastRan(args)
+  if (ran.length === 0 || ran.includes(UNKNOWN)) return false
+  return [...ran, key].every((k) => (args.run.keyRowsOf?.(k)?.length ?? 0) > 0)
+}
+
+/** All but what a task before `args`'s made there, in the stopped run or in this one: that is whole. */
+function notAbove(args: ExecuteArgs): (abs: string) => boolean {
+  const { node, run } = args
+  const above = (node.addsToOutputsOf ?? []).map((id) => {
+    const up = run.laterWriters?.node(id)
+    const own = up === undefined ? undefined : lastOwnFiles({ ...args, node: up })
+    return own ?? lastMade(run.workspaceRoot, id)?.made
+  })
+  return (abs) => !above.some((files) => files?.has(abs) === true)
+}
+
 /** Sets aside what a run that did not end wrote, noted for `lacksCut`; false where the outputs start clean. */
 async function cutOff(
   args: ExecuteArgs,
   key: string | undefined,
   sinceMs: number,
 ): Promise<boolean> {
-  const { node, run } = args
-  if (!key || (node.addsToOutputsOf?.length ?? 0) > 0) return false
+  const { run } = args
+  if (!key || !mayCut(args) || !runsKnown(args, key)) return false
   const { outputs, wsOutputs } = taskPolicy(args)
   const held = heldByGit(args)
   const { folders = {}, by: was = {}, emptied = [] } = cutNote(args) ?? {}
-  const files = await outputsWrittenSince(
+  const written = await outputsWrittenSince(
     args,
     outputs,
     wsOutputs,
@@ -196,7 +222,8 @@ async function cutOff(
     held,
     (dir, ctimeMs) => folders[path.relative(run.workspaceRoot, dir)] === ctimeMs,
   )
-  if (files === undefined) return false
+  if (written === undefined) return false
+  const files = written.filter(notAbove(args))
   noteRan(args, key, false)
   if (files.length === 0) return true
   const anew = files.every((f) => (lstatOrAbsent(f)?.birthtimeMs ?? 0) >= sinceMs)
@@ -436,7 +463,7 @@ function lastRan(args: ExecuteArgs): readonly string[] {
 }
 
 export function noteRan(args: ExecuteArgs, hash: string, passed: boolean): void {
-  if (!taskPolicy(args).keepOutputs || (args.node.addsToOutputsOf?.length ?? 0) > 0) return
+  if (!taskPolicy(args).keepOutputs || !mayCut(args)) return
   let before: readonly string[] = passed ? [] : lastRan(args)
   if (!passed && before.length === 0) before = [UNKNOWN]
   if (!before.includes(hash)) writeNote(ranOf(args), [...before, hash])
