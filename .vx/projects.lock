@@ -956,8 +956,8 @@
 #3t571f5
 {"dependsOn":["conformance.cases"]}
 	conformance	tnlz
-#3t9iwvb
-{"dependsOn":["install"],"description":"bun src/cli.ts: every case against vx, Turborepo, Nx, Vite Task, Nix and moon → vx-docs/src/data/conformance.json","exec":{"command":"bun src/cli.ts","env":{"define":{"BUN_RUNTIME_TRANSPILER_CACHE_PATH":"0"}},"timeout":"5m"},"inputs":{"files":["src/**","cases/**","package.json"]}}
+#25jconc
+{"dependsOn":["install"],"description":"bun src/cli.ts: every case against vx, Turborepo, Nx, Vite Task, Nix and moon → vx-docs/src/data/conformance.json","exec":{"command":"bun src/cli.ts","env":{"define":{"BUN_RUNTIME_TRANSPILER_CACHE_PATH":"0"}},"timeout":"7m"},"inputs":{"files":["src/**","cases/**","package.json"]}}
 	conformance.cases	tnlz
 #qkm1z9r
 {"dependsOn":["install"],"description":"bun src/merge.ts: the shards in shards/ → conformance.json","exec":{"command":"bun src/merge.ts conformance.json shards/*/shard.json","env":{"define":{"BUN_RUNTIME_TRANSPILER_CACHE_PATH":"0"}},"sandbox":{"allow":{"read":["**/*"],"write":["conformance.json"]}}},"inputs":{"files":["src/**","cases/**","package.json","shards/**"]},"outputs":{"files":["conformance.json"]}}
