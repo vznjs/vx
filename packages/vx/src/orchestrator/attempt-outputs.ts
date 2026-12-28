@@ -1433,9 +1433,11 @@ export class OutputGuard {
       return // As in `noteOwn`.
     }
     const theirs = addedLater(args, this.madeBefore ?? null)
-    this.over = new Set(
-      now.filter((f) => pre.has(f) && !liesAs(f, pre.get(f), this.look) && theirs(f)),
-    )
+    const wrote = now.filter((f) => pre.has(f) && !liesAs(f, pre.get(f), this.look))
+    const over = new Set(wrote.filter(theirs))
+    // A later task's hard link to a page changes with that one: nobody wrote into it.
+    const own = new Set(wrote.filter((f) => !over.has(f)).map((f) => this.look(f)?.ino))
+    this.over = new Set([...over].filter((f) => !own.has(this.look(f)?.ino)))
     if (this.over.size === 0) return
     noteOverNow(args, this.over)
     noteOver(run.workspaceRoot, node.id, 'new')

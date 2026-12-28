@@ -592,8 +592,11 @@ export function keepNote(args: ExecuteArgs, hash: string, out: TaskOutcome): voi
   if (!taskPolicy(args).keepOutputs && (args.node.addsToOutputsOf ?? []).length > 0)
     writeNote(wroteOf(args.run.workspaceRoot, args.node.id), [endedNow(args)])
   noteWritten(args, hash, whole && out.status !== 'failed' && out.status !== 'skipped')
-  if (!isLocalExecutor(args.executor)) noteRan(args, ELSEWHERE, false)
-  else if (out.status !== 'skipped') noteRan(args, hash, whole && out.status !== 'failed')
+  if (!isLocalExecutor(args.executor)) {
+    noteRan(args, ELSEWHERE, false)
+    // Its files land here later than any time noted.
+    rmSync(wroteOf(args.run.workspaceRoot, args.node.id), { force: true })
+  } else if (out.status !== 'skipped') noteRan(args, hash, whole && out.status !== 'failed')
   if (mixed.has(args)) {
     const kept = args.run.keyedTasks && notesOf.get(args.run.keyedTasks)
     if (kept?.written.delete(fileOf(args)) === true) {

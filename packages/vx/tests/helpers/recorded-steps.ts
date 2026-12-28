@@ -19,6 +19,14 @@ export const js = (cached = false): string => step('js', COMPILE, "'lib/**'", `c
 export const banner = (after: string): string =>
   step('banner', BANNER, "'src/version'", `dependsOn: ['${after}'], cache: true`)
 
+/** Writes what differs from its record. */
+export const BY = (record: string): string =>
+  `mkdir -p dist .r; for f in lib/*; do b=$(basename $f); cmp -s $f ${record}$b || { cp $f dist/$b; cp $f ${record}$b; }; done`
+/** A last step of the default clean, never cached. */
+export const last = (command: string, after: string): string =>
+  step('last', command, '', `dependsOn: ['${after}'], cache: false`).replace(', clean: false', '')
+export const rename = (to: string): string => `for f in dist/?; do [ ! -e $f ] || mv $f ${to}; done`
+
 export const lib = (name: string, text: string): Promise<void> =>
   writeFile(path.join(app, 'lib', name), `${text}\n`)
 
