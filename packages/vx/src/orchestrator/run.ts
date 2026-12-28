@@ -135,6 +135,8 @@ import {
   withSaveFacts,
 } from './miss-save.js'
 import { type PreparedKey, prepareKey } from './cached-task.js'
+import { followRenames } from './added-notes.js'
+import { adderOf } from './hit-restore.js'
 import { admitTasks, taintTracker } from './admission.js'
 import {
   restoreAgain,
@@ -1566,7 +1568,7 @@ async function runOnBus(
       probesAfterWrites: lateProbes,
       earlyHeld: earlyHeld.promise,
       processSecrets: () => (ownSecrets ??= new ProcessSecrets()),
-      ...overlappingOf(nodes, prepared.keyOnly, prepared.outsideWriters),
+      ...overlappingOf(workspaceRoot, nodes, prepared.keyOnly, prepared.outsideWriters),
       fingerprintWatch,
       keyedProjects: keyed,
       closure,
@@ -3529,6 +3531,7 @@ export function ownRunTask(workspaceRoot: string): string | undefined {
 
 /** By task id, the dependants that add into its outputs, in the run or not; nothing when no pair overlaps. */
 function overlappingOf(
+  root: string,
   nodes: ReadonlyMap<string, TaskNode>,
   keyOnly: ReadonlyMap<string, TaskNode>,
   outsideWriters: (() => ReadonlyMap<string, TaskNode>) | undefined,
@@ -3544,6 +3547,7 @@ function overlappingOf(
     for (const outside of n.outsideAdders ?? []) add(n.id, outside)
   }
   if (adders.size === 0) return {}
+  followRenames(root, new Map([...adders].filter(([id]) => nodes.has(id))), adderOf)
   // Only a miss asks.
   let later: ReadonlyMap<string, readonly TaskNode[]> | undefined
   let outside: typeof later

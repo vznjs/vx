@@ -173,6 +173,7 @@ import {
   wroteBefore,
   keptAbove,
   keptBeside,
+  wholeAdders,
   madeByNote,
   notUpstreams,
   ranAbove,
@@ -326,6 +327,13 @@ interface Keeper {
 /** Whether `abs`, now `st`, holds what it did when `was` noted its `youngBytes`. */
 const sameBytes = (abs: string, st: Stats, was: { bytes?: string | undefined }): boolean =>
   was.bytes === undefined || stampGrainMs(st.ctimeMs) === 0 || was.bytes === digestOf(abs)
+
+interface Spared {
+  page: (f: string) => boolean
+  named: (f: string) => boolean
+  /** Only uncached dependants' pages stay: one that loses some has to know. */
+  uncached?: true
+}
 
 export class OutputGuard {
   readonly cleanArgs
@@ -558,7 +566,8 @@ export class OutputGuard {
           .filter(([f]) => laid?.(f) !== true)
           .map(([f, id]) => [f, args.run.gitFilesCache?.cleanAtListing(f) === undefined ? '' : id]),
       )
-    const spared = cleans && !additionsTaken(args) ? await this.sparedPages(held, known) : undefined
+    const spared =
+      cleans && !additionsTaken(args) ? await this.sparedPages(attempt, held, known) : undefined
     // Nor does git's version go over one: this task's entry names each that git
     // holds, whoever wrote it.
     if (spared !== undefined && held !== undefined)
@@ -667,11 +676,12 @@ export class OutputGuard {
       endClean()
       watch.say()
       args.run.gitFilesCache?.markOutputsChanged(node.projectDir, cleanedRels)
-      if (cleanedRels.length > 0 && spared === undefined) tookFiles(args)
-      noteTakenFrom(
-        args,
-        cleanedRels.map((r) => path.join(node.projectDir, r)),
-      )
+      const gone = cleanedRels
+        .map((r) => path.join(node.projectDir, r))
+        .filter((f) => spared?.page(f) !== true)
+      if (cleanedRels.length > 0 && (spared === undefined || spared.uncached))
+        tookFiles(args, wholeAdders(args, gone))
+      noteTakenFrom(args, gone)
       this.committedBefore = this.checkCommitted(
         node.projectDir,
         cleanedRels,
@@ -738,11 +748,12 @@ export class OutputGuard {
             this.spared.set(f, heldStat(f)?.ctimeMs)
       }
       args.run.gitFilesCache?.markWorkspaceOutputsChanged(args.run.workspaceRoot, cleanedWsRels)
-      if (cleanedWsRels.length > 0 && spared === undefined) tookFiles(args)
-      noteTakenFrom(
-        args,
-        cleanedWsRels.map((r) => path.join(args.run.workspaceRoot, r)),
-      )
+      const wsGone = cleanedWsRels
+        .map((r) => path.join(args.run.workspaceRoot, r))
+        .filter((f) => spared?.page(f) !== true)
+      if (cleanedWsRels.length > 0 && (spared === undefined || spared.uncached))
+        tookFiles(args, wholeAdders(args, wsGone))
+      noteTakenFrom(args, wsGone)
       this.wsCommittedBefore = this.checkCommitted(
         args.run.workspaceRoot,
         cleanedWsRels,
@@ -1037,18 +1048,35 @@ export class OutputGuard {
    * record is one no clean takes (`strayRecord`): it names them still.
    */
   private async sparedPages(
+    attempt: number,
     held?: ReadonlyMap<string, string>,
     /** `held`, with those that a task before this one laid: none of them is a stray. */
     known = held,
-  ): Promise<{ page: (f: string) => boolean; named: (f: string) => boolean } | undefined> {
+  ): Promise<Spared | undefined> {
     const { node, run } = this.args
     const adders = (run.overlapping?.get(node.id) ?? []).filter((a) =>
       keepsOutputs(a, run.cleanOutputs),
     )
     if (adders.length === 0) return undefined
-    if (!(held !== undefined && (await this.fromEdit(held))) && !(await this.strayRecord(known)))
-      return undefined
     const own = entriesHold(this.args, node, false)
+    if (!(held !== undefined && (await this.fromEdit(held))) && !(await this.strayRecord(known))) {
+      // An uncached one's record may lie where no output names it (`keptBeside`).
+      const keeps = node.config.cache === true && this.policy.keepOutputs
+      const beside = keeps ? keptBeside(this.args) : undefined
+      if (beside === undefined) return undefined
+      const left = lastOwnFiles(this.args)
+      const pre = attempt > 1 ? preRunOf(this.args, node.id) : undefined
+      return {
+        named: () => false,
+        // One a failed attempt wrote into goes with that attempt's work.
+        page: (f) =>
+          beside(f) &&
+          !own(f) &&
+          left?.has(f) !== true &&
+          (pre === undefined || liesAs(f, pre.get(f))),
+        uncached: true,
+      }
+    }
     const theirs = adders.map((a) => entriesHold(this.args, a, false))
     const named = (f: string): boolean => theirs.some((names) => names(f))
     return { named, page: (f) => !own(f) && named(f) }
@@ -1182,8 +1210,9 @@ export class OutputGuard {
     })
     run.gitFilesCache?.markOutputsChanged(node.projectDir, rels)
     run.gitFilesCache?.markWorkspaceOutputsChanged(run.workspaceRoot, wsRels)
-    if (rels.length + wsRels.length > 0) tookFiles(args)
-    noteTakenFrom(args, [...files, ...wsFiles].filter(added))
+    const taken = [...files, ...wsFiles].filter(added)
+    if (taken.length > 0) tookFiles(args, wholeAdders(args, taken))
+    noteTakenFrom(args, taken)
     return false
   }
 
@@ -1229,13 +1258,19 @@ export class OutputGuard {
     // A task that adds to another's finds that one's files too: no work of its own.
     const foundAt =
       this.foundAt ??
-      new Map(
-        [...(this.stampedBefore ?? []), ...(this.wsStampedBefore ?? [])].map(([f, st]) => [
-          f,
-          st.ctimeMs,
-        ]),
-      )
+      new Map([
+        ...[...(this.stampedBefore ?? []), ...(this.wsStampedBefore ?? [])].map(
+          ([f, st]): [string, number] => [f, st.ctimeMs],
+        ),
+        ...this.spared,
+      ])
     const wrote = (f: string): boolean => foundAt.get(f) !== lstatOrAbsent(f)?.ctimeMs
+    // Pages the clean left, and the command did not (`rm -rf dist` in it).
+    const lost = [...this.spared.keys()].filter((f) => heldStat(f) === undefined)
+    if (lost.length > 0) {
+      tookFiles(args, wholeAdders(args, lost))
+      noteTakenFrom(args, lost)
+    }
     // One that keeps its outputs too: a run of it that saves nothing leaves no entry
     // that names its pages, and the next hit left them there.
     // Nothing is noted of a step whose first run is in doubt: the next one is judged as a first too.
@@ -2951,8 +2986,11 @@ export class OutputGuard {
       this.unsure ??= left
       return
     }
-    // Pages of a task that adds to this one go too: its next run is told.
-    const going = new Set(all.filter((f) => !owned(f) && !spared(f)))
+    // Pages of a task that adds to this one go too: its next run is told. Not those of an
+    // uncached one, whose tool may go by a record nobody sees (`keptBeside`).
+    const beside = keepOutputs ? keptBeside(args) : undefined
+    const stays = (f: string): boolean => beside?.(f) === true && !named(f) && !noted.has(f)
+    const going = new Set(all.filter((f) => !owned(f) && !spared(f) && !stays(f)))
     noteTakenFrom(args, [...going])
     if (tree !== undefined) {
       const rels = tree.files.filter((f) => going.has(f)).map((f) => relPosix(node.projectDir, f))
@@ -3072,8 +3110,10 @@ export class OutputGuard {
       // One popped with the record that names it is in step with that.
       const found = this.popped ? () => false : leftForAdders(this.args)
       // One this command wrote is its own all the same.
-      const beside = (f: string): boolean =>
-        kept?.(f) === true && this.foundAt?.get(f) === heldStat(f)?.ctimeMs
+      const beside = (f: string): boolean => {
+        const at = kept?.(f) === true ? this.foundAt?.get(f) : this.spared.get(f)
+        return at !== undefined && at === heldStat(f)?.ctimeMs
+      }
       const added = (f: string): boolean => !ours(f) && (theirs(f) || found(f) || beside(f))
       const below = addersFolders(this.args, () => false)
       const named = foldersNamed(this.args)

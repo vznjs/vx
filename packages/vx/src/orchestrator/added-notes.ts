@@ -1,7 +1,15 @@
 // Which files the last run of a task left in outputs it shares with the tasks
 // before it: a run that saved no entry has no other list of them.
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import path from 'node:path'
 import { lstatOrAbsent, xxh3hex } from '../util/index.js'
 import { stampGrainMs } from '../memo/index.js'
@@ -210,6 +218,8 @@ const addersOf = (root: string, taskId: string): string => `${noteOf(root, taskI
 export interface Adder {
   readonly id: string
   readonly projectDir: string
+  /** What an uncached one does, but for its name: a hash of its command, `define`s and outputs. */
+  readonly does?: string | undefined
 }
 
 /** The tasks that added to a task's outputs here: one may be in the config of another branch only. */
@@ -221,9 +231,10 @@ export function lastAdders(run: object, root: string, taskId: string): readonly 
 function addersNoted(root: string, taskId: string): readonly Adder[] {
   try {
     const rows = JSON.parse(readFileSync(addersOf(root, taskId), 'utf8')) as string[][]
-    return rows.map(([id, dir]) => ({
+    return rows.map(([id, dir, does]) => ({
       id: id!,
       projectDir: path.join(root, dir!),
+      does,
     }))
   } catch {
     return []
@@ -239,10 +250,15 @@ export function hasAdded(root: string, taskId: string): boolean {
 export function noteAdder(root: string, taskId: string, adder: Adder): void {
   const adders = addersNoted(root, taskId)
   const was = adders.find((a) => a.id === adder.id)
-  if (was?.projectDir === adder.projectDir) return
-  const rows = [...adders.filter((a) => a !== was), adder].map((a) => [
+  if (was?.projectDir === adder.projectDir && was.does === adder.does) return
+  writeAdders(root, taskId, [...adders.filter((a) => a !== was), adder])
+}
+
+function writeAdders(root: string, taskId: string, adders: readonly Adder[]): void {
+  const rows = adders.map((a) => [
     a.id,
     path.relative(root, a.projectDir),
+    ...(a.does === undefined ? [] : [a.does]),
   ])
   writeNote(addersOf(root, taskId), [JSON.stringify(rows)])
 }
@@ -473,6 +489,50 @@ export function noteAlone(root: string, taskId: string, command: string): void {
   const by = xxh3hex(command)
   const was = readAlone(note)
   if (was !== by && was !== 'several') writeNote(note, [was === undefined ? by : 'several'])
+}
+
+/**
+ * Of the tasks that add to each keeper's outputs: one that never ran here takes over the notes of
+ * one that is out of the config, was in its place and did the very same (a renamed task). Its
+ * tool, up to date, writes nothing, so no run of its own would tell whose the pages are.
+ */
+export function followRenames<T extends Adder>(
+  root: string,
+  adders: ReadonlyMap<string, readonly T[]>,
+  adderOf: (task: T) => Adder,
+): void {
+  if (!anyNote(adders, root, '.adders')) return
+  const moved = new Map<string, string>()
+  for (const [keeper, here] of adders) {
+    const noted = addersNoted(root, keeper)
+    const away = noted.filter((a) => a.does !== undefined && !here.some((n) => n.id === a.id))
+    for (const was of away) {
+      const same = (n: T): boolean =>
+        adderOf(n).does === was.does && n.projectDir === was.projectDir && !hasAdded(root, n.id)
+      const fits = moved.has(was.id)
+        ? here.filter((n) => n.id === moved.get(was.id))
+        : here.filter(same)
+      if (fits.length !== 1) continue
+      const [now] = fits
+      if (!moved.has(was.id)) moveNotes(root, was.id, now!.id)
+      moved.set(was.id, now!.id)
+      const rows = addersNoted(root, keeper)
+        .filter((a) => a.id !== was.id && a.id !== now!.id)
+        .concat(adderOf(now!))
+      writeAdders(root, keeper, rows)
+    }
+  }
+}
+
+function moveNotes(root: string, from: string, to: string): void {
+  const [was, now] = [noteOf(root, from), noteOf(root, to)]
+  try {
+    for (const f of readdirSync(path.dirname(was)))
+      if (path.parse(f).name === path.basename(was))
+        renameSync(path.join(path.dirname(was), f), `${now}${path.extname(f)}`)
+  } catch {
+    // A tree vx cannot write: as `writeNote`.
+  }
 }
 
 /** Whose command did till now; asked once: what is noted from then on tells more. */
