@@ -93,6 +93,7 @@ import {
   dropInto,
   lastInto,
   lastJoined,
+  noteHollow,
   tookAs,
   type Took,
   lastStamped,
@@ -192,6 +193,8 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
       : given
   const { hit } = restore
   if (anyOutputs) noteHeld(args, hit.outputRows ?? [])
+  if (taskPolicy(args).keepOutputs || (node.addsToOutputsOf ?? []).length > 0)
+    noteEmpty(args, hit.outputRows ?? [])
   // Asked already when the scheduler tried to settle it in place: a second
   // lstat per output directory of every restored hit.
   const stale = args.run.staleTrees
@@ -2494,6 +2497,17 @@ function noteHeld(args: ExecuteArgs, rows: readonly { path: string }[]): void {
   noteOutputsHeld(args.run.workspaceRoot, workspaceFiles, () =>
     rows.filter((r) => r.path.startsWith(prefix)).map((r) => r.path.slice(prefix.length)),
   )
+}
+
+/** The files an entry holds empty: no stop of the machine emptied them (`cutShort`). */
+function noteEmpty(args: ExecuteArgs, rows: readonly { path: string; size: number }[]): void {
+  const { workspaceRoot } = args.run
+  const prefix = WORKSPACE_OUTPUT_PREFIX
+  const at = ({ path: p }: { path: string }): string =>
+    p.startsWith(prefix)
+      ? path.join(workspaceRoot, p.slice(prefix.length))
+      : path.join(args.node.projectDir, p)
+  noteHollow(workspaceRoot, rows.filter((r) => r.size === 0).map(at), rows.map(at))
 }
 
 /**

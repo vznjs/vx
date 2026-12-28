@@ -64,7 +64,7 @@ the `history` module's (history.md), and the tables `index-db`'s
   `vx cache clean` names it).
 - `last-boot.ts` — the first open after another boot: drops what a power
   cut may have left with its size and dates and no bytes. `lostBytes` tells such
-  a kept output by its bytes.
+  a kept output; `hollowAsMade` one a command made empty or with a hole.
 - `cache-dir.ts` — the directory itself: made private, its `*` ignore,
   the manifests and the locks a clean takes (`holdCacheDir`, `holdStore`).
 - `cache.ts` — the `Cache` class: it opens a `StoreIndex` and delegates
@@ -459,6 +459,7 @@ export function storedLog(blob: Uint8Array | null): string
 export function doubtedSinceBoot(
   layer: CacheLayer,
 ): { lost(file: string, ctimeMs: number): boolean; bootMs: number } | undefined // whether a file of that ctime lost its bytes to a power cut (a kept output's task then starts clean), and when vx first ran after it
+export function hollowAsMade(file: string, st: Stats): boolean // whether a file a command just made is empty or holds a hole: no power cut then did it
 export function taskEntryHashes(layer: CacheLayer, taskId: string): string[] // every entry this machine holds for the task (an additive miss reads their rows)
 export function entryCommand(layer: CacheLayer, hash: string): string | undefined // the command an entry was made by, secrets masked
 // What vx wrote in a cache dir (index, artifacts, run history, its `*`

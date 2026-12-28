@@ -34,6 +34,7 @@ import {
   stampOutputs,
   stampWorkspaceOutputs,
   doubtedSinceBoot,
+  hollowAsMade,
   taskEntryHashes,
   entryCommand,
   indexOids,
@@ -122,6 +123,8 @@ import type { ExecuteArgs } from './execute-task.js'
 import {
   noteTook,
   noteJoined,
+  noteHollow,
+  lastHollow,
   dropTook,
   addedAs,
   lastAdded,
@@ -1244,20 +1247,22 @@ export class OutputGuard {
 
   /**
    * Whether the machine stopped (a power cut) in the minute after some of these
-   * files were written and left them empty or zeros, dated as built: a tool
-   * that goes by dates kept them. A committed one no run wrote outlives each clean.
+   * files were written and left them empty or with holes, dated as built: a tool
+   * that goes by dates kept them. Not one its command made so. A committed one no run wrote outlives each clean.
    */
   private async cutShort(held?: ReadonlyMap<string, string>): Promise<boolean> {
     const cut = doubtedSinceBoot(this.args.run.cache)
     if (cut === undefined || wholeSince(this.args, cut.bootMs)) return false
     const theirs = (committed: (f: string) => boolean) => (f: string) =>
       !committed(f) || held?.has(f) === true
+    let hollow: ReadonlySet<string> | undefined
     const damaged = [
       ...(await this.outputsNow()).filter(theirs(this.cleanArgs.committed)),
       ...(await this.wsOutputsNow()).filter(theirs(this.wsCleanArgs.committed)),
     ].some((f) => {
       const st = lstatOrAbsent(f)
-      return st !== undefined && cut.lost(f, st.ctimeMs)
+      if (st === undefined || !cut.lost(f, st.ctimeMs)) return false
+      return !(hollow ??= lastHollow(this.args.run.workspaceRoot)).has(f)
     })
     // Read once: the pages keep their dates.
     if (!damaged) noteWholeSince(this.args, cut.bootMs)
@@ -1285,6 +1290,7 @@ export class OutputGuard {
   async noteOwn(passed = true): Promise<void> {
     this.looked = { stats: new Map() }
     try {
+      await this.noteHollow()
       await this.writeNotes(passed)
     } finally {
       this.looked = undefined
@@ -1308,6 +1314,24 @@ export class OutputGuard {
     if (stats === undefined) return heldStat(f)
     if (!stats.has(f)) stats.set(f, heldStat(f))
     return stats.get(f)
+  }
+
+  /** Which files the command left empty or with holes, for `cutShort` of this task and those beside. */
+  private async noteHollow(): Promise<void> {
+    const { node, run } = this.args
+    const { keepOutputs, additive } = this.policy
+    if (!keepOutputs && !additive && (node.addsToOutputsOf ?? []).length === 0) return
+    let now: string[]
+    try {
+      now = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
+    } catch {
+      return // As in `noteOwn`.
+    }
+    const made = now.filter((f) => {
+      const st = this.look(f)
+      return st !== undefined && hollowAsMade(f, st)
+    })
+    noteHollow(run.workspaceRoot, made, now)
   }
 
   private async writeNotes(passed: boolean): Promise<void> {

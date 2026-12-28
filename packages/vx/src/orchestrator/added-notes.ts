@@ -34,6 +34,24 @@ export interface AddedStat {
   readonly mtimeMs: number
 }
 
+const hollowOf = (root: string): string => path.join(root, '.vx', 'cache', 'kept', 'hollow')
+
+/** The files a command here made empty or with a hole: a stop of the machine did not do it. */
+export function lastHollow(root: string): ReadonlySet<string> {
+  return new Set(filesOf(root, hollowOf(root)).keys())
+}
+
+/** `made`: of `found`, the hollow ones. */
+export function noteHollow(root: string, made: readonly string[], found: readonly string[]): void {
+  const before = lastHollow(root)
+  if (before.size === 0 && made.length === 0) return
+  const now = new Set(before)
+  for (const f of found) now.delete(f)
+  for (const f of made) now.add(f)
+  if (now.size === before.size && [...now].every((f) => before.has(f))) return
+  writeFiles(root, hollowOf(root), new Map([...now].map((f) => [f, ''])))
+}
+
 /**
  * What a note says of `abs`, now `st`: its bytes too where a write in the same whole second
  * would keep its stamp, or where its write time is one a tool gave it. `was`, an earlier

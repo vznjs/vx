@@ -1,15 +1,13 @@
 // What a power cut leaves behind, told on the first open after another boot.
 
 import { closeSync, openSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import type { Stats } from 'node:fs'
 import path from 'node:path'
 import type { Database } from 'bun:sqlite'
 import { isIndexLocked } from '../index-db/index.js'
 
 /** How long before the newest record a file's bytes may still have been in memory only. */
 const UNFLUSHED_MS = 60_000
-
-/** What a disk writes at once. */
-const BLOCK = 4096
 
 /** macOS has no such file, and no cut there was seen to leave zeros. */
 const BOOT_ID = '/proc/sys/kernel/random/boot_id'
@@ -89,17 +87,25 @@ export function cutWindow(db: Database): readonly [fromMs: number, toMs: number]
   return [from!, to!]
 }
 
-/** Whether a cut left `file` empty or with a block of zeros, which is how one never written reads. */
+let probe: ReturnType<typeof holeProbe> | undefined
+
+/**
+ * Whether `file` is empty or holds a range never written, as a cut leaves one. A command makes
+ * such files too (`.nojekyll`, a sparse archive): `hollowAsMade` tells those.
+ */
 export function lostBytes(file: string): boolean {
   try {
-    const bytes = readFileSync(file)
-    if (bytes.length === 0) return true
-    for (let at = 0; at < bytes.length; at += BLOCK)
-      if (bytes.subarray(at, at + BLOCK).every((b) => b === 0)) return true
-    return false
+    return statSync(file).size === 0 || (probe ??= holeProbe())(file)
   } catch {
-    return true
+    return false
   }
+}
+
+/** `lostBytes` of a file just made, now `st`: one with a block for each of its bytes has no hole. */
+export function hollowAsMade(file: string, st: Stats): boolean {
+  // Where no boot is told, nothing is asked later.
+  if (process.platform !== 'linux' || !st.isFile()) return false
+  return st.size === 0 || (st.blocks * 512 < st.size && lostBytes(file))
 }
 
 /** The keys saved in the last minute whose tree holds a file with a hole. */

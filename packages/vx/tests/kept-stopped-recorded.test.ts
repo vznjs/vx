@@ -1,7 +1,7 @@
 // A build stopped or killed just as its tool had recorded its pages, the record beside `dist`:
 // what the stop left is set aside, and comes back where the next build takes it for made.
 import { existsSync, statSync } from 'node:fs'
-import { chmod, mkdir, rm, stat, utimes, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, rm, stat, truncate, utimes, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { Database } from 'bun:sqlite'
 import { expect, it } from 'bun:test'
@@ -562,10 +562,11 @@ it.skipIf(process.platform !== 'linux')(
     await lib('x', 'x1')
     await build('js')
     expect(dist().map(holds)).toEqual(['x1', 'y0'])
-    // Zeros where its second block was to land.
+    // A hole where its second block was to land.
     const y = path.join(app, 'dist', 'y')
     const { mtime } = await stat(y)
-    await writeFile(y, `${'y'.repeat(4096)}\0\0`)
+    await writeFile(y, 'y'.repeat(4096))
+    await truncate(y, 4098)
     await utimes(y, mtime, mtime)
     restart()
     await rm(path.join(app, '.rec-js'), { recursive: true })
@@ -573,6 +574,38 @@ it.skipIf(process.platform !== 'linux')(
     await build('js')
     expect(dist()).toEqual(['x', 'y'])
     expect(dist().map(holds)).toEqual(['x1', 'y0'])
+  },
+  TIMEOUT,
+)
+
+it.skipIf(process.platform !== 'linux').each([
+  ['an empty file', 'touch dist/.nojekyll', false],
+  ['a sparse file', 'truncate -s 9000 dist/.nojekyll', false],
+  ['blocks of zeros', 'head -c 9000 /dev/zero > dist/.nojekyll', false],
+  ['an empty file of a cached step behind it', '', false],
+  ['an empty file of its own entry', 'touch dist/.nojekyll', true],
+])(
+  'nor does a restart take any where %s was made so',
+  async (how, makes, cached) => {
+    const behind = how.includes('behind')
+    const one = step('js', `${RECORDED}; ${makes || 'true'}`, "'lib/**'", `cache: ${cached}`)
+    const mark = step('mark', 'touch dist/.nojekyll', '', "cache: true, dependsOn: ['js']")
+    await start(behind ? `${one}, ${mark}` : one)
+    const pages = ['.nojekyll', 'x', 'y']
+    for (const x of ['x1', 'x2', 'x3']) {
+      await build(behind ? 'mark' : 'js')
+      expect(dist()).toEqual(pages)
+      // The notes a hit alone takes.
+      if (cached && x === 'x1') {
+        await rm(path.join(root, '.vx/cache/kept'), { recursive: true })
+        await rm(path.join(app, 'dist'), { recursive: true })
+        await build('js')
+      }
+      const db = new Database(path.join(root, '.vx/cache/cache.db'))
+      db.exec("UPDATE schema_meta SET value = 'another' WHERE key = 'boot'")
+      db.close()
+      await lib('x', x)
+    }
   },
   TIMEOUT,
 )
