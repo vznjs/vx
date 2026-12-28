@@ -1740,6 +1740,8 @@ its tool may write only what changed. This one's entry leaves those files out.
 A new name for that task keeps them, while its command is the same.
 A file under its outputs that no entry names and nothing notes (`.vx/cache`
 deleted, an upgrade, its tool run by hand) counts as that task's too.
+So does one it made that its tool wrote again beside vx after an edit (`tsc
+--watch` in another terminal): this task's run is saved.
 
 A page an uncached upstream with `clean: false` made stays, also once this
 task wrote into it: that tool may never write it again. Back at an earlier

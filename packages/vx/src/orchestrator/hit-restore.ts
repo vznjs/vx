@@ -7,6 +7,7 @@
 // so the two cannot drift. Stale-hit-critical: a line moved here changes
 // which bytes a green run replays. The mirror of miss-save.ts.
 
+import type { Stats } from 'node:fs'
 import { lstatSync, readdirSync, renameSync } from 'node:fs'
 import path from 'node:path'
 import {
@@ -110,7 +111,7 @@ import {
   holdsBytesOf,
   sameAdded,
 } from './added-notes.js'
-import { liesAs, overNow, preRunOf } from './pre-run.js'
+import { keyMoved, liesAs, overNow, preRunOf } from './pre-run.js'
 import {
   doubtedOwn,
   lastOwnFiles,
@@ -2056,7 +2057,11 @@ function madeAbove(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
 }
 
 /** Notes which of the files a task found beside its own, and did not write, are another's for sure. */
-export function noteBeside(args: ExecuteArgs, found: readonly string[]): void {
+export function noteBeside(
+  args: ExecuteArgs,
+  found: readonly string[],
+  look: (abs: string) => Stats | undefined = heldStat,
+): void {
   const held = heldFor(args)
   if (held === undefined) return
   // One left out of this run (`--exclude-dependencies`) says nothing of what is its.
@@ -2078,7 +2083,7 @@ export function noteBeside(args: ExecuteArgs, found: readonly string[]): void {
     )).has(f)
   for (const f of found) {
     // Named by no other task, it is this one's.
-    const st = held.held(f) ? heldStat(f) : undefined
+    const st = held.held(f) ? look(f) : undefined
     if (st === undefined || doubted(f)) continue
     // One noted before stays so while nobody wrote it, whatever an old entry of this task names.
     const was = before.get(f)
@@ -2107,7 +2112,10 @@ function leftAloneBy(args: ExecuteArgs, d: TaskOutcome): (abs: string) => boolea
     const was = laid.get(abs)
     const st = was === undefined ? undefined : heldStat(abs)
     if (st !== undefined && sameAdded(was!, abs, st)) return true
-    // A later task alone wrote it again since (a banner): the asking one left it as that step's.
+    // A later task alone wrote it again since (a banner), or no task did: that step's tool, run by
+    // hand or watching in another terminal. The asking one left it as that step's. Where that step
+    // had nothing new to build, or the asking one has a new command, that one may have been run by
+    // hand and have written it.
     if (st === undefined) return false
     const { run, node } = args
     theirs ??= lastTheirs(run.workspaceRoot, node.id)
@@ -2117,7 +2125,12 @@ function leftAloneBy(args: ExecuteArgs, d: TaskOutcome): (abs: string) => boolea
     stamps ??= (run.overlapping?.get(node.id) ?? []).map((a) =>
       lastStamped(run.workspaceRoot, a.id),
     )
-    return stamps.some((later) => later.has(abs) && holdsBytesOf(later.get(abs)!, abs))
+    const wroteIt = stamps.filter((later) => later.has(abs))
+    if (wroteIt.length === 0)
+      return (
+        keyMoved(run, d.node.id, d.hash) && node.config.cache === true && !underAnother(args, '')
+      )
+    return wroteIt.some((later) => holdsBytesOf(later.get(abs)!, abs))
   }
   return (abs) => liesAs(abs, pre.get(abs)) && !own(abs) && !wrote(abs)
 }

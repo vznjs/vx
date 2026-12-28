@@ -1,5 +1,5 @@
 // A step out of the config, as on another branch, beside others that fill its `dist`: what it left
-// there, and what the others left, is there when it comes back.
+// there, and what the others left, is there when it comes back. And one run beside vx, by hand.
 import { rm } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
@@ -143,6 +143,70 @@ it(
     await change(both)
     await build('js')
     expect(dist()).toEqual(['x', 'x.d', 'y', 'y.d'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'types compiled by hand beside vx are saved behind, as those vx compiled itself',
+  async () => {
+    await start(chain('js+ types ban+'))
+    await build('all')
+    for (const x of ['x1', 'x2']) {
+      await lib('x', x)
+      expect(Bun.spawnSync(['sh', '-c', TYPES], { cwd: app }).exitCode).toBe(0)
+      expect(await build('all')).not.toContain('not saved')
+      expect(holds('x.d')).toBe(x)
+    }
+    const again = await build('all')
+    expect(again).not.toContain('not saved')
+    expect(again).toContain('2↓')
+  },
+  TIMEOUT,
+)
+
+it(
+  'nor do types compiled by hand once stop the saves of later edits, two cached steps before them',
+  async () => {
+    await start(chain('js+ css+ types'))
+    await src('style', 's0')
+    await build('all')
+    await rm(path.join(app, '.rec'), { recursive: true })
+    expect(Bun.spawnSync(['sh', '-c', TYPES], { cwd: app }).exitCode).toBe(0)
+    for (const [file, text] of [
+      ['y', 'y1'],
+      ['x', 'x1'],
+      ['y', 'y2'],
+      ['x', 'x2'],
+    ] as const) {
+      await lib(file, text)
+      expect(await build('all')).not.toContain('not saved')
+      expect(holds(`${file}.d`)).toBe(text)
+    }
+  },
+  TIMEOUT,
+)
+
+it.each(['a new command', 'an edited input'])(
+  'a banner put into the types by hand is not left out of its entry (%s)',
+  async (how) => {
+    const by = 'for f in $(cat src/list); do grep -q banner $f || echo banner >> $f; done'
+    const steps = (command: string): string =>
+      `${chain('js+ types')}, ${step('ban', command, "'src/list'", "dependsOn: ['types'], cache: true")}`
+    await start(steps(by))
+    await src('list', 'dist/x')
+    await build('ban')
+    let now = by
+    if (how === 'a new command') {
+      now = by.replace('$(cat src/list)', 'dist/x dist/x.d')
+      await change(steps(now))
+      await lib('y', 'y1')
+    } else await src('list', 'dist/x dist/x.d')
+    expect(Bun.spawnSync(['sh', '-c', now], { cwd: app }).exitCode).toBe(0)
+    await build('ban')
+    for (const d of ['dist', '.rec']) await rm(path.join(app, d), { recursive: true })
+    await build('ban')
+    expect(holds('x.d')).toContain('banner')
   },
   TIMEOUT,
 )

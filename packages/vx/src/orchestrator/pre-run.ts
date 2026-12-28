@@ -26,6 +26,23 @@ export function preRunOf(
   return stamps.get(args.run)?.get(taskId)
 }
 
+const ran = new WeakMap<object, Map<string, readonly string[]>>()
+
+/** The keys an uncached task's folder was made from before it ran in this run. */
+export function noteRanBefore(args: ExecuteArgs, keys: readonly string[]): void {
+  let byTask = ran.get(args.run)
+  if (byTask === undefined) ran.set(args.run, (byTask = new Map()))
+  byTask.set(args.node.id, keys)
+}
+
+/** Whether an uncached task ran here before, each time under another key than `hash` (`?`, `!`: one unknown). */
+export function keyMoved(run: object, taskId: string, hash: string | undefined): boolean {
+  const keys = ran.get(run)?.get(taskId) ?? []
+  return (
+    hash !== undefined && keys.length > 0 && !keys.some((k) => k === hash || k === '?' || k === '!')
+  )
+}
+
 const over = new WeakMap<object, Map<string, ReadonlySet<string>>>()
 
 /** The pages of later tasks that a task wrote into in this run. */
@@ -70,9 +87,14 @@ export function leftAsFound(args: ExecuteArgs): (abs: string) => boolean {
   return (abs) => liesAs(abs, pre?.get(abs))
 }
 
-export function liesAs(abs: string, was: OutputStamp | undefined): boolean {
+/** `look`: how a file is stated, where a look taken before still holds. */
+export function liesAs(
+  abs: string,
+  was: OutputStamp | undefined,
+  look: (abs: string) => OutputStamp | undefined = lstatOrAbsent,
+): boolean {
   if (was === undefined) return false
-  const st = lstatOrAbsent(abs)
+  const st = look(abs)
   return (
     st !== undefined &&
     st.size === was.size &&
