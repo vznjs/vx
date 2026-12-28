@@ -230,3 +230,18 @@ it.each(['cache cleaned', 'first use'])(
   },
   TIMEOUT,
 )
+
+it(
+  'an old page deleted by hand with its source takes no other along at the next edit',
+  async () => {
+    await start(chain('js+ types'))
+    await lib('z', 'z0')
+    await build('all')
+    for (const f of ['lib/z', 'dist/z', 'dist/z.d']) await rm(path.join(app, f))
+    await lib('x', 'x1')
+    await build('all')
+    expect(dist()).toEqual(['x', 'x.d', 'y', 'y.d'])
+    expect(holds('x.d')).toBe('x1')
+  },
+  TIMEOUT,
+)
