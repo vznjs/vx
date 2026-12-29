@@ -119,6 +119,7 @@ import {
   rightsOf,
   mayHaveMoved,
   wroteLast,
+  ranAlone,
   noteWork,
   writtenIn,
   holdsBytesOf,
@@ -2278,6 +2279,31 @@ export function noteBeside(
       theirs.set(f, addedAs(f, st, was))
   }
   noteTheirs(args.run.workspaceRoot, args.node.id, theirs)
+}
+
+const ranHere = new WeakMap<object, Map<string, boolean>>()
+
+/**
+ * Whether a page found before this step has a note may be its own: it ran here in a build before,
+ * or no step of its folder did (a clone with its `dist` in git). Each is asked before it runs.
+ */
+export function foundIsOwn(args: ExecuteArgs): boolean {
+  const { run } = args
+  const others = sharers(args)
+  if (others.length === 0) return false
+  let known = ranHere.get(run)
+  if (known === undefined) ranHere.set(run, (known = new Map()))
+  const [own, ...rest] = [args.node, ...others].map((node) => {
+    const ran =
+      known.get(node.id) ??
+      (taskEntryHashes(run.cache, node.id).length > 0 ||
+        ranAlone(run.workspaceRoot, node.id) ||
+        lastMade(run.workspaceRoot, node.id) !== undefined ||
+        lastOwnFiles({ ...args, node }) !== undefined)
+    known.set(node.id, ran)
+    return ran
+  })
+  return own === true || !rest.includes(true)
 }
 
 /** Whether a page there may be made by a task before this one now, whose tool found it. */

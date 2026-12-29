@@ -431,3 +431,69 @@ it(
   },
   TIMEOUT,
 )
+
+it.each([false, true])(
+  'a renamed step moved to the end is saved with its pages (the first step renamed too: %p)',
+  async (both) => {
+    const js = (name: string): string =>
+      step(
+        name,
+        'mkdir -p dist; for f in a b; do cp lib/$f dist/$f.js; done',
+        "'lib/**'",
+        'cache: false',
+      )
+    const types = (name: string, after: string): string =>
+      step(
+        name,
+        'mkdir -p dist; for f in a b; do cmp -s lib/$f dist/$f.d || cp lib/$f dist/$f.d; done',
+        "'lib/**'",
+        `dependsOn: ['${after}'], cache: true`,
+      ).replace('dist/**', 'dist/*.d')
+    const last = (after: string): string =>
+      step('last', 'echo hi > dist/license', '', `dependsOn: ['${after}'], cache: false`)
+    await start('one: { exec: { command: "true" } }')
+    for (const f of ['a', 'b']) await lib(f, f)
+    const first = both ? 'bundle' : 'js'
+    for (const steps of [
+      [js('js'), types('types', 'js'), last('types')],
+      [js(first), types('dts', first), last('dts')],
+      [js(first), last(first), types('dts', 'last')],
+    ]) {
+      await change(steps.join(', '))
+      await build(steps[2]!.split(':')[0]!)
+    }
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await build('dts')
+    expect(readdirSync(path.join(app, 'dist')).toSorted()).toEqual([
+      'a.d',
+      'a.js',
+      'b.d',
+      'b.js',
+      'license',
+    ])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a new step is saved though the first build with it was killed',
+  async () => {
+    const js = (wait: string): string =>
+      step(
+        'js',
+        `${wait}mkdir -p dist; for f in a b; do cmp -s lib/$f dist/$f || cp lib/$f dist/$f; done`,
+        "'lib/**'",
+        'cache: false',
+      )
+    const slow = '[ ! -e hold ] || touch gen; while [ -e hold ]; do sleep 0.02; done; '
+    const own = step('own', 'cat src/one > dist/own', "'src/**'", "dependsOn: ['js'], cache: true")
+    await start(js(slow))
+    for (const f of ['a', 'b']) await lib(f, f)
+    await build('js')
+    await change([js(slow), own].join(', '))
+    await writeFile(path.join(app, 'gen'), '')
+    await killedIn('own')
+    expect(await build('own')).not.toContain('not saved')
+  },
+  TIMEOUT,
+)

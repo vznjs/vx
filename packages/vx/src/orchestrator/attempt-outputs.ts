@@ -188,6 +188,7 @@ import {
   ranAbove,
   heldByAdders,
   mayBeMovedUp,
+  foundIsOwn,
   madeBy,
   heldByAwayAdders,
   madeByAwayUncached,
@@ -869,6 +870,7 @@ export class OutputGuard {
     if (before !== undefined) stillDoubted(args, (f) => heldStat(f) !== undefined)
     // One that adds to it is new in the config: what lies there is this task's.
     const adders = args.run.overlapping?.get(node.id) ?? []
+    if (attempt === 1) this.foundIsOwn = foundIsOwn(args)
     const ranAlone =
       attempt === 1 &&
       this.madeBefore === undefined &&
@@ -1382,6 +1384,8 @@ export class OutputGuard {
     noteHollow(run.workspaceRoot, made, now)
   }
 
+  private foundIsOwn = false
+
   private async noteWork(wrote: (f: string) => boolean): Promise<void> {
     const { run, node } = this.args
     const others = sharers(this.args)
@@ -1389,9 +1393,9 @@ export class OutputGuard {
     try {
       const now = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
       const pre = preRunOf(this.args, node.id)
-      noteWork(run, node, others, now, (f) =>
-        pre === undefined ? wrote(f) : !liesAs(f, pre.get(f), this.look),
-      )
+      const its = (f: string): boolean =>
+        pre === undefined ? wrote(f) : !liesAs(f, pre.get(f), this.look)
+      noteWork(run, node, others, now, its, this.foundIsOwn)
     } catch {
       // As in `noteOwn`.
     }
@@ -3641,10 +3645,13 @@ export class OutputGuard {
     }
     // Nor is a page its clean spared for a dependant its own.
     if (this.spared.size > 0) {
+      const whose = madeBy(this.args)
       const spared = (f: string): boolean =>
-        this.spared.has(f) && this.spared.get(f) === heldStat(f)?.ctimeMs
+        this.spared.has(f) && this.spared.get(f) === heldStat(f)?.ctimeMs && whose(f) !== 'own'
       // Set for the side that holds one alone: the save checks the other as a whole.
       const [files, wsFiles] = [await this.outputsNow(), await this.wsOutputsNow()]
+      const nobodys = [...files, ...wsFiles].find((f) => spared(f) && whose(f) === 'none')
+      if (nobodys !== undefined) return this.unsaved(this.foundUnsure(nobodys))
       if (files.some(spared)) {
         mine.ownOutputFiles = files.filter((f) => !spared(f))
         mine.ownOutputDirs = (await resolveOutputTree(this.cleanArgs)).emptyDirs
