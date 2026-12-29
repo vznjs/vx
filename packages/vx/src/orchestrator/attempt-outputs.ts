@@ -2840,7 +2840,10 @@ export class OutputGuard {
   private stillAnyones(): string | undefined {
     const pre = this.policy.keepOutputs ? preRunOf(this.args, this.args.node.id) : undefined
     if (pre === undefined) return undefined
-    return [...stillDoubted(this.args, (f) => pre.has(f) && liesAs(f, pre.get(f)))][0]
+    // One a step before it wrote in this run is that one's.
+    const lies = (f: string): boolean =>
+      writtenIn(this.args.run, f) === undefined && pre.has(f) && liesAs(f, pre.get(f))
+    return [...stillDoubted(this.args, lies)][0]
   }
 
   /**
