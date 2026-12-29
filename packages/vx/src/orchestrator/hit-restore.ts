@@ -2184,8 +2184,11 @@ export function noteBeside(
   const unknown =
     node.config.cache === true ? undefined : lastMade(run.workspaceRoot, node.id)?.unknown
   let above: ReadonlySet<string> | undefined
+  // One above that starts clean wrote its pages in this very run.
+  let clean: ((abs: string) => boolean) | undefined
   const doubted = (f: string): boolean =>
     unknown?.has(f) === true &&
+    !(clean ??= laidByCleanAbove(args))(f) &&
     !(above ??= inEntries(
       args,
       cachedBeside(args).filter((t) => t.addsToOutputsOf?.includes(node.id) !== true),

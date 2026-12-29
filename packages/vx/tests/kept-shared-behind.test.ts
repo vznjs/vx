@@ -1,4 +1,5 @@
-// A step behind others in one `dist`, stopped: what the step above it wrote just now stays there.
+// An uncached step of `clean: false` behind a bundler of the default clean, in one `dist`: what each made stays,
+// after a stop too.
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
@@ -74,6 +75,34 @@ it.each([
       await build('types')
       expect(dist()).toEqual(['x', 'x.d', 'y', 'y.d'])
       expect(dist().map(holds)).toEqual([x, x, 'y0', 'y0'])
+    }
+  },
+  TIMEOUT,
+)
+
+it(
+  'no types go in later builds with a banner behind them, no step cached',
+  async () => {
+    await start(
+      [
+        step('js', 'mkdir -p dist; cp lib/* dist/', "'lib/**'", 'cache: false').replace(
+          "'dist/**'], clean: false",
+          "'dist/?']",
+        ),
+        step('types', INCREMENTAL, "'lib/**'", "dependsOn: ['js'], cache: false"),
+        step(
+          'banner',
+          'for f in dist/?; do echo banner >> $f; done',
+          '',
+          "dependsOn: ['types'], cache: false",
+        ).replace(', clean: false', ''),
+      ].join(', '),
+    )
+    for (const x of ['x0', 'x0', 'x0', 'x1', 'x1']) {
+      await lib('x', x)
+      await build('banner')
+      expect(dist()).toEqual(['x', 'x.d', 'y', 'y.d'])
+      expect(dist().map(holds)).toEqual([`${x}\nbanner`, x, 'y0\nbanner', 'y0'])
     }
   },
   TIMEOUT,
