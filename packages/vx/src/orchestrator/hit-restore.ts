@@ -1377,6 +1377,31 @@ export function heldAbove(args: ExecuteArgs, above: ReadonlySet<string>): Readon
 }
 
 /**
+ * Whether a task above this one that starts clean, and so keeps no note of its pages, laid the
+ * file: a hit by its entry, one that ran in this run by its globs and the file's time.
+ */
+export function laidByCleanAbove(args: ExecuteArgs): (abs: string) => boolean {
+  const { run, node } = args
+  const seen = seenOf.get(run)
+  const above = (node.addsToOutputsOf ?? [])
+    .flatMap((id) => seen?.get(id) ?? [])
+    .filter((o) => !keepsOutputs(o.node, run.cleanOutputs))
+  if (above.length === 0) return () => false
+  const held = heldAbove(args, new Set(above.map((o) => o.node.id)))
+  const ran = above
+    .filter((o) => !isCacheHit(o.status))
+    .map((o) => globsHold(o.node.projectDir, run.workspaceRoot, o.node.config.outputs))
+  const startedMs = onSourceDisk(run.runStartedAtMs)
+  return (abs) => {
+    if (held.has(abs)) return true
+    if (!ran.some((names) => names(abs))) return false
+    // Half a page of the stopped run is older: these globs may name that one too.
+    const at = lstatOrAbsent(abs)?.ctimeMs ?? 0
+    return at + stampGrainMs(at) >= startedMs
+  }
+}
+
+/**
  * Whether a task of `above` that ran here and keeps its outputs (`clean:
  * false`) made the file in an earlier run, and so did not write it again: its
  * own even where a later writer's entry holds it too. The run's rows are not

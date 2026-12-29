@@ -33,6 +33,7 @@ import { upstreamOutputsHere } from './attempt-request.js'
 import { GivenBack, runAttempts } from './attempt.js'
 import { forgetLaid } from './laid-rows.js'
 import {
+  laidByCleanAbove,
   noteAsAdder,
   notePagesThere,
   noteSourcesOf,
@@ -439,7 +440,7 @@ async function runMiss(
       m.addedBefore = node.projectDir
     }
   }
-  if (isLocalExecutor(args.executor)) await noteKept(args, hash)
+  if (isLocalExecutor(args.executor)) await noteKept(args, hash, false, laidByCleanAbove)
   // Its files land after its command is over.
   const farAway = !isLocalExecutor(args.executor)
   let ran: Awaited<ReturnType<typeof runAttempts>>
