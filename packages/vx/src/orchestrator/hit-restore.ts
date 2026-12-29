@@ -609,8 +609,10 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
           ? await Promise.all([node, ...overlapping].map((a) => madeOfTaken(args, a)))
           : []
       const itsOwn = stayed.length > 0 ? entriesHold(args, node, false) : undefined
+      // Its entries also name a page a later one made, once it has written into that.
+      const theirOwn = await Promise.all(overlapping.map((a) => renamedBy(args, a, true)))
       const renamed = (abs: string): boolean =>
-        stayed.some((is) => is(abs)) && itsOwn?.(abs) !== true
+        theirOwn.some((is) => is(abs)) || (stayed.some((is) => is(abs)) && itsOwn?.(abs) !== true)
       if (!additive) {
         // A file of a dependant that is not in this run stays: nothing here lays
         // it again, and a committed record that names it stays too.
@@ -3166,6 +3168,14 @@ export async function renamedBy(
   return (abs) => named.has(abs) || stems.has(stemOf(abs))
 }
 
+/** The files this task made of pages it removed, by its note, as it would make them now (`by`). */
+export async function madeHere(args: ExecuteArgs, by: string): Promise<(abs: string) => boolean> {
+  if (by === '') return () => false
+  const taken = [...(await takenBy(args, args.node)).values()]
+  const made = new Set(taken.flatMap((t) => (t.stays && t.by === by ? t.to : [])))
+  return (abs) => made.has(abs)
+}
+
 const lastEnd = (f: string): string => path.extname(f).slice(1)
 
 /**
@@ -3183,7 +3193,9 @@ export async function madeOfTaken(
   const pages = new Map<string, Set<string>>()
   /** What that task made of them, whatever its name: this one may have written into it since. */
   const theirs = new Set<string>()
-  for (const a of args.run.overlapping?.get(w.id) ?? [])
+  // Also one out of the config since: nobody makes again what it took.
+  const away = awayAdders(args, w.id).map((a) => ({ ...w, id: a.id, projectDir: a.projectDir }))
+  for (const a of [...(args.run.overlapping?.get(w.id) ?? []), ...away])
     for (const [f, { stays, to }] of await takenBy(args, a)) {
       if (stays) for (const made of to) theirs.add(made)
       const ends = pages.get(stemOf(f)) ?? new Set()

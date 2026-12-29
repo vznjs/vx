@@ -447,7 +447,7 @@ async function runAttempt(
         )
       : undefined
     try {
-      await m.guard.prepare(m.attempt, described?.held ?? m.heldUnkeyed)
+      await m.guard.prepare(m.attempt, described?.held ?? m.heldUnkeyed, m.inputs.captured)
     } finally {
       closeWindow?.()
     }

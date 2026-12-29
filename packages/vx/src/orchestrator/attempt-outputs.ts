@@ -46,6 +46,7 @@ import {
   recordedByGit,
   stagedOnly,
   writtenByGit,
+  type TaskInputComponent,
 } from '../cache/index.js'
 import {
   fsClockNow,
@@ -204,6 +205,7 @@ import {
   noteBeside,
   wroteInto,
   madeOfTaken,
+  madeHere,
   renamedBy,
   sourcesAbove,
   tookOfUncached,
@@ -441,6 +443,8 @@ export class OutputGuard {
   private readonly found: FoundOutputs
   /** The committed outputs this attempt's clean laid as its command starts from them, each to its key part. */
   starting: ReadonlyMap<string, string> | undefined
+  /** All its key folds but the key of the one task it adds to, hashed; '' for none or several. */
+  private keyedBy = ''
 
   constructor(
     private readonly args: ExecuteArgs,
@@ -476,9 +480,19 @@ export class OutputGuard {
    * run, and a failed attempt's partial outputs can't leak into the next),
    * whatever the cache policy: `--no-cache` cleans too.
    */
-  async prepare(attempt: number, held?: ReadonlyMap<string, string>): Promise<void> {
+  async prepare(
+    attempt: number,
+    held?: ReadonlyMap<string, string>,
+    keyRows: readonly TaskInputComponent[] = [],
+  ): Promise<void> {
     const { args, policy, cleanArgs, wsCleanArgs } = this
     const { node } = args
+    const [compiler, ...more] = node.addsToOutputsOf ?? []
+    // Of several, one in between may have changed what the pages were made of.
+    if (compiler !== undefined && more.length === 0 && keyRows.length > 0)
+      this.keyedBy = xxh3hex(
+        JSON.stringify(keyRows.filter((r) => r.kind !== 'upstream' || r.name !== compiler)),
+      )
     const { outputs, wsOutputs, additive, write, cleans, keepOutputs, retryCanFollow } = policy
     // A deferred task (`--cache-download`) cleans too: its files stay remote,
     // and what stayed here would be the last build's beside a green run.
@@ -1374,7 +1388,7 @@ export class OutputGuard {
     this.noteWroteInto()
     if (this.policy.additive) await this.noteStamps(wrote, foundAt, passed)
     if (this.policy.additive && !(await this.doubtFirst()))
-      await this.noteAdded(wrote, (f) => foundAt.has(f))
+      await this.noteAdded(wrote, (f) => foundAt.has(f), passed)
     if (!this.policy.keepOutputs) {
       dropMade(args)
       return
@@ -1629,6 +1643,7 @@ export class OutputGuard {
   private async noteAdded(
     wrote: (f: string) => boolean,
     found: (f: string) => boolean,
+    passed: boolean,
   ): Promise<void> {
     const { run, node } = this.args
     // Another machine's files are still to come, or came all at once.
@@ -1698,6 +1713,7 @@ export class OutputGuard {
     const takenAs = (f: string): Took => ({
       to: made?.of.get(f) ?? [],
       sourced: sources?.has(stemOf(f)) === true,
+      by: passed ? this.keyedBy : '',
     })
     noteTook(run.workspaceRoot, node.id, new Map(took.map((f) => [f, takenAs(f)])))
     if (rest.length > 0) {
@@ -3492,7 +3508,9 @@ export class OutputGuard {
     }
     const above = this.andAbove().slice(1)
     const once = await Promise.all(above.map((a) => renamedBy(this.args, a, true)))
-    const left = this.leftByOwnEntries((abs) => once.some((made) => made(abs)))
+    const left = this.leftByOwnEntries(await madeHere(this.args, this.keyedBy), (abs) =>
+      once.some((made) => made(abs)),
+    )
     // One found empty is its own where it keeps its folder and an entry of its
     // names it, or no task above or below can have made it.
     const made = (now: ReadonlySet<string>, before: ReadonlySet<string>): string[] =>
@@ -3968,7 +3986,10 @@ export class OutputGuard {
    * hit takes such a file away too (`ownLeftovers`), so the removal is one
    * an entry reproduces.
    */
-  private leftByOwnEntries(onceAbove: (abs: string) => boolean): {
+  private leftByOwnEntries(
+    onceHere: (abs: string) => boolean,
+    onceAbove: (abs: string) => boolean,
+  ): {
     left: (abs: string) => boolean
     wasLeft: (abs: string, was: OutputStamp) => boolean
   } {
@@ -4017,7 +4038,7 @@ export class OutputGuard {
       upstream ??= { has: upstreamHeld(this.args), unsure: upstreamUnsure(this.args) }
       if (upstream.unsure?.(abs) === true) {
         if (madeAbove(abs) && !notedHere(abs) && rowsAt(abs).length === 0) return false
-        this.unsure ??= abs
+        if (!onceHere(abs)) this.unsure ??= abs
       }
       return upstream.has !== undefined && !upstream.has(abs)
     }
