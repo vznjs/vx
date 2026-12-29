@@ -250,6 +250,7 @@ import {
   pageStaysGone,
   goneOutputs,
   goneSources,
+  describeTaskInputs,
   inputFilesOf,
   inputGone,
   stemOf,
@@ -1510,21 +1511,42 @@ export class OutputGuard {
 
   /**
    * What stands for the tasks it adds to in `keyedBy`: nothing for a single one, whose sources
-   * change with each edit. Of several, the key of a cached one and the command of an uncached one;
-   * undefined where one of those works on pages of the others, as its scripts are in neither.
+   * change with each edit. Of several, the key of a cached one in front of all uncached ones, the
+   * command of an uncached one that compiles its sources, and all the key of any other would fold
+   * but the tasks above.
    */
   private async aboveKeyed(above: readonly string[]): Promise<readonly unknown[] | undefined> {
     if (above.length < 2) return above.length === 0 ? undefined : []
     const { run } = this.args
+    const nodes = above.flatMap((id) => run.laterWriters?.node(id) ?? [])
+    if (nodes.length < above.length) return undefined
+    // The key of one behind an uncached one changes with that one's sources.
+    const byKey = (n: TaskNode): boolean =>
+      n.config.cache === true &&
+      !nodes.some((up) => up.config.cache !== true && n.addsToOutputsOf?.includes(up.id))
     const steps: unknown[] = []
-    for (const id of above) {
-      const a = run.laterWriters?.node(id)
-      if (a === undefined) return undefined
-      const cached = a.config.cache === true
-      if (!cached && !(await compiles(this.args, a))) return undefined
-      const as = cached ? keyedAs(run, id) : a.config.exec
+    for (const a of nodes) {
+      let as: unknown
+      if (byKey(a)) {
+        as = keyedAs(run, a.id)
+        // The key of a cached one behind it folds its key.
+        const folded = (b: TaskNode): boolean =>
+          byKey(b) &&
+          b.config.inputs?.tasks === undefined &&
+          b.addsToOutputsOf?.includes(a.id) === true &&
+          keyedAs(run, b.id) !== undefined
+        if (nodes.some(folded)) continue
+      } else if (a.config.cache !== true && (await compiles(this.args, a))) as = a.config.exec
+      else if (a.config.inputs !== undefined) {
+        const rows: TaskInputComponent[] = []
+        const nestedProjectDirs = [...(run.nestedDirsOf?.(a.projectDir) ?? [])]
+        const of = { ...hashArgsOf(this.args), node: a, upstream: [], nestedProjectDirs }
+        await describeTaskInputs({ ...of, captureInto: rows })
+        const others = a.deps.filter((id) => !above.includes(id)).map((id) => keyedAs(run, id))
+        if (!others.includes(undefined)) as = [rows, others]
+      }
       if (as === undefined) return undefined
-      steps.push([id, as])
+      steps.push([a.id, as])
     }
     return steps
   }
@@ -1974,8 +1996,11 @@ export class OutputGuard {
     }
     const made = new Map<string, string[]>()
     const rest: string[] = []
+    // Made of more pages once, whatever this run took.
+    const before =
+      took.length === 1 ? lastJoined(this.args.run.workspaceRoot, this.args.node.id) : []
     for (const f of wrote) {
-      const page = pageOf(f)
+      const page = before.includes(f) ? undefined : pageOf(f)
       if (page === undefined) rest.push(f)
       else made.set(page, [...(made.get(page) ?? []), f])
     }
@@ -1983,15 +2008,21 @@ export class OutputGuard {
     const named = new Set([...made.keys()].map(stemOf))
     const removed = new Set(took.filter((p) => this.look(p) === undefined).map(stemOf))
     const others = [...removed].some((name) => !named.has(name))
-    for (const [page, to] of made) {
+    // Of a page with more files than any other, `x-shared` beside `x-1a2b` is one of them all.
+    const counts = [...made.values()].map((to) => to.length).sort((a, b) => b - a)
+    const most = counts[1] ?? Infinity
+    for (const [page, all] of made) {
       const name = stemOf(page)
       const itself = (f: string): boolean => renamedOf(f) !== undefined || stemOf(f) === name
       const behind = (f: string): boolean => itself(f) || stemOf(f).startsWith(name)
       // `common-x` beside the `x.mjs` made of `x.js` is no second one of it.
       const only = others && named.size === 1 ? itself : behind
-      const its = others || to.some(behind) ? to.filter(only) : to
-      if (its.length === to.length) continue
-      rest.push(...to.filter((f) => !only(f)))
+      const near = others || all.some(behind) ? all.filter(only) : all
+      const own = near.filter(itself)
+      const more = near.filter((f) => !itself(f)).sort((a, b) => a.length - b.length)
+      const its = [...own, ...more.slice(0, Math.max(0, most - own.length))]
+      if (its.length === all.length) continue
+      rest.push(...all.filter((f) => !its.includes(f)))
       if (its.length > 0) made.set(page, its)
       else made.delete(page)
     }

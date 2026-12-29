@@ -92,6 +92,7 @@ import {
   laidLast,
   dropInto,
   lastInto,
+  lastCompiled,
   lastJoined,
   noteHollow,
   tookAs,
@@ -99,7 +100,9 @@ import {
   lastStamped,
   noteStamped,
   lastOldPages,
+  lastSources,
   lastThere,
+  noteCompiles,
   noteSources,
   noteStampedKey,
   noteThere,
@@ -1740,7 +1743,14 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
       }
       if (!ranElsewhere(args.run.workspaceRoot, a.id)) {
         const noted = lastAdded(args.run.workspaceRoot, a.id)
-        return (f) => noted.has(f)
+        // One a step behind that one wrote again (a banner) is in this note alone. Of a source of
+        // that one: another may have moved to this one since.
+        const last = lastMade(args.run.workspaceRoot, a.id)
+        const made = last?.running === false ? last.made : new Set<string>()
+        const sources = lastSources(args.run.workspaceRoot, a.id)
+        const stamped = lastStamped(args.run.workspaceRoot, node.id)
+        const its = (f: string): boolean => made.has(f) && sources.has(stemOf(f)) && !stamped.has(f)
+        return (f) => noted.has(f) || (its(f) && !mayBeOwn(f))
       }
       // What it sent is in no note: it may be any file, once this task's own have names.
       if (!allNamed(args.run.workspaceRoot, node.id)) return () => false
@@ -1750,6 +1760,10 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
   }
   let ownEntries: ((abs: string) => boolean) | undefined
   let addedThen: ReadonlyMap<string, string> | undefined
+  // Its note of what it added names one a step above wrote again too: it may be its own.
+  const mayBeOwn = (abs: string): boolean =>
+    (ownEntries ??= entriesHold(args, node, false))(abs) ||
+    (addedThen ??= lastAdded(args.run.workspaceRoot, node.id)).has(abs)
   let theirs: ReadonlyMap<string, string> | undefined
   const mayLeave = (abs: string, byNote: boolean, look = heldStat): boolean => {
     if (sure(abs)) return false
@@ -1765,9 +1779,7 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
     const was = theirs.get(abs)
     const st = was === undefined ? undefined : look(abs)
     if (st === undefined || !sameAdded(was!, abs, st)) return true
-    ownEntries ??= entriesHold(args, node, false)
-    // Its note of what it added names one a step above wrote again too: it may be its own.
-    return ownEntries(abs) || (addedThen ??= lastAdded(args.run.workspaceRoot, node.id)).has(abs)
+    return mayBeOwn(abs)
   }
   return {
     folders,
@@ -3162,10 +3174,21 @@ async function sourcesOf(
 export async function compiles(args: ExecuteArgs, node: TaskNode): Promise<boolean> {
   if ((node.addsToOutputsOf ?? []).length === 0) return true
   const root = args.run.workspaceRoot
-  if (tookAs(root, node.id).size > 0 || lastStamped(root, node.id).size > 0) return false
-  const made = lastMade(root, node.id)?.made ?? []
+  if (tookAs(root, node.id).size > 0) return false
   const sources = await sourcesOf(args, node)
-  return sources !== undefined && [...made].some((f) => sources.has(stemOf(f)))
+  if (sources === undefined) return false
+  const theirs = (node.addsToOutputsOf ?? []).map((id) => lastMade(root, id)?.made)
+  const its = (f: string): boolean =>
+    sources.has(stemOf(f)) && !theirs.some((made) => made?.has(f) === true)
+  const made = [...(lastMade(root, node.id)?.made ?? [])]
+  // Its own page, written again, lay there too.
+  const stamped = [...lastStamped(root, node.id).keys()]
+  const command = JSON.stringify(node.config.exec)
+  // It writes nothing once all is up to date, and a later step took its pages away.
+  if (made.length === 0 && stamped.every(its)) return lastCompiled(root, node.id, command)
+  const is = stamped.every(its) && made.some(its)
+  noteCompiles(root, node.id, command, is)
+  return is
 }
 
 /**
