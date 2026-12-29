@@ -870,7 +870,8 @@ export class OutputGuard {
     if (before !== undefined) stillDoubted(args, (f) => heldStat(f) !== undefined)
     // One that adds to it is new in the config: what lies there is this task's.
     const adders = args.run.overlapping?.get(node.id) ?? []
-    if (attempt === 1) this.ranBefore = hasRun(args)
+    // Only a step that shares its folder keeps the note (`noteWork`).
+    if (attempt === 1 && sharers(args).length > 0) this.ranBefore = hasRun(args)
     const ranAlone =
       attempt === 1 &&
       this.madeBefore === undefined &&
