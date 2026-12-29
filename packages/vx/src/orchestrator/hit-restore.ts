@@ -609,8 +609,10 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
           ? await Promise.all([node, ...overlapping].map((a) => madeOfTaken(args, a)))
           : []
       const itsOwn = stayed.length > 0 ? entriesHold(args, node, false) : undefined
+      // Its entries also name a page a later one made, once it has written into that.
+      const theirOwn = await Promise.all(overlapping.map((a) => renamedBy(args, a, true)))
       const renamed = (abs: string): boolean =>
-        stayed.some((is) => is(abs)) && itsOwn?.(abs) !== true
+        theirOwn.some((is) => is(abs)) || (stayed.some((is) => is(abs)) && itsOwn?.(abs) !== true)
       if (!additive) {
         // A file of a dependant that is not in this run stays: nothing here lays
         // it again, and a committed record that names it stays too.

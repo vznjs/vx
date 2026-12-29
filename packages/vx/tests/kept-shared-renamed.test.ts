@@ -438,3 +438,35 @@ it.each([
   },
   TIMEOUT,
 )
+
+it(
+  'a renamed page stays as a cached step that also wrote into it comes back into the config',
+  async () => {
+    const steps = (mid: boolean, end = 'm'): string => {
+      const mark = 'for f in dist/*; do grep -q mark $f || echo mark >> $f; done'
+      const cached = step('mid', mark, '', "dependsOn: ['js'], cache: true")
+      return [
+        step('js', BY('.r/'), "'lib/**'", 'cache: false'),
+        ...(mid ? [cached.replace(', clean: false', '')] : []),
+        step('mv', rename(`$f.${end}`), '', `dependsOn: ['${mid ? 'mid' : 'js'}'], cache: false`),
+      ].join(', ')
+    }
+    let n = 0
+    const edits = async (): Promise<void> => {
+      for (const f of ['y', 'x']) {
+        await build('mv')
+        await lib(f, `${f}${++n}`)
+      }
+      await build('mv')
+    }
+    await start(steps(true))
+    await build('mv')
+    await change(steps(false))
+    await edits()
+    await change(steps(true))
+    await edits()
+    await build('mv')
+    expect(dist()).toEqual(['x.m', 'y.m'])
+  },
+  TIMEOUT,
+)
