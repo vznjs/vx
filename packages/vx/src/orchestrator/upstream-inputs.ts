@@ -1515,8 +1515,7 @@ export class KeyedTasks {
     })
   }
 
-  /** Every task that depends on `id`, transitively. */
-  private above(id: string): ReadonlySet<string> {
+  private get dependantsOf(): ReadonlyMap<string, readonly string[]> {
     if (this.dependants === undefined) {
       this.dependants = new Map()
       for (const node of this.nodes.values())
@@ -1526,10 +1525,29 @@ export class KeyedTasks {
           else by.push(node.id)
         }
     }
+    return this.dependants
+  }
+
+  /** Whether a cached task needs `id` and not `than`, which adds to its outputs: it may run beside that one. */
+  neededWithout(id: string, than: string): boolean {
+    const under = new Set(this.nodes.get(than)?.deps)
+    for (const d of under) for (const u of this.nodes.get(d)?.deps ?? []) under.add(u)
+    const stack = [...(this.dependantsOf.get(id) ?? [])]
+    for (const by of stack) {
+      const node = this.nodes.get(by)
+      if (node === undefined || by === than || under.has(by) || node.deps.includes(than)) continue
+      if (node.config.cache === true) return true
+      if (node.config.exec === undefined) stack.push(...(this.dependantsOf.get(by) ?? []))
+    }
+    return false
+  }
+
+  /** Every task that depends on `id`, transitively. */
+  private above(id: string): ReadonlySet<string> {
     const seen = new Set<string>()
     const stack = [id]
     while (stack.length > 0)
-      for (const up of this.dependants.get(stack.pop()!) ?? [])
+      for (const up of this.dependantsOf.get(stack.pop()!) ?? [])
         if (!seen.has(up)) {
           seen.add(up)
           stack.push(up)
