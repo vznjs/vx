@@ -52,6 +52,8 @@ beforeEach(async () => {
 
 afterEach(async () => {
   Date.now = realNow
+  // The offset is the process's too: the next file of the shard would keep it.
+  measureFsClockLag(root)
   setFsClockLag(0)
   await rm(root, { recursive: true, force: true })
 })
