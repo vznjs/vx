@@ -400,3 +400,34 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'users are saved once dist is deleted after two steps changed places and back',
+  async () => {
+    const js = (after: string): string =>
+      step('js', 'mkdir -p dist; cp lib/a dist/a', "'lib/a'", `dependsOn: [${after}], cache: false`)
+    const types = (after: string, cache: boolean): string =>
+      step(
+        'types',
+        'mkdir -p dist; cp lib/b dist/b',
+        "'lib/b'",
+        `dependsOn: [${after}], cache: ${cache}`,
+      )
+    const user = (after: string): string => `user: { dependsOn: ['${after}'], cache: true,
+      inputs: { files: [] }, exec: { command: 'mkdir -p out; cat dist/* > out/all' }, outputs: { files: ['out/**'] } }`
+    await start('one: { exec: { command: "true" } }')
+    for (const f of ['a', 'b']) await lib(f, f)
+    for (const steps of [
+      [js(''), types("'js'", true), user('types')],
+      [types('', true), js("'types'"), user('js')],
+      [js(''), types("'js'", true), user('types')],
+      [js(''), types("'js'", false), user('types')],
+    ]) {
+      await change(steps.join(', '))
+      await build('user')
+    }
+    await rm(path.join(app, 'dist'), { recursive: true })
+    expect(await build('user')).not.toContain('not saved')
+  },
+  TIMEOUT,
+)
