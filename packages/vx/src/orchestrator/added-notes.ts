@@ -19,10 +19,58 @@ import { digestOf, identityOf } from './committed-notes.js'
 export const noteOf = (root: string, taskId: string): string =>
   path.join(root, '.vx', 'cache', 'kept', xxh3hex(taskId))
 
+/** By folder of notes: the names in it as a run took its turn, and what this process wrote since. */
+const listed = new Map<string, { names: Set<string>; runs: number }>()
+
+/**
+ * Lists the notes of `root` once for a run that holds its lock, so that asking for one that is not
+ * there costs no call: most are not. No other process writes one until the function returned is called.
+ */
+export function listNotes(root: string): () => void {
+  const dir = path.dirname(noteOf(root, ''))
+  let is = listed.get(dir)
+  if (is === undefined) {
+    let names: string[] = []
+    try {
+      names = readdirSync(dir)
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return () => {}
+    }
+    listed.set(dir, (is = { names: new Set(names), runs: 0 }))
+  }
+  const its = is
+  its.runs++
+  return () => {
+    if (--its.runs === 0) listed.delete(dir)
+  }
+}
+
+const listedLess = (file: string): boolean =>
+  listed.get(path.dirname(file))?.names.has(path.basename(file)) === false
+
+const listNote = (file: string): void =>
+  void listed.get(path.dirname(file))?.names.add(path.basename(file))
+
+export const hasNote = (file: string): boolean => !listedLess(file) && existsSync(file)
+
+const NO_NOTE = new Error('no such note')
+
+/** The text of a note; throws where there is none. */
+export function noteText(file: string): string {
+  if (listedLess(file)) throw NO_NOTE
+  return readFileSync(file, 'utf8')
+}
+
 export function writeNote(file: string, words: readonly (string | number)[]): void {
+  const text = words.join(' ')
+  listNote(file)
   try {
-    mkdirSync(path.dirname(file), { recursive: true })
-    writeFileSync(file, words.join(' '))
+    try {
+      writeFileSync(file, text)
+    } catch {
+      mkdirSync(path.dirname(file), { recursive: true })
+      writeFileSync(file, text)
+    }
   } catch {
     // A tree vx cannot write: the run goes on as it did without a note.
   }
@@ -121,7 +169,7 @@ export function lastAdded(root: string, taskId: string): ReadonlyMap<string, str
 
 function filesOf(root: string, note: string): ReadonlyMap<string, string> {
   try {
-    const rows = JSON.parse(readFileSync(note, 'utf8')) as [string, string][]
+    const rows = JSON.parse(noteText(note)) as [string, string][]
     return new Map(rows.map(([rel, id]) => [path.join(root, rel), id]))
   } catch {
     return new Map()
@@ -176,7 +224,7 @@ export function tookBack(root: string, taskId: string): ReadonlySet<string> {
 
 export function noteTook(root: string, taskId: string, files: ReadonlyMap<string, Took>): void {
   const before = tookAs(root, taskId)
-  if (files.size === 0 && before.size === 0 && !existsSync(tookOf(root, taskId))) return
+  if (files.size === 0 && before.size === 0 && !hasNote(tookOf(root, taskId))) return
   const took = [...before, ...files].map(([f, { to, sourced, by }]): [string, string] => [
     f,
     [(sourced ? '' : NO_SOURCE) + by, ...to.map((abs) => path.relative(root, abs))].join('\0'),
@@ -233,7 +281,7 @@ export function lastStamped(root: string, taskId: string): ReadonlyMap<string, s
 /** The key those were written under, by its run or its hit. */
 export function stampedKey(root: string, taskId: string): string | undefined {
   try {
-    return readFileSync(`${stampedOf(root, taskId)}by`, 'utf8').trim()
+    return noteText(`${stampedOf(root, taskId)}by`).trim()
   } catch {
     return undefined
   }
@@ -242,7 +290,7 @@ export function stampedKey(root: string, taskId: string): string | undefined {
 /** None after a run that failed, half way maybe, or was made on another machine. */
 export function noteStampedKey(root: string, taskId: string, hash: string | undefined): void {
   if (hash === undefined) return dropNote(`${stampedOf(root, taskId)}by`)
-  const noted = existsSync(stampedOf(root, taskId)) || existsSync(tookOf(root, taskId))
+  const noted = hasNote(stampedOf(root, taskId)) || hasNote(tookOf(root, taskId))
   if (noted && stampedKey(root, taskId) !== hash) writeNote(`${stampedOf(root, taskId)}by`, [hash])
 }
 
@@ -263,7 +311,7 @@ export function noteInto(root: string, taskId: string, files: readonly string[])
 }
 
 export function noteStamped(root: string, taskId: string, files: ReadonlyMap<string, string>) {
-  if (files.size > 0 || existsSync(stampedOf(root, taskId)))
+  if (files.size > 0 || hasNote(stampedOf(root, taskId)))
     writeFiles(root, stampedOf(root, taskId), files)
 }
 
@@ -282,7 +330,7 @@ const overOf = (root: string, taskId: string): string => `${noteOf(root, taskId)
  */
 export function writesOver(root: string, taskId: string): 'new' | 'known' | undefined {
   try {
-    return readFileSync(overOf(root, taskId), 'utf8') === 'new' ? 'new' : 'known'
+    return noteText(overOf(root, taskId)) === 'new' ? 'new' : 'known'
   } catch {
     return undefined
   }
@@ -313,7 +361,7 @@ export function lastAdders(run: object, root: string, taskId: string): readonly 
 
 function addersNoted(root: string, taskId: string): readonly Adder[] {
   try {
-    const rows = JSON.parse(readFileSync(addersOf(root, taskId), 'utf8')) as string[][]
+    const rows = JSON.parse(noteText(addersOf(root, taskId))) as string[][]
     return rows.map(([id, dir, does, keeps]) => ({
       id: id!,
       projectDir: path.join(root, dir!),
@@ -327,7 +375,7 @@ function addersNoted(root: string, taskId: string): readonly Adder[] {
 
 /** Whether `taskId` ran here before, adding to another's outputs. */
 export function hasAdded(root: string, taskId: string): boolean {
-  return existsSync(addedOf(root, taskId))
+  return hasNote(addedOf(root, taskId))
 }
 
 /**
@@ -376,7 +424,7 @@ const besideOf = (root: string, taskId: string): string => `${noteOf(root, taskI
 /** Each entry of the task with the steps it shared its outputs with then, the one laid last at the end. */
 function besideRows(root: string, taskId: string): [hash: string, steps: string[]][] {
   try {
-    return JSON.parse(readFileSync(besideOf(root, taskId), 'utf8')) as [string, string[]][]
+    return JSON.parse(noteText(besideOf(root, taskId))) as [string, string[]][]
   } catch {
     return []
   }
@@ -422,7 +470,7 @@ export function noteElsewhere(root: string, taskId: string): void {
 }
 
 export const ranElsewhere = (root: string, taskId: string): boolean =>
-  existsSync(elsewhereOf(root, taskId))
+  hasNote(elsewhereOf(root, taskId))
 
 const unknownOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.unknown`
 
@@ -439,7 +487,7 @@ export interface Unknown {
 /** Undefined where vx forgot, never knew, or did not look. */
 export function lastUnknown(root: string, taskId: string): Unknown | undefined {
   try {
-    return JSON.parse(readFileSync(unknownOf(root, taskId), 'utf8')) as Unknown
+    return JSON.parse(noteText(unknownOf(root, taskId))) as Unknown
   } catch {
     return undefined
   }
@@ -479,10 +527,10 @@ const allNamedOf = (root: string, taskId: string): string => `${noteOf(root, tas
  */
 export function allNamed(root: string, taskId: string): boolean {
   try {
-    return readFileSync(allNamedOf(root, taskId), 'utf8') === 'yes'
+    return noteText(allNamedOf(root, taskId)) === 'yes'
   } catch {
     // None yet, or notes an older vx left: only a first one can tell.
-    return !existsSync(addedOf(root, taskId))
+    return !hasNote(addedOf(root, taskId))
   }
 }
 
@@ -532,7 +580,7 @@ export interface Made {
 /** Undefined where vx forgot, or never knew. */
 export function lastMade(root: string, taskId: string): Made | undefined {
   try {
-    const note = JSON.parse(readFileSync(madeOf(root, taskId), 'utf8')) as {
+    const note = JSON.parse(noteText(madeOf(root, taskId))) as {
       made: string[]
       unknown: string[]
       running?: boolean
@@ -628,8 +676,11 @@ function moveNotes(root: string, from: string, to: string): void {
   const [was, now] = [noteOf(root, from), noteOf(root, to)]
   try {
     for (const f of readdirSync(path.dirname(was)))
-      if (path.parse(f).name === path.basename(was))
-        renameSync(path.join(path.dirname(was), f), `${now}${path.extname(f)}`)
+      if (path.parse(f).name === path.basename(was)) {
+        const to = `${now}${path.extname(f)}`
+        listNote(to)
+        renameSync(path.join(path.dirname(was), f), to)
+      }
   } catch {
     // A tree vx cannot write: as `writeNote`.
   }
@@ -658,7 +709,7 @@ export function noteCompiles(root: string, taskId: string, command: string, is: 
   else dropNote(compilesOf(root, taskId))
 }
 
-export const ranAlone = (root: string, taskId: string): boolean => existsSync(aloneOf(root, taskId))
+export const ranAlone = (root: string, taskId: string): boolean => hasNote(aloneOf(root, taskId))
 
 const olderOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.older`
 
@@ -687,7 +738,7 @@ export function wasAlone(
 
 function readAlone(note: string): string | undefined {
   try {
-    return readFileSync(note, 'utf8')
+    return noteText(note)
   } catch {
     return undefined
   }
@@ -698,7 +749,8 @@ export function forgetMade(run: object, root: string, taskId: string): void {
   if (anyNote(run, root, '.alone')) dropNote(aloneOf(root, taskId))
 }
 
-function dropNote(file: string): void {
+export function dropNote(file: string): void {
+  if (listedLess(file)) return
   try {
     rmSync(file, { force: true })
   } catch {
@@ -741,7 +793,7 @@ export function noteAddedFiles(
 
 /** The task ran here: its note is its last run's again. */
 export function noteHere(root: string, taskId: string): void {
-  rmSync(elsewhereOf(root, taskId), { force: true })
+  dropNote(elsewhereOf(root, taskId))
 }
 
 /** After vx dated files anew, each by how it was before: the task's notes of them go along. */
@@ -794,7 +846,7 @@ export function noteThere(
 
 function readThere(root: string, taskId: string): [string, string[]][] {
   try {
-    return JSON.parse(readFileSync(thereOf(root, taskId), 'utf8')) as [string, string[]][]
+    return JSON.parse(noteText(thereOf(root, taskId))) as [string, string[]][]
   } catch {
     return []
   }
@@ -813,7 +865,7 @@ interface Sources {
 
 function readSources(root: string, taskId: string): Sources | undefined {
   try {
-    return JSON.parse(readFileSync(sourcesOf(root, taskId), 'utf8')) as Sources
+    return JSON.parse(noteText(sourcesOf(root, taskId))) as Sources
   } catch {
     return undefined
   }
@@ -866,7 +918,7 @@ interface Works {
 
 function readWorks(root: string, taskId: string): readonly [Works, string] | undefined {
   try {
-    const text = readFileSync(workOf(root, taskId), 'utf8')
+    const text = noteText(workOf(root, taskId))
     return [JSON.parse(text) as Works, text]
   } catch {
     return undefined
@@ -879,6 +931,17 @@ const writtenNow = new WeakMap<object, Map<string, string>>()
 /** The step that wrote a page in this run. */
 export const writtenIn = (run: object, abs: string): string | undefined =>
   writtenNow.get(run)?.get(abs)
+
+/** A name as a disk that heeds neither case nor how a letter is written has it. */
+const folded = (name: string): string => name.normalize('NFC').toLowerCase()
+
+function namesIn(dir: string): ReadonlySet<string> | undefined {
+  try {
+    return new Set(readdirSync(dir).map(folded))
+  } catch {
+    return undefined
+  }
+}
 
 const scripts = new WeakMap<object, Map<string, ReadonlyMap<string, string>>>()
 
@@ -893,7 +956,18 @@ function filesNamed(
   if (files !== undefined) return files
   const found = new Map<string, string>()
   let output: ((rel: string) => boolean) | undefined
-  for (const word of new Set(config.exec?.command.match(/[^\s'"`;|&()<>=$]+/g))) {
+  const words = new Set(config.exec?.command.match(/[^\s'"`;|&()<>=$]+/g))
+  // One listing for the many words that name no file.
+  const there = words.size > 1 ? namesIn(projectDir) : undefined
+  for (const word of words) {
+    const [first] = word.split('/', 1)
+    if (
+      there !== undefined &&
+      first !== '' &&
+      !first!.startsWith('.') &&
+      !there.has(folded(first!))
+    )
+      continue
     const file = path.resolve(projectDir, word)
     try {
       if (lstatOrAbsent(file)?.isFile() !== true) continue

@@ -1029,10 +1029,11 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
   if (!skipRestore && anyOutputs) dropMade(args)
   if (addedGlobs.length > 0) noteShort(args, [])
   if (!skipRestore && anyOutputs) noteRan(args, hash, false)
+  const laidFiles = (): string[] => filesOf(args, node, hit.outputRows ?? [])
   if (!skipRestore && anyOutputs && sharers(args).length > 0)
-    noteWork(args.run, node, sharers(args), entryFiles(args, node, hash), () => true)
+    noteWork(args.run, node, sharers(args), laidFiles(), () => true)
   if (!skipRestore && anyOutputs && taskPolicy(args).keepOutputs) {
-    const laid = entryFiles(args, node, hash)
+    const laid = laidFiles()
     noteOwnFiles(args, laid)
     const own = new Set(laid)
     stillDoubted(args, (f) => !own.has(f))
@@ -2368,8 +2369,15 @@ function laidBy(args: ExecuteArgs, t: TaskNode): ReadonlySet<string> {
   return new Set(o?.hash === undefined || !isCacheHit(o.status) ? [] : entryFiles(args, t, o.hash))
 }
 
-const entryFiles = ({ run }: ExecuteArgs, { projectDir }: TaskNode, hash: string): string[] =>
-  (run.cache.memo.loadOutputFilesBatch([hash]).get(hash) ?? []).map((r) =>
+const entryFiles = (args: ExecuteArgs, node: TaskNode, hash: string): string[] =>
+  filesOf(args, node, args.run.cache.memo.loadOutputFilesBatch([hash]).get(hash) ?? [])
+
+const filesOf = (
+  { run }: ExecuteArgs,
+  { projectDir }: TaskNode,
+  rows: readonly OutputFileRow[],
+): string[] =>
+  rows.map((r) =>
     r.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
       ? path.join(run.workspaceRoot, r.path.slice(WORKSPACE_OUTPUT_PREFIX.length))
       : path.join(projectDir, r.path),
@@ -2508,7 +2516,10 @@ export function entriesHold(
     namesOf(abs).some((n) => rows().get(n)!.some(current)) ||
     dirs.some((d) => abs.startsWith(d.at) && current(d.held))
   return (abs) => {
-    if (!MAC_NAMES && !(everNamed ??= entriesName(args, task))(abs)) return false
+    left ??= taskEntryHashes(args.run.cache, task.id).filter(of)
+    // For a few, their rows cost no more than their names.
+    if (!MAC_NAMES && left.length > 0 && (byPath.size > 0 || left.length > size))
+      if (!(everNamed ??= entriesName(args, task))(abs)) return false
     do if (held(abs)) return true
     while (more())
     return false

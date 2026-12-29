@@ -136,7 +136,7 @@ import {
   withSaveFacts,
 } from './miss-save.js'
 import { type PreparedKey, prepareKey } from './cached-task.js'
-import { followRenames } from './added-notes.js'
+import { followRenames, listNotes } from './added-notes.js'
 import { adderOf } from './hit-restore.js'
 import { admitTasks, taintTracker } from './admission.js'
 import {
@@ -621,7 +621,13 @@ async function runOnBus(
         holder: options.handoff?.watch === true ? 'watch' : 'run',
       }),
     )
-    heldLock = lock
+    // Not taken (`waited` unset), another run may write notes meanwhile.
+    const forgetNotes = lock.waited === undefined ? undefined : listNotes(root)
+    const release = async (): Promise<void> => {
+      forgetNotes?.()
+      await lock()
+    }
+    heldLock = Object.assign(release, { path: lock.path })
     takenFor = wanted
     let waited = lock.waited === true
     // Another workspace's clean of a shared cache directory takes no lock of
@@ -633,7 +639,7 @@ async function runOnBus(
       heldLock = Object.assign(
         async (): Promise<void> => {
           dir()
-          await lock()
+          await release()
         },
         { path: lock.path },
       )

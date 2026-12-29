@@ -507,6 +507,7 @@
   "no-output-hit.test.ts": 1367,
   "no-shell-on-path.test.ts": 1870,
   "noop-behind-generator.test.ts": 11600,
+  "notes-listed.test.ts": 100,
   "notice.test.ts": 238,
   "npm-launcher-sh.test.ts": 28,
   "npm-launcher.test.ts": 716,

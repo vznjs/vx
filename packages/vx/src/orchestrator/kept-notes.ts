@@ -8,15 +8,7 @@
 // wrote is set aside. The next command that passes makes it again, or its tool
 // recorded it as made: then it goes back, or the command starts clean.
 
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { committedFiles } from '../cache/index.js'
 import { fsClockNow, onSourceDisk, runClockDir } from '../memo/index.js'
@@ -26,11 +18,14 @@ import type { ExecuteArgs } from './execute-task.js'
 import {
   type Made,
   anyNote,
+  dropNote,
   forgetMade,
+  hasNote,
   lastAdded,
   lastMade,
   lastStamped,
   noteOf,
+  noteText,
   writeNote,
 } from './added-notes.js'
 import {
@@ -120,7 +115,7 @@ export async function noteKept(
   notes.written.add(file)
   // Gone till this ends: after a power cut an old time would tell its pages for later ones.
   notes.wrote.set(file, readNote(wroteOf(args.run.workspaceRoot, args.node.id))[0])
-  rmSync(wroteOf(args.run.workspaceRoot, args.node.id), { force: true })
+  dropNote(wroteOf(args.run.workspaceRoot, args.node.id))
   // The run's start: the key was taken before this, and an edit since then is not in it.
   // With no key, one that is killed before its clean leaves that to the next run.
   const word = notes.half.has(args.node.id) ? '' : hash
@@ -336,7 +331,7 @@ export function noteWrote(args: ExecuteArgs, files: Words): void {
 /** The last run here that passed, by its key: bytes of another run may be older ones of a page. */
 function lastWritten(args: ExecuteArgs, key: string): Words | undefined {
   try {
-    const note = JSON.parse(readFileSync(writtenOf(args), 'utf8')) as {
+    const note = JSON.parse(noteText(writtenOf(args))) as {
       key: string
       files: [string, string][]
     }
@@ -451,7 +446,7 @@ function cutNote(args: ExecuteArgs): Cut | undefined {
   if (cuts.get(run)?.has(node.id) !== true && !anyNote(run, run.workspaceRoot, '.cut'))
     return undefined
   try {
-    return JSON.parse(readFileSync(cutOf(args), 'utf8')) as Cut
+    return JSON.parse(noteText(cutOf(args))) as Cut
   } catch {
     return undefined
   }
@@ -492,7 +487,7 @@ const ELSEWHERE = '!'
 /** The keys a tool's own record may tell of: of the last run that passed here, and of each run and restore since. */
 export function lastRan(args: ExecuteArgs): readonly string[] {
   try {
-    return readFileSync(ranOf(args), 'utf8').split(' ')
+    return noteText(ranOf(args)).split(' ')
   } catch {
     return []
   }
@@ -659,7 +654,7 @@ export function noteStartsClean(
     return
   }
   const notes = args.run.keyedTasks && notesOf.get(args.run.keyedTasks)
-  if (asked === undefined && notes?.written.delete(file) !== true && existsSync(file)) return
+  if (asked === undefined && notes?.written.delete(file) !== true && hasNote(file)) return
   askedBy.set(file, (asked ?? new Set()).add(by))
   writeNote(file, [onSourceDisk(Date.now()), ''])
 }
@@ -703,7 +698,7 @@ export function keepNote(args: ExecuteArgs, hash: string, out: TaskOutcome): voi
   if (!isLocalExecutor(args.executor)) {
     noteRan(args, ELSEWHERE, false)
     // Its files land here later than any time noted.
-    rmSync(wroteOf(args.run.workspaceRoot, args.node.id), { force: true })
+    dropNote(wroteOf(args.run.workspaceRoot, args.node.id))
   } else if (out.status !== 'skipped') noteRan(args, hash, whole && out.status !== 'failed')
   if (mixed.has(args)) {
     const kept = args.run.keyedTasks && notesOf.get(args.run.keyedTasks)
@@ -795,7 +790,7 @@ const ownOf = (args: ExecuteArgs): string => `${fileOf(args)}.own`
 /** The files a keeper's last command here left as its own, or made while it was not cached; undefined where none was noted. */
 export function lastOwnFiles(args: ExecuteArgs): ReadonlySet<string> | undefined {
   try {
-    const rels = JSON.parse(readFileSync(ownOf(args), 'utf8')) as string[]
+    const rels = JSON.parse(noteText(ownOf(args))) as string[]
     return new Set(rels.map((r) => path.join(args.run.workspaceRoot, r)))
   } catch {
     return madeUncached(args)
@@ -821,7 +816,7 @@ export function dropMade(args: ExecuteArgs): void {
 
 /** After a keeper's run that was not cached: the notes of its last cached one tell of older files. */
 export function dropOwnNotes(args: ExecuteArgs): void {
-  for (const note of [ownOf(args), endOf(args)]) rmSync(note, { force: true })
+  for (const note of [ownOf(args), endOf(args)]) dropNote(note)
 }
 
 export function noteOwnFiles(args: ExecuteArgs, files: readonly string[]): void {
@@ -839,7 +834,7 @@ const doubtOf = (args: ExecuteArgs): string => `${fileOf(args)}.doubt`
  */
 export function doubtedOwn(args: ExecuteArgs): ReadonlySet<string> {
   try {
-    const rels = JSON.parse(readFileSync(doubtOf(args), 'utf8')) as string[]
+    const rels = JSON.parse(noteText(doubtOf(args))) as string[]
     return new Set(rels.map((r) => path.join(args.run.workspaceRoot, r)))
   } catch {
     return new Set()
@@ -868,7 +863,7 @@ const globsOf = (args: ExecuteArgs): string => `${fileOf(args)}.globs`
 /** The output globs the last pass here of an uncached keeper left files under: no entry of it says so. */
 export function lastGlobs(args: ExecuteArgs): readonly string[] {
   try {
-    return JSON.parse(readFileSync(globsOf(args), 'utf8')) as string[]
+    return JSON.parse(noteText(globsOf(args))) as string[]
   } catch {
     return []
   }
@@ -882,7 +877,7 @@ function readNote(
   file: string,
 ): [sinceMs: number, key?: string, stopped?: string, endedAt?: string, at?: string] {
   try {
-    const [since, key, stopped, endedAt, at] = readFileSync(file, 'utf8').split(' ')
+    const [since, key, stopped, endedAt, at] = noteText(file).split(' ')
     return [Number.parseFloat(since!), key!, stopped!, endedAt!, at!]
   } catch {
     // None: the last run that touched it ended.
@@ -919,7 +914,7 @@ export function additionsTaken(args: ExecuteArgs): boolean {
   if (above.some((id) => took?.get(id)?.has(args.node.id) === false)) return true
   let before = takenBefore.get(args)
   if (before === undefined)
-    takenBefore.set(args, (before = existsSync(takenOf(args.run.workspaceRoot, args.node.id))))
+    takenBefore.set(args, (before = hasNote(takenOf(args.run.workspaceRoot, args.node.id))))
   return before
 }
 
@@ -927,7 +922,7 @@ export function additionsTaken(args: ExecuteArgs): boolean {
 export function takenMadeGood(args: ExecuteArgs): void {
   if ((args.node.addsToOutputsOf?.length ?? 0) === 0) return
   try {
-    rmSync(takenOf(args.run.workspaceRoot, args.node.id), { force: true })
+    dropNote(takenOf(args.run.workspaceRoot, args.node.id))
   } catch {
     // Another user's note: the next run starts clean once more.
   }
@@ -947,7 +942,7 @@ export function lastShort(args: ExecuteArgs): ReadonlySet<string> {
   const root = args.run.workspaceRoot
   if (!anyNote(args.run, root, '.short')) return new Set()
   try {
-    const files = JSON.parse(readFileSync(shortOf(args), 'utf8')) as string[]
+    const files = JSON.parse(noteText(shortOf(args))) as string[]
     return new Set(files.map((f) => path.join(root, f)))
   } catch {
     return new Set()
