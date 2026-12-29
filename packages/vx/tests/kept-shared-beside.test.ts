@@ -558,3 +558,27 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a step that leaves pages from before the notes alone is not saved without them',
+  async () => {
+    const types = step(
+      'types',
+      'mkdir -p dist; [ -e dist/info ] || echo i > dist/info; cmp -s lib/x dist/x.d || cp lib/x dist/x.d',
+      "'lib/**'",
+      'cache: true',
+    )
+    const js = step('js', 'cp lib/x dist/x', "'lib/**'", "dependsOn: ['types'], cache: false")
+    await start([types, js].join(', '))
+    await build('js')
+    await withoutNotes('v61')
+    // No hit: another vx has other keys.
+    await build('js', '--force')
+    await lib('x', 'x1')
+    expect(await build('js')).toContain('not saved')
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await build('js')
+    expect(readdirSync(path.join(app, 'dist')).toSorted()).toEqual(['info', 'x', 'x.d'])
+  },
+  TIMEOUT,
+)

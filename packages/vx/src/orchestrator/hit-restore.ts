@@ -121,6 +121,7 @@ import {
   wroteLast,
   ranAlone,
   noteOlder,
+  olderTill,
   noteWork,
   writtenIn,
   holdsBytesOf,
@@ -2343,6 +2344,7 @@ export function madeBy(args: ExecuteArgs): (abs: string) => 'other' | 'own' | 'n
       moved: mayHaveMoved(run, t, node),
     })),
   })
+  let olderMs: number | undefined
   let notes: ReturnType<typeof read> | undefined
   return (abs) => {
     const by = writtenIn(run, abs)
@@ -2352,7 +2354,10 @@ export function madeBy(args: ExecuteArgs): (abs: string) => 'other' | 'own' | 'n
     const makers = others.filter((t) => t.wrote(abs) === true)
     if (makers.length > 0) return makers.some((t) => t.moved(abs)) ? 'none' : 'other'
     if (own(abs) === true) return 'own'
-    return others.some((t) => t.wrote(abs) === undefined) ? undefined : 'none'
+    if (!others.some((t) => t.wrote(abs) === undefined)) return 'none'
+    // Of a vx that kept no notes: which of them made it, only its next writing tells.
+    olderMs ??= Math.max(...[node, ...sharers(args)].map((t) => olderTill(run.workspaceRoot, t.id)))
+    return (heldStat(abs)?.ctimeMs ?? olderMs) < olderMs ? 'none' : undefined
   }
 }
 
