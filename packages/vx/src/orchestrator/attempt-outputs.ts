@@ -3192,10 +3192,10 @@ export class OutputGuard {
     // would be missing from the next commit.
     const nextCommit = outside.length > 0 ? uncommittedPages(run) : undefined
     // Asked only of a file one left: most runs find none.
+    const under = run.laterWriters!.under(node.id)
     let above: { held: ReadonlySet<string>; kept: (abs: string) => boolean } | undefined
     const fromAbove = (abs: string): boolean => {
       if (above === undefined) {
-        const under = run.laterWriters!.under(node.id)
         above = { held: heldAbove(this.args, under), kept: keptAbove(this.args, under) }
       }
       return above.held.has(abs) || above.kept(abs)
@@ -3207,9 +3207,12 @@ export class OutputGuard {
       if (keepsOutputs(w, run.cleanOutputs)) continue
       const its = await madeOfTaken(this.args, w)
       const renamed = (f: string): boolean => its(f) || once(f)
-      // One a task between them keeps, and has no need to write: its tool's record
-      // names it still.
-      const between = adders
+      // One a task between them keeps, or one beside this task in a folder of its own, and
+      // has no need to write: its tool's record names it still.
+      const beside = (w.addsToOutputsOf ?? [])
+        .filter((id) => !under.has(id) && !adders.some((a) => a.id === id))
+        .flatMap((id) => run.laterWriters!.anywhere(id) ?? [])
+      const between = [...adders, ...beside]
         .filter(
           (a) =>
             a.id !== w.id &&
