@@ -3162,10 +3162,17 @@ async function sourcesOf(
 export async function compiles(args: ExecuteArgs, node: TaskNode): Promise<boolean> {
   if ((node.addsToOutputsOf ?? []).length === 0) return true
   const root = args.run.workspaceRoot
-  if (tookAs(root, node.id).size > 0 || lastStamped(root, node.id).size > 0) return false
-  const made = lastMade(root, node.id)?.made ?? []
+  if (tookAs(root, node.id).size > 0) return false
   const sources = await sourcesOf(args, node)
-  return sources !== undefined && [...made].some((f) => sources.has(stemOf(f)))
+  if (sources === undefined) return false
+  const theirs = (node.addsToOutputsOf ?? []).map((id) => lastMade(root, id)?.made)
+  const its = (f: string): boolean =>
+    sources.has(stemOf(f)) && !theirs.some((made) => made?.has(f) === true)
+  // Its own page, written again, lay there too.
+  return (
+    [...lastStamped(root, node.id).keys()].every(its) &&
+    [...(lastMade(root, node.id)?.made ?? [])].some(its)
+  )
 }
 
 /**
