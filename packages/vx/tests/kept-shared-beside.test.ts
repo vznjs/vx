@@ -587,3 +587,35 @@ it.each([
   },
   TIMEOUT,
 )
+
+it(
+  'two cached steps that change places leave the pages from before the notes there',
+  async () => {
+    const js = 'mkdir -p dist; for f in lib/*; do cp $f dist/${f#lib/}; done'
+    // Writes only what changed, and its record with it.
+    const types =
+      'mkdir -p dist; for f in lib/*; do n=${f#lib/}; grep -qx "$(cat $f)" dist/info 2>/dev/null || { cp $f dist/$n.d; cat $f >> dist/info; }; done'
+    const steps = (first: string, last: string): string => {
+      const by: Record<string, string> = { js, types }
+      return [
+        step(first, by[first]!, "'lib/**'", 'cache: true'),
+        step(last, by[last]!, "'lib/**'", `dependsOn: ['${first}'], cache: true`),
+      ].join(', ')
+    }
+    await start(steps('js', 'types'))
+    await lib('y', 'y0')
+    await build('types')
+    await withoutNotes('v61')
+    await lib('y', 'y1')
+    await build('types')
+    await change(steps('types', 'js'))
+    await build('js')
+    expect(dist()).toEqual(['info', 'x', 'x.d', 'y', 'y.d'])
+    await lib('y', 'y2')
+    await build('js')
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await build('js')
+    expect(dist()).toEqual(['info', 'x', 'x.d', 'y', 'y.d'])
+  },
+  TIMEOUT,
+)

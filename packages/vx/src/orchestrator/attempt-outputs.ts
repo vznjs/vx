@@ -1247,7 +1247,11 @@ export class OutputGuard {
     const rewritten = (f: string): boolean => adds.some((names) => names(f))
     const another = (f: string): boolean => rewritten(f) && !ours(f)
     // One in doubt may be this task's though a later one wrote it again: gone, nobody makes it.
-    const added = (f: string): boolean => another(f) && !doubted.has(f)
+    // Nor does anyone where a vx without notes left it, till a step writes it again.
+    const older = [node, ...adders].some((t) => olderTill(run.workspaceRoot, t.id) > 0)
+    const maker = older ? madeBy(args) : undefined
+    const makerless = (f: string): boolean => maker?.(f) === 'none'
+    const added = (f: string): boolean => another(f) && !doubted.has(f) && !makerless(f)
     // Nothing noted here yet (built outside vx, or its cache is new): all stays, as
     // under one task. A tool whose record lies elsewhere takes it for built.
     if (left === undefined && !saved) {
