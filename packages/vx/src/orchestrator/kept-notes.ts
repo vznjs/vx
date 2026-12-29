@@ -206,8 +206,8 @@ function runsKnown(args: ExecuteArgs, key: string): boolean {
 }
 
 /**
- * Whether a clean start would cost a task pages for good: behind tasks that start clean its own are
- * told apart and all go, and it declares one folder alone, so no record beside that goes with them.
+ * Whether a clean start would cost a task pages for good: alone, or behind tasks that start clean,
+ * its own are told apart and all go, and it declares one folder alone, so no record beside that goes with them.
  */
 function cleanLoses(args: ExecuteArgs): boolean {
   const { node, run } = args
@@ -502,7 +502,72 @@ export function noteRan(args: ExecuteArgs, hash: string, passed: boolean): void 
   if (!taskPolicy(args).keepOutputs) return
   let before: readonly string[] = passed ? [] : lastRan(args)
   if (!passed && before.length === 0) before = [UNKNOWN]
-  if (!before.includes(hash)) writeNote(ranOf(args), [...before, hash])
+  // In the order they ran: the last one last (`pagesOfGone`).
+  if (before.at(-1) !== hash) writeNote(ranOf(args), [...before.filter((k) => k !== hash), hash])
+}
+
+/**
+ * For `putCutBack` where a clean start would lose the rest: a page is asked for by the source of
+ * its name, one of no such name (a bundle) by all. The pages of a source that is gone, which stay
+ * away; undefined where one may be of another state than the tool's record tells of.
+ */
+function pagesOfGone(
+  lacks: readonly string[],
+  by: Readonly<Record<string, string>>,
+  emptied: readonly string[],
+  ran: readonly string[],
+  holds: ReadonlyMap<string, ReadonlyMap<string, string>>,
+  is: ReadonlyMap<string, string>,
+): ReadonlySet<string> | undefined {
+  const ids = new Set([...is.keys(), ...[...holds.values()].flatMap((r) => [...r.keys()])])
+  const stem = (f: string): string => path.basename(f).split('.', 1)[0]!
+  const file = (id: string): string => id.slice(id.indexOf('\0') + 1)
+  const byName = new Map<string, string[]>()
+  for (const id of ids) {
+    const name = stem(file(id))
+    const same = byName.get(name)
+    if (same === undefined) byName.set(name, [id])
+    else same.push(id)
+  }
+  const away = new Set<string>()
+  for (const r of lacks) {
+    const read = holds.get(by[r]!)
+    if (read === undefined) return undefined
+    // Of `a/index` and `b/index`, the one whose folders end as the page's do.
+    const alike = (byName.get(stem(r)) ?? []).map((id) => [id, foldersAlike(file(id), r)] as const)
+    const most = Math.max(...alike.map(([, n]) => n))
+    const named = alike.filter(([, n]) => n === most).map(([id]) => id)
+    if (named.length > 0 && !named.some((id) => is.has(id))) {
+      away.add(r)
+      continue
+    }
+    const moved = [...ids].filter((id) => read.get(id) !== is.get(id))
+    // An input as a run before that one read it: the tool's record may be of then, and the page is
+    // not. Where nobody knows those runs, only the page's own source counts.
+    const at = ran.indexOf(by[r]!)
+    const before = ran.slice(0, at).flatMap((k) => holds.get(k) ?? [])
+    if (moved.some((id) => before.some((of) => of.get(id) === is.get(id)))) return undefined
+    const its = named.length > 0 ? moved.filter((id) => named.includes(id)) : moved
+    if (its.length === 0) continue
+    if (ran.includes(UNKNOWN)) return undefined
+    const others = [...holds].filter(([k]) => k !== by[r]).map(([, of]) => of)
+    if (its.some((id) => others.some((of) => of.get(id) === is.get(id)))) return undefined
+    // Edited anew: a page of the edit before is none of a command that empties its folder.
+    if (
+      emptied.includes(by[r]!) &&
+      its.some((id) => others.some((of) => of.get(id) !== read.get(id)))
+    )
+      return undefined
+  }
+  return away
+}
+
+/** How many folders right above two files have the same names. */
+function foldersAlike(a: string, b: string): number {
+  const [x, y] = [a, b].map((f) => path.dirname(f).split('/').toReversed())
+  let n = 0
+  while (n < x!.length && x![n] === y![n]) n++
+  return n
 }
 
 /**
@@ -521,10 +586,14 @@ export function putCutBack(args: ExecuteArgs, hash: string, now: KeyRows): boole
     return false
   const rows = (key: string): ReadonlyMap<string, string> =>
     new Map((args.run.keyRowsOf?.(key) ?? []).map((c) => [`${c.kind}\0${c.name}`, c.hash]))
-  const holds = new Map(lastRan(args).map((key) => [key, rows(key)]))
+  const ran = lastRan(args)
+  const loses = cleanLoses(args)
+  const holds = new Map(ran.filter((k) => !loses || k !== UNKNOWN).map((key) => [key, rows(key)]))
   const is = now.length > 0 ? new Map(now.map((c) => [`${c.kind}\0${c.name}`, c.hash])) : rows(hash)
   if (is.size === 0 || [...holds.values()].some((r) => r.size === 0)) return false
-  for (const key of new Set(lacks.map((r) => by[r]!))) {
+  const away = loses ? pagesOfGone(lacks, by, emptied, ran, holds, is) : new Set<string>()
+  if (away === undefined) return false
+  for (const key of loses ? [] : new Set(lacks.map((r) => by[r]!))) {
     const read = holds.get(key)
     if (read === undefined) return false
     const others = [...holds].filter(([k]) => k !== key).map(([, r]) => r)
@@ -539,12 +608,21 @@ export function putCutBack(args: ExecuteArgs, hash: string, now: KeyRows): boole
   }
   try {
     for (const r of lacks) {
+      if (away.has(r)) continue
       const f = path.join(root, r)
       mkdirSync(path.dirname(f), { recursive: true })
       renameSync(asideOf(args, r), f)
     }
   } catch {
     return false
+  }
+  if (away.size > 0) {
+    const { files, ...more } = cutNote(args)!
+    noteCut(
+      args,
+      files.filter((r) => !away.has(r)).map((r) => path.join(root, r)),
+      more,
+    )
   }
   return true
 }

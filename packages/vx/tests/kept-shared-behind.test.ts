@@ -1,10 +1,10 @@
 // An uncached step of `clean: false` behind a bundler of the default clean, in one `dist`: what each made stays,
 // after a stop too.
-import { readFileSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { existsSync, readFileSync } from 'node:fs'
+import { mkdir, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
-import { build, start } from './helpers/joined-steps.js'
+import { build, change, start } from './helpers/joined-steps.js'
 import { app, dist, holds, removeEach, root, src, TIMEOUT } from './helpers/kept-shared-dist.js'
 import { vx } from './helpers/vx.js'
 import { killedIn, lib, step, touch, TYPES as INCREMENTAL } from './helpers/recorded-steps.js'
@@ -327,6 +327,108 @@ it.each([true, false])(
       expect(dist()).toEqual(['x', 'x.d', 'y', 'y.d'])
       expect(['x.d', 'y.d'].map(holds)).toEqual(['x1', 'y0'])
     }
+  },
+  TIMEOUT,
+)
+
+// `tsc` and one more command after it: the stop comes once the record is written.
+const THEN_HELD = `${INCREMENTAL}; [ ! -e hold ] || { touch gen; while [ -e hold ]; do sleep 0.02; done; }`
+const pair = (types: string): string =>
+  [
+    step('js', 'mkdir -p dist; cp lib/* dist/', "'lib/**'", 'cache: true').replace(
+      "'dist/**'], clean: false",
+      "'dist/?']",
+    ),
+    step('types', types, "'lib/**'", "dependsOn: ['js'], cache: false"),
+  ].join(', ')
+
+it.each([
+  ['a source is deleted', false],
+  ['a second one is stopped after an edit, and a source is deleted', true],
+])(
+  'the first build of a clone is stopped and %s: only its page goes',
+  async (_, twice) => {
+    await start(pair(THEN_HELD))
+    await lib('z', 'z0')
+    expect((await vx(root, ['lock'])).code).toBe(0)
+    await touch('gen')
+    await killedIn('types', 'SIGINT')
+    if (twice) {
+      await lib('x', 'x1')
+      await killedIn('types', 'SIGINT')
+    }
+    await rm(path.join(app, 'lib/z'))
+    for (const _ of [1, 2]) {
+      await build('types')
+      expect(dist()).toEqual(['x', 'x.d', 'y', 'y.d'])
+      expect(['x.d', 'y.d'].map(holds)).toEqual([twice ? 'x1' : 'x0', 'y0'])
+    }
+  },
+  TIMEOUT,
+)
+
+it(
+  'with no notes, an edit, a stop and another edit lose no page of the first edit',
+  async () => {
+    await start(pair(THEN_HELD))
+    await touch('gen')
+    await build('types')
+    await rm(path.join(root, '.vx/cache'), { recursive: true })
+    await lib('x', 'x1')
+    await killedIn('types', 'SIGINT')
+    await lib('y', 'y1')
+    for (const _ of [1, 2]) {
+      await build('types')
+      expect(['x.d', 'y.d'].map(holds)).toEqual(['x1', 'y1'])
+    }
+  },
+  TIMEOUT,
+)
+
+it(
+  'a bundle of an edit that was undone is not laid again',
+  async () => {
+    // Its record lies in `dist`, and is not written yet as the stop comes.
+    await start(
+      pair(
+        'cat lib/* > .now; cmp -s .now dist/record || { cp .now dist/all.d; [ ! -e hold ] || { touch gen; while [ -e hold ]; do sleep 0.02; done; }; cp .now dist/record; }',
+      ),
+    )
+    await touch('gen')
+    await build('types')
+    await lib('x', 'x1')
+    await killedIn('types', 'SIGINT')
+    await lib('x', 'x0')
+    await build('types')
+    // Left out as before, which a person sees; the old bytes nobody would.
+    expect(
+      dist()
+        .filter((f) => f === 'all.d')
+        .map(holds),
+    ).not.toContain('x1\ny0')
+  },
+  TIMEOUT,
+)
+
+it(
+  'the page of a deleted source stays away, another of its name in the next folder',
+  async () => {
+    const each =
+      'mkdir -p .rec; for f in lib/a/i lib/b/i; do [ -e $f ] || continue; b=$(basename $(dirname $f)); cmp -s $f .rec/$b || { mkdir -p dist/$b; cp $f dist/$b/i.d; cp $f .rec/$b; }; done; [ ! -e hold ] || { touch gen; while [ -e hold ]; do sleep 0.02; done; }'
+    await start(pair(each))
+    for (const f of ['a', 'b']) {
+      await mkdir(path.join(app, 'lib', f))
+      await lib(`${f}/i`, f)
+    }
+    for (const f of ['x', 'y']) await rm(path.join(app, 'lib', f))
+    await change(pair(each).replace('cp lib/* dist/', 'cat lib/*/i > dist/i'))
+    await touch('gen')
+    await killedIn('types', 'SIGINT')
+    await rm(path.join(app, 'lib/a/i'))
+    await lib('a/k', 'k')
+    await build('types')
+    expect(existsSync(path.join(app, 'dist/a/i.d'))).toBe(false)
+    expect(holds('b/i.d')).toBe('b')
   },
   TIMEOUT,
 )
