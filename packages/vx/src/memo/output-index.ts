@@ -464,6 +464,13 @@ export class OutputIndex {
     this.saved.set(hash, { rows, version })
   }
 
+  noNotesTill(): number {
+    const row = this.db
+      .query("SELECT value FROM main.schema_meta WHERE key = 'no_notes_till'")
+      .get() as { value: string } | null
+    return Number(row?.value ?? 0)
+  }
+
   /**
    * `distinct`: `hashes` as a JSON array with no repeats, which the probe has.
    * Rows are joined from it, not filtered by an `IN` that builds a lookup first

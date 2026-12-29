@@ -1,10 +1,11 @@
 // Steps side by side in one `dist`, each with a folder of its own, and a last one over all of it.
-import { readdirSync, readFileSync } from 'node:fs'
+import { Database } from 'bun:sqlite'
+import { chmodSync, readdirSync, readFileSync } from 'node:fs'
 import { rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { build, change, start } from './helpers/joined-steps.js'
-import { app, holds, removeEach, src, TIMEOUT } from './helpers/kept-shared-dist.js'
+import { app, dist, holds, removeEach, root, src, TIMEOUT } from './helpers/kept-shared-dist.js'
 import { killedIn, lib, step } from './helpers/recorded-steps.js'
 
 removeEach()
@@ -494,6 +495,95 @@ it(
     await writeFile(path.join(app, 'gen'), '')
     await killedIn('own')
     expect(await build('own')).not.toContain('not saved')
+  },
+  TIMEOUT,
+)
+
+/** As the index of schema `version` leaves it, of a vx that kept no notes. */
+async function withoutNotes(version: string): Promise<void> {
+  await rm(path.join(root, '.vx', 'cache', 'kept'), { recursive: true })
+  const db = new Database(path.join(root, '.vx', 'cache', 'cache.db'))
+  db.query("UPDATE schema_meta SET value = ? WHERE key = 'version'").run(version)
+  db.close()
+}
+
+it.each([
+  ['v0.0.670', 'v61', false],
+  // CONTROL: with the notes alone lost nothing tells an upgrade from a script split in two.
+  ['no older vx', 'v64', true],
+])(
+  'pages from before the notes go by the config, last built by %s',
+  async (_, version, doubted) => {
+    const by = (name: string, ext: string, more: string): string =>
+      step(
+        name,
+        `mkdir -p dist; for f in lib/*; do cp $f dist/$(basename $f)${ext}; done`,
+        "'lib/**'",
+        more,
+      )
+    await start(
+      [
+        by('types', '.d', 'cache: false'),
+        by('js', '.js', "dependsOn: ['types'], cache: false"),
+        `app: { exec: { command: 'cat dist/* > out' }, dependsOn: ['js'], inputs: { files: ['src/**'] },
+           outputs: { files: ['out'] }, cache: true }`,
+      ].join(', '),
+    )
+    await build('app')
+    await withoutNotes(version)
+    for (const text of ['one', 'two', 'three']) {
+      await lib('x', text)
+      expect((await build('app')).includes('not saved')).toBe(doubted)
+    }
+  },
+  TIMEOUT,
+)
+
+it(
+  'a step split off after the upgrade is in doubt over pages from before the notes',
+  async () => {
+    const lazy = (ext: string): string =>
+      `for f in lib/*; do t=dist/$(basename $f)${ext}; cmp -s $f $t || cp $f $t; done`
+    const both = `mkdir -p dist; ${lazy('.d')}; ${lazy('.js')}`
+    const js = (command: string): string => step('js', command, "'lib/**'", 'cache: false')
+    const last = step('last', 'echo hi > dist/license', '', "dependsOn: ['js'], cache: false")
+    await start([js(both), last].join(', '))
+    await build('last')
+    await withoutNotes('v61')
+    await build('last')
+    const types = step('types', lazy('.d'), "'lib/**'", "dependsOn: ['last'], cache: true")
+    await change([js(`mkdir -p dist; ${lazy('.js')}`), types, last].join(', '))
+    await lib('x', 'x1')
+    expect(await build('types')).toContain('not saved')
+  },
+  TIMEOUT,
+)
+
+it.each([
+  ['', () => {}],
+  // Their change time is new then, as in a `dist` a CI job unpacks.
+  [', their modes changed since', (f: string) => chmodSync(f, 0o600)],
+])(
+  'a step that leaves pages from before the notes alone is not saved without them%s',
+  async (_, change) => {
+    const types = step(
+      'types',
+      'mkdir -p dist; [ -e dist/info ] || echo i > dist/info; cmp -s lib/x dist/x.d || cp lib/x dist/x.d',
+      "'lib/**'",
+      'cache: true',
+    )
+    const js = step('js', 'cp lib/x dist/x', "'lib/**'", "dependsOn: ['types'], cache: false")
+    await start([types, js].join(', '))
+    await build('js')
+    await withoutNotes('v61')
+    // No hit: another vx has other keys.
+    await build('js', '--force')
+    for (const f of dist()) change(path.join(app, 'dist', f))
+    await lib('x', 'x1')
+    expect(await build('js')).toContain('not saved')
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await build('js')
+    expect(readdirSync(path.join(app, 'dist')).toSorted()).toEqual(['info', 'x', 'x.d'])
   },
   TIMEOUT,
 )

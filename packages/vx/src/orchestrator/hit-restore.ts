@@ -120,6 +120,8 @@ import {
   mayHaveMoved,
   wroteLast,
   ranAlone,
+  noteOlder,
+  olderTill,
   noteWork,
   writtenIn,
   holdsBytesOf,
@@ -518,6 +520,8 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
       ...heldWsRels.map((r) => path.join(args.run.workspaceRoot, r)).filter(wsCleanArgs.committed),
     ]
     // First: it dates a killed run's files back, which would read as a save below.
+    // Asked before its notes are written.
+    foundIsOwn(args)
     await noteKept(args, hash, true)
     // Finer than `identityOf`: a save in the millisecond a file was laid shares its whole-ms ctime.
     const idOf = (abs: string): string | undefined => {
@@ -2293,13 +2297,18 @@ export function foundIsOwn(args: ExecuteArgs): boolean {
   if (others.length === 0) return false
   let known = ranHere.get(run)
   if (known === undefined) ranHere.set(run, (known = new Map()))
-  const [own, ...rest] = [args.node, ...others].map((node) => {
+  const noted = (node: TaskNode): boolean =>
+    ranAlone(run.workspaceRoot, node.id) ||
+    lastMade(run.workspaceRoot, node.id) !== undefined ||
+    lastOwnFiles({ ...args, node }) !== undefined
+  const steps = [args.node, ...others]
+  // The first run since a vx without notes: the steps of the folder now are the ones it knew.
+  const tillMs = known.has(args.node.id) ? 0 : (run.cache.memo.noNotesTill?.() ?? 0)
+  if (tillMs > 0 && !steps.some((t) => noted(t) || hasAdded(run.workspaceRoot, t.id)))
+    for (const { id } of steps) noteOlder(run.workspaceRoot, id, onSourceDisk(tillMs))
+  const [own, ...rest] = steps.map((node) => {
     const ran =
-      known.get(node.id) ??
-      (taskEntryHashes(run.cache, node.id).length > 0 ||
-        ranAlone(run.workspaceRoot, node.id) ||
-        lastMade(run.workspaceRoot, node.id) !== undefined ||
-        lastOwnFiles({ ...args, node }) !== undefined)
+      known.get(node.id) ?? (taskEntryHashes(run.cache, node.id).length > 0 || noted(node))
     known.set(node.id, ran)
     return ran
   })
@@ -2335,6 +2344,7 @@ export function madeBy(args: ExecuteArgs): (abs: string) => 'other' | 'own' | 'n
       moved: mayHaveMoved(run, t, node),
     })),
   })
+  let older: boolean | undefined
   let notes: ReturnType<typeof read> | undefined
   return (abs) => {
     const by = writtenIn(run, abs)
@@ -2344,7 +2354,11 @@ export function madeBy(args: ExecuteArgs): (abs: string) => 'other' | 'own' | 'n
     const makers = others.filter((t) => t.wrote(abs) === true)
     if (makers.length > 0) return makers.some((t) => t.moved(abs)) ? 'none' : 'other'
     if (own(abs) === true) return 'own'
-    return others.some((t) => t.wrote(abs) === undefined) ? undefined : 'none'
+    if (!others.some((t) => t.wrote(abs) === undefined)) return 'none'
+    // One a vx without notes left, perhaps: which step made it, only its next writing tells. Its
+    // date does not: a `chmod` or a copy moves that.
+    older ??= [node, ...sharers(args)].some((t) => olderTill(run.workspaceRoot, t.id) > 0)
+    return older ? 'none' : undefined
   }
 }
 
