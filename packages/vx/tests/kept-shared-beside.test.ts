@@ -5,7 +5,7 @@ import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { build, start } from './helpers/joined-steps.js'
 import { app, holds, removeEach, src, TIMEOUT } from './helpers/kept-shared-dist.js'
-import { lib } from './helpers/recorded-steps.js'
+import { lib, step } from './helpers/recorded-steps.js'
 
 removeEach()
 
@@ -111,6 +111,48 @@ it(
     await src('one', 'b1')
     await build('ban')
     expect(holds('list')).toBe('x\ny\nban')
+  },
+  TIMEOUT,
+)
+
+it.each([
+  ['right behind', 'js'],
+  ['two steps behind', 'mid'],
+])(
+  'a task that needs the bundler alone is saved, though uncached types behind it end while it runs (%s)',
+  async (_, after) => {
+    const wait = 'n=0; while [ ! -e typed ] && [ $n -lt 500 ]; do sleep 0.02; n=$((n+1)); done'
+    await start(
+      [
+        step(
+          'js',
+          'mkdir -p dist; for f in lib/*; do cp $f dist/; done',
+          "'lib/**'",
+          'cache: true',
+        ).replace("'dist/**'], clean: false", "'dist/?']"),
+        ...(after === 'mid'
+          ? [step('mid', 'echo m > dist/mid', "'lib/**'", "dependsOn: ['js'], cache: true")]
+          : []),
+        step(
+          'types',
+          'for f in lib/*; do cp $f dist/$(basename $f).d; done; touch typed',
+          "'lib/**'",
+          `dependsOn: ['${after}'], cache: false`,
+        ),
+        step(
+          'user',
+          `${wait}; sleep 0.4; cat dist/x > out`,
+          '',
+          "dependsOn: ['js'], cache: true",
+        ).replace("'dist/**'], clean: false", "'out']"),
+        "all: { dependsOn: ['types', 'user'] }",
+      ].join(', '),
+    )
+    for (const n of [1, 2]) {
+      await lib('x', `x${n}`)
+      await rm(path.join(app, 'typed'), { force: true })
+      expect(await build('all')).not.toContain('not saved')
+    }
   },
   TIMEOUT,
 )

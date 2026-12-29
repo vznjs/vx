@@ -46,7 +46,7 @@ import {
   taskGlobOf,
 } from '../util/index.js'
 import { warnOf } from '../report/index.js'
-import { addedBefore, leftAsFound } from './pre-run.js'
+import { addedBefore, keyedAs, leftAsFound } from './pre-run.js'
 import { followNote } from './committed-notes.js'
 import { followAdded, type AddedStat } from './added-notes.js'
 import type { ExecuteArgs } from './execute-task.js'
@@ -611,12 +611,13 @@ export async function backdateOutputs(
   // Written since this run's keys, it may be older than an edit.
   const asFound = leftAsFound(args)
   const keysFrom = args.run.keyedTasks?.keysFrom ?? Number.NEGATIVE_INFINITY
+  const left = leftByAbove(args)
   try {
     await Promise.all(
       files.map(async (f) => {
         const st = await lstat(f).catch(() => undefined)
         if (st === undefined || st.mtimeMs <= startedMs) return
-        if (st.mtimeMs < keysFrom && asFound(f)) return
+        if ((st.mtimeMs < keysFrom && asFound(f)) || left(f, st)) return
         if (noted.length > 0) dated.set(f, st)
         await lutimes(f, at, at).catch(() => {})
         followNote(args.run.workspaceRoot, f, st)
@@ -626,6 +627,28 @@ export async function backdateOutputs(
   } finally {
     closeWindow()
   }
+}
+
+/**
+ * Whether a file lies as a step above left it in this run, for that one to judge, where a task
+ * needs that step alone and may run beside this one: it would take the new date for a write.
+ */
+function leftByAbove({ node, run, upstream }: ExecuteArgs): (f: string, st: Stats) => boolean {
+  const above = (node.addsToOutputsOf ?? []).flatMap((id) => {
+    if (run.keyedTasks?.neededWithout(id, node.id) !== true) return []
+    const up = run.laterWriters?.node(id)
+    const hash = upstream.find((o) => o.node.id === id)?.hash ?? keyedAs(run, id)
+    const rows = hash === undefined ? undefined : run.cache.memo.stampedRowsOf?.(hash)
+    if (up === undefined || rows === undefined) return []
+    return [
+      { rows, at: new Map(rows.map((r) => [outputPath(r, up.projectDir, run.workspaceRoot), r])) },
+    ]
+  })
+  return (f, st) =>
+    above.some(({ rows, at }) => {
+      const r = at.get(f)
+      return r?.ino !== undefined && outputHeld(r, f, st, rows)
+    })
 }
 
 /** Whether write grant `grant` (absolute) may reach `abs`: a glob by its whole directory, to err toward "it could". */
