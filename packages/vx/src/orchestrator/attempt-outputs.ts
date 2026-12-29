@@ -3418,7 +3418,10 @@ export class OutputGuard {
     // Also one a dependant wrote again since: its row there lies no longer.
     const named = entriesHold(args, node, false)
     const above = notUpstreams(args)
-    let added = mayGo ? addedLast(args) : () => false
+    // One that owes a clean start has lost a later step's pages (`clearAway`): with its own record
+    // left, nobody would make those that are its own by now.
+    const made = this.owesClean ? lastMade(run.workspaceRoot, node.id)?.made : undefined
+    let added = mayGo ? addedLast(args) : (f: string) => made?.has(f) === true
     // A task above that kept it without writing it cannot tell either.
     const doubted = (node.addsToOutputsOf ?? []).flatMap((id) => {
       const up = run.laterWriters?.node(id)
@@ -3489,8 +3492,8 @@ export class OutputGuard {
     const tree = outputs.length > 0 ? await resolveOutputTree(cleanArgs) : undefined
     const wsTree = wsOutputs.length > 0 ? await resolveWorkspaceOutputTree(wsCleanArgs) : undefined
     const all = [...(tree?.files ?? []), ...(wsTree?.files ?? [])]
-    if (keepOutputs && !additionsTaken(args) && all.some((f) => unsure?.(f) === true && !mine(f)))
-      return
+    const whole = !this.owesClean && !additionsTaken(args)
+    if (keepOutputs && whole && all.some((f) => unsure?.(f) === true && !mine(f))) return
     this.lookedBeside = true
     // An empty folder is an earlier run's too, but for one a task above made.
     const keep = upstreamFolders(args)
@@ -3520,7 +3523,9 @@ export class OutputGuard {
     const moved = mayBeMovedUp(args)
     const stays = (f: string): boolean =>
       ((beside?.(f) === true || away?.(f) === true) && !named(f) && !noted.has(f)) || moved(f)
-    const goes = all.filter((f) => !owned(f) && !spared(f) && !stays(f))
+    // One a later step makes since: its record tells of it, and nobody would write it again.
+    const given = this.given()
+    const goes = all.filter((f) => !owned(f) && !spared(f) && !stays(f) && !given(f))
     const going = new Set(goes.filter((f) => !renamed(f)))
     // Its own still, though a later step wrote into it and this command leaves it alone.
     if (going.size < goes.length && !this.lastWasAnother())
