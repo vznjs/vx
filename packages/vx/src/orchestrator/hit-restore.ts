@@ -119,6 +119,7 @@ import {
   rightsOf,
   mayHaveMoved,
   wroteLast,
+  ranAlone,
   noteWork,
   writtenIn,
   holdsBytesOf,
@@ -2278,6 +2279,17 @@ export function noteBeside(
       theirs.set(f, addedAs(f, st, was))
   }
   noteTheirs(args.run.workspaceRoot, args.node.id, theirs)
+}
+
+/** Whether a step ran here in a build before: an entry of it says so, or a note. */
+export const hasRun = (args: ExecuteArgs): boolean => {
+  const { run, node } = args
+  return (
+    taskEntryHashes(run.cache, node.id).length > 0 ||
+    ranAlone(run.workspaceRoot, node.id) ||
+    lastMade(run.workspaceRoot, node.id) !== undefined ||
+    lastOwnFiles(args) !== undefined
+  )
 }
 
 /** Whether a page there may be made by a task before this one now, whose tool found it. */
