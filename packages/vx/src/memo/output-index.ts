@@ -334,6 +334,7 @@ export class OutputIndex {
     // A stamp taken for the rows this replaces describes their files, not these.
     this.held.delete(hash)
     this.warmed.delete(hash)
+    this.replaced.set(hash, (this.replaced.get(hash) ?? 0) + 1)
     this.saved.delete(hash)
     this.savingAt.delete(hash)
     this.pendingStamps.delete(hash)
@@ -492,6 +493,40 @@ export class OutputIndex {
     }
     if (rest.length > 0) for (const [h, rows] of this.readOutputFiles(rest)) out.set(h, rows)
     return out
+  }
+
+  /** How often this process wrote rows of an entry: one saved again may name other files. */
+  private readonly replaced = new Map<string, number>()
+
+  /** Changes when the names in `hashes`' rows may have. */
+  namesVersion(hashes: readonly string[]): string {
+    // Another vx may have saved one of them again.
+    const theirs = hashes.length === 0 ? 0 : this.dataVersion()
+    return `${theirs},${hashes.map((h) => `${h}${this.replaced.get(h) ?? ''}`).join()}`
+  }
+
+  /** Each name `hashes`' rows give, once, and whether a link has it: no stamp is read. */
+  loadOutputNames(hashes: readonly string[]): { path: string; link: boolean }[] {
+    if (hashes.length === 0) return []
+    const { test, params } = inHashes(hashes)
+    const rows = this.db
+      .query(
+        `SELECT path, MAX(mode = ${LINK_MODE}) AS link FROM output_files WHERE entry_hash ${test} GROUP BY path`,
+      )
+      .all(...params) as Array<{ path: string; link: number }>
+    return rows.map((r) => ({ path: r.path, link: r.link === 1 }))
+  }
+
+  /** The empty folders any of `hashes` holds, as its rows name them: no other row is read. */
+  loadOutputFolders(hashes: readonly string[]): string[] {
+    if (hashes.length === 0) return []
+    const { test, params } = inHashes(hashes)
+    const rows = this.db
+      .query(
+        `SELECT DISTINCT path FROM output_files WHERE entry_hash ${test} AND substr(path, -1) = '/'`,
+      )
+      .all(...params) as Array<{ path: string }>
+    return rows.map((r) => r.path)
   }
 
   private readOutputFiles(

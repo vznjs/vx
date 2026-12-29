@@ -39,6 +39,9 @@ export interface StoreMemo {
   rememberBlobVerdict(digest: string, paths: readonly string[]): void
   readonly folds: FoldMemo
   loadOutputFilesBatch(hashes: readonly string[]): Map<string, OutputFileRow[]>
+  loadOutputFolders(hashes: readonly string[]): string[] // the empty folders any of them holds
+  namesVersion(hashes: readonly string[]): string // changes when loadOutputNames may answer otherwise
+  loadOutputNames(hashes: readonly string[]): { path: string; link: boolean }[] // each name their rows give, once
   noNotesTill(): number // when this index took the place of one whose vx kept no notes on shared folders, else 0
   stampedRowsOf(hash: string): readonly OutputFileRow[] | undefined // as this process last stamped them: no query
   foldedStamps(files: readonly StampProbe[]): Set<string> // each of files (`rel\0ino:ctime`) a stamp (pending or flushed) holds under an entry whose entry_inputs folded the file's oid at rel

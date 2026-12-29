@@ -172,6 +172,7 @@ import { FoundOutputs, renamed } from './found-outputs.js'
 import {
   lateStamp,
   entriesHold,
+  entriesName,
   noteTakenFrom,
   keptAsOwn,
   leftFromHit,
@@ -4163,7 +4164,10 @@ export class OutputGuard {
     const { args } = this
     const { node } = args
     let byPath: Map<string, Array<[root: string, row: OutputFileRow]>> | undefined
+    let named: ((abs: string) => boolean) | undefined
     const rowsAt = (abs: string): Array<[root: string, row: OutputFileRow]> => {
+      // Most asked are pages of the steps above.
+      if (byPath === undefined && !(named ??= entriesName(args, node))(abs)) return []
       if (byPath === undefined) {
         byPath = new Map()
         const hashes = taskEntryHashes(args.run.cache, node.id)

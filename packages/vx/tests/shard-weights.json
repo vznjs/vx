@@ -232,6 +232,7 @@
   "dry-no-writes.test.ts": 305,
   "dry-remote-failfast.test.ts": 45,
   "enumeration-equivalence.test.ts": 1767,
+  "entries-asked-scale.test.ts": 200,
   "env-doc-drift.test.ts": 39,
   "env-path-delimiter.test.ts": 95,
   "env-properties.test.ts": 128,

@@ -2420,6 +2420,40 @@ function leftAloneBy(
   return (abs, look = heldStat) => liesAs(abs, pre.get(abs), look) && !own(abs) && !wrote(abs, look)
 }
 
+interface Names {
+  readonly version: string
+  readonly names: ReadonlySet<string>
+  readonly folders: readonly string[]
+}
+const namesByTask = new WeakMap<object, Map<string, Names>>()
+
+/**
+ * Whether any entry of `task` names a path, or a folder or a link above it. Kept while its entries
+ * stay the same: a step has one per edit, and most asked are another step's pages, in none of them.
+ */
+export function entriesName({ run }: ExecuteArgs, task: TaskNode): (abs: string) => boolean {
+  const { memo } = run.cache
+  const hashes = taskEntryHashes(run.cache, task.id)
+  const version = memo.namesVersion(hashes)
+  let byTask = namesByTask.get(memo)
+  if (byTask === undefined) namesByTask.set(memo, (byTask = new Map()))
+  let of = byTask.get(task.id)
+  if (of?.version !== version) {
+    const names = new Set<string>()
+    const folders: string[] = []
+    for (const { path: p, link } of memo.loadOutputNames(hashes)) {
+      const ws = p.startsWith(WORKSPACE_OUTPUT_PREFIX)
+      const rel = ws ? p.slice(WORKSPACE_OUTPUT_PREFIX.length) : p
+      const at = path.join(ws ? run.workspaceRoot : task.projectDir, stripTrailingSlash(rel))
+      names.add(at)
+      if (link || rel.endsWith('/')) folders.push(at + path.sep)
+    }
+    byTask.set(task.id, (of = { version, names, folders }))
+  }
+  const { names, folders } = of
+  return (abs) => names.has(abs) || folders.some((d) => abs.startsWith(d))
+}
+
 /**
  * Whether an entry of `task` holds a file as it is now. Its rows are read on
  * the first ask, and only the rows of an asked path are stat'ed: an upstream's
@@ -2432,12 +2466,17 @@ export function entriesHold(
   of: (hash: string) => boolean = () => true,
 ): (abs: string) => boolean {
   type HeldRow = { root: string; row: OutputFileRow; rel: string }
-  let byPath: Map<string, HeldRow[]> | undefined
+  const byPath = new Map<string, HeldRow[]>()
   const dirs: { at: string; held: HeldRow }[] = []
-  const rows = (): Map<string, HeldRow[]> => {
-    if (byPath !== undefined) return byPath
-    byPath = new Map()
-    const hashes = taskEntryHashes(args.run.cache, task.id).filter(of)
+  // Newest first: the last few mostly say yes, and a step has an entry per edit.
+  let left: string[] | undefined
+  let size = 4
+  const more = (): boolean => {
+    left ??= taskEntryHashes(args.run.cache, task.id).filter(of)
+    if (left.length === 0) return false
+    const hashes = left.slice(0, size)
+    left = left.slice(size)
+    size *= 8
     for (const entryRows of args.run.cache.memo.loadOutputFilesBatch(hashes).values()) {
       for (const row of entryRows) {
         // A link's row has no inode: its target tells.
@@ -2454,14 +2493,26 @@ export function entriesHold(
         if (rel.endsWith('/') || row.mode === LINK_MODE) dirs.push({ at: at + path.sep, held })
       }
     }
+    return true
+  }
+  // Every spelling of a name has to be known before one is asked for.
+  const rows = (): Map<string, HeldRow[]> => {
+    if (MAC_NAMES) while (more());
     return byPath
   }
   const current = (h: HeldRow): boolean =>
     !asIs || args.run.cache.memo.isOutputsCurrent(h.root, [{ ...h.row, path: h.rel }])
   const namesOf = spelledIn(rows)
-  return (abs) =>
+  let everNamed: ((abs: string) => boolean) | undefined
+  const held = (abs: string): boolean =>
     namesOf(abs).some((n) => rows().get(n)!.some(current)) ||
     dirs.some((d) => abs.startsWith(d.at) && current(d.held))
+  return (abs) => {
+    if (!MAC_NAMES && !(everNamed ??= entriesName(args, task))(abs)) return false
+    do if (held(abs)) return true
+    while (more())
+    return false
+  }
 }
 
 /**
@@ -2862,14 +2913,11 @@ const joined = (a: Leftovers, b: Leftovers): Leftovers => ({
 export function foldersNamed(args: ExecuteArgs, task: TaskNode = args.node): Set<string> {
   const { cache, workspaceRoot } = args.run
   const out = new Set<string>()
-  const hashes = taskEntryHashes(cache, task.id)
-  for (const rows of cache.memo.loadOutputFilesBatch(hashes).values())
-    for (const { path: p } of rows) {
-      if (!p.endsWith('/')) continue
-      const ws = p.startsWith(WORKSPACE_OUTPUT_PREFIX)
-      const rel = (ws ? p.slice(WORKSPACE_OUTPUT_PREFIX.length) : p).slice(0, -1)
-      out.add(path.join(ws ? workspaceRoot : task.projectDir, rel))
-    }
+  for (const p of cache.memo.loadOutputFolders(taskEntryHashes(cache, task.id))) {
+    const ws = p.startsWith(WORKSPACE_OUTPUT_PREFIX)
+    const rel = (ws ? p.slice(WORKSPACE_OUTPUT_PREFIX.length) : p).slice(0, -1)
+    out.add(path.join(ws ? workspaceRoot : task.projectDir, rel))
+  }
   return out
 }
 
