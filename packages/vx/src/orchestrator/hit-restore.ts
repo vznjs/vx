@@ -630,6 +630,16 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         const outside = (node.outsideAdders ?? [])
           .filter((a) => a.config.cache === true)
           .map((a) => entriesHold(args, a))
+        // Not one of the entry laid here before this one: its source went, and that dependant
+        // only wrote into it. Under another command it may have made what that dependant makes now.
+        const before =
+          outside.length > 0
+            ? laidLast(args.run.workspaceRoot, node.id, taskEntryHashes(args.run.cache, node.id))
+            : undefined
+        const wasOwn =
+          before === undefined || before === hash || underAnother(args, hash)
+            ? undefined
+            : entriesHold(args, node, false, (h) => h === before)
         const beside = keptBeside(args)
         // This task's own, though that step wrote it again: an entry names it, or the note of a
         // run that saved none.
@@ -642,7 +652,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         const away = made !== undefined && !underAnother(args, hash) ? made : undefined
         let theirs = (abs: string): boolean =>
           short?.has(abs) !== true &&
-          (outside.some((holds) => holds(abs)) ||
+          ((outside.some((holds) => holds(abs)) && wasOwn?.(abs) !== true) ||
             away?.(abs) === true ||
             renamed(abs) ||
             (beside?.(abs) === true &&
