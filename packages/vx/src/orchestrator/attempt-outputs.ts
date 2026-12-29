@@ -146,6 +146,7 @@ import {
   noteStamped,
   noteLaid,
   noteWork,
+  olderTill,
   writtenIn,
   lastMade,
   noteAlone,
@@ -1386,6 +1387,13 @@ export class OutputGuard {
 
   private foundIsOwn = false
 
+  /** Whether a page is from a vx that kept no notes: whose it is goes by the config, as it did there. */
+  private older(st: Pick<Stats, 'ctimeMs'> | undefined): boolean {
+    this.olderTill ??= olderTill(this.args.run.workspaceRoot, this.args.node.id)
+    return st !== undefined && st.ctimeMs < this.olderTill
+  }
+  private olderTill: number | undefined
+
   private async noteWork(wrote: (f: string) => boolean): Promise<void> {
     const { run, node } = this.args
     const others = sharers(this.args)
@@ -1395,7 +1403,7 @@ export class OutputGuard {
       const pre = preRunOf(this.args, node.id)
       const its = (f: string): boolean =>
         pre === undefined ? wrote(f) : !liesAs(f, pre.get(f), this.look)
-      noteWork(run, node, others, now, its, this.foundIsOwn)
+      noteWork(run, node, others, now, its, (f) => this.foundIsOwn || this.older(this.look(f)))
     } catch {
       // As in `noteOwn`.
     }
@@ -2811,6 +2819,8 @@ export class OutputGuard {
     const startedMs = onSourceDisk(run.runStartedAtMs)
     const old = found.filter(
       ([f, st]) =>
+        // Of one from before the notes no later run could tell more: it goes by the config.
+        !this.older(st) &&
         // Not one a task above made, or a hit laid, in this run.
         st.ctimeMs + stampGrainMs(st.ctimeMs) < startedMs &&
         lay.some((pre) => {

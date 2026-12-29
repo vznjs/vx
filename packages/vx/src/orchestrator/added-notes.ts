@@ -660,6 +660,18 @@ export function noteCompiles(root: string, taskId: string, command: string, is: 
 
 export const ranAlone = (root: string, taskId: string): boolean => existsSync(aloneOf(root, taskId))
 
+const olderOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.older`
+
+/**
+ * Till when a vx that kept no notes made the pages of `taskId`'s folder: 0 where the task is newer
+ * than that, as one of a script split in two since.
+ */
+export const olderTill = (root: string, taskId: string): number =>
+  Number(readAlone(olderOf(root, taskId)) ?? 0)
+
+export const noteOlder = (root: string, taskId: string, tillMs: number): void =>
+  writeNote(olderOf(root, taskId), [tillMs])
+
 /** Whose command did till now; asked once: what is noted from then on tells more. */
 export function wasAlone(
   root: string,
@@ -916,7 +928,7 @@ export function noteWork(
   others: readonly TaskNode[],
   pages: readonly string[],
   wrote: (f: string) => boolean,
-  foundIsOwn = false,
+  mayBeOwn: (f: string) => boolean = () => false,
 ): void {
   const root = run.workspaceRoot
   // A task before it may have written its script since a step above asked.
@@ -944,14 +956,16 @@ export function noteWork(
   }
   // With no note yet, any page may be its own.
   const first: Row | undefined =
-    was === undefined && foundIsOwn ? { work: now, files: [], found: true } : undefined
+    was === undefined ? { work: now, files: [], found: true } : undefined
   if (first !== undefined) made.push(first)
   for (const f of pages) {
     const rel = path.relative(root, f)
     const its = wrote(f)
     if (its) written.set(f, node.id)
-    const row = its ? made[0] : written.has(f) ? undefined : (first ?? under.get(rel))
-    row?.files.push(rel)
+    if (its) made[0]!.files.push(rel)
+    else if (written.has(f)) continue
+    else if (first === undefined) under.get(rel)?.files.push(rel)
+    else if (mayBeOwn(f)) first.files.push(rel)
   }
   const rows = made.filter((row) => row.files.length > 0)
   const note = JSON.stringify({ sources, made: rows })

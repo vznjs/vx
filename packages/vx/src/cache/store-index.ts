@@ -337,6 +337,9 @@ function previewIndex(dbFile: string): { db: Database; version: string | undefin
 /** The largest compressed log a probe loads with its entry. */
 const LOG_INLINE_BYTES = 4096
 
+/** v0.0.670's index: the last of a vx that kept no notes on folders tasks share (`.vx/cache/kept`). */
+const LAST_WITHOUT_NOTES = 61
+
 /**
  * Each asked key's entry row, its stored log while small, and its inline
  * artifact's last use (null for a file). A larger log is only flagged
@@ -653,6 +656,13 @@ export class StoreIndex {
                 "INSERT INTO schema_meta(key, value) VALUES ('version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
               )
               .run(SCHEMA_VERSION)
+            // Of the pages that vx left in a folder tasks share no note tells whose they are.
+            if (found !== undefined && Number(found.slice(1)) <= LAST_WITHOUT_NOTES)
+              this.db
+                .prepare(
+                  "INSERT OR REPLACE INTO schema_meta(key, value) VALUES ('no_notes_till', ?)",
+                )
+                .run(String(Date.now()))
             return found === undefined ? null : { from: found, to: SCHEMA_VERSION }
           })
           .immediate()

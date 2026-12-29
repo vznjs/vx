@@ -39,6 +39,7 @@ export interface StoreMemo {
   /** Each task's last key by its probe (`computeTaskHash`). */
   readonly folds: FoldMemo
   loadOutputFilesBatch(hashes: readonly string[]): Map<string, OutputFileRow[]>
+  noNotesTill(): number
   stampedRowsOf(hash: string): readonly OutputFileRow[] | undefined
   foldedStamps(files: readonly StampProbe[]): Set<string>
   isOutputsCurrent(
@@ -269,6 +270,11 @@ export class LocalMemo implements StoreMemo {
   // The slices' proofs and hashes are returned as the slice's own promise:
   // an `async` wrapper added a promise and a microtask hop per call, and a
   // 1,000-hit warm run pays the proofs 2,000 times (+3 ms on `classify + probe`).
+
+  /** When this index took the place of one whose vx kept no notes on shared folders (ms), else 0. */
+  noNotesTill(): number {
+    return this.guard(() => this.outputs.noNotesTill())
+  }
 
   /**
    * Each of `hashes`' output-file fingerprints, in one SQL round trip.

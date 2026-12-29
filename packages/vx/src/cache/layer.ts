@@ -306,6 +306,8 @@ export interface TaskMemo {
    * Misses are absent.
    */
   loadOutputFilesBatch(hashes: readonly string[]): Map<string, OutputFileRow[]>
+  /** When this index took the place of one whose vx kept no notes on shared folders (ms), else 0. */
+  noNotesTill?(): number
   /**
    * An entry's rows as this process last stamped them (optional): a check
    * after a save or restore here needs no query.

@@ -3012,6 +3012,7 @@ export interface StoreMemo {
   rememberBlobVerdict(digest: string, paths: readonly string[]): void
   readonly folds: FoldMemo
   loadOutputFilesBatch(hashes: readonly string[]): Map<string, OutputFileRow[]>
+  noNotesTill(): number
   stampedRowsOf(hash: string): readonly OutputFileRow[] | undefined
   foldedStamps(files: readonly StampProbe[]): Set<string>
   isOutputsCurrent(
@@ -3190,6 +3191,7 @@ export interface TaskLogEntry {
 export interface TaskMemo {
   hashFile(filePath: string): Promise<string>
   loadOutputFilesBatch(hashes: readonly string[]): Map<string, OutputFileRow[]>
+  noNotesTill?(): number
   stampedRowsOf?(hash: string): readonly OutputFileRow[] | undefined
   foldedStamps?(files: readonly StampProbe[]): Set<string>
   isOutputsCurrent(

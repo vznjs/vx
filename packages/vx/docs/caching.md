@@ -2684,7 +2684,7 @@ when its task next asks for its key (below).
 -- the workspace's cache.db. A named cache dir holds all of them.
 
 CREATE TABLE schema_meta (
-  key   TEXT PRIMARY KEY,  -- 'version', 'cache_version', 'store_dir'
+  key   TEXT PRIMARY KEY,  -- 'version', 'cache_version', 'store_dir', 'no_notes_till'
   value TEXT NOT NULL
 );
 

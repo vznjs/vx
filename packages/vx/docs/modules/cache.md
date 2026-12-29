@@ -139,6 +139,7 @@ export interface CacheLayer {
 export interface TaskMemo {
   hashFile(filePath: string): Promise<string>
   loadOutputFilesBatch(hashes: readonly string[]): Map<string, OutputFileRow[]>
+  noNotesTill?(): number // when this index took the place of one whose vx kept no notes on shared folders, else 0
   stampedRowsOf?(hash: string): readonly OutputFileRow[] | undefined // as this process last stamped them: no query
   foldedStamps?(files: readonly StampProbe[]): Set<string> // each of files (`rel\0ino:ctime`) a stamp holds under an entry whose key folded the file's OID: bytes vx left under git's version (one scan, once a run)
   // `workspaceRoot`: where a row or prefix under `workspace-outputs/` anchors.
