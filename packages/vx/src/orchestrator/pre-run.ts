@@ -3,6 +3,7 @@
 import { type OutputStamp, rewrittenYoung } from '../cache/index.js'
 import { lstatOrAbsent } from '../util/index.js'
 import { lastAdded } from './added-notes.js'
+import type { TaskNode } from '../graph/index.js'
 import type { ExecuteArgs } from './execute-task.js'
 
 /**
@@ -118,3 +119,9 @@ export function liesAs(
     !rewrittenYoung(abs, was)
   )
 }
+
+/** The other tasks that fill the folder of `args`'s: those it adds to, and those that add to it. */
+export const sharers = ({ node, run }: ExecuteArgs): TaskNode[] => [
+  ...(node.addsToOutputsOf ?? []).flatMap((id) => run.laterWriters?.node(id) ?? []),
+  ...(run.overlapping?.get(node.id) ?? []),
+]

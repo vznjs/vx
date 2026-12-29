@@ -117,10 +117,14 @@ import {
   withRights,
   ranElsewhere,
   rightsOf,
+  mayHaveMoved,
+  wroteLast,
+  noteWork,
+  writtenIn,
   holdsBytesOf,
   sameAdded,
 } from './added-notes.js'
-import { keyedAs, keyMoved, liesAs, overNow, preRunOf } from './pre-run.js'
+import { keyedAs, keyMoved, liesAs, overNow, preRunOf, sharers } from './pre-run.js'
 import {
   doubtedOwn,
   lastOwnFiles,
@@ -1020,14 +1024,10 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
   if (!skipRestore && anyOutputs) dropMade(args)
   if (addedGlobs.length > 0) noteShort(args, [])
   if (!skipRestore && anyOutputs) noteRan(args, hash, false)
+  if (!skipRestore && anyOutputs && sharers(args).length > 0)
+    noteWork(args.run, node, sharers(args), entryFiles(args, node, hash), () => true)
   if (!skipRestore && anyOutputs && taskPolicy(args).keepOutputs) {
-    const { cache, workspaceRoot } = args.run
-    const rows = cache.memo.loadOutputFilesBatch([hash]).get(hash) ?? []
-    const laid = rows.map((r) =>
-      r.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
-        ? path.join(workspaceRoot, r.path.slice(WORKSPACE_OUTPUT_PREFIX.length))
-        : path.join(node.projectDir, r.path),
-    )
+    const laid = entryFiles(args, node, hash)
     noteOwnFiles(args, laid)
     const own = new Set(laid)
     stillDoubted(args, (f) => !own.has(f))
@@ -2279,6 +2279,61 @@ export function noteBeside(
   }
   noteTheirs(args.run.workspaceRoot, args.node.id, theirs)
 }
+
+/** Whether a page there may be made by a task before this one now, whose tool found it. */
+export function mayBeMovedUp(args: ExecuteArgs): (abs: string) => boolean {
+  let moved: ((abs: string) => boolean)[] | undefined
+  return (abs) => {
+    moved ??= sharers(args)
+      .filter((t) => args.node.addsToOutputsOf?.includes(t.id))
+      .flatMap((t) =>
+        [args.node, ...sharers(args)]
+          .filter((maker) => maker !== t)
+          .map((maker) => mayHaveMoved(args.run, maker, t)),
+      )
+    return moved.some((m) => m(abs))
+  }
+}
+
+/**
+ * Whose a page is that this task found and left, by the notes of the tasks that fill the folder:
+ * another's, its own, or none says. Undefined where one has no note yet.
+ */
+export function madeBy(args: ExecuteArgs): (abs: string) => 'other' | 'own' | 'none' | undefined {
+  const { run, node } = args
+  const read = () => ({
+    own: wroteLast(run, node),
+    others: sharers(args).map((t) => ({
+      laid: laidBy(args, t),
+      wrote: wroteLast(run, t),
+      moved: mayHaveMoved(run, t, node),
+    })),
+  })
+  let notes: ReturnType<typeof read> | undefined
+  return (abs) => {
+    const by = writtenIn(run, abs)
+    if (by !== undefined && by !== node.id) return 'other'
+    const { own, others } = (notes ??= read())
+    if (others.some((t) => t.laid.has(abs))) return 'other'
+    const makers = others.filter((t) => t.wrote(abs) === true)
+    if (makers.length > 0) return makers.some((t) => t.moved(abs)) ? 'none' : 'other'
+    if (own(abs) === true) return 'own'
+    return others.some((t) => t.wrote(abs) === undefined) ? undefined : 'none'
+  }
+}
+
+/** The files the entry of `t` holds, where that is a hit in this run. */
+function laidBy(args: ExecuteArgs, t: TaskNode): ReadonlySet<string> {
+  const o = seenOf.get(args.run)?.get(t.id)
+  return new Set(o?.hash === undefined || !isCacheHit(o.status) ? [] : entryFiles(args, t, o.hash))
+}
+
+const entryFiles = ({ run }: ExecuteArgs, { projectDir }: TaskNode, hash: string): string[] =>
+  (run.cache.memo.loadOutputFilesBatch([hash]).get(hash) ?? []).map((r) =>
+    r.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
+      ? path.join(run.workspaceRoot, r.path.slice(WORKSPACE_OUTPUT_PREFIX.length))
+      : path.join(projectDir, r.path),
+  )
 
 /** Whether `d`, which ran here, found a file before it ran and left it, with no entry of its own holding it. */
 function leftAloneBy(

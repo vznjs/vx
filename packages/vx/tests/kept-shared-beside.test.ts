@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
-import { build, start } from './helpers/joined-steps.js'
+import { build, change, start } from './helpers/joined-steps.js'
 import { app, holds, removeEach, src, TIMEOUT } from './helpers/kept-shared-dist.js'
 import { killedIn, lib, step } from './helpers/recorded-steps.js'
 
@@ -235,6 +235,168 @@ it.each([
       await rm(path.join(app, 'typed'), { force: true })
       expect(await build('all')).not.toContain('not saved')
     }
+  },
+  TIMEOUT,
+)
+
+// Its tool finds the page up to date there, so nothing it writes tells.
+it.each([
+  ['its command', 'cache: false', 'cache: true'],
+  ['a script it names', 'cache: false', 'cache: true'],
+  ['its command', 'cache: true', 'cache: false'],
+  ['a script it names', 'cache: true', 'cache: true'],
+])(
+  'a step is not saved without a page whose making moved to it (%s; %s, then %s)',
+  async (how, first, second) => {
+    const up = (...names: string[]): string =>
+      `mkdir -p dist; ${names.map((n) => `cmp -s lib/${n} dist/${n} || cp lib/${n} dist/${n}`).join('; ')}`
+    const steps = async (one: string, two: string): Promise<string> => {
+      const script = how !== 'its command'
+      if (script) await writeFile(path.join(app, 'one.sh'), one)
+      if (script) await writeFile(path.join(app, 'two.sh'), two)
+      const files = "'lib/**', '*.sh'"
+      return [
+        step('one', script ? 'sh one.sh' : one, files, first),
+        step('two', script ? 'sh two.sh' : two, files, `dependsOn: ['one'], ${second}`),
+      ].join(', ')
+    }
+    const to = first === 'cache: false' ? 'two' : 'one'
+    await start('one: { exec: { command: "true" } }')
+    for (const f of ['a', 'b']) await lib(f, f)
+    await change(
+      await steps(up('a', ...(to === 'two' ? ['x'] : [])), up('b', ...(to === 'one' ? ['x'] : []))),
+    )
+    await build('two')
+    // An edit of a source is no other work: saved as ever.
+    await lib('a', 'a1')
+    expect(await build('two')).not.toContain('not saved')
+    await change(
+      await steps(up('a', ...(to === 'one' ? ['x'] : [])), up('b', ...(to === 'two' ? ['x'] : []))),
+    )
+    expect(await build('two')).toContain(`#${to}: it found`)
+    expect(await build('two')).toContain(`#${to}: it found`)
+    // Once it wrote the page itself it is its own, whatever is edited next.
+    await rm(path.join(app, 'dist'), { recursive: true })
+    for (const edit of ['', 'x', 'a', 'b']) {
+      if (edit !== '') await lib(edit, `${edit}2`)
+      expect(await build('two')).not.toContain('not saved')
+      expect(readdirSync(path.join(app, 'dist')).toSorted()).toEqual(['a', 'b', 'x'])
+    }
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await build('two')
+    expect(readdirSync(path.join(app, 'dist')).toSorted()).toEqual(['a', 'b', 'x'])
+  },
+  TIMEOUT,
+)
+
+// Each word but an edit (`c=`) or `rm` tells which step makes a, b, c and d from there on.
+it.each([
+  ['cached', 'finds', '2221 1221 c= c='],
+  ['cached', 'finds', '1133 1333 rm 1333'],
+  ['cached', 'finds', '2311 3311 rm 1311 b= 1321'],
+  ['uncached', 'writes', '2331 2321 2121'],
+])(
+  'a page whose making moves about is never lost (last step %s, each tool %s its pages; %s)',
+  async (last, tool, acts) => {
+    const pages = ['a', 'b', 'c', 'd']
+    const scripts = async (who: string): Promise<void> => {
+      for (const [i, name] of ['one', 'two', 'three'].entries()) {
+        const its = pages.filter((_, n) => who[n] === String(i + 1))
+        const make = (n: string): string =>
+          `${tool === 'finds' ? `cmp -s lib/${n} dist/${n} || ` : ''}cp lib/${n} dist/${n}\n`
+        await writeFile(path.join(app, `${name}.sh`), `mkdir -p dist\n${its.map(make).join('')}`)
+      }
+    }
+    const all = (name: string, more: string): string =>
+      step(name, `sh ${name}.sh`, `'lib/**', '${name}.sh'`, more)
+    await start('one: { exec: { command: "true" } }')
+    for (const f of pages) await lib(f, f)
+    await change(
+      [
+        all('one', 'cache: true'),
+        all('two', "dependsOn: ['one'], cache: true"),
+        all('three', `dependsOn: ['two'], cache: ${last === 'cached'}`),
+      ].join(', '),
+    )
+    for (const [n, act] of acts.split(' ').entries()) {
+      if (act === 'rm') await rm(path.join(app, 'dist'), { recursive: true })
+      else if (act.endsWith('=')) await lib(act[0]!, `${act[0]}${n}`)
+      else await scripts(act)
+      await build('three')
+      expect(readdirSync(path.join(app, 'dist')).toSorted()).toEqual(pages)
+    }
+  },
+  TIMEOUT,
+)
+
+it.each(['is renamed', 'changes places with the next'])(
+  'a step whose tool finds its pages is saved with them once it %s',
+  async (what) => {
+    const types = (name: string, after: string): string =>
+      step(
+        name,
+        'mkdir -p dist; for f in a b; do cmp -s lib/$f dist/$f.d || cp lib/$f dist/$f.d; done',
+        "'lib/**'",
+        `dependsOn: [${after}], cache: true`,
+      ).replace('dist/**', what === 'is renamed' ? 'dist/**' : 'dist/*.d')
+    const js = (after: string): string =>
+      step(
+        'js',
+        'mkdir -p dist; for f in a b; do cp lib/$f dist/$f.js; done',
+        "'lib/**'",
+        `dependsOn: [${after}]`,
+      )
+    const css = step('css', 'echo > dist/s.css', '', "dependsOn: ['js']")
+    const all = ['a.d', 'a.js', 'b.d', 'b.js', 's.css']
+    const again = async (task: string): Promise<void> => {
+      await rm(path.join(app, 'dist'), { recursive: true })
+      await build(task)
+    }
+    await start('one: { exec: { command: "true" } }')
+    for (const f of ['a', 'b']) await lib(f, f)
+    await change([types('types', ''), js("'types'"), css].join(', '))
+    await build('css')
+    const renamed = what === 'is renamed'
+    if (renamed) await again('css')
+    else await lib('a', 'a1')
+    if (!renamed) await build('css')
+    await change(
+      (renamed
+        ? [types('dts', ''), js("'dts'"), css]
+        : [types('types', "'css'"), js(''), css]
+      ).join(', '),
+    )
+    await build(renamed ? 'css' : 'types')
+    await again(renamed ? 'css' : 'types')
+    expect(readdirSync(path.join(app, 'dist')).toSorted()).toEqual(all)
+  },
+  TIMEOUT,
+)
+
+it(
+  'a step whose script a task writes in the build is not saved without a page that moved to it',
+  async () => {
+    const up = (n: string): string => `cmp -s lib/${n} dist/${n} || cp lib/${n} dist/${n}`
+    const scripts = async (one: string[], two: string[]): Promise<void> => {
+      await writeFile(path.join(app, 'one.sh'), `mkdir -p dist\n${one.map(up).join('\n')}\n`)
+      await writeFile(path.join(app, 'two.in'), `${two.map(up).join('\n')}\n`)
+    }
+    await start('one: { exec: { command: "true" } }')
+    for (const f of ['a', 'b']) await lib(f, f)
+    await scripts(['a', 'b'], [])
+    await change(
+      [
+        step('one', 'sh one.sh', "'lib/**', 'one.sh'", 'cache: true'),
+        `gen: { dependsOn: ['one'], exec: { command: 'cp two.in two.sh' }, inputs: { files: ['two.in'] },
+          outputs: { files: ['two.sh'] } }`,
+        step('two', 'sh two.sh', "'lib/**', 'two.in'", "dependsOn: ['gen'], cache: true"),
+      ].join(', '),
+    )
+    await build('two')
+    for (const f of ['a', 'b']) await lib(f, `${f}1`)
+    await build('two')
+    await scripts(['a'], ['b'])
+    expect(await build('two')).toContain('#two: it found')
   },
   TIMEOUT,
 )

@@ -145,6 +145,8 @@ import {
   lastStamped,
   noteStamped,
   noteLaid,
+  noteWork,
+  writtenIn,
   lastMade,
   noteAlone,
   wasAlone,
@@ -185,6 +187,8 @@ import {
   notUpstreams,
   ranAbove,
   heldByAdders,
+  mayBeMovedUp,
+  madeBy,
   heldByAwayAdders,
   madeByAwayUncached,
   lastHere,
@@ -267,6 +271,7 @@ import {
   noteOverNow,
   notePreRun,
   noteRanBefore,
+  sharers,
   preRunOf,
 } from './pre-run.js'
 import type { TaskPolicy } from './task-policy.js'
@@ -1377,6 +1382,21 @@ export class OutputGuard {
     noteHollow(run.workspaceRoot, made, now)
   }
 
+  private async noteWork(wrote: (f: string) => boolean): Promise<void> {
+    const { run, node } = this.args
+    const others = sharers(this.args)
+    if (others.length === 0 || !isLocalExecutor(this.args.executor)) return
+    try {
+      const now = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
+      const pre = preRunOf(this.args, node.id)
+      noteWork(run, node, others, now, (f) =>
+        pre === undefined ? wrote(f) : !liesAs(f, pre.get(f), this.look),
+      )
+    } catch {
+      // As in `noteOwn`.
+    }
+  }
+
   private async writeNotes(passed: boolean): Promise<void> {
     const { args } = this
     // A task that adds to another's finds that one's files too: no work of its own.
@@ -1389,6 +1409,7 @@ export class OutputGuard {
         ...this.spared,
       ])
     const wrote = (f: string): boolean => foundAt.get(f) !== this.look(f)?.ctimeMs
+    await this.noteWork(wrote)
     // Pages the clean left, and the command did not (`rm -rf dist` in it).
     const lost = [...this.spared.keys()].filter((f) => this.look(f) === undefined)
     if (lost.length > 0) {
@@ -3142,7 +3163,11 @@ export class OutputGuard {
     const added =
       this.wroteOver === 'known' || this.owesClean ? addedLater(args, undefined, true) : undefined
     const once = added === undefined ? undefined : await this.madeOnce()
-    const later = added && ((f: string): boolean => added(f) && once?.(f) !== true)
+    // One a step before it wrote in this run is that one's by now.
+    const later =
+      added &&
+      ((f: string): boolean =>
+        added(f) && once?.(f) !== true && writtenIn(args.run, f) === undefined)
     if (away === undefined && later === undefined) return
     const own = keptAsOwn(args, node)
     const awayStays = keeper ? this.awayStays() : undefined
@@ -3455,8 +3480,10 @@ export class OutputGuard {
     // uncached one, whose tool may go by a record nobody sees (`keptBeside`).
     const beside = keepOutputs ? keptBeside(args) : undefined
     const away = keepOutputs ? this.awayStays() : undefined
+    // One a step above may make by now, whose tool found it up to date, would be lost.
+    const moved = mayBeMovedUp(args)
     const stays = (f: string): boolean =>
-      (beside?.(f) === true || away?.(f) === true) && !named(f) && !noted.has(f)
+      ((beside?.(f) === true || away?.(f) === true) && !named(f) && !noted.has(f)) || moved(f)
     const goes = all.filter((f) => !owned(f) && !spared(f) && !stays(f))
     const going = new Set(goes.filter((f) => !renamed(f)))
     // Its own still, though a later step wrote into it and this command leaves it alone.
@@ -3585,7 +3612,14 @@ export class OutputGuard {
         const at = kept?.(f) === true ? this.foundAt?.get(f) : this.spared.get(f)
         return at !== undefined && at === heldStat(f)?.ctimeMs
       }
-      const added = (f: string): boolean => !ours(f) && (theirs(f) || found(f) || beside(f))
+      const pre = preRunOf(this.args, this.args.node.id)
+      const whose = madeBy(this.args)
+      const added = (f: string): boolean =>
+        !ours(f) && (theirs(f) || found(f) || beside(f)) && whose(f) !== 'own'
+      const moved = [...files, ...wsFiles].find(
+        (f) => added(f) && liesAs(f, pre?.get(f)) && whose(f) === 'none',
+      )
+      if (moved !== undefined) return this.unsaved(this.foundUnsure(moved))
       const below = addersFolders(this.args, () => false)
       const named = foldersNamed(this.args)
       const folders = (dirs: readonly string[]): string[] =>
@@ -3686,10 +3720,7 @@ export class OutputGuard {
       return this.unsaved(
         `it wrote into ${relPosix(this.args.run.workspaceRoot, this.anyones)}, and nothing tells whether a task before it made that file: delete the outputs of both, with any record their tools keep of them, to save`,
       )
-    if (this.unsure !== undefined)
-      return this.unsaved(
-        `it found ${relPosix(this.args.run.workspaceRoot, this.unsure)} under its outputs and left it alone, and no entry tells whose it is (its own, an upstream's that ran here and left it too, or a dependant's): delete the outputs of these tasks, with any record their tools keep of them, to save`,
-      )
+    if (this.unsure !== undefined) return this.unsaved(this.foundUnsure(this.unsure))
     return mine
   }
 
@@ -4087,6 +4118,10 @@ export class OutputGuard {
     return before
   }
 
+  private foundUnsure(page: string): string {
+    return `it found ${relPosix(this.args.run.workspaceRoot, page)} under its outputs and left it alone, and no entry tells whose it is (its own, an upstream's that ran here and left it too, or a dependant's): delete the outputs of these tasks, with any record their tools keep of them, to save`
+  }
+
   /**
    * Whether a file the additive run found and left alone is one a save or
    * restore of this task left there: the proof a hit trusts
@@ -4190,6 +4225,7 @@ export class OutputGuard {
       (this.putBack.has(abs) ||
         (this.policy.keepOutputs && notUpstreams(args, asIs)?.(abs) === true)) &&
       !inDoubt(abs)
+    const whose = madeBy(args)
     return {
       left: (abs) =>
         rowsAt(abs).some(([root, row]) => args.run.cache.memo.isOutputsCurrent(root, [row])) ||
@@ -4197,7 +4233,10 @@ export class OutputGuard {
         // One a run that saved nothing made, and its tool has no need to write again.
         (this.policy.keepOutputs && added(abs)) ||
         stampedStill(abs) ||
-        noUpstreams(abs),
+        noUpstreams(abs) ||
+        // Left out only where another made it: a tool that finds its page up to date does not tell.
+        whose(abs) === 'own' ||
+        (whose(abs) === 'none' && ((this.unsure ??= abs), false)),
       wasLeft: (abs, was) =>
         // A hit takes no committed file away, whoever wrote it. Run on another
         // machine, the task has no `starts` to say so.

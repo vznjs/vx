@@ -11,7 +11,8 @@ import {
   writeFileSync,
 } from 'node:fs'
 import path from 'node:path'
-import { lstatOrAbsent, xxh3hex } from '../util/index.js'
+import type { TaskNode } from '../graph/index.js'
+import { lstatOrAbsent, outputMatcher, relPosix, xxh3hex } from '../util/index.js'
 import { stampGrainMs } from '../memo/index.js'
 import { digestOf, identityOf } from './committed-notes.js'
 
@@ -832,4 +833,160 @@ export function noteSources(
   if (!gone && known && old.length === was.old.length) return
   const names = [...new Set(files.map((f) => path.basename(f).split('.')[0]!))]
   writeNote(sourcesOf(root, taskId), [JSON.stringify({ files: [...now], names, old })])
+}
+
+const workOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.work`
+
+/** What a step does, by its id: its own and that of each other one that fills the folder. */
+type Work = Readonly<Record<string, string>>
+interface Works {
+  /** Files the commands name that a page is called after: a source, an edit of which is no other work. */
+  readonly sources: readonly string[]
+  /** The work under which it last wrote each page: workspace-relative. `found`: another may have. */
+  readonly made: readonly {
+    readonly work: Work
+    readonly files: readonly string[]
+    readonly found?: true
+  }[]
+}
+
+function readWorks(root: string, taskId: string): readonly [Works, string] | undefined {
+  try {
+    const text = readFileSync(workOf(root, taskId), 'utf8')
+    return [JSON.parse(text) as Works, text]
+  } catch {
+    return undefined
+  }
+}
+
+/** The pages steps that share a folder wrote in this run: whose they are is known. */
+const writtenNow = new WeakMap<object, Map<string, string>>()
+
+/** The step that wrote a page in this run. */
+export const writtenIn = (run: object, abs: string): string | undefined =>
+  writtenNow.get(run)?.get(abs)
+
+const scripts = new WeakMap<object, Map<string, ReadonlyMap<string, string>>>()
+
+/** The files a step's command names but its outputs, by a hash of each: read once a run, and again as its command ended. */
+function filesNamed(
+  run: object,
+  { id, config, projectDir }: TaskNode,
+): ReadonlyMap<string, string> {
+  let byTask = scripts.get(run)
+  if (byTask === undefined) scripts.set(run, (byTask = new Map()))
+  let files = byTask.get(id)
+  if (files !== undefined) return files
+  const found = new Map<string, string>()
+  let output: ((rel: string) => boolean) | undefined
+  for (const word of new Set(config.exec?.command.match(/[^\s'"`;|&()<>=$]+/g))) {
+    const file = path.resolve(projectDir, word)
+    try {
+      if (lstatOrAbsent(file)?.isFile() !== true) continue
+      output ??= outputMatcher(config.outputs?.files ?? [])
+      if (!output(relPosix(projectDir, file))) found.set(file, xxh3hex(readFileSync(file)))
+    } catch {
+      // One vx cannot read tells nothing.
+    }
+  }
+  byTask.set(id, (files = found))
+  return files
+}
+
+/** A step's command, and each file it names (a script) but `sources`. */
+const doneBy = (run: object, node: TaskNode, sources: ReadonlySet<string>): string =>
+  xxh3hex(
+    [
+      node.config.exec?.command,
+      ...[...filesNamed(run, node)].flatMap(([f, hash]) => (sources.has(f) ? [] : [hash])),
+    ].join('\0'),
+  )
+
+const stem = (file: string): string => path.basename(file).split('.')[0]!
+
+/**
+ * After a command that fills a folder with others: under which work of it and of each of `others`
+ * it last wrote a page there. `wrote`: whether this run wrote it. A hit writes all.
+ */
+export function noteWork(
+  run: { readonly workspaceRoot: string },
+  node: TaskNode,
+  others: readonly TaskNode[],
+  pages: readonly string[],
+  wrote: (f: string) => boolean,
+): void {
+  const root = run.workspaceRoot
+  // A task before it may have written its script since a step above asked.
+  scripts.get(run)?.delete(node.id)
+  const [was, text] = readWorks(root, node.id) ?? []
+  const steps = [node, ...others]
+  const before = new Set(was?.sources)
+  const named = steps.flatMap((t) => [...filesNamed(run, t).keys()]).filter((f) => !before.has(f))
+  const stems = named.length === 0 ? undefined : new Set(pages.map(stem))
+  const sources = [...before, ...named.filter((f) => stems?.has(stem(f)))]
+  const but = new Set(sources)
+  const now: Work = Object.fromEntries(steps.map((t) => [t.id, doneBy(run, t, but)]))
+  let written = writtenNow.get(run)
+  if (written === undefined) writtenNow.set(run, (written = new Map()))
+  type Row = { work: Work; files: string[]; found?: true }
+  const made: Row[] = [{ work: now, files: [] }]
+  const under = new Map<string, Row>()
+  for (const { work, files, found } of was?.made ?? []) {
+    const row: Row =
+      found === undefined && Bun.deepEquals(work, now)
+        ? made[0]!
+        : { work, files: [], ...(found && { found }) }
+    if (row !== made[0]) made.push(row)
+    for (const f of files) under.set(f, row)
+  }
+  // With no note yet, any page may be its own.
+  const first: Row | undefined =
+    was === undefined ? { work: now, files: [], found: true } : undefined
+  if (first !== undefined) made.push(first)
+  for (const f of pages) {
+    const rel = path.relative(root, f)
+    const its = wrote(f)
+    if (its) written.set(f, node.id)
+    const row = its ? made[0] : written.has(f) ? undefined : (first ?? under.get(rel))
+    row?.files.push(rel)
+  }
+  const rows = made.filter((row) => row.files.length > 0)
+  const note = JSON.stringify({ sources, made: rows })
+  if (note !== text) writeNote(workOf(root, node.id), [note])
+}
+
+/**
+ * Which pages `maker` last wrote while both it and `node` did other work than now: the making may
+ * have moved from one to the other, and a tool that finds its page up to date does not tell.
+ */
+export function mayHaveMoved(
+  run: { readonly workspaceRoot: string },
+  maker: TaskNode,
+  node: TaskNode,
+): (abs: string) => boolean {
+  const root = run.workspaceRoot
+  const was = readWorks(root, maker.id)?.[0]
+  if (was === undefined) return () => false
+  const sources = new Set(was.sources)
+  const [by, here] = [doneBy(run, maker, sources), doneBy(run, node, sources)]
+  const old = was.made.filter(({ work }) => work[maker.id] !== by && work[node.id] !== here)
+  if (old.length === 0) return () => false
+  const files = new Set(old.flatMap((o) => o.files.map((r) => path.join(root, r))))
+  return (abs) => files.has(abs) && writtenIn(run, abs) === undefined
+}
+
+/** Whether `maker`'s note says it wrote a page itself: undefined where it cannot tell. */
+export function wroteLast(
+  run: { readonly workspaceRoot: string },
+  maker: TaskNode,
+): (abs: string) => boolean | undefined {
+  const root = run.workspaceRoot
+  const was = readWorks(root, maker.id)?.[0]
+  if (was === undefined) return () => undefined
+  const files = new Map(
+    was.made.flatMap((row) =>
+      row.files.map((r) => [path.join(root, r), row.found === true ? undefined : true] as const),
+    ),
+  )
+  return (abs) => (files.has(abs) ? files.get(abs) : false)
 }
