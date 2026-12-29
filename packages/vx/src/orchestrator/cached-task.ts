@@ -488,6 +488,9 @@ async function runMiss(
   // A throw before anything waits for it is said by its waiter, not by the process.
   landed?.catch(() => {})
   if (landed === undefined) await m.guard.noteOwn(passed)
+  // Killed mid-command (`--fail-fast`, Ctrl-C), it kept what it wrote, maybe from bytes an edit
+  // has since replaced (task-save.ts). Once noted: `noteOwn` takes a new date for a write.
+  if ('outcome' in ran && ran.outcome.status === 'aborted') await backdateUnsaved(m)
   if (policy.additive && node.config.cache === true)
     noteStampedKey(args.run.workspaceRoot, node.id, passed && !farAway ? hash : undefined)
   if (policy.additive && node.config.cache === true && passed && !farAway)

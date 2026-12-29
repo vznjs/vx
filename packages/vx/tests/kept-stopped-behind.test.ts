@@ -4,7 +4,7 @@ import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { build, start } from './helpers/joined-steps.js'
 import { app, dist, holds, removeEach, src, TIMEOUT } from './helpers/kept-shared-dist.js'
-import { killedIn, lib, step, touch } from './helpers/recorded-steps.js'
+import { killedIn, lib, step, touch, TYPES as INCREMENTAL } from './helpers/recorded-steps.js'
 
 removeEach()
 
@@ -40,6 +40,40 @@ it.each([false, true])(
       expect(dist()).toEqual(['x', 'x.d', 'y', 'y.d'])
       expect(dist().map(holds)).toEqual([`x${n}`, `x${n}`, 'b', 'b'])
       expect(readFileSync(path.join(app, 'out'), 'utf8')).toBe(`x${n}\nx${n}\nb\nb\n`)
+    }
+  },
+  TIMEOUT,
+)
+
+it.each([
+  ['once it wrote its page', false],
+  ['after that, and an edit', true],
+])(
+  'a stop of an incremental types step loses none of its other pages (%s)',
+  async (_, edited) => {
+    const stop = '[ ! -e hold ] || { touch gen; while [ -e hold ]; do sleep 0.02; done; }'
+    const command = edited
+      ? `${INCREMENTAL}; ${stop}`
+      : INCREMENTAL.replace('cp $f .rec/;', `${stop}; $&`)
+    await start(
+      [
+        step('js', 'mkdir -p dist; cp lib/* dist/', "'lib/**'", 'cache: false').replace(
+          "'dist/**'], clean: false",
+          "'dist/?']",
+        ),
+        step('types', command, "'lib/**'", "dependsOn: ['js'], cache: false"),
+      ].join(', '),
+    )
+    await touch('gen')
+    await build('types')
+    await lib('x', 'x1')
+    await killedIn('types', 'SIGINT')
+    if (edited) await lib('x', 'x2')
+    const x = edited ? 'x2' : 'x1'
+    for (const _ of [1, 2]) {
+      await build('types')
+      expect(dist()).toEqual(['x', 'x.d', 'y', 'y.d'])
+      expect(dist().map(holds)).toEqual([x, x, 'y0', 'y0'])
     }
   },
   TIMEOUT,
