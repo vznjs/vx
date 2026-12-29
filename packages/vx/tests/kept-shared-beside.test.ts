@@ -193,3 +193,48 @@ it.each(['cache: false', 'cache: true'])(
   },
   TIMEOUT,
 )
+
+it.each([
+  ['a cached step in between', "dependsOn: ['min'], cache: true"],
+  ['an uncached task on a step in between', "dependsOn: ['show'], cache: true"],
+])(
+  'a task that needs %s is saved, though uncached types behind it end while it runs',
+  async (_, needs) => {
+    await start(
+      [
+        step(
+          'js',
+          'mkdir -p dist; for f in lib/*; do cp $f dist/; done',
+          "'lib/**'",
+          'cache: true',
+        ).replace("'dist/**'], clean: false", "'dist/?']"),
+        step(
+          'min',
+          'for f in lib/*; do cp $f dist/$(basename $f).min; done',
+          "'lib/**'",
+          "dependsOn: ['js'], cache: true",
+        ),
+        "show: { dependsOn: ['min'], cache: false, inputs: { files: ['lib/**'] }, exec: { command: 'cat dist/x.min' } }",
+        step(
+          'types',
+          'for f in lib/*; do cp $f dist/$(basename $f).d; done; touch typed',
+          "'lib/**'",
+          "dependsOn: ['min'], cache: false",
+        ),
+        step(
+          'user',
+          'n=0; while [ ! -e typed ] && [ $n -lt 500 ]; do sleep 0.02; n=$((n+1)); done; sleep 0.4; cat dist/x.min > out',
+          '',
+          needs,
+        ).replace("'dist/**'], clean: false", "'out']"),
+        "all: { dependsOn: ['types', 'user'] }",
+      ].join(', '),
+    )
+    for (const n of [1, 2]) {
+      await lib('x', `x${n}`)
+      await rm(path.join(app, 'typed'), { force: true })
+      expect(await build('all')).not.toContain('not saved')
+    }
+  },
+  TIMEOUT,
+)
