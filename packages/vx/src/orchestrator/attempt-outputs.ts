@@ -122,6 +122,7 @@ import {
 } from './committed-notes.js'
 import type { ExecuteArgs } from './execute-task.js'
 import {
+  movedBy,
   noteTook,
   noteJoined,
   lastJoined,
@@ -206,6 +207,8 @@ import {
   wroteInto,
   madeOfTaken,
   compiles,
+  keySeen,
+  pagesOf,
   madeHere,
   renamedBy,
   sourcesAbove,
@@ -258,7 +261,6 @@ import {
   asFirstSeen,
 } from './task-hash.js'
 import {
-  keyedAs,
   liesAs,
   noteKeysAbove,
   noteOverNow,
@@ -1511,7 +1513,7 @@ export class OutputGuard {
 
   /**
    * What stands for the tasks it adds to in `keyedBy`: nothing for a single one, whose sources
-   * change with each edit. Of several, the key of a cached one in front of all uncached ones, the
+   * change with each edit. Of several, the pages of a cached one in front of all uncached ones, the
    * command of an uncached one that compiles its sources, and all the key of any other would fold
    * but the tasks above.
    */
@@ -1528,21 +1530,17 @@ export class OutputGuard {
     for (const a of nodes) {
       let as: unknown
       if (byKey(a)) {
-        as = keyedAs(run, a.id)
-        // The key of a cached one behind it folds its key.
-        const folded = (b: TaskNode): boolean =>
-          byKey(b) &&
-          b.config.inputs?.tasks === undefined &&
-          b.addsToOutputsOf?.includes(a.id) === true &&
-          keyedAs(run, b.id) !== undefined
-        if (nodes.some(folded)) continue
+        const key = keySeen(this.args, a.id)
+        as = key === undefined ? undefined : await pagesOf(this.args, a, key)
       } else if (a.config.cache !== true && (await compiles(this.args, a))) as = a.config.exec
       else if (a.config.inputs !== undefined) {
         const rows: TaskInputComponent[] = []
         const nestedProjectDirs = [...(run.nestedDirsOf?.(a.projectDir) ?? [])]
         const of = { ...hashArgsOf(this.args), node: a, upstream: [], nestedProjectDirs }
         await describeTaskInputs({ ...of, captureInto: rows })
-        const others = a.deps.filter((id) => !above.includes(id)).map((id) => keyedAs(run, id))
+        const others = a.deps
+          .filter((id) => !above.includes(id))
+          .map((id) => keySeen(this.args, id))
         if (!others.includes(undefined)) as = [rows, others]
       }
       if (as === undefined) return undefined
@@ -1757,7 +1755,10 @@ export class OutputGuard {
     const gone = this.goneSince()
     const sources = gone.length > 0 ? await sourcesAbove(this.args, node) : undefined
     const took = this.tookFromAbove(gone, sources)
-    const made = took.length > 0 ? this.madeOf(took, [...added.keys()].filter(wrote)) : undefined
+    // One a step after this one wrote into since is its own by what it made of a page before.
+    const renamed = took.length > 0 ? movedBy(run.workspaceRoot, node.id) : undefined
+    const its = (f: string): boolean => (added.has(f) || renamed?.has(f) === true) && wrote(f)
+    const made = took.length > 0 ? this.madeOf(took, now.filter(its)) : undefined
     // Of pages it left, a step after this one may remove them.
     const later = (run.overlapping?.get(node.id) ?? []).length > 0 && !this.policy.keepOutputs
     const left = later && made === undefined ? now.filter((f) => !added.has(f)) : []
