@@ -1496,6 +1496,61 @@ const notesOf = (
 ]
 
 /**
+ * Whether `a`, a step nothing is noted of (`.vx/cache` deleted, an upgrade), still has files in the
+ * folder it shares with the task that took `gone`, and that one does not declare them: it cleared
+ * its own pages only.
+ */
+function keptItsOwn(args: ExecuteArgs, a: TaskNode, gone: readonly string[]): boolean {
+  const { run, node } = args
+  const root = run.workspaceRoot
+  const added = lastAdded(root, a.id)
+  if (
+    keepsOutputs(node, run.cleanOutputs) ||
+    lastMade(root, a.id) !== undefined ||
+    lastUnknown(root, a.id) !== undefined ||
+    // A first run that was stopped left a note, though not on what it found there.
+    (hasAdded(root, a.id) && allNamed(root, a.id)) ||
+    gone.some((f) => added.has(f)) ||
+    ranElsewhere(root, a.id) ||
+    taskEntryHashes(run.cache, a.id).length > 0
+  )
+    return false
+  const its = globsHold(a.projectDir, root, a.config.outputs)
+  // Nor what another task that starts clean declares: a stylesheet, say.
+  const cleans = [
+    node,
+    ...(a.addsToOutputsOf ?? []).flatMap((id) => run.laterWriters?.node(id) ?? []),
+  ]
+    .filter((o) => !keepsOutputs(o, run.cleanOutputs))
+    .map((o) => globsHold(o.projectDir, root, o.config.outputs))
+  // The topmost folder both write under: its pages may lie in another one below it.
+  const tops = new Set<string>()
+  for (const f of gone.filter(its)) {
+    let top = path.dirname(f)
+    for (
+      let up = path.dirname(top);
+      up !== top && its(path.join(up, path.basename(f)));
+      up = path.dirname(up)
+    )
+      top = up
+    tops.add(top)
+  }
+  const holdsOne = (dir: string): boolean => {
+    let found
+    try {
+      found = readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return false // It went with its last page.
+    }
+    return found.some((e) => {
+      const f = path.join(dir, e.name)
+      return e.isDirectory() ? holdsOne(f) : its(f) && !cleans.some((holds) => holds(f))
+    })
+  }
+  return [...tops].some(holdsOne)
+}
+
+/**
  * Of those, the ones that made none of `gone` and hold all they made: told to start clean, they
  * would lose it. A file under a step's outputs that nobody is known to have made may be its own.
  */
@@ -1512,6 +1567,7 @@ export function wholeAdders(args: ExecuteArgs, gone: readonly string[]): Readonl
   // An entry of a cached step names it.
   const saved = (f: string): boolean => (entryPages ??= inEntries(args, cachedBeside(args))).has(f)
   const whole = steps.filter((a) => {
+    if (keptItsOwn(args, a, gone)) return true
     const last = lastMade(root, a.id)
     const added = lastAdded(root, a.id)
     const names = globsHold(a.projectDir, root, a.config.outputs)
