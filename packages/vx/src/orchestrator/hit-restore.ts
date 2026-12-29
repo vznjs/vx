@@ -3166,6 +3166,14 @@ export async function renamedBy(
   return (abs) => named.has(abs) || stems.has(stemOf(abs))
 }
 
+/** The files this task made of pages it removed, by its note, as it would make them now (`by`). */
+export async function madeHere(args: ExecuteArgs, by: string): Promise<(abs: string) => boolean> {
+  if (by === '') return () => false
+  const taken = [...(await takenBy(args, args.node)).values()]
+  const made = new Set(taken.flatMap((t) => (t.stays && t.by === by ? t.to : [])))
+  return (abs) => made.has(abs)
+}
+
 const lastEnd = (f: string): string => path.extname(f).slice(1)
 
 /**

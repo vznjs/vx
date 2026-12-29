@@ -1,5 +1,6 @@
 // A later step of a shared `dist` renames or deletes pages that a step before it made, whose tool
 // (`tsc --incremental`) does not write them again: they, and what was made of them, stay as built.
+import { readFileSync } from 'node:fs'
 import { rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
@@ -346,6 +347,68 @@ it(
     } finally {
       for (const d of [clone, `${root}-home`]) await rm(d, { recursive: true, force: true })
     }
+  },
+  TIMEOUT,
+)
+
+it.each([
+  ['nothing', []],
+  ['the command', ['x.a.m2', 'y.a.m2']],
+  ['a script it runs', ['x.b.m', 'y.b.m']],
+  ['a variable it reads', ['x.ac.m', 'y.ac.m']],
+])(
+  'a task behind a cached rename and an uncached banner is saved after an edit, but not with old names (%s changed)',
+  async (what, names) => {
+    const js = step('js', BY('.r/'), "'lib/**'", 'cache: false')
+    const steps = (ends: string): string =>
+      `${js}, ${step('mv', rename(`$f$(cat src/ends)$KIND${ends}`), "'src/ends'], env: ['KIND'", "dependsOn: ['js'], cache: true").replace(', clean: false', '')},
+       ${step('ban', 'for f in dist/*; do grep -q banner $f || echo banner >> $f; done', '', "dependsOn: ['mv'], cache: false")},
+       last: { dependsOn: ['ban'], exec: { command: 'mkdir -p out; ls dist > out/list' },
+         inputs: { files: [] }, outputs: { files: ['out/**'] }, cache: true }`
+    await start(steps('.m'))
+    await src('ends', '.a')
+    await build('last')
+    await lib('x', 'x1')
+    await build('last')
+    if (what === 'nothing') {
+      expect(await build('last')).toContain('up-to-date')
+      return
+    }
+    if (what === 'the command') await change(steps('.m2'))
+    else if (what === 'a script it runs') await src('ends', '.b')
+    else process.env.KIND = 'c'
+    try {
+      await build('last')
+      for (const d of ['dist', '.r']) await rm(path.join(app, d), { recursive: true })
+      await build('last')
+      expect(dist()).toEqual(names)
+      expect(readFileSync(path.join(app, 'out/list'), 'utf8').trim().split('\n')).toEqual(names)
+    } finally {
+      delete process.env.KIND
+    }
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page renamed by a run that then failed is saved in no later build',
+  async () => {
+    const sign =
+      'for f in dist/?; do [ ! -e $f ] || { mv $f $f.m && [ ! -e stop ] && echo signed >> $f.m || exit 1; }; done'
+    await start(
+      `${step('js', BY('.r/'), "'lib/**'", 'cache: false')},
+       ${step('mv', sign, "'src/one'", "dependsOn: ['js'], cache: true").replace(', clean: false', '')},
+       ${step('ban', 'for f in dist/*; do grep -q banner $f || echo banner >> $f; done', '', "dependsOn: ['mv'], cache: false")},
+       last: { dependsOn: ['ban'], exec: { command: 'mkdir -p out; cat dist/* > out/all' },
+         inputs: { files: [] }, outputs: { files: ['out/**'] }, cache: true }`,
+    )
+    await build('last')
+    await writeFile(path.join(app, 'stop'), '')
+    await lib('x', 'x1')
+    expect((await vx(root, ['run', 'packages/app#last'])).code).toBe(1)
+    await rm(path.join(app, 'stop'))
+    await build('last')
+    expect(await build('last')).not.toContain('up-to-date')
   },
   TIMEOUT,
 )

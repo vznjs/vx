@@ -139,6 +139,8 @@ const tookOf = (root: string, taskId: string): string => `${noteOf(root, taskId)
 export interface Took {
   to: readonly string[]
   sourced: boolean
+  /** What that task's key folded then (`OutputGuard.keyedBy`); '' where its command failed. */
+  by: string
 }
 
 /**
@@ -153,9 +155,10 @@ export function tookAs(root: string, taskId: string): ReadonlyMap<string, Took> 
     took
       .filter(([f]) => lstatOrAbsent(f) === undefined)
       .map(([f, was]) => {
-        const parts = was.split('\0')
-        const to = parts.filter((rel) => rel !== '' && rel !== NO_SOURCE)
-        return [f, { to: to.map((rel) => path.join(root, rel)), sourced: parts[0] !== NO_SOURCE }]
+        const [first = '', ...rels] = was.split('\0')
+        const sourced = !first.startsWith(NO_SOURCE)
+        const to = rels.filter((rel) => rel !== '').map((rel) => path.join(root, rel))
+        return [f, { to, sourced, by: sourced ? first : first.slice(NO_SOURCE.length) }]
       }),
   )
 }
@@ -169,9 +172,9 @@ export function tookBack(root: string, taskId: string): ReadonlySet<string> {
 export function noteTook(root: string, taskId: string, files: ReadonlyMap<string, Took>): void {
   const before = tookAs(root, taskId)
   if (files.size === 0 && before.size === 0 && !existsSync(tookOf(root, taskId))) return
-  const took = [...before, ...files].map(([f, { to, sourced }]): [string, string] => [
+  const took = [...before, ...files].map(([f, { to, sourced, by }]): [string, string] => [
     f,
-    [sourced ? '' : NO_SOURCE, ...to.map((abs) => path.relative(root, abs))].join('\0'),
+    [(sourced ? '' : NO_SOURCE) + by, ...to.map((abs) => path.relative(root, abs))].join('\0'),
   ])
   writeFiles(root, tookOf(root, taskId), new Map(took))
 }
