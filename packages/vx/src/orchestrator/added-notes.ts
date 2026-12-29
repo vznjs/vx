@@ -163,6 +163,10 @@ export function tookAs(root: string, taskId: string): ReadonlyMap<string, Took> 
   )
 }
 
+/** What it made of the files it removed (`x.mjs` of `x.js`). */
+export const movedBy = (root: string, taskId: string): ReadonlySet<string> =>
+  new Set([...tookAs(root, taskId).values()].flatMap(({ to }) => to))
+
 /** Of what `tookAs` told once: what lies there again. */
 export function tookBack(root: string, taskId: string): ReadonlySet<string> {
   const took = [...filesOf(root, tookOf(root, taskId)).keys()]
@@ -629,6 +633,17 @@ function moveNotes(root: string, from: string, to: string): void {
     // A tree vx cannot write: as `writeNote`.
   }
 }
+
+const pagesNote = (root: string, taskId: string): string => `${noteOf(root, taskId)}.pages`
+
+/** What stood for the pages of a cached task under this key (`pagesOf`). */
+export function lastPages(root: string, taskId: string, key: string): string | undefined {
+  const [of, pages] = readAlone(pagesNote(root, taskId))?.split(' ') ?? []
+  return of === key ? pages : undefined
+}
+
+export const notePages = (root: string, taskId: string, key: string, pages: string): void =>
+  writeNote(pagesNote(root, taskId), [key, pages])
 
 const compilesOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.compiles`
 

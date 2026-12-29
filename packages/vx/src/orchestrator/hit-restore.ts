@@ -100,6 +100,9 @@ import {
   lastStamped,
   noteStamped,
   lastOldPages,
+  lastPages,
+  movedBy,
+  notePages,
   lastSources,
   lastThere,
   noteCompiles,
@@ -117,7 +120,7 @@ import {
   holdsBytesOf,
   sameAdded,
 } from './added-notes.js'
-import { keyMoved, liesAs, overNow, preRunOf } from './pre-run.js'
+import { keyedAs, keyMoved, liesAs, overNow, preRunOf } from './pre-run.js'
 import {
   doubtedOwn,
   lastOwnFiles,
@@ -1326,6 +1329,10 @@ export function noteEnded(args: ExecuteArgs, outcome: TaskOutcome): TaskOutcome 
   return outcome
 }
 
+/** The key of a task that ended or was a hit in this run, as far as one behind it was told. */
+export const keySeen = (args: ExecuteArgs, taskId: string): string | undefined =>
+  keyedAs(args.run, taskId) ?? seenIn(args).get(taskId)?.hash
+
 /**
  * Notes the upstream outcomes a task saw, in a run with an overlapping
  * pair, for a dependant further down that adds to one of them
@@ -1727,7 +1734,9 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
   // cleaned beside a kept folder), they are no proof: saved as that one's, an entry of this
   // task held none of its files.
   let proofs: ((abs: string) => boolean)[] | undefined
+  let stamped: ReadonlyMap<string, string> | undefined
   const addersProve = (abs: string): boolean => {
+    stamped ??= lastStamped(args.run.workspaceRoot, node.id)
     proofs ??= (args.run.overlapping?.get(node.id) ?? []).map((a) => {
       if (a.config.cache === true) {
         // After a run that saved nothing its note alone names them: as it left them, since a page a
@@ -1739,7 +1748,20 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
           const st = was === undefined ? undefined : heldStat(f)
           return st !== undefined && sameAdded(was!, f, st)
         }
-        return (f) => lies(f) || held(f)
+        // Or as an uncached step behind that one (a banner) left it, which wrote into it.
+        const behind = (args.run.overlapping?.get(a.id) ?? [])
+          .filter((b) => b.config.cache !== true)
+          .map((b) => lastStamped(args.run.workspaceRoot, b.id))
+        const named = entriesHold(args, a, false)
+        const moved = movedBy(args.run.workspaceRoot, a.id)
+        const its = (f: string): boolean =>
+          (added.has(f) || moved.has(f) || named(f)) && stamped?.has(f) !== true && !mayBeOwn(f)
+        const stampedOver = (f: string): boolean => {
+          if (!behind.some((files) => files.has(f)) || !its(f)) return false
+          const st = heldStat(f)
+          return st !== undefined && behind.some((files) => holdsBytesOf(files.get(f) ?? '', f, st))
+        }
+        return (f) => lies(f) || held(f) || stampedOver(f)
       }
       if (!ranElsewhere(args.run.workspaceRoot, a.id)) {
         const noted = lastAdded(args.run.workspaceRoot, a.id)
@@ -1748,8 +1770,10 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
         const last = lastMade(args.run.workspaceRoot, a.id)
         const made = last?.running === false ? last.made : new Set<string>()
         const sources = lastSources(args.run.workspaceRoot, a.id)
-        const stamped = lastStamped(args.run.workspaceRoot, node.id)
-        const its = (f: string): boolean => made.has(f) && sources.has(stemOf(f)) && !stamped.has(f)
+        // Or by its note of what it made of a page it removed.
+        const moved = movedBy(args.run.workspaceRoot, a.id)
+        const its = (f: string): boolean =>
+          made.has(f) && (moved.has(f) || sources.has(stemOf(f))) && stamped?.has(f) !== true
         return (f) => noted.has(f) || (its(f) && !mayBeOwn(f))
       }
       // What it sent is in no note: it may be any file, once this task's own have names.
@@ -3168,6 +3192,32 @@ async function sourcesOf(
   return new Set(
     (await inputFilesOf({ ...run, node, upstream: [], nestedProjectDirs })).map(stemOf),
   )
+}
+
+/**
+ * What stands for the pages of a cached task under `key`: their bytes, as a library's edit moves
+ * the key and no page. The key where no entry names them. Asked of the disk once a key.
+ */
+export async function pagesOf(args: ExecuteArgs, node: TaskNode, key: string): Promise<string> {
+  const { cache, workspaceRoot: root } = args.run
+  const known = lastPages(root, node.id, key)
+  if (known !== undefined) return known
+  const rows = cache.memo.loadOutputFilesBatch([key]).get(key) ?? []
+  if (rows.length === 0 || rows.some((r) => r.path.endsWith('/') || r.mode === LINK_MODE))
+    return key
+  const pages = await Promise.all(
+    rows.map(async ({ path: at, mode }) => {
+      const ws = at.startsWith(WORKSPACE_OUTPUT_PREFIX)
+      const abs = ws
+        ? path.join(root, at.slice(WORKSPACE_OUTPUT_PREFIX.length))
+        : path.join(node.projectDir, at)
+      return [at, mode, await cache.memo.hashFile(abs).catch(() => undefined)]
+    }),
+  )
+  if (pages.some(([, , bytes]) => bytes === undefined)) return key
+  const as = xxh3hex(JSON.stringify(pages.sort(([a], [b]) => (a! < b! ? -1 : 1))))
+  notePages(root, node.id, key, as)
+  return as
 }
 
 /** Whether a task makes its pages of files it reads as inputs, not of the pages of the tasks above. */

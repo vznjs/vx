@@ -297,25 +297,104 @@ it(
   TIMEOUT,
 )
 
-it(
-  'behind types, JavaScript and a cached rename, a task is saved after a task in front changed',
-  async () => {
-    const steps = [
-      `up: { cache: true, exec: { command: 'cat any > up' }, inputs: { files: ['any'] },
-           outputs: { files: ['up'] } }`,
-      plain('types', `mkdir -p dist; ${TYPES}`, "'lib/**'", "'up'"),
-      plain('js', BY('.r/'), "'lib/**'", "'types'"),
-      cached('mv', 'for f in dist/?; do [ ! -e $f ] || mv $f $f.m; done', '', "'js'"),
-      `last: { dependsOn: ['mv'], cache: true, inputs: { files: [] },
-           exec: { command: 'mkdir -p out; cat dist/* > out/all' }, outputs: { files: ['out/**'] } }`,
-    ].join(', ')
-    await start(steps)
+const up = `up: { cache: true, exec: { command: 'cat any > up' }, inputs: { files: ['any'] },
+  outputs: { files: ['up'] } }`
+const all = (after: string): string => `last: { dependsOn: ['${after}'], cache: true,
+  inputs: { files: [] }, exec: { command: 'mkdir -p out; cat dist/* > out/all' },
+  outputs: { files: ['out/**'] } }`
+const end =
+  'for f in dist/?; do [ ! -e $f ] || mv $f $f.$(cat dist/one 2>/dev/null || echo m); done'
+const over = 'for f in dist/*; do grep -q ban $f || echo ban >> $f; done'
+const one = (after: string): string =>
+  keeps('one', 'mkdir -p dist; cp src/one dist/one', "'src/one'", after)
+
+it.each([
+  ['types and JavaScript', ['x.d', 'x.m', 'y.d', 'y.m']],
+  ['a cached step, types and JavaScript', ['one', 'x.d', 'x.m', 'y.d', 'y.m']],
+  ['two cached steps, types and JavaScript', ['one', 'two', 'x.d', 'x.m.g', 'y.d', 'y.m.g']],
+  ['types, a cached step and JavaScript, a banner behind,', ['one', 'x.d', 'x.m', 'y.d', 'y.m']],
+])(
+  'with %s and a rename, a task is saved after a task in front changed',
+  async (what, files) => {
+    const types = (after: string): string =>
+      plain('types', `mkdir -p dist; ${TYPES}`, "'lib/**'", after)
+    const js = (after: string): string => plain('js', BY('.r/'), "'lib/**'", after)
+    const mv = cached('mv', end, '', "'js'")
+    const steps = what.startsWith('types and')
+      ? [types("'up'"), js("'types'"), mv, all('mv')]
+      : what.startsWith('a cached')
+        ? [one("'up'"), types("'one'"), js("'types'"), mv, all('mv')]
+        : what.startsWith('two')
+          ? [
+              one("'up'"),
+              keeps('two', 'cp src/two dist/two', "'src/two'", "'one'"),
+              types("'two'"),
+              js("'types'"),
+              mv,
+              cached('gz', 'for f in dist/?.m; do [ ! -e $f ] || mv $f $f.g; done', '', "'mv'"),
+              all('gz'),
+            ]
+          : [
+              types("'up'"),
+              one("'types'"),
+              js("'one'"),
+              mv,
+              plain('ban', over, '', "'mv'"),
+              all('ban'),
+            ]
+    await start([up, ...steps].join(', '))
+    await src('one', 'm')
     await writeFile(path.join(app, 'any'), 'a')
-    for (let i = 0; i < 2; i++) await build('last')
-    await writeFile(path.join(app, 'any'), 'b')
     await build('last')
+    for (const [any, x] of [
+      ['a', 'x1'],
+      ['b', 'x1'],
+      ['c', 'x2'],
+    ]) {
+      await writeFile(path.join(app, 'any'), any!)
+      await lib('x', x!)
+      await build('last')
+      expect(await build('last')).toContain('up-to-date')
+    }
+    expect(dist()).toEqual(files)
+    if (!what.startsWith('a cached')) return
+    // What the step in front wrote names the pages: none of an old name is saved.
+    await src('one', 'n')
+    await build('last')
+    for (const d of ['dist', '.r', '.rec']) await rm(path.join(app, d), { recursive: true })
+    await build('last')
+    expect(dist()).toEqual(['one', 'x.d', 'x.n', 'y.d', 'y.n'])
+    const saved = readFileSync(path.join(app, 'out/all'), 'utf8').trim().split('\n')
+    expect(saved).toEqual(dist().map(holds))
+  },
+  TIMEOUT,
+)
+
+it.each([
+  ['an uncached rename', plain, 1],
+  ['an uncached rename', plain, 2],
+  ['a cached rename', cached, 2],
+] as const)(
+  'types, a cached step, JavaScript, %s and a banner: a task is saved after two edits',
+  async (_, how, builds) => {
+    const ban = 'for f in dist/*.m; do grep -q ban $f || echo ban >> $f; done'
+    await start(
+      [
+        plain('types', `mkdir -p dist; ${TYPES}`, "'lib/**'", ''),
+        one("'types'"),
+        plain('js', BY('.r/'), "'lib/**'", "'one'"),
+        how('mv', 'for f in dist/?; do [ ! -e $f ] || mv $f $f.m; done', '', "'js'"),
+        plain('ban', ban, '', "'mv'"),
+        all('ban'),
+      ].join(', '),
+    )
+    for (let i = 0; i < 2; i++) await build('last')
+    for (const x of ['x1', 'x2']) {
+      await lib('x', x)
+      for (let i = 0; i < builds; i++) await build('last')
+    }
     expect(await build('last')).toContain('up-to-date')
-    expect(dist()).toEqual(['x.d', 'x.m', 'y.d', 'y.m'])
+    expect(dist()).toEqual(['one', 'x.d', 'x.m', 'y.d', 'y.m'])
   },
   TIMEOUT,
 )
