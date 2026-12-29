@@ -402,3 +402,27 @@ it.each([
   },
   TIMEOUT,
 )
+
+it(
+  'pages a last step gave another name stay, though the minify step before it wrote into them too',
+  async () => {
+    const min = 'for f in dist/*; do cp $f .t; cp .t $f; done'
+    const name = 'for f in dist/?; do [ ! -f $f ] || mv $f dist/lib${f#dist/}; done'
+    await start(
+      `${step('js', BY('.r/'), "'lib/**'", 'cache: false')},
+       ${step('min', min, "'package.json'", "dependsOn: ['js'], cache: true").replace(', clean: false', '')},
+       ${step('last', name, "'package.json'", "dependsOn: ['min'], cache: true")}`,
+    )
+    for (const text of ['y0', 'y1', 'y1', 'y2', 'y2']) {
+      await lib('y', text)
+      await build('last')
+      expect(dist()).toEqual(['libx', 'liby'])
+      expect(holds('liby')).toBe(text)
+    }
+    await rm(path.join(app, 'lib/x'))
+    await build('last')
+    await build('last')
+    expect(dist()).toEqual(['liby'])
+  },
+  TIMEOUT,
+)
