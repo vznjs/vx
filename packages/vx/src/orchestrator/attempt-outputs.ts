@@ -1511,27 +1511,32 @@ export class OutputGuard {
 
   /**
    * What stands for the tasks it adds to in `keyedBy`: nothing for a single one, whose sources
-   * change with each edit. Of several, the key of a cached one, the command of an uncached one that
-   * compiles its sources, and all another uncached one's key would fold but the tasks above.
+   * change with each edit. Of several, the key of a cached one in front of all uncached ones, the
+   * command of an uncached one that compiles its sources, and all the key of any other would fold
+   * but the tasks above.
    */
   private async aboveKeyed(above: readonly string[]): Promise<readonly unknown[] | undefined> {
     if (above.length < 2) return above.length === 0 ? undefined : []
     const { run } = this.args
-    const nodes = above.map((id) => run.laterWriters?.node(id))
+    const nodes = above.flatMap((id) => run.laterWriters?.node(id) ?? [])
+    if (nodes.length < above.length) return undefined
+    // The key of one behind an uncached one changes with that one's sources.
+    const byKey = (n: TaskNode): boolean =>
+      n.config.cache === true &&
+      !nodes.some((up) => up.config.cache !== true && n.addsToOutputsOf?.includes(up.id))
     const steps: unknown[] = []
     for (const a of nodes) {
-      if (a === undefined) return undefined
       let as: unknown
-      if (a.config.cache === true) {
+      if (byKey(a)) {
         as = keyedAs(run, a.id)
         // The key of a cached one behind it folds its key.
-        const folded = (b: TaskNode | undefined): boolean =>
-          b?.config.cache === true &&
+        const folded = (b: TaskNode): boolean =>
+          byKey(b) &&
           b.config.inputs?.tasks === undefined &&
           b.addsToOutputsOf?.includes(a.id) === true &&
           keyedAs(run, b.id) !== undefined
         if (nodes.some(folded)) continue
-      } else if (await compiles(this.args, a)) as = a.config.exec
+      } else if (a.config.cache !== true && (await compiles(this.args, a))) as = a.config.exec
       else if (a.config.inputs !== undefined) {
         const rows: TaskInputComponent[] = []
         const nestedProjectDirs = [...(run.nestedDirsOf?.(a.projectDir) ?? [])]

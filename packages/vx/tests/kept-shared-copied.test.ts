@@ -145,6 +145,7 @@ const plain = (name: string, command: string, files: string, after: string): str
 it.each([
   ['a cached step and types', 'nothing'],
   ['two cached steps', 'nothing'],
+  ['types and a cached step', 'nothing'],
   ['a minifier', 'nothing'],
   ['a minifier', 'its script'],
   ['a minifier that lists the sources too', 'its script'],
@@ -160,6 +161,11 @@ it.each([
     const min = `for f in dist/?; do [ ! -e $f ] || grep -q min $f || { cat $f; echo min; cat ${byTool ? 'bin/two' : 'src/one'}; } > .t; [ ! -e .t ] || { mv .t $f; echo map > $f.map; }; done`
     const before = {
       'a cached step and types': [one, plain('types', TYPES, "'lib/**'", "'one'"), js("'types'")],
+      'types and a cached step': [
+        plain('types', `mkdir -p dist; ${TYPES}`, "'lib/**'", ''),
+        cached('one', 'cp src/one dist/one', "'src/one'", "'types'"),
+        js("'one'"),
+      ],
       'two cached steps': [one, cached('two', 'echo two > dist/two', '', "'one'"), js("'two'")],
       'a minifier': [js(''), tool, plain('min', min, "'src/one'", "'js', 'tool'")],
       'a minifier that lists the sources too': [
