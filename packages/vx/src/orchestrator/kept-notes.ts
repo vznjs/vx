@@ -41,6 +41,7 @@ import {
 } from './input-recheck.js'
 import { laidRows } from './laid-rows.js'
 import { isLocalExecutor } from './local-executor.js'
+import { keepsOutputs } from './task-hash.js'
 import { taskPolicy } from './task-policy.js'
 
 type KeyRows = NonNullable<ReturnType<NonNullable<ExecuteArgs['run']['keyRowsOf']>>>
@@ -204,6 +205,23 @@ function runsKnown(args: ExecuteArgs, key: string): boolean {
   return [...ran, key].every((k) => (args.run.keyRowsOf?.(k)?.length ?? 0) > 0)
 }
 
+/**
+ * Whether a clean start would cost a task pages for good: behind tasks that start clean its own are
+ * told apart and all go, and it declares one folder alone, so no record beside that goes with them.
+ */
+function cleanLoses(args: ExecuteArgs): boolean {
+  const { node, run } = args
+  const cleans = (id: string): boolean => {
+    const up = run.laterWriters?.node(id)
+    return up !== undefined && !keepsOutputs(up, run.cleanOutputs)
+  }
+  if (!(node.addsToOutputsOf ?? []).every(cleans)) return false
+  const { outputs, wsOutputs } = taskPolicy(args)
+  const tops = (globs: readonly string[]): string[] =>
+    globs.filter((g) => !g.startsWith('!')).map((g) => g.split('/', 1)[0]!)
+  return new Set([...tops(outputs), ...tops(wsOutputs).map((t) => `/${t}`)]).size === 1
+}
+
 /** All but what a task before `args`'s made there, in the stopped run or in this one: that is whole. */
 function notAbove(args: ExecuteArgs): (abs: string) => boolean {
   const { node, run } = args
@@ -223,7 +241,7 @@ async function cutOff(
   laid: (args: ExecuteArgs) => (abs: string) => boolean,
 ): Promise<boolean> {
   const { run } = args
-  if (!key || !mayCut(args) || !runsKnown(args, key)) return false
+  if (!key || !mayCut(args)) return false
   const { outputs, wsOutputs } = taskPolicy(args)
   const held = heldByGit(args)
   const { folders = {}, by: was = {}, emptied = [] } = cutNote(args) ?? {}
@@ -238,6 +256,8 @@ async function cutOff(
   if (written === undefined) return false
   const byCleanAbove = laid(args)
   const files = written.filter(notAbove(args)).filter((f) => !byCleanAbove(f))
+  // One that wrote none left nothing half way, whatever ran before it.
+  if (files.length > 0 && !runsKnown(args, key) && !cleanLoses(args)) return false
   noteRan(args, key, false)
   if (files.length === 0) return true
   const anew = files.every((f) => (lstatOrAbsent(f)?.birthtimeMs ?? 0) >= sinceMs)
@@ -270,8 +290,10 @@ async function cutOff(
   }
   // All that lay there was that run's: none came before it.
   const ran = lastRan(args)
-  const bare = (await outputsListed(args, outputs, wsOutputs))?.length === 0
-  if (bare && ran.includes(UNKNOWN))
+  const listed = await outputsListed(args, outputs, wsOutputs)
+  const bare = listed?.length === 0
+  const itsGone = listed?.filter(notAbove(args)).every(byCleanAbove) === true
+  if (itsGone && ran.includes(UNKNOWN))
     writeNote(
       ranOf(args),
       ran.filter((k) => k !== UNKNOWN),

@@ -1503,22 +1503,35 @@ const notesOf = (
 function keptItsOwn(args: ExecuteArgs, a: TaskNode, gone: readonly string[]): boolean {
   const { run, node } = args
   const root = run.workspaceRoot
+  const added = lastAdded(root, a.id)
   if (
     keepsOutputs(node, run.cleanOutputs) ||
     lastMade(root, a.id) !== undefined ||
     lastUnknown(root, a.id) !== undefined ||
-    hasAdded(root, a.id) ||
+    // A first run that was stopped left a note, though not on what it found there.
+    (hasAdded(root, a.id) && allNamed(root, a.id)) ||
+    gone.some((f) => added.has(f)) ||
     ranElsewhere(root, a.id) ||
     taskEntryHashes(run.cache, a.id).length > 0
   )
     return false
   const its = globsHold(a.projectDir, root, a.config.outputs)
-  const own = globsHold(node.projectDir, root, node.config.outputs)
+  // Nor what another task that starts clean declares: a stylesheet, say.
+  const cleans = [
+    node,
+    ...(a.addsToOutputsOf ?? []).flatMap((id) => run.laterWriters?.node(id) ?? []),
+  ]
+    .filter((o) => !keepsOutputs(o, run.cleanOutputs))
+    .map((o) => globsHold(o.projectDir, root, o.config.outputs))
   // The topmost folder both write under: its pages may lie in another one below it.
   const tops = new Set<string>()
-  for (const dir of new Set(gone.filter(its).map((f) => path.dirname(f)))) {
-    let top = dir
-    for (let up = path.dirname(top); up !== top && its(path.join(up, 'x')); up = path.dirname(up))
+  for (const f of gone.filter(its)) {
+    let top = path.dirname(f)
+    for (
+      let up = path.dirname(top);
+      up !== top && its(path.join(up, path.basename(f)));
+      up = path.dirname(up)
+    )
       top = up
     tops.add(top)
   }
@@ -1531,7 +1544,7 @@ function keptItsOwn(args: ExecuteArgs, a: TaskNode, gone: readonly string[]): bo
     }
     return found.some((e) => {
       const f = path.join(dir, e.name)
-      return e.isDirectory() ? holdsOne(f) : its(f) && !own(f)
+      return e.isDirectory() ? holdsOne(f) : its(f) && !cleans.some((holds) => holds(f))
     })
   }
   return [...tops].some(holdsOne)

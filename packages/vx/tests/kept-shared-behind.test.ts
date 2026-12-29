@@ -214,3 +214,119 @@ it.each([
   },
   TIMEOUT,
 )
+
+// As `tsc`: its record comes last.
+const AT_END =
+  'mkdir -p .rec; for f in lib/*; do b=$(basename $f); cmp -s $f .rec/$b || cp $f dist/$b.d; done; [ ! -e hold ] || { touch gen; while [ -e hold ]; do sleep 0.02; done; }; cp lib/* .rec/'
+
+it.each([
+  ['nothing written', false, true],
+  ['nothing written', false, false],
+  ['a page written', true, true],
+  ['a page written', true, false],
+])(
+  'nor does a first build with no notes that is stopped lose any (%s, %p, the bundler cached: %p)',
+  async (_, edited, cached) => {
+    await start(
+      [
+        step('js', 'mkdir -p dist; cp lib/* dist/', "'lib/**'", `cache: ${cached}`).replace(
+          "'dist/**'], clean: false",
+          "'dist/?']",
+        ),
+        step('types', AT_END, "'lib/**'", "dependsOn: ['js'], cache: false"),
+      ].join(', '),
+    )
+    await touch('gen')
+    await lib('z', 'z0')
+    await build('types')
+    await rm(path.join(root, '.vx/cache'), { recursive: true })
+    if (edited) await lib('y', 'y1')
+    await killedIn('types', 'SIGINT')
+    await lib('x', 'x1')
+    for (const _ of [1, 2]) {
+      await build('types')
+      expect(dist()).toEqual(['x', 'x.d', 'y', 'y.d', 'z', 'z.d'])
+      expect(['x.d', 'y.d', 'z.d'].map(holds)).toEqual(['x1', edited ? 'y1' : 'y0', 'z0'])
+    }
+  },
+  TIMEOUT,
+)
+
+it(
+  'nor a step whose names tell only of the end, its pages in another folder',
+  async () => {
+    await start(
+      [
+        step('js', 'mkdir -p dist/esm; cp lib/* dist/esm/', "'lib/**'", 'cache: true').replace(
+          "'dist/**'], clean: false",
+          "'dist/esm/**']",
+        ),
+        step('types', INCREMENTAL, "'lib/**'", "dependsOn: ['js'], cache: false").replace(
+          'dist/**',
+          'dist/**/*{y,.d}',
+        ),
+      ].join(', '),
+    )
+    await build('types')
+    await rm(path.join(root, '.vx/cache'), { recursive: true })
+    await build('types')
+    expect(dist()).toEqual(['esm', 'x.d', 'y.d'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a stylesheet beside is no page of the step whose own ones the bundler took',
+  async () => {
+    const once = 'mkdir -p .rec; cmp -s lib/x .rec/x || { cp lib/x dist/m; cp lib/x .rec/x; }'
+    await start(
+      [
+        step(
+          'js',
+          'mkdir -p dist; cp lib/* dist/',
+          "'lib/**'",
+          "dependsOn: ['css'], cache: true",
+        ).replace("'dist/**'], clean: false", "'dist/?']"),
+        step('css', 'mkdir -p dist; echo c > dist/a.css', '', 'cache: true').replace(
+          "'dist/**'], clean: false",
+          "'dist/*.css']",
+        ),
+        step('min', once, "'lib/**'", "dependsOn: ['js', 'css'], cache: false").replace(
+          "'dist/**'",
+          "'dist/**', '.rec/**'",
+        ),
+      ].join(', '),
+    )
+    await build('min')
+    await rm(path.join(root, '.vx/cache'), { recursive: true })
+    await build('min')
+    expect(dist()).toEqual(['a.css', 'm', 'x', 'y'])
+  },
+  TIMEOUT,
+)
+
+it.each([true, false])(
+  'the first build of a clone, stopped once the types were recorded, costs none (the bundler cached: %p)',
+  async (cached) => {
+    const held = '[ ! -e hold ] || { touch gen; while [ -e hold ]; do sleep 0.02; done; }'
+    await start(
+      [
+        step('js', 'mkdir -p dist; cp lib/* dist/', "'lib/**'", `cache: ${cached}`).replace(
+          "'dist/**'], clean: false",
+          "'dist/?']",
+        ),
+        step('types', `${INCREMENTAL}; ${held}`, "'lib/**'", "dependsOn: ['js'], cache: false"),
+      ].join(', '),
+    )
+    expect((await vx(root, ['lock'])).code).toBe(0)
+    await touch('gen')
+    await killedIn('types', 'SIGINT')
+    await lib('x', 'x1')
+    for (const _ of [1, 2]) {
+      await build('types')
+      expect(dist()).toEqual(['x', 'x.d', 'y', 'y.d'])
+      expect(['x.d', 'y.d'].map(holds)).toEqual(['x1', 'y0'])
+    }
+  },
+  TIMEOUT,
+)
