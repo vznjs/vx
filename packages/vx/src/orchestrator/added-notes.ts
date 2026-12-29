@@ -16,8 +16,10 @@ import { lstatOrAbsent, outputMatcher, relPosix, xxh3hex } from '../util/index.j
 import { stampGrainMs } from '../memo/index.js'
 import { digestOf, identityOf } from './committed-notes.js'
 
+const notesIn = (root: string): string => path.join(root, '.vx', 'cache', 'kept')
+
 export const noteOf = (root: string, taskId: string): string =>
-  path.join(root, '.vx', 'cache', 'kept', xxh3hex(taskId))
+  path.join(notesIn(root), xxh3hex(taskId))
 
 /** By folder of notes: the names in it as a run took its turn, and what this process wrote since. */
 const listed = new Map<string, { names: Set<string>; runs: number }>()
@@ -27,7 +29,7 @@ const listed = new Map<string, { names: Set<string>; runs: number }>()
  * there costs no call: most are not. No other process writes one until the function returned is called.
  */
 export function listNotes(root: string): () => void {
-  const dir = path.dirname(noteOf(root, ''))
+  const dir = notesIn(root)
   let is = listed.get(dir)
   if (is === undefined) {
     let names: string[] = []
@@ -83,7 +85,7 @@ export interface AddedStat {
   readonly mtimeMs: number
 }
 
-const hollowOf = (root: string): string => path.join(root, '.vx', 'cache', 'kept', 'hollow')
+const hollowOf = (root: string): string => path.join(notesIn(root), 'hollow')
 
 /** The files a command here made empty or with a hole: a stop of the machine did not do it. */
 export function lastHollow(root: string): ReadonlySet<string> {
@@ -616,7 +618,7 @@ export function anyNote(run: object, root: string, kind: string): boolean {
   let left = kinds.get(run)
   if (left === undefined) {
     try {
-      left = new Set(readdirSync(path.join(root, '.vx', 'cache', 'kept')).map(path.extname))
+      left = new Set(readdirSync(notesIn(root)).map(path.extname))
     } catch {
       left = new Set()
     }
