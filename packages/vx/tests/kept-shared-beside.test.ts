@@ -619,3 +619,41 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a page whose making moves from a copy step to an uncached compiler stays',
+  async () => {
+    const task = (name: string, command: string, more: string): string =>
+      `${name}: { exec: { command: '${command}' }, inputs: { files: ['lib/**'] },
+         outputs: { files: ['dist/**'], clean: false }, ${more} }`
+    const steps = (copied: string, compiled: string): string =>
+      [
+        task(
+          'copy',
+          `mkdir -p dist; for f in ${copied}; do cp lib/$f dist/$f.d; done`,
+          'cache: true',
+        ),
+        task('js', 'for f in lib/*; do cp $f dist/; done', "dependsOn: ['copy'], cache: true"),
+        // Its record says what it wrote: a page that goes later is not written again.
+        task(
+          'types',
+          `for f in ${compiled}; do grep -qx "$f $(cat lib/$f)" dist/info 2>/dev/null || { cp lib/$f dist/$f.d; echo "$f $(cat lib/$f)" >> dist/info; }; done`,
+          "dependsOn: ['js'], cache: false",
+        ),
+      ].join(', ')
+    const all = ['info', 'x', 'x.d', 'y', 'y.d', 'z', 'z.d']
+    await start(steps('x y', 'z'))
+    await lib('z', 'z0')
+    await build('types')
+    expect(dist()).toEqual(all)
+    await change(steps('y', 'x z'))
+    await build('types')
+    expect(dist()).toEqual(all)
+    await build('types')
+    expect(dist()).toEqual(all)
+    await lib('z', 'z1')
+    await build('types')
+    expect(dist()).toEqual(all)
+  },
+  TIMEOUT,
+)

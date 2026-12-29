@@ -146,6 +146,7 @@ import {
   noteStamped,
   noteLaid,
   noteWork,
+  gaveAway,
   olderTill,
   writtenIn,
   lastMade,
@@ -1086,6 +1087,15 @@ export class OutputGuard {
     return false
   }
 
+  /** The pages an uncached step that keeps its outputs makes now, and this task did (`gaveAway`). */
+  private given(): (abs: string) => boolean {
+    const { node, run } = this.args
+    const gave = (run.overlapping?.get(node.id) ?? [])
+      .filter((a) => a.config.cache !== true && keepsOutputs(a, run.cleanOutputs))
+      .map((a) => gaveAway(run, node, a))
+    return (f) => gave.some((to) => to(f))
+  }
+
   /**
    * The pages a dependant that keeps its outputs made here, where its tool's
    * record is one no clean takes (`strayRecord`): it names them still.
@@ -1123,14 +1133,17 @@ export class OutputGuard {
       const pre = attempt > 1 ? preRunOf(this.args, node.id) : undefined
       const steps = run.overlapping?.get(node.id) ?? []
       const renamed = await Promise.all(steps.map((a) => renamedBy(this.args, a)))
+      // One this task made till now and that step makes since: an entry of this one names it still.
+      const given = this.given()
       return {
         named: () => false,
         // One a failed attempt wrote into goes with that attempt's work.
         page: (f) =>
-          (beside(f) || renamed.some((is) => is(f))) &&
-          !own(f) &&
-          made?.has(f) !== true &&
-          (left?.has(f) !== true || doubted.has(f)) &&
+          (given(f) ||
+            ((beside(f) || renamed.some((is) => is(f))) &&
+              !own(f) &&
+              made?.has(f) !== true &&
+              (left?.has(f) !== true || doubted.has(f)))) &&
           (pre === undefined || liesAs(f, pre.get(f))),
         uncached: true,
       }
@@ -1185,8 +1198,9 @@ export class OutputGuard {
       doubted = new Set([...doubted, ...either])
       noteDoubted(args, [...doubted])
     }
-    for (const f of doubted.size === 0 ? [] : all) {
-      const st = doubted.has(f) ? heldStat(f) : undefined
+    const given = doubted.size === 0 ? undefined : this.given()
+    for (const f of given === undefined ? [] : all) {
+      const st = doubted.has(f) && given?.(f) !== true ? heldStat(f) : undefined
       if (st !== undefined) this.lain.set(f, identityOf(st))
     }
     this.doubts = this.lain.size > 0

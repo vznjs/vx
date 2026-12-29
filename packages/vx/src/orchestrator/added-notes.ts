@@ -1066,6 +1066,30 @@ export function mayHaveMoved(
   return (abs) => files.has(abs) && writtenIn(run, abs) === undefined
 }
 
+/**
+ * Which pages `node` wrote only while it did other work than now, and `to` since: the making moved
+ * to that one, though an entry of `node` names them still.
+ */
+export function gaveAway(
+  run: { readonly workspaceRoot: string },
+  node: TaskNode,
+  to: TaskNode,
+): (abs: string) => boolean {
+  const root = run.workspaceRoot
+  const mine = readWorks(root, node.id)?.[0]
+  const theirs = readWorks(root, to.id)?.[0]
+  if (mine === undefined || theirs === undefined) return () => false
+  const now = doneBy(run, node, new Set(mine.sources))
+  const under = (was: Works): Map<string, string | undefined> =>
+    new Map(was.made.flatMap((row) => row.files.map((r) => [r, row.work[node.id]] as const)))
+  const [then, since] = [under(mine), under(theirs)]
+  return (abs) => {
+    const rel = path.relative(root, abs)
+    if (!then.has(rel) || !since.has(rel)) return false
+    return then.get(rel) !== now && then.get(rel) !== since.get(rel)
+  }
+}
+
 /** Whether `maker`'s note says it wrote a page itself: undefined where it cannot tell. */
 export function wroteLast(
   run: { readonly workspaceRoot: string },
