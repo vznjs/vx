@@ -7,6 +7,7 @@ import { expect, it } from 'bun:test'
 import { build, change, start } from './helpers/joined-steps.js'
 import { app, dist, holds, removeEach, root, src, TIMEOUT } from './helpers/kept-shared-dist.js'
 import { killedIn, lib, step } from './helpers/recorded-steps.js'
+import { vx } from './helpers/vx.js'
 
 removeEach()
 
@@ -620,40 +621,90 @@ it(
   TIMEOUT,
 )
 
-it(
-  'a page whose making moves from a copy step to an uncached compiler stays',
-  async () => {
-    const task = (name: string, command: string, more: string): string =>
-      `${name}: { exec: { command: '${command}' }, inputs: { files: ['lib/**'] },
-         outputs: { files: ['dist/**'], clean: false }, ${more} }`
-    const steps = (copied: string, compiled: string): string =>
-      [
-        task(
-          'copy',
-          `mkdir -p dist; for f in ${copied}; do cp lib/$f dist/$f.d; done`,
-          'cache: true',
-        ),
-        task('js', 'for f in lib/*; do cp $f dist/; done', "dependsOn: ['copy'], cache: true"),
+it.each([
+  ['the first step', false],
+  // `dist` came from the cache before.
+  ['a step in the middle', true],
+])(
+  'a page whose making moves to an uncached compiler stays, copied till then by %s',
+  async (_, middle) => {
+    const names = middle ? ['js', 'copy', 'types'] : ['copy', 'js', 'types']
+    const task = (name: string, cached: boolean): string => {
+      const above = names[names.indexOf(name) - 1]
+      return `${name}: { exec: { command: 'sh ${name}.sh' }, inputs: { files: ['lib/**', '${name}.sh'] },
+         outputs: { files: ['dist/**'], clean: false }, cache: ${cached},
+         ${above === undefined ? '' : `dependsOn: ['${above}']`} }`
+    }
+    const scripts = async (copied: string, compiled: string): Promise<void> => {
+      const by = {
+        copy: `mkdir -p dist; for f in ${copied}; do cp lib/$f.d dist/; done`,
+        js: 'mkdir -p dist; cp lib/z dist/z.js',
         // Its record says what it wrote: a page that goes later is not written again.
-        task(
-          'types',
-          `for f in ${compiled}; do grep -qx "$f $(cat lib/$f)" dist/info 2>/dev/null || { cp lib/$f dist/$f.d; echo "$f $(cat lib/$f)" >> dist/info; }; done`,
-          "dependsOn: ['js'], cache: false",
-        ),
-      ].join(', ')
-    const all = ['info', 'x', 'x.d', 'y', 'y.d', 'z', 'z.d']
-    await start(steps('x y', 'z'))
-    await lib('z', 'z0')
-    await build('types')
-    expect(dist()).toEqual(all)
-    await change(steps('y', 'x z'))
-    await build('types')
-    expect(dist()).toEqual(all)
-    await build('types')
-    expect(dist()).toEqual(all)
+        types: `for f in ${compiled}; do grep -qx "$f $(cat lib/$f)" dist/info 2>/dev/null || { cp lib/$f dist/$f.d; echo "$f $(cat lib/$f)" >> dist/info; }; done`,
+      }
+      for (const [name, text] of Object.entries(by))
+        await writeFile(path.join(app, `${name}.sh`), text)
+    }
+    const use = `use: { exec: { command: 'mkdir -p out; ls dist > out/list' }, inputs: { files: [] },
+         outputs: { files: ['out/**'] }, cache: true, dependsOn: ['types'] }`
+    await start([...names.map((n) => task(n, n !== 'types')), use].join(', '))
+    const all = async (): Promise<void> => {
+      const r = await vx(root, ['run', 'use', '--all'])
+      expect(r.code, r.text).toBe(0)
+      expect(dist()).toEqual(['info', 'x.d', 'y.d', 'z.d', 'z.js'])
+    }
+    await scripts('x y', 'z')
+    for (const f of ['x', 'y']) await rm(path.join(app, 'lib', f), { force: true })
+    for (const f of ['x.d', 'y.d', 'z']) await lib(f, 'same')
+    await all()
+    if (middle) {
+      await rm(path.join(app, 'dist'), { recursive: true })
+      await all()
+    }
+    await scripts('y', 'x z')
+    await rm(path.join(app, 'lib', 'x.d'))
+    await lib('x', 'same')
+    await all()
+    await all()
     await lib('z', 'z1')
-    await build('types')
+    await all()
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page whose making moves up from one uncached compiler to another stays',
+  async () => {
+    const task = (name: string, more: string): string =>
+      `${name}: { exec: { command: 'sh ${name}.sh' }, inputs: { files: ['lib/**', '*.sh'] },
+         outputs: { files: ['dist/**'], clean: false }, ${more} }`
+    // Each writes only what its record does not tell of.
+    const compiles = (name: string, files: string): Promise<void> =>
+      writeFile(
+        path.join(app, `${name}.sh`),
+        `for f in ${files}; do grep -qx "$f $(cat lib/$f)" dist/${name} 2>/dev/null || { cp lib/$f dist/$f.d; echo "$f $(cat lib/$f)" >> dist/${name}; }; done`,
+      )
+    await start(
+      [
+        task('js', 'cache: true'),
+        task('one', "dependsOn: ['js'], cache: false"),
+        task('two', "dependsOn: ['one'], cache: false"),
+      ].join(', '),
+    )
+    await writeFile(path.join(app, 'js.sh'), 'mkdir -p dist; cp lib/z dist/')
+    await lib('z', 'z0')
+    await compiles('one', 'z')
+    await compiles('two', 'x y')
+    await build('two')
+    const all = ['one', 'two', 'x.d', 'y.d', 'z', 'z.d']
     expect(dist()).toEqual(all)
+    await compiles('one', 'z x')
+    await compiles('two', 'y')
+    await build('two')
+    for (let i = 0; i < 2; i++) {
+      await build('two')
+      expect(dist()).toEqual(all)
+    }
   },
   TIMEOUT,
 )

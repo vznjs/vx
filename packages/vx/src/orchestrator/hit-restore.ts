@@ -120,6 +120,7 @@ import {
   mayHaveMoved,
   wroteLast,
   ranAlone,
+  gaveAway,
   noteOlder,
   olderTill,
   noteWork,
@@ -1465,8 +1466,15 @@ export function keptBeside(args: ExecuteArgs): ((abs: string) => boolean) | unde
   // A step after it may only have written into the page (a banner): its entry names that one too.
   const before = (t: TaskNode): boolean => !steps.some((a) => t.addsToOutputsOf?.includes(a.id))
   let named: ReadonlySet<string> | undefined
+  // One another step made till now, whose entry names it still.
+  let gave: ((abs: string) => boolean)[] | undefined
+  const given = (abs: string): boolean =>
+    (gave ??= cachedBeside(args).flatMap((t) => steps.map((a) => gaveAway(args.run, t, a)))).some(
+      (to) => to(abs),
+    )
   return (abs) =>
     notes.some((n) => n.has(abs)) ||
+    given(abs) ||
     (unnoted.some((names) => names(abs)) &&
       !(named ??= inEntries(args, cachedBeside(args).filter(before))).has(abs))
 }
