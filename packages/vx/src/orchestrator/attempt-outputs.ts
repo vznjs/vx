@@ -3212,16 +3212,20 @@ export class OutputGuard {
     const asked = upstreamOwns(args)
     if (asked === undefined) return
     // Asked of each page several times, and nothing is written till they are cleared.
-    const answers = new Map<string, boolean>()
-    const upstreams = (f: string): boolean => {
-      let is = answers.get(f)
-      if (is === undefined) answers.set(f, (is = asked(f)))
-      return is
+    const once = (ask: (f: string) => boolean): ((f: string) => boolean) => {
+      const answers = new Map<string, boolean>()
+      return (f) => {
+        let is = answers.get(f)
+        if (is === undefined) answers.set(f, (is = ask(f)))
+        return is
+      }
     }
+    const upstreams = once(asked)
     // The globs of one that ran name this task's files too: those lie as an
     // entry of this task left them.
-    const mine = entriesHold(args, node)
-    const unsure = upstreamUnsure(args)
+    const mine = once(entriesHold(args, node))
+    const doubts = upstreamUnsure(args)
+    const unsure = doubts && once((f) => doubts(f))
     // Also one a dependant wrote again since: its row there lies no longer.
     const named = entriesHold(args, node, false)
     const above = notUpstreams(args)
@@ -3269,7 +3273,7 @@ export class OutputGuard {
     // One this task noted as its own, written since (a dependant's stamp), but by none above.
     const below = (run.overlapping?.get(node.id) ?? [])
       .filter((a) => a.config.cache === true)
-      .map((a) => entriesHold(args, a))
+      .map((a) => once(entriesHold(args, a)))
     const stamped = (f: string): boolean =>
       mayGo && noted.has(f) && (unsure?.(f) === true || below.some((left) => left(f)))
     // Nobody knows who made it: gone, it may be lost, and with it kept no entry is made.

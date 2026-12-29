@@ -882,9 +882,24 @@ describe.skipIf(strace === null)('what vx asks the kernel once', () => {
     TIMEOUT,
   )
 
-  it(
-    'a page of a folder an uncached step fills and a cached one stamps: an edit elsewhere looks at it few times',
-    async () => {
+  // The first took 33, the other 34.
+  it.each([
+    ['fills', '', 'js', 'b', 19],
+    [
+      'fills, one renames',
+      `mv: ${JSON.stringify({
+        exec: { command: 'for f in dist/?; do [ ! -e $f ] || mv $f $f.m; done' },
+        inputs: { files: ['src/**'] },
+        outputs: { files: ['dist/**'] },
+        dependsOn: ['js'],
+      })},`,
+      'mv',
+      'b.m',
+      28,
+    ],
+  ])(
+    'a page of a folder an uncached step %s and a cached one stamps: an edit elsewhere looks at it few times',
+    async (_, between, before, page, most) => {
       const root = await makeWorkspace({ dir, prefix: 'stamped-dist-', workspaceFile: false })
       await writeFile(
         path.join(root, '.vx/workspace.mjs'),
@@ -897,8 +912,8 @@ describe.skipIf(strace === null)('what vx asks the kernel once', () => {
       const stamp = 'for f in dist/*; do grep -q banner $f || echo banner >> $f; done'
       const proj = await addProject(root, 'p', {
         config: `export default { tasks: {
-          js: ${step(compile, 'cache: false')},
-          ban: ${step(stamp, "dependsOn: ['js'], cache: true")},
+          js: ${step(compile, 'cache: false')}, ${between}
+          ban: ${step(stamp, `dependsOn: ['${before}'], cache: true`)},
         } }\n`,
         files: { 'src/a': 'a\n', 'src/b': 'b\n' },
       })
@@ -914,10 +929,10 @@ describe.skipIf(strace === null)('what vx asks the kernel once', () => {
       await writeFile(path.join(proj, 'src/a'), 'a1\n')
       await trace(dir, script)
       await writeFile(path.join(proj, 'src/a'), 'a2\n')
-      const calls = on(await trace(dir, script), path.join(proj, 'dist/b'))
-      expect(await readFile(path.join(proj, 'dist/b'), 'utf8')).toBe('b\nbanner\n')
-      // It took 33, and two reads of the bytes, which its size or its date tells of. The save's one stays.
-      expect(calls.filter((c) => c === 'lstat').length).toBeLessThanOrEqual(19)
+      const calls = on(await trace(dir, script), path.join(proj, 'dist', page))
+      expect(await readFile(path.join(proj, 'dist', page), 'utf8')).toBe('b\nbanner\n')
+      // Two reads of the bytes went: its size or its date tells. The save's one stays.
+      expect(calls.filter((c) => c === 'lstat').length).toBeLessThanOrEqual(most)
       expect(calls.filter((c) => c === 'openat').length).toBeLessThanOrEqual(1)
     },
     TIMEOUT,
