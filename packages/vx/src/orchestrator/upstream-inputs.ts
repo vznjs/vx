@@ -1528,19 +1528,41 @@ export class KeyedTasks {
     return this.dependants
   }
 
-  /** Whether a cached task needs `id` and not `than`, which adds to its outputs: it may run beside that one. */
+  /**
+   * Whether a cached task needs `id`, through others too, and not `than`, which adds to its
+   * outputs: it may run beside that one. The steps between the two run before `than`.
+   */
   neededWithout(id: string, than: string): boolean {
-    const under = new Set(this.nodes.get(than)?.deps)
-    for (const d of under) for (const u of this.nodes.get(d)?.deps ?? []) under.add(u)
-    const stack = [...(this.dependantsOf.get(id) ?? [])]
-    for (const by of stack) {
+    if (!this.underCached.has(id)) return false
+    const later = this.nodes.get(than)
+    const under = new Set(later?.deps)
+    // Its own project's alone: the whole graph below each step grew with the square of the packages.
+    for (const d of under) {
+      const node = this.nodes.get(d)
+      if (node?.projectDir === later?.projectDir) for (const u of node?.deps ?? []) under.add(u)
+    }
+    const seen = new Set(this.dependantsOf.get(id))
+    for (const by of seen) {
       const node = this.nodes.get(by)
-      if (node === undefined || by === than || under.has(by) || node.deps.includes(than)) continue
-      if (node.config.cache === true) return true
-      if (node.config.exec === undefined) stack.push(...(this.dependantsOf.get(by) ?? []))
+      if (node === undefined || by === than || node.deps.includes(than)) continue
+      if (node.config.cache === true && !under.has(by)) return true
+      if (this.underCached.has(by)) for (const up of this.dependantsOf.get(by) ?? []) seen.add(up)
     }
     return false
   }
+
+  /** The tasks some cached task needs, transitively: found once, for `neededWithout` asks per step. */
+  private get underCached(): ReadonlySet<string> {
+    if (this.needed === undefined) {
+      this.needed = new Set()
+      for (const node of this.nodes.values())
+        if (node.config.cache === true) for (const d of node.deps) this.needed.add(d)
+      for (const id of this.needed)
+        for (const d of this.nodes.get(id)?.deps ?? []) this.needed.add(d)
+    }
+    return this.needed
+  }
+  private needed: Set<string> | undefined
 
   /** Every task that depends on `id`, transitively. */
   private above(id: string): ReadonlySet<string> {

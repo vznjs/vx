@@ -1758,6 +1758,12 @@ its tool may write only what changed. For good out of the config, they go with
 the outputs: delete those once. They also go when a new uncached task fills the
 folder, or this one runs another command: it may do that work now.
 
+A page a cached `clean: false` task found and did not write is left out of its
+entry only if another task made it: vx notes which task last wrote each page of
+a shared folder. If none did, or both tasks' commands (or the scripts they name)
+have changed since, the page may be this task's by now: the run is not saved
+until a task writes it again or the folder is deleted.
+
 When one cached `clean: false` task is split into two, pages the old command
 made may belong to either. vx saves nothing over them and says so: delete the
 outputs once, and each task has its own from then on.
