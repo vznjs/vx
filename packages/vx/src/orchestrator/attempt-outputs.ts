@@ -3212,6 +3212,15 @@ export class OutputGuard {
       const beside = (w.addsToOutputsOf ?? [])
         .filter((id) => !under.has(id) && !adders.some((a) => a.id === id))
         .flatMap((id) => run.laterWriters!.anywhere(id) ?? [])
+      // What one beside declares and neither this task nor one above it does is that one's to
+      // clear, whether it keeps its outputs or not: it may write there right now.
+      const theirs = beside.map((a) => globsHold(a.projectDir, run.workspaceRoot, a.config.outputs))
+      const inLine =
+        theirs.length === 0
+          ? []
+          : [node, ...[...under].flatMap((id) => run.laterWriters!.node(id) ?? [])].map((a) =>
+              globsHold(a.projectDir, run.workspaceRoot, a.config.outputs),
+            )
       const between = [...adders, ...beside]
         .filter(
           (a) =>
@@ -3225,6 +3234,7 @@ export class OutputGuard {
       const stays = (abs: string): boolean =>
         fromAbove(abs) ||
         renamed(abs) ||
+        (theirs.some((names) => names(abs)) && !inLine.some((names) => names(abs))) ||
         between.some((holds) => holds(abs)) ||
         (outside.includes(w) && nextCommit!(w.projectDir, abs))
       const left = ownLeftovers(

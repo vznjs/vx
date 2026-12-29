@@ -1,9 +1,10 @@
 // Steps side by side in one `dist`, each with a folder of its own, and a last one over all of it.
 import { readdirSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { build, start } from './helpers/joined-steps.js'
-import { app, holds, removeEach, TIMEOUT } from './helpers/kept-shared-dist.js'
+import { app, holds, removeEach, src, TIMEOUT } from './helpers/kept-shared-dist.js'
 import { lib } from './helpers/recorded-steps.js'
 
 removeEach()
@@ -63,6 +64,53 @@ it.each([
     expect(here()).toEqual(pages('x', 'y'))
     for (const f of here()) expect(holds(f)).toContain('ban')
     expect(holds('esm/x')).toContain('x1')
+  },
+  TIMEOUT,
+)
+
+// It clears its own, and may be writing them as the other step starts: with each page and the
+// folder removed under it, the build failed now and then.
+it(
+  'a step after one of two compilers side by side leaves alone what the other clears itself',
+  async () => {
+    await start(`
+      cjs: { cache: true, inputs: { files: ['lib/**'] }, outputs: { files: ['dist/cjs/**'] },
+        exec: { command: 'mkdir -p dist/cjs; cp lib/* dist/cjs/' } },
+      esm: { inputs: { files: ['lib/**'] }, outputs: { files: ['dist/esm/**'] },
+        exec: { command: 'mkdir -p dist/esm; cp lib/* dist/esm/' } },
+      pkg: { dependsOn: ['cjs'], inputs: { files: [] }, outputs: { files: ['dist/cjs/**'], clean: false },
+        exec: { command: 'echo {} > dist/cjs/package.json' } },
+      ban: { cache: true, dependsOn: ['esm', 'pkg'], inputs: { files: [] }, outputs: { files: ['dist/**'] },
+        exec: { command: 'for f in dist/esm/?; do echo ban >> $f; cp $f $f.gz; done' } }`)
+    const esm = (): string[] => readdirSync(path.join(app, 'dist/esm')).sort()
+    await build('ban')
+    expect(esm()).toEqual(['x', 'x.gz', 'y', 'y.gz'])
+    await build('pkg')
+    expect(esm()).toEqual(['x', 'x.gz', 'y', 'y.gz'])
+    await rm(path.join(app, 'lib/y'))
+    await build('ban')
+    expect(esm()).toEqual(['x', 'x.gz'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a step of the line still finds nothing there that a step after it left',
+  async () => {
+    await start(`
+      cjs: { inputs: { files: ['lib/**'] }, outputs: { files: ['dist/**'], clean: false },
+        exec: { command: 'mkdir -p dist; for f in x y; do [ -e dist/$f ] || cp lib/$f dist/; done' } },
+      list: { cache: true, dependsOn: ['cjs'], inputs: { files: ['src/**'] }, outputs: { files: ['dist/list'] },
+        exec: { command: 'ls dist > .l; mv .l dist/list' } },
+      gz: { cache: true, dependsOn: ['list'], inputs: { files: [] }, outputs: { files: ['dist/*.gz'] },
+        exec: { command: 'for f in x y; do cp dist/$f dist/$f.gz; done' } },
+      ban: { cache: true, dependsOn: ['gz'], inputs: { files: [] }, outputs: { files: ['dist/**'] },
+        exec: { command: 'for f in dist/*; do echo ban >> $f; done; cp dist/x dist/all.gz' } }`)
+    await build('ban')
+    expect(holds('list')).toBe('x\ny\nban')
+    await src('one', 'b1')
+    await build('ban')
+    expect(holds('list')).toBe('x\ny\nban')
   },
   TIMEOUT,
 )

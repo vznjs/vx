@@ -6,8 +6,9 @@
 
 import * as fs from 'node:fs'
 import { rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, expect, it, spyOn } from 'bun:test'
+import { afterAll, afterEach, beforeEach, expect, it, spyOn } from 'bun:test'
 import { GitFilesCache } from '../src/cache/git-inputs.js'
 import {
   measureFsClockLag,
@@ -57,6 +58,8 @@ afterEach(() => {
   for (const s of spies) s.mockRestore()
   rmSync(root, { recursive: true, force: true })
 })
+// The offset is the process's: the next file of the shard dated its files 3 s early.
+afterAll(() => measureFsClockLag(tmpdir()))
 
 const build = async (): Promise<(string | undefined)[]> => {
   const r = await run({ cwd: root, tasks: ['build'], cacheDir, log: silent, handleSignals: false })
