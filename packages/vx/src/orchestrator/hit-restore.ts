@@ -2344,7 +2344,7 @@ export function madeBy(args: ExecuteArgs): (abs: string) => 'other' | 'own' | 'n
       moved: mayHaveMoved(run, t, node),
     })),
   })
-  let olderMs: number | undefined
+  let older: boolean | undefined
   let notes: ReturnType<typeof read> | undefined
   return (abs) => {
     const by = writtenIn(run, abs)
@@ -2355,9 +2355,10 @@ export function madeBy(args: ExecuteArgs): (abs: string) => 'other' | 'own' | 'n
     if (makers.length > 0) return makers.some((t) => t.moved(abs)) ? 'none' : 'other'
     if (own(abs) === true) return 'own'
     if (!others.some((t) => t.wrote(abs) === undefined)) return 'none'
-    // Of a vx that kept no notes: which of them made it, only its next writing tells.
-    olderMs ??= Math.max(...[node, ...sharers(args)].map((t) => olderTill(run.workspaceRoot, t.id)))
-    return (heldStat(abs)?.ctimeMs ?? olderMs) < olderMs ? 'none' : undefined
+    // One a vx without notes left, perhaps: which step made it, only its next writing tells. Its
+    // date does not: a `chmod` or a copy moves that.
+    older ??= [node, ...sharers(args)].some((t) => olderTill(run.workspaceRoot, t.id) > 0)
+    return older ? 'none' : undefined
   }
 }
 

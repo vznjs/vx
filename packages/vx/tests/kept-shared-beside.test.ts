@@ -1,11 +1,11 @@
 // Steps side by side in one `dist`, each with a folder of its own, and a last one over all of it.
 import { Database } from 'bun:sqlite'
-import { readdirSync, readFileSync } from 'node:fs'
+import { chmodSync, readdirSync, readFileSync } from 'node:fs'
 import { rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { build, change, start } from './helpers/joined-steps.js'
-import { app, holds, removeEach, root, src, TIMEOUT } from './helpers/kept-shared-dist.js'
+import { app, dist, holds, removeEach, root, src, TIMEOUT } from './helpers/kept-shared-dist.js'
 import { killedIn, lib, step } from './helpers/recorded-steps.js'
 
 removeEach()
@@ -559,9 +559,13 @@ it(
   TIMEOUT,
 )
 
-it(
-  'a step that leaves pages from before the notes alone is not saved without them',
-  async () => {
+it.each([
+  ['', () => {}],
+  // Their change time is new then, as in a `dist` a CI job unpacks.
+  [', their modes changed since', (f: string) => chmodSync(f, 0o600)],
+])(
+  'a step that leaves pages from before the notes alone is not saved without them%s',
+  async (_, change) => {
     const types = step(
       'types',
       'mkdir -p dist; [ -e dist/info ] || echo i > dist/info; cmp -s lib/x dist/x.d || cp lib/x dist/x.d',
@@ -574,6 +578,7 @@ it(
     await withoutNotes('v61')
     // No hit: another vx has other keys.
     await build('js', '--force')
+    for (const f of dist()) change(path.join(app, 'dist', f))
     await lib('x', 'x1')
     expect(await build('js')).toContain('not saved')
     await rm(path.join(app, 'dist'), { recursive: true })
