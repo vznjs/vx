@@ -630,6 +630,18 @@ function moveNotes(root: string, from: string, to: string): void {
   }
 }
 
+const compilesOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.compiles`
+
+/** Whether the task of this command was last seen to make its pages of its own inputs (`compiles`). */
+export const lastCompiled = (root: string, taskId: string, command: string): boolean =>
+  readAlone(compilesOf(root, taskId)) === xxh3hex(command)
+
+export function noteCompiles(root: string, taskId: string, command: string, is: boolean): void {
+  if (is === lastCompiled(root, taskId, command)) return
+  if (is) writeNote(compilesOf(root, taskId), [xxh3hex(command)])
+  else dropNote(compilesOf(root, taskId))
+}
+
 /** Whose command did till now; asked once: what is noted from then on tells more. */
 export function wasAlone(
   root: string,
@@ -763,6 +775,8 @@ const sourcesOf = (root: string, taskId: string): string => `${noteOf(root, task
 interface Sources {
   /** A hash of each input file's name. */
   readonly files: readonly string[]
+  /** What each is called, up to the first dot. */
+  readonly names?: readonly string[]
   /** Workspace-relative: the pages it did not write again since one of its sources went. */
   readonly old: readonly string[]
 }
@@ -780,6 +794,11 @@ export function lastOldPages(root: string, taskId: string): ReadonlySet<string> 
   return new Set(readSources(root, taskId)?.old.map((r) => path.join(root, r)))
 }
 
+/** What the files an uncached task read in its last run are called, up to the first dot. */
+export function lastSources(root: string, taskId: string): ReadonlySet<string> {
+  return new Set(readSources(root, taskId)?.names)
+}
+
 /** After a run of one over `files`; `rested`: the pages its command left as they lay. */
 export function noteSources(
   root: string,
@@ -794,6 +813,8 @@ export function noteSources(
   const rels = lie.map((f) => path.relative(root, f))
   const before = new Set(was?.old)
   const old = gone ? rels : rels.filter((r) => before.has(r))
-  if (!gone && was?.files.length === now.size && old.length === was.old.length) return
-  writeNote(sourcesOf(root, taskId), [JSON.stringify({ files: [...now], old })])
+  const known = was?.names !== undefined && was.files.length === now.size
+  if (!gone && known && old.length === was.old.length) return
+  const names = [...new Set(files.map((f) => path.basename(f).split('.')[0]!))]
+  writeNote(sourcesOf(root, taskId), [JSON.stringify({ files: [...now], names, old })])
 }

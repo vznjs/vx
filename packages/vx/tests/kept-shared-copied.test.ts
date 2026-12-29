@@ -1,7 +1,7 @@
 // A cached step of a shared `dist` copies, joins or renames pages an incremental tool does not write
 // again: what follows is saved after an edit, and what holds several pages goes with no single one.
 import { readFileSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { rename as move, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { build, start } from './helpers/joined-steps.js'
@@ -139,6 +139,8 @@ it(
 
 const cached = (name: string, command: string, files: string, after: string): string =>
   step(name, command, files, `dependsOn: [${after}], cache: true`).replace(', clean: false', '')
+const keeps = (name: string, command: string, files: string, after: string): string =>
+  step(name, command, files, `dependsOn: [${after}], cache: true`)
 const plain = (name: string, command: string, files: string, after: string): string =>
   step(name, command, files, `dependsOn: [${after}], cache: false`)
 
@@ -214,6 +216,106 @@ it.each([
     await rm(path.join(app, 'lib/x'))
     await build('split')
     expect(dist()).toEqual([shared, each.startsWith('mv') ? 'y.m' : 'y-1a2b'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a cached step between types and a compiler is saved after two edits, with a banner behind',
+  async () => {
+    await start(
+      [
+        plain('types', `mkdir -p dist; ${TYPES}`, "'lib/**'", ''),
+        cached('one', 'cp src/one dist/one', "'src/one'", "'types'"),
+        plain('js', BY('.r/'), "'lib/**'", "'one'"),
+        plain('ban', 'for f in dist/?; do grep -q ban $f || echo ban >> $f; done', '', "'js'"),
+        `last: { dependsOn: ['ban'], cache: true, inputs: { files: [] },
+           exec: { command: 'mkdir -p out; cat dist/* > out/all' }, outputs: { files: ['out/**'] } }`,
+      ].join(', '),
+    )
+    await build('last')
+    for (const text of ['y1', 'y2']) {
+      await build('last')
+      await lib('y', text)
+      await build('last')
+    }
+    expect(await build('last')).toContain('up-to-date')
+    expect(dist()).toEqual(['one', 'x', 'x.d', 'y', 'y.d'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'two cached steps in front of a compiler are saved after an edit that changes both their keys',
+  async () => {
+    const both = "'src/one', 'src/two'"
+    await start(
+      [
+        keeps('one', 'mkdir -p dist; cp src/one dist/one', both, ''),
+        keeps('two', 'cp src/two dist/two', both, "'one'"),
+        plain('js', BY('.r/'), "'lib/**'", "'two'"),
+        keeps('min', 'for f in dist/?; do grep -q min $f || echo min >> $f; done', '', "'js'"),
+        plain('ban', 'for f in dist/?; do grep -q ban $f || echo ban >> $f; done', '', "'min'"),
+        `last: { dependsOn: ['ban'], cache: true, inputs: { files: [] },
+           exec: { command: 'mkdir -p out; cat dist/* > out/all' }, outputs: { files: ['out/**'] } }`,
+      ].join(', '),
+    )
+    for (let i = 0; i < 2; i++) await build('last')
+    await src('one', 'b')
+    await build('last')
+    expect(await build('last')).toContain('up-to-date')
+    expect(dist()).toEqual(['one', 'two', 'x', 'y'])
+  },
+  TIMEOUT,
+)
+
+it(
+  "a page that moved from a compiler to a cached step in front of it stays that one's",
+  async () => {
+    const copy = BY('.q/').replaceAll('lib/', 'src/').replace('dist .r', 'dist .q')
+    await start(
+      [
+        plain('types', `mkdir -p dist; ${TYPES}`, "'lib/**'", ''),
+        keeps('one', copy, "'src/**', 'any'", "'types'"),
+        plain('js', BY('.r/'), "'lib/**'", "'one'"),
+        plain('ban', 'for f in dist/?; do echo ban >> $f; done', '', "'js'"),
+        `last: { dependsOn: ['ban'], cache: true, inputs: { files: [] },
+           exec: { command: 'mkdir -p out; cat dist/* > out/all' }, outputs: { files: ['out/**'] } }`,
+      ].join(', '),
+    )
+    for (let i = 0; i < 2; i++) await build('last')
+    await move(path.join(app, 'lib/y'), path.join(app, 'src/y'))
+    await build('last')
+    await writeFile(path.join(app, 'any'), 'b')
+    await build('last')
+    const kept = dist()
+    for (const d of ['dist', '.r', '.rec']) await rm(path.join(app, d), { recursive: true })
+    await build('last')
+    expect(kept).toEqual(expect.arrayContaining(['one', 'two']))
+    expect(dist()).toEqual(expect.arrayContaining(['one', 'two']))
+  },
+  TIMEOUT,
+)
+
+it(
+  'behind types, JavaScript and a cached rename, a task is saved after a task in front changed',
+  async () => {
+    const steps = [
+      `up: { cache: true, exec: { command: 'cat any > up' }, inputs: { files: ['any'] },
+           outputs: { files: ['up'] } }`,
+      plain('types', `mkdir -p dist; ${TYPES}`, "'lib/**'", "'up'"),
+      plain('js', BY('.r/'), "'lib/**'", "'types'"),
+      cached('mv', 'for f in dist/?; do [ ! -e $f ] || mv $f $f.m; done', '', "'js'"),
+      `last: { dependsOn: ['mv'], cache: true, inputs: { files: [] },
+           exec: { command: 'mkdir -p out; cat dist/* > out/all' }, outputs: { files: ['out/**'] } }`,
+    ].join(', ')
+    await start(steps)
+    await writeFile(path.join(app, 'any'), 'a')
+    for (let i = 0; i < 2; i++) await build('last')
+    await writeFile(path.join(app, 'any'), 'b')
+    await build('last')
+    expect(await build('last')).toContain('up-to-date')
+    expect(dist()).toEqual(['x.d', 'x.m', 'y.d', 'y.m'])
   },
   TIMEOUT,
 )
