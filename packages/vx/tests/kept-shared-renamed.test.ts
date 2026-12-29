@@ -412,3 +412,29 @@ it(
   },
   TIMEOUT,
 )
+
+it.each([
+  ['copies', 'cp $f dist/old-${f#dist/}', ['old-x', 'old-y']],
+  ['one bundle', 'cat $f >> dist/all', ['all']],
+])(
+  '%s made of pages stay as the step that deleted those leaves the config',
+  async (_, make, made) => {
+    const cleans = (name: string, each: string, after: string): string =>
+      step(
+        name,
+        `for f in dist/?; do [ ! -e $f ] || ${each}; done; true`,
+        '',
+        `dependsOn: ['${after}'], cache: false`,
+      ).replace(', clean: false', '')
+    const steps = `${step('js', BY('.r/'), "'lib/**'", 'cache: false')}, ${cleans('mid', make, 'js')}`
+    await start(`${steps}, ${last('rm -f dist/?', 'mid')}`)
+    await build('last')
+    await build('last')
+    await change(steps)
+    for (let i = 0; i < 2; i++) {
+      await build('mid')
+      expect(dist()).toEqual(made)
+    }
+  },
+  TIMEOUT,
+)

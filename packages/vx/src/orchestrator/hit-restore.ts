@@ -3191,7 +3191,9 @@ export async function madeOfTaken(
   const pages = new Map<string, Set<string>>()
   /** What that task made of them, whatever its name: this one may have written into it since. */
   const theirs = new Set<string>()
-  for (const a of args.run.overlapping?.get(w.id) ?? [])
+  // Also one out of the config since: nobody makes again what it took.
+  const away = awayAdders(args, w.id).map((a) => ({ ...w, id: a.id, projectDir: a.projectDir }))
+  for (const a of [...(args.run.overlapping?.get(w.id) ?? []), ...away])
     for (const [f, { stays, to }] of await takenBy(args, a)) {
       if (stays) for (const made of to) theirs.add(made)
       const ends = pages.get(stemOf(f)) ?? new Set()
