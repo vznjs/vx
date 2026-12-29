@@ -385,7 +385,7 @@
   "kept-open-names.test.ts": 200,
   "kept-hits.test.ts": 1384,
   "kept-notes.test.ts": 1119,
-  "kept-shared-behind.test.ts": 6000,
+  "kept-shared-behind.test.ts": 9000,
   "kept-shared-beside.test.ts": 6000,
   "kept-shared-config.test.ts": 53000,
   "kept-shared-dist.test.ts": 52000,

@@ -1,10 +1,12 @@
 // An uncached step of `clean: false` behind a bundler of the default clean, in one `dist`: what each made stays,
 // after a stop too.
 import { readFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { build, start } from './helpers/joined-steps.js'
-import { app, dist, holds, removeEach, src, TIMEOUT } from './helpers/kept-shared-dist.js'
+import { app, dist, holds, removeEach, root, src, TIMEOUT } from './helpers/kept-shared-dist.js'
+import { vx } from './helpers/vx.js'
 import { killedIn, lib, step, touch, TYPES as INCREMENTAL } from './helpers/recorded-steps.js'
 
 removeEach()
@@ -103,6 +105,40 @@ it(
       await build('banner')
       expect(dist()).toEqual(['x', 'x.d', 'y', 'y.d'])
       expect(dist().map(holds)).toEqual([`${x}\nbanner`, x, 'y0\nbanner', 'y0'])
+    }
+  },
+  TIMEOUT,
+)
+
+it.each([
+  ['is put right', false, 'x2'],
+  ['is put right, the bundler cached', true, 'x2'],
+  ['is deleted, the bundler cached', true, undefined],
+])(
+  'a bundler that failed once its pages were written costs no types when the new source %s',
+  async (_, cached, fixed) => {
+    await start(
+      [
+        step(
+          'js',
+          'mkdir -p dist; cp lib/* dist/; ! grep -q bad dist/?',
+          "'lib/**'",
+          `cache: ${cached}`,
+        ).replace("'dist/**'], clean: false", "'dist/?']"),
+        step('types', INCREMENTAL, "'lib/**'", "dependsOn: ['js'], cache: false"),
+      ].join(', '),
+    )
+    await build('types')
+    await lib('z', 'bad')
+    // Red twice: what the first left is the bundler's in the second one too.
+    for (const _ of [1, 2]) expect((await vx(root, ['run', 'packages/app#types'])).code).toBe(1)
+    expect(dist()).toContain('z')
+    if (fixed === undefined) await rm(path.join(app, 'lib/z'))
+    else await lib('z', fixed)
+    const pages = ['x', 'x.d', 'y', 'y.d', ...(fixed === undefined ? [] : ['z', 'z.d'])]
+    for (const _ of [1, 2]) {
+      await build('types')
+      expect(dist()).toEqual(pages)
     }
   },
   TIMEOUT,
