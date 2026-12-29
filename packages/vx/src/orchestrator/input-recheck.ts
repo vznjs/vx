@@ -637,8 +637,14 @@ function leftByAbove({ node, run, upstream }: ExecuteArgs): (f: string, st: Stat
   const above = (node.addsToOutputsOf ?? []).flatMap((id) => {
     if (run.keyedTasks?.neededWithout(id, node.id) !== true) return []
     const up = run.laterWriters?.node(id)
-    const hash = upstream.find((o) => o.node.id === id)?.hash ?? keyedAs(run, id)
-    const rows = hash === undefined ? undefined : run.cache.memo.stampedRowsOf?.(hash)
+    const by = (run.closure?.of(upstream) ?? upstream).find((o) => o.node.id === id)
+    const hash = by?.hash ?? keyedAs(run, id)
+    if (hash === undefined) return []
+    const { memo } = run.cache
+    // A hit that found its files in place stamped none here: its entry says.
+    const rows =
+      memo.stampedRowsOf?.(hash) ??
+      (by?.hash === undefined ? undefined : readRows(run, memo, [by]).get(hash))
     if (up === undefined || rows === undefined) return []
     return [
       { rows, at: new Map(rows.map((r) => [outputPath(r, up.projectDir, run.workspaceRoot), r])) },

@@ -1,11 +1,11 @@
 // Steps side by side in one `dist`, each with a folder of its own, and a last one over all of it.
-import { readdirSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { readdirSync, readFileSync } from 'node:fs'
+import { rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { build, start } from './helpers/joined-steps.js'
 import { app, holds, removeEach, src, TIMEOUT } from './helpers/kept-shared-dist.js'
-import { lib, step } from './helpers/recorded-steps.js'
+import { killedIn, lib, step } from './helpers/recorded-steps.js'
 
 removeEach()
 
@@ -153,6 +153,43 @@ it.each([
       await rm(path.join(app, 'typed'), { force: true })
       expect(await build('all')).not.toContain('not saved')
     }
+  },
+  TIMEOUT,
+)
+
+it.each(['cache: false', 'cache: true'])(
+  'a task that needs the bundler alone is saved after Ctrl-C in the types behind it (types %s)',
+  async (cache) => {
+    await start(
+      [
+        step(
+          'js',
+          'mkdir -p dist; for f in lib/*; do cp $f dist/; done',
+          "'lib/**'",
+          'cache: true',
+        ).replace("'dist/**'], clean: false", "'dist/?']"),
+        step(
+          'types',
+          '[ ! -e hold ] || { touch gen; while [ -e hold ]; do sleep 0.02; done; }; for f in lib/*; do cp $f dist/$(basename $f).d; done; touch typed',
+          "'lib/**'",
+          `dependsOn: ['js'], ${cache}`,
+        ),
+        step(
+          'user',
+          'n=0; while [ ! -e typed ] && [ $n -lt 500 ]; do sleep 0.02; n=$((n+1)); done; sleep 0.4; cat dist/x > out',
+          '',
+          "dependsOn: ['js'], cache: true",
+        ).replace("'dist/**'], clean: false", "'out']"),
+        "all: { dependsOn: ['types', 'user'] }",
+      ].join(', '),
+    )
+    await build('all')
+    await lib('x', 'x1')
+    await writeFile(path.join(app, 'gen'), '')
+    await killedIn('all', 'SIGINT')
+    await rm(path.join(app, 'typed'), { force: true })
+    expect(await build('all')).not.toContain('not saved')
+    expect(readFileSync(path.join(app, 'out'), 'utf8')).toContain('x1')
   },
   TIMEOUT,
 )
