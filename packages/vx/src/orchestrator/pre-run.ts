@@ -43,6 +43,20 @@ export function keyMoved(run: object, taskId: string, hash: string | undefined):
   )
 }
 
+const keyed = new WeakMap<object, Map<string, string>>()
+
+/** The keys the tasks right above one have in this run, for `keyedAs`. */
+export function noteKeysAbove({ run, upstream }: ExecuteArgs): void {
+  let byTask = keyed.get(run)
+  if (byTask === undefined) keyed.set(run, (byTask = new Map()))
+  for (const { node, hash } of upstream) if (hash !== undefined) byTask.set(node.id, hash)
+}
+
+/** The key of a task in this run, as a task behind it was told. */
+export function keyedAs(run: object, taskId: string): string | undefined {
+  return keyed.get(run)?.get(taskId)
+}
+
 const over = new WeakMap<object, Map<string, ReadonlySet<string>>>()
 
 /** The pages of later tasks that a task wrote into in this run. */

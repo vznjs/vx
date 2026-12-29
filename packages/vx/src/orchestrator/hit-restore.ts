@@ -3140,12 +3140,32 @@ export async function sourcesAbove(
   for (const id of w.addsToOutputsOf ?? []) {
     const up = run.laterWriters?.node(id)
     if (up === undefined || !keepsOutputs(up, run.cleanOutputs)) continue
-    if (up.config.inputs === undefined) return undefined
-    const nestedProjectDirs = [...(run.nestedDirsOf?.(up.projectDir) ?? [])]
-    for (const f of await inputFilesOf({ ...run, node: up, upstream: [], nestedProjectDirs }))
-      sources.add(stemOf(f))
+    const its = await sourcesOf(args, up)
+    if (its === undefined) return undefined
+    for (const name of its) sources.add(name)
   }
   return sources
+}
+
+async function sourcesOf(
+  { run }: ExecuteArgs,
+  node: TaskNode,
+): Promise<ReadonlySet<string> | undefined> {
+  if (node.config.inputs === undefined) return undefined
+  const nestedProjectDirs = [...(run.nestedDirsOf?.(node.projectDir) ?? [])]
+  return new Set(
+    (await inputFilesOf({ ...run, node, upstream: [], nestedProjectDirs })).map(stemOf),
+  )
+}
+
+/** Whether a task makes its pages of files it reads as inputs, not of the pages of the tasks above. */
+export async function compiles(args: ExecuteArgs, node: TaskNode): Promise<boolean> {
+  if ((node.addsToOutputsOf ?? []).length === 0) return true
+  const root = args.run.workspaceRoot
+  if (tookAs(root, node.id).size > 0 || lastStamped(root, node.id).size > 0) return false
+  const made = lastMade(root, node.id)?.made ?? []
+  const sources = await sourcesOf(args, node)
+  return sources !== undefined && [...made].some((f) => sources.has(stemOf(f)))
 }
 
 /**
