@@ -3583,6 +3583,7 @@ function overlappingOf(
             ),
       under: (id) => tasksUnder(nodes, id),
       node: (id) => nodes.get(id) ?? keyOnly.get(id),
+      anywhere: (id) => nodes.get(id) ?? keyOnly.get(id) ?? outsideWriters?.().get(id),
     },
   }
 }
