@@ -398,3 +398,39 @@ it.each([
   },
   TIMEOUT,
 )
+
+it(
+  'behind cached steps and one that writes a line into every page, a task is saved after an edit',
+  async () => {
+    const line = 'for f in dist/*; do grep -q line $f || echo line >> $f; done'
+    await start(
+      [
+        plain('types', `mkdir -p dist; ${TYPES}`, "'lib/**'", ''),
+        one("'types'"),
+        keeps('two', 'cp src/two dist/two', "'src/two'", "'one'"),
+        plain('js', BY('.r/'), "'lib/**'", "'two'"),
+        keeps('line', line, '', "'js'"),
+        plain('ban', 'for f in dist/?; do grep -q ban $f || echo ban >> $f; done', '', "'line'"),
+        all('ban'),
+      ].join(', '),
+    )
+    await src('two', 'b')
+    for (let i = 0; i < 2; i++) await build('last')
+    for (const x of ['x1', 'x2']) {
+      await lib('x', x)
+      await build('last')
+      expect(await build('last')).toContain('up-to-date')
+    }
+    // An edit undone: the line comes from an older entry.
+    await src('two', 'c')
+    await build('last')
+    await src('two', 'b')
+    await build('last')
+    await lib('x', 'x3')
+    await build('last')
+    expect(await build('last')).toContain('up-to-date')
+    expect(dist()).toEqual(['one', 'two', 'x', 'x.d', 'y', 'y.d'])
+    for (const f of dist()) expect(holds(f)).toContain('line')
+  },
+  TIMEOUT,
+)
