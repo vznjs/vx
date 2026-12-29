@@ -143,3 +143,42 @@ it.each([
   },
   TIMEOUT,
 )
+
+it(
+  'the page of a deleted source goes with a run of the bundler alone',
+  async () => {
+    await start(
+      [
+        step('js', 'mkdir -p dist; cp lib/* dist/', "'lib/**'", 'cache: true').replace(
+          "'dist/**'], clean: false",
+          "'dist/?']",
+        ),
+        step(
+          'list',
+          'ls dist > .l; mv .l dist/list',
+          "'lib/**'",
+          "dependsOn: ['js'], cache: false",
+        ),
+        step(
+          'banner',
+          'for f in dist/?; do grep -q banner $f || echo banner >> $f; done',
+          '',
+          "dependsOn: ['list'], cache: true",
+        ),
+      ].join(', '),
+    )
+    await build('banner')
+    await lib('z', 'z0')
+    await build('banner')
+    await rm(path.join(app, 'lib/z'))
+    await build('js')
+    expect(dist()).not.toContain('z')
+    for (const _ of [1, 2]) {
+      await build('banner')
+      expect(dist()).toEqual(['list', 'x', 'y'])
+      expect(holds('list')).not.toContain('z')
+      expect(['x', 'y'].map(holds)).toEqual(['x0\nbanner', 'y0\nbanner'])
+    }
+  },
+  TIMEOUT,
+)
