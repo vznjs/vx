@@ -182,3 +182,35 @@ it(
   },
   TIMEOUT,
 )
+
+it.each([
+  ['nothing', 'dist', 'dist/?', undefined],
+  ['a source edited', 'dist', 'dist/?', 'x1'],
+  ['a source deleted', 'dist', 'dist/?', null],
+  ['pages in a folder of their own', 'dist/esm', 'dist/esm/**', 'x1'],
+] as const)(
+  'the first build with no notes, as after an upgrade, keeps the types (%s)',
+  async (_, dir, globs, edit) => {
+    for (const cached of [true, false]) {
+      await start(
+        [
+          step('js', `mkdir -p ${dir}; cp lib/* ${dir}/`, "'lib/**'", `cache: ${cached}`).replace(
+            "'dist/**'], clean: false",
+            `'${globs}']`,
+          ),
+          step('types', INCREMENTAL, "'lib/**'", "dependsOn: ['js'], cache: false"),
+        ].join(', '),
+      )
+      await build('types')
+      await rm(path.join(root, '.vx/cache'), { recursive: true })
+      if (edit === null) await rm(path.join(app, 'lib/x'))
+      else if (edit !== undefined) await lib('x', edit)
+      for (const _ of [1, 2]) {
+        await build('types')
+        expect(dist()).toEqual(expect.arrayContaining(['x.d', 'y.d']))
+      }
+      if (typeof edit === 'string') expect(holds('x.d')).toBe(edit)
+    }
+  },
+  TIMEOUT,
+)
