@@ -205,6 +205,7 @@ import {
   noteBeside,
   wroteInto,
   madeOfTaken,
+  compiles,
   madeHere,
   renamedBy,
   sourcesAbove,
@@ -255,7 +256,15 @@ import {
   wipedFolders,
   asFirstSeen,
 } from './task-hash.js'
-import { liesAs, noteOverNow, notePreRun, noteRanBefore, preRunOf } from './pre-run.js'
+import {
+  keyedAs,
+  liesAs,
+  noteKeysAbove,
+  noteOverNow,
+  notePreRun,
+  noteRanBefore,
+  preRunOf,
+} from './pre-run.js'
 import type { TaskPolicy } from './task-policy.js'
 
 /** The files a save stores as the task's own; absent fields mean all it declares. */
@@ -443,7 +452,7 @@ export class OutputGuard {
   private readonly found: FoundOutputs
   /** The committed outputs this attempt's clean laid as its command starts from them, each to its key part. */
   starting: ReadonlyMap<string, string> | undefined
-  /** All its key folds but the key of the one task it adds to, hashed; '' for none or several. */
+  /** All its key folds, hashed, with `aboveKeyed` for the tasks it adds to; '' where unknown. */
   private keyedBy = ''
 
   constructor(
@@ -487,12 +496,13 @@ export class OutputGuard {
   ): Promise<void> {
     const { args, policy, cleanArgs, wsCleanArgs } = this
     const { node } = args
-    const [compiler, ...more] = node.addsToOutputsOf ?? []
-    // Of several, one in between may have changed what the pages were made of.
-    if (compiler !== undefined && more.length === 0 && keyRows.length > 0)
-      this.keyedBy = xxh3hex(
-        JSON.stringify(keyRows.filter((r) => r.kind !== 'upstream' || r.name !== compiler)),
-      )
+    const above = node.addsToOutputsOf ?? []
+    if (above.length > 0 || args.run.overlapping?.has(node.id) === true) noteKeysAbove(args)
+    const steps = keyRows.length > 0 ? await this.aboveKeyed(above) : undefined
+    if (steps !== undefined) {
+      const own = keyRows.filter((r) => r.kind !== 'upstream' || !above.includes(r.name))
+      this.keyedBy = xxh3hex(JSON.stringify([own, steps]))
+    }
     const { outputs, wsOutputs, additive, write, cleans, keepOutputs, retryCanFollow } = policy
     // A deferred task (`--cache-download`) cleans too: its files stay remote,
     // and what stayed here would be the last build's beside a green run.
@@ -1498,6 +1508,27 @@ export class OutputGuard {
     return (abs) => made.some((of) => of(abs))
   }
 
+  /**
+   * What stands for the tasks it adds to in `keyedBy`: nothing for a single one, whose sources
+   * change with each edit. Of several, the key of a cached one and the command of an uncached one;
+   * undefined where one of those works on pages of the others, as its scripts are in neither.
+   */
+  private async aboveKeyed(above: readonly string[]): Promise<readonly unknown[] | undefined> {
+    if (above.length < 2) return above.length === 0 ? undefined : []
+    const { run } = this.args
+    const steps: unknown[] = []
+    for (const id of above) {
+      const a = run.laterWriters?.node(id)
+      if (a === undefined) return undefined
+      const cached = a.config.cache === true
+      if (!cached && !(await compiles(this.args, a))) return undefined
+      const as = cached ? keyedAs(run, id) : a.config.exec
+      if (as === undefined) return undefined
+      steps.push([id, as])
+    }
+    return steps
+  }
+
   private andAbove(): TaskNode[] {
     const { run, node } = this.args
     return [node, ...(node.addsToOutputsOf ?? []).flatMap((id) => run.laterWriters?.node(id) ?? [])]
@@ -1898,7 +1929,8 @@ export class OutputGuard {
 
   /**
    * Which of `wrote` this command made of each page it `took`: that page renamed, or one with its
-   * name and more behind it (`x-1a2b.js` of `x.js`). `rest` fits none: a bundle of them all, say.
+   * name and more behind or before it (`x-1a2b.js`, `old-x.js` of `x.js`). `rest` fits none: a
+   * bundle of them all, say.
    */
   private madeOf(
     took: readonly string[],
@@ -1916,14 +1948,23 @@ export class OutputGuard {
     }
     // Of `x.js` and `x.d.ts`, `x-1a2b.d.cts` is of the one with as many ends.
     const ends = (f: string): number => path.basename(f).split('.').length
-    const pageOf = (f: string): string | undefined => {
+    const renamedOf = (f: string): string | undefined => {
       const st = this.look(f)
-      const renamed = st === undefined ? undefined : byId.get(idOf(st))
+      return st === undefined ? undefined : byId.get(idOf(st))
+    }
+    const pageOf = (f: string): string | undefined => {
+      const renamed = renamedOf(f)
       if (renamed !== undefined) return renamed
       const stem = stemOf(f)
-      for (let n = stem.length; n > 0; n--) {
-        const pages =
-          n === stem.length || /[^a-z\d]/i.test(stem[n]!) ? byName.get(stem.slice(0, n)) : undefined
+      const cut = (n: number): boolean => n === stem.length || /[^a-z\d]/i.test(stem[n]!)
+      const at = Array.from({ length: stem.length }, (_, n) => n + 1)
+      // `x-1a2b` first, then `old-x`.
+      const names = [
+        ...at.toReversed().flatMap((n) => (cut(n) ? [stem.slice(0, n)] : [])),
+        ...at.flatMap((n) => (cut(n - 1) ? [stem.slice(n)] : [])),
+      ]
+      for (const name of names) {
+        const pages = byName.get(name)
         if (pages === undefined) continue
         const near = pages.filter((p) => path.dirname(p) === path.dirname(f))
         const of = near.length > 0 ? near : pages
@@ -1937,6 +1978,22 @@ export class OutputGuard {
       const page = pageOf(f)
       if (page === undefined) rest.push(f)
       else made.set(page, [...(made.get(page) ?? []), f])
+    }
+    // One of many pages: `all-x` holds them all, and goes with no single one.
+    const named = new Set([...made.keys()].map(stemOf))
+    const removed = new Set(took.filter((p) => this.look(p) === undefined).map(stemOf))
+    const others = [...removed].some((name) => !named.has(name))
+    for (const [page, to] of made) {
+      const name = stemOf(page)
+      const itself = (f: string): boolean => renamedOf(f) !== undefined || stemOf(f) === name
+      const behind = (f: string): boolean => itself(f) || stemOf(f).startsWith(name)
+      // `common-x` beside the `x.mjs` made of `x.js` is no second one of it.
+      const only = others && named.size === 1 ? itself : behind
+      const its = others || to.some(behind) ? to.filter(only) : to
+      if (its.length === to.length) continue
+      rest.push(...to.filter((f) => !only(f)))
+      if (its.length > 0) made.set(page, its)
+      else made.delete(page)
     }
     return { of: made, rest }
   }
