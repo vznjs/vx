@@ -64,7 +64,13 @@ const notesOf = new WeakMap<object, RunNotes>()
 const fileOf = (args: ExecuteArgs): string => noteOf(args.run.workspaceRoot, args.node.id)
 
 /** Before a keeper's command or restore under `hash`: a killed run's files dated back, and this run's own note. */
-export async function noteKept(args: ExecuteArgs, hash: string, hit = false): Promise<void> {
+export async function noteKept(
+  args: ExecuteArgs,
+  hash: string,
+  hit = false,
+  /** Whether a task above that starts clean laid the file (`laidByCleanAbove`). */
+  laid: (args: ExecuteArgs) => (abs: string) => boolean = () => () => false,
+): Promise<void> {
   const policy = taskPolicy(args)
   const run = args.run.keyedTasks
   noteLater(args, true)
@@ -103,7 +109,7 @@ export async function noteKept(args: ExecuteArgs, hash: string, hit = false): Pr
       stopped !== 'ended' &&
       (await (stopped === 'later'
         ? cutBack(args, key, Number(endedAt), at)
-        : cutOff(args, key, sinceMs)))
+        : cutOff(args, key, sinceMs, laid)))
     if (!whole && !cut) notes.half.add(args.node.id)
     if (goesOn) notes.since.set(file, sinceMs)
     await backdateOutputs(args, policy.outputs, policy.wsOutputs, sinceMs)
@@ -214,6 +220,7 @@ async function cutOff(
   args: ExecuteArgs,
   key: string | undefined,
   sinceMs: number,
+  laid: (args: ExecuteArgs) => (abs: string) => boolean,
 ): Promise<boolean> {
   const { run } = args
   if (!key || !mayCut(args) || !runsKnown(args, key)) return false
@@ -229,7 +236,8 @@ async function cutOff(
     (dir, ctimeMs) => folders[path.relative(run.workspaceRoot, dir)] === ctimeMs,
   )
   if (written === undefined) return false
-  const files = written.filter(notAbove(args))
+  const byCleanAbove = laid(args)
+  const files = written.filter(notAbove(args)).filter((f) => !byCleanAbove(f))
   noteRan(args, key, false)
   if (files.length === 0) return true
   const anew = files.every((f) => (lstatOrAbsent(f)?.birthtimeMs ?? 0) >= sinceMs)
