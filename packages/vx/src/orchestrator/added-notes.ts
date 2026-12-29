@@ -916,7 +916,7 @@ export function noteWork(
   others: readonly TaskNode[],
   pages: readonly string[],
   wrote: (f: string) => boolean,
-  ranBefore = false,
+  foundIsOwn = false,
 ): void {
   const root = run.workspaceRoot
   // A task before it may have written its script since a step above asked.
@@ -942,9 +942,9 @@ export function noteWork(
     if (row !== made[0]) made.push(row)
     for (const f of files) under.set(f, row)
   }
-  // With no note yet of what it did before, any page may be its own.
+  // With no note yet, any page may be its own.
   const first: Row | undefined =
-    was === undefined && ranBefore ? { work: now, files: [], found: true } : undefined
+    was === undefined && foundIsOwn ? { work: now, files: [], found: true } : undefined
   if (first !== undefined) made.push(first)
   for (const f of pages) {
     const rel = path.relative(root, f)

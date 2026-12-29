@@ -188,7 +188,7 @@ import {
   ranAbove,
   heldByAdders,
   mayBeMovedUp,
-  hasRun,
+  foundIsOwn,
   madeBy,
   heldByAwayAdders,
   madeByAwayUncached,
@@ -870,8 +870,7 @@ export class OutputGuard {
     if (before !== undefined) stillDoubted(args, (f) => heldStat(f) !== undefined)
     // One that adds to it is new in the config: what lies there is this task's.
     const adders = args.run.overlapping?.get(node.id) ?? []
-    // Only a step that shares its folder keeps the note (`noteWork`).
-    if (attempt === 1 && sharers(args).length > 0) this.ranBefore = hasRun(args)
+    if (attempt === 1) this.foundIsOwn = foundIsOwn(args)
     const ranAlone =
       attempt === 1 &&
       this.madeBefore === undefined &&
@@ -1385,8 +1384,7 @@ export class OutputGuard {
     noteHollow(run.workspaceRoot, made, now)
   }
 
-  /** Whether this step ran here before the build: any page may be its own while it has no note. */
-  private ranBefore = false
+  private foundIsOwn = false
 
   private async noteWork(wrote: (f: string) => boolean): Promise<void> {
     const { run, node } = this.args
@@ -1397,7 +1395,7 @@ export class OutputGuard {
       const pre = preRunOf(this.args, node.id)
       const its = (f: string): boolean =>
         pre === undefined ? wrote(f) : !liesAs(f, pre.get(f), this.look)
-      noteWork(run, node, others, now, its, this.ranBefore)
+      noteWork(run, node, others, now, its, this.foundIsOwn)
     } catch {
       // As in `noteOwn`.
     }
