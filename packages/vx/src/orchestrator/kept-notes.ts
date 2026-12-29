@@ -833,6 +833,27 @@ export function takenMadeGood(args: ExecuteArgs): void {
   }
 }
 
+const shortOf = (args: ExecuteArgs): string => `${fileOf(args)}.short`
+
+/** What a step that starts clean wrote in a run that did not pass: no step after it has seen it. */
+export function noteShort(args: ExecuteArgs, files: readonly string[]): void {
+  const root = args.run.workspaceRoot
+  if (files.length > 0)
+    writeNote(shortOf(args), [JSON.stringify(files.map((f) => path.relative(root, f)))])
+  else if (anyNote(args.run, root, '.short')) rmNote(shortOf(args))
+}
+
+export function lastShort(args: ExecuteArgs): ReadonlySet<string> {
+  const root = args.run.workspaceRoot
+  if (!anyNote(args.run, root, '.short')) return new Set()
+  try {
+    const files = JSON.parse(readFileSync(shortOf(args), 'utf8')) as string[]
+    return new Set(files.map((f) => path.join(root, f)))
+  } catch {
+    return new Set()
+  }
+}
+
 /** The run ended and dated what it had to: its notes go. */
 export function clearKeptNotes(run: object): void {
   for (const file of notesOf.get(run)?.written ?? []) rmSync(file, { force: true })

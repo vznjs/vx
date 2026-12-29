@@ -236,6 +236,7 @@ import {
   stillDoubted,
   doubtedOwn,
   takenMadeGood,
+  noteShort,
   tookFiles,
   noteWholeSince,
   lastWrote,
@@ -1404,6 +1405,15 @@ export class OutputGuard {
       await this.noteAdded(wrote, (f) => foundAt.has(f), passed)
     if (!this.policy.keepOutputs) {
       dropMade(args)
+      if ((args.node.outputsAddedToBy?.length ?? 0) > 0) {
+        let now: string[] = []
+        try {
+          if (!passed) now = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
+        } catch {
+          // Outputs vx refuses: a failed run keeps its own exit.
+        }
+        noteShort(args, now.filter(wrote))
+      }
       return
     }
     if (args.node.config.cache !== true) return this.noteUncached()

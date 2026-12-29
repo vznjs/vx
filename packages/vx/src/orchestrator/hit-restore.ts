@@ -135,6 +135,8 @@ import {
   noteStartsClean,
   noteTaken,
   takenMadeGood,
+  lastShort,
+  noteShort,
   tookFiles,
 } from './kept-notes.js'
 import { laidRows } from './laid-rows.js'
@@ -227,7 +229,10 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
     anyOutputs && node.outputsAddedToBy !== undefined
       ? node.outputsAddedToBy.flatMap((g) => asTrees([g])).map((g) => taskGlob(g))
       : []
-  const isAddition = (rel: string): boolean => addedGlobs.some((g) => g.match(rel))
+  // Of a run of its that did not pass: no later task has seen them.
+  const short = addedGlobs.length > 0 ? lastShort(args) : undefined
+  const isAddition = (rel: string, root = node.projectDir): boolean =>
+    addedGlobs.some((g) => g.match(rel)) && short?.has(path.join(root, rel)) !== true
   const ownInputs = {
     projectDir: node.projectDir,
     workspaceRoot: args.run.workspaceRoot,
@@ -319,7 +324,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         .filter((rel) => expectedRels.has(rel) || !isAddition(rel))
       const actualWsRels = actualWsAbs
         .map((p) => relPosix(args.run.workspaceRoot, p))
-        .filter((rel) => expectedWsRels.has(rel) || !isAddition(rel))
+        .filter((rel) => expectedWsRels.has(rel) || !isAddition(rel, args.run.workspaceRoot))
       const actualDirRels = dirRels(node.projectDir, projTree.emptyDirs).filter(
         (rel) => expectedRels.has(rel) || !isAddition(rel.slice(0, -1)),
       )
@@ -636,12 +641,13 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         // Under another command this task may have made them itself (`awayStays`).
         const away = made !== undefined && !underAnother(args, hash) ? made : undefined
         let theirs = (abs: string): boolean =>
-          outside.some((holds) => holds(abs)) ||
-          away?.(abs) === true ||
-          renamed(abs) ||
-          (beside?.(abs) === true &&
-            once?.(abs) !== true &&
-            (left?.has(abs) !== true || doubted?.has(abs) === true))
+          short?.has(abs) !== true &&
+          (outside.some((holds) => holds(abs)) ||
+            away?.(abs) === true ||
+            renamed(abs) ||
+            (beside?.(abs) === true &&
+              once?.(abs) !== true &&
+              (left?.has(abs) !== true || doubted?.has(abs) === true)))
         const poppedTo = (root: string, rels: readonly string[]): void => {
           const pages = pagesOfPopped(
             args,
@@ -1002,6 +1008,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
   if (additive) notePagesThere(args, hash)
   // What lies here is this entry's now, not the last command's.
   if (!skipRestore && anyOutputs) dropMade(args)
+  if (addedGlobs.length > 0) noteShort(args, [])
   if (!skipRestore && anyOutputs) noteRan(args, hash, false)
   if (!skipRestore && anyOutputs && taskPolicy(args).keepOutputs) {
     const { cache, workspaceRoot } = args.run
@@ -1486,7 +1493,9 @@ export function wholeAdders(args: ExecuteArgs, gone: readonly string[]): Readonl
   const steps = uncachedAdders(args)
   if (steps.length === 0) return new Set()
   const root = args.run.workspaceRoot
-  const own = keptAsOwn(args, args.node)
+  const kept = keptAsOwn(args, args.node)
+  const short = lastShort(args)
+  const own = (f: string): boolean => short.has(f) || kept(f)
   const made = lastMade(root, args.node.id)?.made
   const others = args.run.overlapping?.get(args.node.id) ?? []
   let entryPages: ReadonlySet<string> | undefined
@@ -2184,8 +2193,11 @@ export function noteBeside(
   const unknown =
     node.config.cache === true ? undefined : lastMade(run.workspaceRoot, node.id)?.unknown
   let above: ReadonlySet<string> | undefined
+  // One above that starts clean wrote its pages in this very run.
+  let clean: ((abs: string) => boolean) | undefined
   const doubted = (f: string): boolean =>
     unknown?.has(f) === true &&
+    !(clean ??= laidByCleanAbove(args))(f) &&
     !(above ??= inEntries(
       args,
       cachedBeside(args).filter((t) => t.addsToOutputsOf?.includes(node.id) !== true),

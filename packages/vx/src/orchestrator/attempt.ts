@@ -52,7 +52,6 @@ import {
   writtenUnderGrants,
 } from './attempt-outputs.js'
 import { buildRequest } from './attempt-request.js'
-import { backdateUnsaved } from './input-recheck.js'
 import { dropCut, lacksCut, putCutBack, startsCleanNow } from './kept-notes.js'
 import { bracketLiteralHint, reachedFolders, unicodeFormHint, wholeTreeOf } from './miss-save.js'
 import { type MissRun, type PriorAttempt, TaskSecrets } from './miss-run.js'
@@ -297,9 +296,6 @@ export async function runAttempts(
       shutdown = stopped()
     }
     if (shutdown) {
-      // Killed mid-command (`--fail-fast`, Ctrl-C), it kept what it wrote,
-      // maybe from bytes an edit has since replaced (task-save.ts).
-      await backdateUnsaved(m)
       args.run.keyedTasks?.killed(args)
       const outcome: TaskOutcome = {
         node,
