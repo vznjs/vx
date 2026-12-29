@@ -606,7 +606,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
       const overlapping = args.run.overlapping?.get(node.id) ?? []
       const stayed =
         overlapping.length > 0 && taskPolicy(args).keepOutputs
-          ? await Promise.all([node, ...overlapping].map((a) => renamedBy(args, a)))
+          ? await Promise.all([node, ...overlapping].map((a) => madeOfTaken(args, a)))
           : []
       const itsOwn = stayed.length > 0 ? entriesHold(args, node, false) : undefined
       const renamed = (abs: string): boolean =>
@@ -3100,17 +3100,25 @@ function notHeld(found: readonly string[], held: readonly string[]): string[] {
   return found.filter((f) => !keep.has(fold(f)))
 }
 
-/** `tookAs`, less what a cached task above made: that one's entry lays it again. */
+/**
+ * `tookAs`, less what a cached task above made: that one's entry, or its next run, lays it again.
+ * `ran`: with it, where that run was now and wrote only what changed.
+ */
 export function tookOfUncached(
   args: ExecuteArgs,
   { id, addsToOutputsOf = [] }: TaskNode,
+  ran = false,
 ): ReadonlyMap<string, Took> {
   const { run } = args
   const took = tookAs(run.workspaceRoot, id)
   if (took.size === 0) return took
   const above = addsToOutputsOf.flatMap((up) => run.laterWriters?.node(up) ?? [])
   const keepers = above.filter((up) => keepsOutputs(up, run.cleanOutputs))
-  if (keepers.every((up) => up.config.cache === true)) return new Map()
+  if (keepers.every((up) => up.config.cache === true)) {
+    return ran && keepers.some((up) => preRunOf(args, up.id) !== undefined)
+      ? new Map([...took].filter(([f]) => heldStat(f) === undefined))
+      : new Map()
+  }
   // One behind an uncached one works on the pages that one wrote now: its next entry lacks others.
   const uncached = keepers.filter((up) => up.config.cache !== true).map((up) => up.id)
   const cached = keepers
@@ -3162,7 +3170,8 @@ const lastEnd = (f: string): string => path.extname(f).slice(1)
 
 /**
  * `renamedBy` of `w`, and what it made of a page that another task then removed: by that page's
- * name without its ends (`x.js.gz`, `x.min.js` and its map of `x.js`), but no `x.css`.
+ * name without its ends (`x.js.gz`, `x.min.js` and its map of `x.js`), but no `x.css`; or with
+ * more before or behind it (`old-x.js`, `x-1a2b.js`).
  */
 export async function madeOfTaken(
   args: ExecuteArgs,
@@ -3170,19 +3179,31 @@ export async function madeOfTaken(
   exact = false,
 ): Promise<(abs: string) => boolean> {
   const renamed = await renamedBy(args, w, exact)
-  /** By name without ends, the last ends of the pages. */
+  /** By name without ends, the last ends of the pages; none for one of a deleted source. */
   const pages = new Map<string, Set<string>>()
   for (const a of args.run.overlapping?.get(w.id) ?? [])
-    for (const [f, { stays }] of await takenBy(args, a))
-      if (stays) pages.set(stemOf(f), (pages.get(stemOf(f)) ?? new Set()).add(lastEnd(f)))
-  if (pages.size === 0) return renamed
+    for (const [f, { stays }] of await takenBy(args, a)) {
+      const ends = pages.get(stemOf(f)) ?? new Set()
+      pages.set(stemOf(f), stays ? ends.add(lastEnd(f)) : ends)
+    }
+  if (![...pages.values()].some((ends) => ends.size > 0)) return renamed
+  const joined = new Set(lastJoined(args.run.workspaceRoot, w.id))
   return (abs) => {
     if (renamed(abs)) return true
-    const ends = [...(pages.get(stemOf(abs)) ?? [])]
+    const of = piecesOf(stemOf(abs)).flatMap((name) => pages.get(name) ?? [])
+    if (of.length === 0) return joined.has(abs)
+    const ends = of.flatMap((names) => [...names])
     const its = path.basename(abs).split('.').slice(1)
     // `x.d.mts` of `x.d.ts`.
     return ends.some((end) => end === '' || its.some((e) => e.endsWith(end)))
   }
+}
+
+/** `a-b-c`, and each run of whole words in it: `a`, `a-b`, `b`, `b-c`, `c`. */
+function piecesOf(stem: string): string[] {
+  const words = [...stem.matchAll(/[a-z\d]+/gi)].map((m) => [m.index, m.index + m[0].length])
+  const pieces = words.flatMap(([from], i) => words.slice(i).map(([, to]) => stem.slice(from, to)))
+  return [...new Set([stem, ...pieces])]
 }
 
 /** The pages `w` removed that nobody makes again, and whether each one's source is still there. */
@@ -3190,7 +3211,7 @@ async function takenBy(
   args: ExecuteArgs,
   w: TaskNode,
 ): Promise<ReadonlyMap<string, Took & { stays: boolean }>> {
-  const took = tookOfUncached(args, w)
+  const took = tookOfUncached(args, w, true)
   if (took.size === 0) return new Map()
   const sources = await sourcesAbove(args, w)
   return new Map(

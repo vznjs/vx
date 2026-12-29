@@ -3,11 +3,28 @@
 import { rm } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
-import { build, start } from './helpers/joined-steps.js'
+import { build, change, start } from './helpers/joined-steps.js'
 import { app, dist, holds, removeEach, src, TIMEOUT } from './helpers/kept-shared-dist.js'
 import { BY, last, lib, rename, step, TYPES } from './helpers/recorded-steps.js'
 
 removeEach()
+
+/** A last step that writes into each page. */
+const end = (after: string): string =>
+  step(
+    'end',
+    'for f in dist/*; do grep -q head $f || { (printf head; cat $f) > .t; mv .t $f; }; done',
+    '',
+    `dependsOn: ['${after}'], cache: false`,
+  ).replace(', clean: false', '')
+const gone = `${step('gone', 'for f in dist/?; do [ ! -e $f ] || rm $f; done; true', '', "dependsOn: ['some'], cache: false").replace(', clean: false', '')}, ${end('gone')}`
+const copy = (ends: string): string =>
+  `for f in dist/?; do [ ! -e $f ] || cp $f $f${ends}; done; true`
+const some = (ends: string, after = 'js'): string =>
+  step('some', copy(ends), "'package.json'", `dependsOn: ['${after}'], cache: true`).replace(
+    ', clean: false',
+    '',
+  )
 
 it.each([
   [
@@ -255,6 +272,133 @@ it(
     await build('two')
     expect(dist()).toEqual(['x.m'])
     expect(holds('x.m')).toStartWith('x3')
+  },
+  TIMEOUT,
+)
+
+it.each([
+  [
+    'a small copy of each page, the pages removed',
+    `${step('some', 'for f in dist/?; do [ ! -e $f ] || cp $f $f.min; done; true', "'package.json'", "dependsOn: ['js'], cache: true").replace(', clean: false', '')},
+     ${step('gone', 'for f in dist/?; do [ ! -e $f ] || rm $f; done; true', '', "dependsOn: ['some'], cache: false").replace(', clean: false', '')}`,
+    'gone',
+    ['.min'],
+  ],
+  [
+    'the pages renamed, one of them given other rights',
+    `${last(rename('$f.m'), 'js')},
+     ${step('some', 'chmod +x dist/x.*', "'package.json'", "dependsOn: ['last'], cache: true").replace(', clean: false', '')}`,
+    'some',
+    ['.m'],
+  ],
+  [
+    'both, the copies made first',
+    `${step('gz', 'for f in dist/?; do [ ! -e $f ] || cp $f $f.gz; done; true', "'package.json'", "dependsOn: ['js'], cache: true").replace(', clean: false', '')},
+     ${last(rename('$f.m'), 'gz')},
+     ${step('some', 'chmod +x dist/x.*', "'package.json'", "dependsOn: ['last'], cache: true").replace(', clean: false', '')}`,
+    'some',
+    ['.gz', '.m'],
+  ],
+])(
+  'builds are saved again after an edit where a last step writes into what a cached one left (%s)',
+  async (_, steps, before, ends) => {
+    await start(`${step('js', BY('.r/'), "'lib/**'", 'cache: false')}, ${steps}, ${end(before)}`)
+    const pages = (names: string[]): string[] => names.flatMap((f) => ends.map((e) => f + e))
+    await build('end')
+    await lib('x', 'x1')
+    let said = ''
+    for (let i = 0; i < 3; i++) {
+      said = await build('end')
+      expect(dist()).toEqual(pages(['x', 'y']))
+    }
+    expect(said).not.toContain('not saved')
+    for (const e of ends) expect(holds(`x${e}`)).toStartWith('headx1')
+  },
+  TIMEOUT,
+)
+
+it.each([
+  [
+    'of a run that saved nothing',
+    some('.min'),
+    some('.min'),
+    ['--no-cache'],
+    ['x', 'y'].map((f) => `${f}.min`),
+  ],
+  ['of its old command', some('.min'), some('.min2'), [], ['x', 'y'].map((f) => `${f}.min2`)],
+  [
+    'of the step before it, by the old command of that one',
+    `${step('a', copy('.min'), '', "dependsOn: ['js'], cache: false")}, ${some('.gz', 'a')}`,
+    `${step('a', copy('.min2'), '', "dependsOn: ['js'], cache: false")}, ${some('.gz', 'a')}`,
+    [],
+    ['x', 'y'].flatMap((f) => [`${f}.gz`, `${f}.min2`]),
+  ],
+])(
+  'a copy that a last step wrote into is not lost, nor saved where it does not belong (%s)',
+  async (_, before, after, flags, pages) => {
+    const js = step('js', BY('.r/'), "'lib/**'", 'cache: false')
+    await start(`${js}, ${before}, ${gone}`)
+    await build('end', ...flags)
+    await lib('x', 'x1')
+    await build('end', ...flags)
+    await change(`${js}, ${after}, ${gone}`)
+    await build('end')
+    for (const d of ['dist', '.r']) await rm(path.join(app, d), { recursive: true })
+    await build('end')
+    expect(dist()).toEqual(pages)
+  },
+  TIMEOUT,
+)
+
+it(
+  'pages a cached step renamed stay when the cached step before it writes one of them only',
+  async () => {
+    await start(
+      `${step('css', 'mkdir -p dist; cp src/*.css dist/', "'src/*.css'", 'cache: true')},
+       ${step('js', BY('.r/'), "'lib/**'", "dependsOn: ['css'], cache: true").replace("['dist/**']", "['dist/**', '.r/**']")},
+       ${last(rename('$f.m'), 'js').replace('cache: false', 'cache: true').replace('files: []', "files: ['package.json']")},
+       ${step('end', 'for f in dist/*.m; do grep -q banner $f || echo banner >> $f; done', '', "dependsOn: ['last'], cache: false").replace(', clean: false', '')}`,
+    )
+    await src('a.css', 'c')
+    await build('end')
+    await lib('x', 'x1')
+    await build('end')
+    expect(dist()).toEqual(['a.css', 'x.m', 'y.m'])
+    expect(holds('x.m')).toBe('x1\nbanner')
+  },
+  TIMEOUT,
+)
+
+it.each([
+  ['one bundle', false, 'cat $f >> dist/all', ['all']],
+  ['one bundle', true, 'cat $f >> dist/all', ['all']],
+  ['copies with a new first name', false, 'cp $f dist/old-${f#dist/}', ['old-x', 'old-y']],
+  ['copies with a new first name', true, 'cp $f dist/old-${f#dist/}', ['old-x', 'old-y']],
+])(
+  '%s made of pages a last step then removes stays (cached: %p)',
+  async (_, cached, make, made) => {
+    const cleans = (name: string, each: string, after: string): string =>
+      step(
+        name,
+        `for f in dist/?; do [ ! -e $f ] || ${each}; done; true`,
+        "'package.json'",
+        `dependsOn: ['${after}'], cache: ${cached}`,
+      ).replace(', clean: false', '')
+    await start(
+      `${step('css', 'mkdir -p dist; cp src/*.css dist/', "'src/*.css'", 'cache: true')},
+       ${step('js', BY('.r/'), "'lib/**'", "dependsOn: ['css'], cache: false")},
+       ${cleans('mid', make, 'js')}, ${cleans('last', 'rm $f', 'mid')}`,
+    )
+    for (let i = 0; i < 3; i++) {
+      // Another entry of the first step each time, laid by a hit the last one.
+      await src('a.css', i === 1 ? 'c1' : 'c')
+      await build('last')
+      expect(dist()).toEqual(['a.css', ...made])
+    }
+    if (cached || made.length === 1) return
+    await rm(path.join(app, 'lib/y'))
+    await build('last')
+    expect(dist()).toEqual(['a.css', 'old-x'])
   },
   TIMEOUT,
 )

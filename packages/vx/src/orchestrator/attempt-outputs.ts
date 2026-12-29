@@ -1690,17 +1690,22 @@ export class OutputGuard {
     const sources = gone.length > 0 ? await sourcesAbove(this.args, node) : undefined
     const took = this.tookFromAbove(gone, sources)
     const made = took.length > 0 ? this.madeOf(took, [...added.keys()].filter(wrote)) : undefined
+    // Of pages it left, a step after this one may remove them.
+    const later = (run.overlapping?.get(node.id) ?? []).length > 0 && !this.policy.keepOutputs
+    const left = later && made === undefined ? now.filter((f) => !added.has(f)) : []
+    const { rest } =
+      made ?? (left.length > 0 ? this.madeOf(left, [...added.keys()].filter(wrote)) : { rest: [] })
     const takenAs = (f: string): Took => ({
       to: made?.of.get(f) ?? [],
       sourced: sources?.has(stemOf(f)) === true,
     })
     noteTook(run.workspaceRoot, node.id, new Map(took.map((f) => [f, takenAs(f)])))
-    if (made !== undefined && made.rest.length > 0) {
+    if (rest.length > 0) {
       // The only file it made is of the pages, whatever its name.
-      const alone = made.rest.length === 1 && made.of.size === 0
+      const alone = made !== undefined && rest.length === 1 && made.of.size === 0
       const inputs = alone ? [] : await inputFilesOf(hashArgsOf(this.args))
       const named = (f: string): string[] => inputs.filter((p) => stemOf(p) === stemOf(f))
-      noteJoined(run.workspaceRoot, node.id, new Map(made.rest.map((f) => [f, named(f)])))
+      noteJoined(run.workspaceRoot, node.id, new Map(rest.map((f) => [f, named(f)])))
     }
     // Its next run starts clean, and what it made of these is gone: only that step's command,
     // told that it is not done, writes them again. Not a step that made none of them.
@@ -3320,7 +3325,11 @@ export class OutputGuard {
     const away = keepOutputs ? this.awayStays() : undefined
     const stays = (f: string): boolean =>
       (beside?.(f) === true || away?.(f) === true) && !named(f) && !noted.has(f)
-    const going = new Set(all.filter((f) => !owned(f) && !spared(f) && !stays(f) && !renamed(f)))
+    const goes = all.filter((f) => !owned(f) && !spared(f) && !stays(f))
+    const going = new Set(goes.filter((f) => !renamed(f)))
+    // Its own still, though a later step wrote into it and this command leaves it alone.
+    if (going.size < goes.length && !this.lastWasAnother())
+      for (const f of goes) if (!going.has(f) && named(f)) this.putBack.add(f)
     noteTakenFrom(args, [...going])
     if (tree !== undefined) {
       const rels = tree.files.filter((f) => going.has(f)).map((f) => relPosix(node.projectDir, f))
@@ -3477,7 +3486,9 @@ export class OutputGuard {
       }
       return mine
     }
-    const left = this.leftByOwnEntries()
+    const above = this.andAbove().slice(1)
+    const once = await Promise.all(above.map((a) => renamedBy(this.args, a, true)))
+    const left = this.leftByOwnEntries((abs) => once.some((made) => made(abs)))
     // One found empty is its own where it keeps its folder and an entry of its
     // names it, or no task above or below can have made it.
     const made = (now: ReadonlySet<string>, before: ReadonlySet<string>): string[] =>
@@ -3953,7 +3964,7 @@ export class OutputGuard {
    * hit takes such a file away too (`ownLeftovers`), so the removal is one
    * an entry reproduces.
    */
-  private leftByOwnEntries(): {
+  private leftByOwnEntries(onceAbove: (abs: string) => boolean): {
     left: (abs: string) => boolean
     wasLeft: (abs: string, was: OutputStamp) => boolean
   } {
@@ -3986,9 +3997,24 @@ export class OutputGuard {
           unsure: ((abs: string) => boolean) | undefined
         }
       | undefined
+    // A later step wrote it again, so no stamp vouches: the notes tell who made it, or it is unsure.
+    const root = args.run.workspaceRoot
+    let mine: ReadonlyMap<string, string> | undefined
+    const notedHere = (abs: string): boolean => (mine ??= lastAdded(root, node.id)).has(abs)
+    let theirs: ((abs: string) => boolean)[] | undefined
+    const madeAbove = (abs: string): boolean =>
+      onceAbove(abs) ||
+      (theirs ??= (node.addsToOutputsOf ?? []).flatMap((id) => {
+        if (args.run.laterWriters?.node(id)?.config.cache !== true) return []
+        const added = lastAdded(root, id)
+        return [(f: string) => added.has(f)]
+      })).some((has) => has(abs))
     const noUpstreams = (abs: string): boolean => {
       upstream ??= { has: upstreamHeld(this.args), unsure: upstreamUnsure(this.args) }
-      if (upstream.unsure?.(abs) === true) this.unsure ??= abs
+      if (upstream.unsure?.(abs) === true) {
+        if (madeAbove(abs) && !notedHere(abs) && rowsAt(abs).length === 0) return false
+        this.unsure ??= abs
+      }
       return upstream.has !== undefined && !upstream.has(abs)
     }
     // One a dependant wrote again is still this task's (`own`), and so is one
