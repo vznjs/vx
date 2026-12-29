@@ -587,3 +587,73 @@ it.each([
   },
   TIMEOUT,
 )
+
+it(
+  'two cached steps that change places leave the pages from before the notes there',
+  async () => {
+    const js = 'mkdir -p dist; for f in lib/*; do cp $f dist/${f#lib/}; done'
+    // Writes only what changed, and its record with it.
+    const types =
+      'mkdir -p dist; for f in lib/*; do n=${f#lib/}; grep -qx "$(cat $f)" dist/info 2>/dev/null || { cp $f dist/$n.d; cat $f >> dist/info; }; done'
+    const steps = (first: string, last: string): string => {
+      const by: Record<string, string> = { js, types }
+      return [
+        step(first, by[first]!, "'lib/**'", 'cache: true'),
+        step(last, by[last]!, "'lib/**'", `dependsOn: ['${first}'], cache: true`),
+      ].join(', ')
+    }
+    await start(steps('js', 'types'))
+    await lib('y', 'y0')
+    await build('types')
+    await withoutNotes('v61')
+    await lib('y', 'y1')
+    await build('types')
+    await change(steps('types', 'js'))
+    await build('js')
+    expect(dist()).toEqual(['info', 'x', 'x.d', 'y', 'y.d'])
+    await lib('y', 'y2')
+    await build('js')
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await build('js')
+    expect(dist()).toEqual(['info', 'x', 'x.d', 'y', 'y.d'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page whose making moves from a copy step to an uncached compiler stays',
+  async () => {
+    const task = (name: string, command: string, more: string): string =>
+      `${name}: { exec: { command: '${command}' }, inputs: { files: ['lib/**'] },
+         outputs: { files: ['dist/**'], clean: false }, ${more} }`
+    const steps = (copied: string, compiled: string): string =>
+      [
+        task(
+          'copy',
+          `mkdir -p dist; for f in ${copied}; do cp lib/$f dist/$f.d; done`,
+          'cache: true',
+        ),
+        task('js', 'for f in lib/*; do cp $f dist/; done', "dependsOn: ['copy'], cache: true"),
+        // Its record says what it wrote: a page that goes later is not written again.
+        task(
+          'types',
+          `for f in ${compiled}; do grep -qx "$f $(cat lib/$f)" dist/info 2>/dev/null || { cp lib/$f dist/$f.d; echo "$f $(cat lib/$f)" >> dist/info; }; done`,
+          "dependsOn: ['js'], cache: false",
+        ),
+      ].join(', ')
+    const all = ['info', 'x', 'x.d', 'y', 'y.d', 'z', 'z.d']
+    await start(steps('x y', 'z'))
+    await lib('z', 'z0')
+    await build('types')
+    expect(dist()).toEqual(all)
+    await change(steps('y', 'x z'))
+    await build('types')
+    expect(dist()).toEqual(all)
+    await build('types')
+    expect(dist()).toEqual(all)
+    await lib('z', 'z1')
+    await build('types')
+    expect(dist()).toEqual(all)
+  },
+  TIMEOUT,
+)

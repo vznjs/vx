@@ -39,6 +39,9 @@ export interface StoreMemo {
   /** Each task's last key by its probe (`computeTaskHash`). */
   readonly folds: FoldMemo
   loadOutputFilesBatch(hashes: readonly string[]): Map<string, OutputFileRow[]>
+  loadOutputFolders(hashes: readonly string[]): string[]
+  namesVersion(hashes: readonly string[]): string
+  loadOutputNames(hashes: readonly string[]): { path: string; link: boolean }[]
   noNotesTill(): number
   stampedRowsOf(hash: string): readonly OutputFileRow[] | undefined
   foldedStamps(files: readonly StampProbe[]): Set<string>
@@ -282,6 +285,18 @@ export class LocalMemo implements StoreMemo {
    */
   loadOutputFilesBatch(hashes: readonly string[]): Map<string, OutputFileRow[]> {
     return this.guard(() => this.outputs.loadOutputFilesBatch(hashes))
+  }
+
+  namesVersion(hashes: readonly string[]): string {
+    return this.guard(() => this.outputs.namesVersion(hashes))
+  }
+
+  loadOutputNames(hashes: readonly string[]): { path: string; link: boolean }[] {
+    return this.guard(() => this.outputs.loadOutputNames(hashes))
+  }
+
+  loadOutputFolders(hashes: readonly string[]): string[] {
+    return this.guard(() => this.outputs.loadOutputFolders(hashes))
   }
 
   /**
