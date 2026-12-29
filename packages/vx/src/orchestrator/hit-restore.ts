@@ -1748,10 +1748,10 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
           const st = was === undefined ? undefined : heldStat(f)
           return st !== undefined && sameAdded(was!, f, st)
         }
-        // Or as an uncached step behind that one (a banner) left it, which wrote into it.
-        const behind = (args.run.overlapping?.get(a.id) ?? [])
-          .filter((b) => b.config.cache !== true)
-          .map((b) => lastStamped(args.run.workspaceRoot, b.id))
+        // Or as a step behind that one (a banner) left it, which wrote into it.
+        const behind = (args.run.overlapping?.get(a.id) ?? []).map((b) =>
+          lastStamped(args.run.workspaceRoot, b.id),
+        )
         const named = entriesHold(args, a, false)
         const moved = movedBy(args.run.workspaceRoot, a.id)
         const its = (f: string): boolean =>
@@ -2033,7 +2033,10 @@ export function notePagesThere(args: ExecuteArgs, hash: string): void {
   noteThere(run.workspaceRoot, node.id, hash, pages)
 }
 
-/** The pages of uncached steps above that a hit's entry laid anew: as those a run writes again. */
+/**
+ * The pages of uncached steps above that a hit's entry laid anew: as those a run writes again.
+ * And those of a cached step that its last run noted.
+ */
 function noteLaidStamps(args: ExecuteArgs, hash: string, hit: CacheEntry): void {
   const { node, run } = args
   const root = run.workspaceRoot
@@ -2041,13 +2044,14 @@ function noteLaidStamps(args: ExecuteArgs, hash: string, hit: CacheEntry): void 
     const up = run.laterWriters?.node(id)
     return up === undefined || up.config.cache === true ? [] : [lastMade(root, id)?.made]
   })
+  const before = lastStamped(root, node.id)
   const stamped = new Map<string, string>()
-  for (const r of made.length === 0 ? [] : hit.outputFiles) {
+  for (const r of made.length === 0 && before.size === 0 ? [] : hit.outputFiles) {
     const f = r.startsWith(WORKSPACE_OUTPUT_PREFIX)
       ? path.join(root, r.slice(WORKSPACE_OUTPUT_PREFIX.length))
       : path.join(node.projectDir, r)
-    const st = made.some((m) => m?.has(f)) ? heldStat(f) : undefined
-    if (st !== undefined) stamped.set(f, addedAs(f, st, undefined, true))
+    const st = before.has(f) || made.some((m) => m?.has(f)) ? heldStat(f) : undefined
+    if (st !== undefined) stamped.set(f, addedAs(f, st, before.get(f), true))
   }
   noteStamped(root, node.id, stamped)
   dropInto(root, node.id, (f) => stamped.has(f))
