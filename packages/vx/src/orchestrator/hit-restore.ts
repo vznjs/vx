@@ -2428,8 +2428,12 @@ export async function mayBeMovedUp(
       .filter((t) => node.addsToOutputsOf?.includes(t.id))
       .flatMap((t) => steps.filter((maker) => maker !== t).map((maker) => ({ maker, t })))
       .map(async ({ maker, t }) => {
-        const may = mayHaveMoved(run, maker, t)
-        if (may === NO_PAGE || maker.config.cache !== true) return may
+        const could = mayHaveMoved(run, maker, t)
+        if (could === NO_PAGE) return could
+        // A hit ran no tool: what it makes now, its entry names.
+        const hit = isHit(args, t) ? laidBy(args, t) : undefined
+        const may = (abs: string): boolean => could(abs) && hit?.has(abs) !== false
+        if (maker.config.cache !== true) return may
         const [told, sources] = [mayHaveMoved(run, maker, t, 'both'), await sourcesOf(args, t)]
         // One it made before, it may make again, whatever the page is named.
         const once =
@@ -2560,6 +2564,11 @@ export function madeBy(
 function laidBy(args: ExecuteArgs, t: TaskNode): ReadonlySet<string> {
   const o = seenOf.get(args.run)?.get(t.id)
   return new Set(o?.hash === undefined || !isCacheHit(o.status) ? [] : entryFiles(args, t, o.hash))
+}
+
+const isHit = (args: ExecuteArgs, t: TaskNode): boolean => {
+  const o = seenOf.get(args.run)?.get(t.id)
+  return o?.hash !== undefined && isCacheHit(o.status)
 }
 
 const entryFiles = (args: ExecuteArgs, node: TaskNode, hash: string): string[] =>

@@ -251,3 +251,40 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'files beside one that goes to the next step, back and there again stay with the record of all',
+  async () => {
+    const steps = (last: string[]): string => {
+      const first = ['c', 'd'].filter((f) => !last.includes(f))
+      const same = last.map(
+        (f) => `grep -qx "${f} $(cat lib/${f})" dist/.r || cp lib/${f} dist/${f}`,
+      )
+      const record = last.map((f) => `echo "${f} $(cat lib/${f})"`).join('; ')
+      const commands = [
+        ['mkdir -p dist', ...first.map((f) => `cp lib/${f} dist/${f}`)],
+        ['mkdir -p dist; touch dist/.r', ...same, `(${record}) > dist/.r`],
+      ]
+      return commands
+        .map(
+          (command, i) => `s${i + 1}: { exec: { command: '${command.join('; ')}' },
+            inputs: { files: ['lib/**'] }, outputs: { files: ['dist/**'], clean: ${i === 0} },
+            ${i === 0 ? 'cache: true' : "dependsOn: ['s1']"} }`,
+        )
+        .join(', ')
+    }
+    await start(steps(['a', 'b']))
+    for (const f of ['a', 'b', 'c', 'd']) await lib(f, f)
+    await build('s2')
+    for (const last of [
+      ['a', 'b', 'c'],
+      ['a', 'b'],
+      ['a', 'b', 'c'],
+    ]) {
+      await change(steps(last))
+      await build('s2')
+      expect(dist()).toEqual(['.r', 'a', 'b', 'c', 'd'])
+    }
+  },
+  TIMEOUT,
+)
