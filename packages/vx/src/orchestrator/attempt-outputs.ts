@@ -3285,10 +3285,17 @@ export class OutputGuard {
       })).some((to) => to.length > 0 && to.every((gave) => gave(f)))
     // One a step above may make by now, whose tool found it up to date, would be lost.
     const moved = added === undefined ? (): boolean => false : await mayBeMovedUp(args)
+    // Its own by now, though a later one added it once: gone here, its record would outlive it.
+    const by = added === undefined ? undefined : madeBy(args)
     const later =
       added &&
       ((f: string): boolean =>
-        added(f) && once?.(f) !== true && writtenIn(run, f) === undefined && !above(f) && !moved(f))
+        added(f) &&
+        once?.(f) !== true &&
+        writtenIn(run, f) === undefined &&
+        !above(f) &&
+        !moved(f) &&
+        by?.(f) !== 'own')
     if (away === undefined && later === undefined) return
     const own = keptAsOwn(args, node)
     const awayStays = keeper ? this.awayStays() : undefined
