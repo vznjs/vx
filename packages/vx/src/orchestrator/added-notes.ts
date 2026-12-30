@@ -927,7 +927,7 @@ interface Works {
     readonly found?: true
   }[]
   /** Pages its outputs name no more, that lie there still as it last wrote them under that work. */
-  readonly past?: readonly { readonly work: Work; readonly files: readonly string[] }[]
+  readonly past?: Works['made']
   /** Its own work under which it wrote into a page another step wrote in that run. */
   readonly over?: string | undefined
   /** The work beside which it last passed, whether it wrote anything or not. */
@@ -1119,7 +1119,7 @@ export function noteWork(
   const made: Row[] = [{ work: now, files: [] }]
   const under = new Map<string, Row>()
   // One named again and found as it was is its own again.
-  for (const { work, files, found } of [...(was?.past ?? []), ...(was?.made ?? [])] as Row[]) {
+  for (const { work, files, found } of [...(was?.past ?? []), ...(was?.made ?? [])]) {
     const row: Row =
       found === undefined && Bun.deepEquals(work, now)
         ? made[0]!
@@ -1148,8 +1148,9 @@ export function noteWork(
     ...(was?.past ?? []),
     ...(was?.made ?? []).filter(({ work }) => !Bun.deepEquals(work, now)),
   ]
-    .map(({ work, files }) => ({
+    .map(({ work, files, found }) => ({
       work,
+      ...(found && { found }),
       files: files.filter((rel) => {
         const abs = path.join(root, rel)
         return !names.has(abs) && !written.has(abs) && existsSync(abs)

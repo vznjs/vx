@@ -148,6 +148,8 @@ import {
   noteLaid,
   noteWork,
   NONE_OLD,
+  mayHaveMoved,
+  NO_PAGE,
   onlyMadeBy,
   gaveAway,
   olderTill,
@@ -3356,16 +3358,19 @@ export class OutputGuard {
       .filter((t) => keepsOutputs(t, run.cleanOutputs))
       .map((t) => keptAsOwn(args, t))
     // Nor one that a step above names, that overlaps not the one that made it: it ran, and nothing
-    // was cleared for it.
+    // was cleared for it. One that starts clean cleared none of that one's either.
     const above = this.andAbove()
       .filter((t) => t !== node)
       .map((t) => ({
         names: globsHold(t.projectDir, run.workspaceRoot, t.config.outputs),
         over: new Set(run.overlapping?.get(t.id)?.map(({ id }) => id)),
+        may: keepsOutputs(t, run.cleanOutputs)
+          ? NO_PAGE
+          : (f: string) => later.some((w) => w.id === moved.get(f) && mayHaveMoved(run, w, t)(f)),
       }))
     const own = (f: string): boolean =>
       kept.some((has) => has(f)) ||
-      above.some(({ names, over }) => !over.has(moved.get(f)!) && names(f))
+      above.some(({ names, over, may }) => (!over.has(moved.get(f)!) && names(f)) || may(f))
     // One made of a page it took: that page is gone, and with it what it would be made of.
     const renamed = await this.madeOnce(later)
     const goes = (root: string, files: readonly string[], git: (f: string) => boolean): string[] =>
