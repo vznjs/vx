@@ -1,7 +1,11 @@
 // Pages whose making moves twice, among steps that find, copy or record them.
-import { it } from 'bun:test'
-import { removeEach, TIMEOUT } from './helpers/kept-shared-dist.js'
+import { rm } from 'node:fs/promises'
+import path from 'node:path'
+import { expect, it } from 'bun:test'
+import { build, change, start } from './helpers/joined-steps.js'
+import { app, holds, removeEach, TIMEOUT } from './helpers/kept-shared-dist.js'
 import { days } from './helpers/moving-pages.js'
+import { lib, step } from './helpers/recorded-steps.js'
 
 removeEach()
 
@@ -46,5 +50,61 @@ it.each([
 it.each([['finds !lists~ +records~', '1333 3131 3321 2333 b=']])(
   'a step that starts clean clears its record too: %s, %s',
   days,
+  TIMEOUT,
+)
+
+/** Steps that fill `dist`, and which makes a, b, c and d: `+` cached, `~` starts clean, `dates` goes by the date. */
+function filled(kinds: string, who: string): string {
+  const names = kinds.split(' ')
+  return names
+    .map((kind, i) => {
+      const z = `dist/z${i}`
+      const mark = kind.startsWith('copies') ? `echo > ${z}` : `[ -e ${z} ] || echo > ${z}`
+      const its = ['a', 'b', 'c', 'd'].filter((_p, n) => who[n] === String(i + 1)).join(' ')
+      const there = kind.startsWith('dates')
+        ? '[ -e dist/$f ] && [ ! lib/$f -nt dist/$f ]'
+        : kind.startsWith('records')
+          ? `cmp -s lib/$f dist/.${i}/$f`
+          : kind.startsWith('finds')
+            ? 'cmp -s lib/$f dist/$f'
+            : 'false'
+      const noted = kind.startsWith('records')
+        ? `; mkdir -p dist/.${i}; cp lib/$f dist/.${i}/$f`
+        : ''
+      const command = `mkdir -p dist; ${mark}; for f in ${its}; do ${there} || { cp lib/$f dist/$f${noted}; }; done`
+      const after = i === 0 ? '' : `dependsOn: ['s${i}'], `
+      const task = step(`s${i + 1}`, command, "'lib/**'", `${after}cache: ${kind.includes('+')}`)
+      return kind.includes('~') ? task.replace(', clean: false', '') : task
+    })
+    .join(', ')
+}
+
+it.each([
+  ['finds+ dates+~', '1122 1222+b - - rm'],
+  ['finds+ finds+ dates+~', '1231 1331+b - - rm'],
+  ['copies+ finds+~ copies+', '3311 3321 - 3323 - rm'],
+  ['copies copies+~ records+', '3322 3332 3232 - rm'],
+  ['finds copies+', '2212 2222+rm 2212 - - rm'],
+])(
+  'no page is lost or old in the builds after a move: %s, %s',
+  async (kinds, acts) => {
+    const pages = ['a', 'b', 'c', 'd']
+    const text = Object.fromEntries(pages.map((p) => [p, p]))
+    for (const [n, words] of acts.split(' ').entries()) {
+      for (const act of words.split('+')) {
+        if (act === 'rm') await rm(path.join(app, 'dist'), { recursive: true })
+        else if (act.length === 1 && act !== '-') await lib(act, (text[act] = `${act}${n}`))
+        else if (n === 0) {
+          await start(filled(kinds, act))
+          for (const f of pages) await lib(f, f)
+        } else if (act !== '-') await change(filled(kinds, act))
+      }
+      await build(`s${kinds.split(' ').length}`)
+      expect(
+        pages.map((f) => holds(f)),
+        `${n} ${words}`,
+      ).toEqual(pages.map((f) => text[f]!))
+    }
+  },
   TIMEOUT,
 )

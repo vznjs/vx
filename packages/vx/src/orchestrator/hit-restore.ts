@@ -120,6 +120,7 @@ import {
   mayHaveMoved,
   NO_PAGE,
   wroteLast,
+  noteMovedUp,
   ranAlone,
   gaveAway,
   noteOlder,
@@ -756,10 +757,12 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         const rowsAbove = upstreamRows(args)
         const made = madeAbove(args)
         const wrote = wroteAbove(args)
+        const back = await backAbove(args)
         const spared =
-          made === undefined && wrote === undefined
+          made === undefined && wrote === undefined && back === undefined
             ? undefined
-            : (abs: string): boolean => made?.(abs) === true || wrote?.(abs) === true
+            : (abs: string): boolean =>
+                made?.(abs) === true || wrote?.(abs) === true || back?.(abs) === true
         if (rowsAbove !== undefined || spared !== undefined) {
           const stays = (abs: string): boolean =>
             rowsAbove?.(abs) === true || spared?.(abs) === true
@@ -2414,6 +2417,38 @@ export async function mayBeMovedUp(args: ExecuteArgs): Promise<(abs: string) => 
 }
 
 /**
+ * Whether a page of an older entry may be made by a step above again, that ran in this run and
+ * found it: one this task made beside other work of both, whose source, by its name, is there.
+ * That one's note names it from there on: this one's no longer does.
+ */
+async function backAbove(args: ExecuteArgs): Promise<((abs: string) => boolean) | undefined> {
+  const { run, node } = args
+  const above = (node.addsToOutputsOf ?? []).flatMap((id) => {
+    const up = run.laterWriters?.node(id)
+    const may = up === undefined ? NO_PAGE : mayHaveMoved(run, node, up)
+    return may === NO_PAGE ? [] : [{ may, up: up! }]
+  })
+  if (above.length === 0) return undefined
+  const asked = await Promise.all(
+    above.map(async ({ may, up }) => ({
+      up,
+      may,
+      ran: preRunOf(args, up.id),
+      // One that declares none: this task's tell.
+      sources: (await sourcesOf(args, up)) ?? (await sourcesOf(args, node)),
+    })),
+  )
+  return (abs) => {
+    const by = asked.find(
+      ({ may, ran, sources }) =>
+        ran?.has(abs) === true && may(abs) && sources?.has(stemOf(abs)) === true,
+    )
+    if (by !== undefined) noteMovedUp(run, by.up, abs)
+    return by !== undefined
+  }
+}
+
+/**
  * Whether a step above wrote a page last, by its note, and this one's own names it no more: that
  * one's tool may find it up to date in this run, though an old entry of this one holds it.
  */
@@ -3002,7 +3037,7 @@ function strays(
     return rels.filter((r) => {
       const abs = path.join(root, r)
       if (own.has(r)) return false
-      if (!upstream(abs) || (left?.(abs) === true && added(abs))) return true
+      if (!upstream(abs) || (left?.(abs) === true && added(abs) && !spared(abs))) return true
       if (!gone(abs)) return false
       // The dependant's too, where both write one path: its tool starts anew.
       tookFiles(args, wholeAdders(args, [abs]))
