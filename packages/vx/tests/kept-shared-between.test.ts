@@ -3,7 +3,7 @@ import { rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { build, change, start } from './helpers/joined-steps.js'
-import { app, holds, removeEach, root, TIMEOUT } from './helpers/kept-shared-dist.js'
+import { app, dist, holds, removeEach, root, TIMEOUT } from './helpers/kept-shared-dist.js'
 import { lib, step } from './helpers/recorded-steps.js'
 import { runsOnWorker } from './helpers/runs-elsewhere.js'
 
@@ -80,6 +80,37 @@ it.each([
         `${n} ${words}`,
       ).toEqual(pages.map((f) => text[f]!))
     }
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page that moves between steps which name their pages stays, and goes once no step makes it, on workers',
+  async () => {
+    /** The first step fills `dist`, the later two name each page; one of them makes `y`, or none. */
+    const steps = (who: number): string =>
+      ['x', 's', 'i']
+        .map((page, i) => {
+          const its = who === i + 1 ? [page, 'y'] : [page]
+          const command = ['mkdir -p dist', ...its.map((f) => `cp lib/${f} dist/${f}`)].join('; ')
+          const outputs =
+            i === 0 ? `'dist/**'], clean: false` : `${its.map((f) => `'dist/${f}'`).join(', ')}]`
+          return `s${i + 1}: { exec: { command: '${command}' }, inputs: { files: ['lib/**'] },
+            outputs: { files: [${outputs} }, ${i === 0 ? '' : `dependsOn: ['s${i}'],`} cache: ${i > 0} }`
+        })
+        .join(', ')
+    await start(steps(1))
+    await lib('s', 's')
+    await lib('i', 'i')
+    await runsOnWorker()
+    const there: string[][] = []
+    for (const who of [1, 3, 2, 3, 2, 0]) {
+      await change(steps(who))
+      await build('s3')
+      there.push(dist())
+    }
+    const all = ['i', 's', 'x', 'y']
+    expect(there).toEqual([all, all, all, all, all, ['i', 's', 'x']])
   },
   TIMEOUT,
 )

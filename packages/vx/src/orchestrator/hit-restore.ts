@@ -756,11 +756,15 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         const made = madeAbove(args)
         const wrote = wroteAbove(args)
         const back = await backAbove(args)
+        const named = namedBeside(args)
         const spared =
-          made === undefined && wrote === undefined && back === undefined
+          made === undefined && wrote === undefined && back === undefined && named === undefined
             ? undefined
             : (abs: string): boolean =>
-                made?.(abs) === true || wrote?.(abs) === true || back?.(abs) === true
+                made?.(abs) === true ||
+                wrote?.(abs) === true ||
+                back?.(abs) === true ||
+                named?.(abs) === true
         if (rowsAbove !== undefined || spared !== undefined) {
           const stays = (abs: string): boolean =>
             rowsAbove?.(abs) === true || spared?.(abs) === true
@@ -2483,6 +2487,29 @@ function wroteAbove(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
   const own = wroteLast(run, node)
   const theirs = above.map((t) => wroteLast(run, t, true))
   return (abs) => own(abs) === false && theirs.some((wrote) => wrote(abs) === true)
+}
+
+/**
+ * Whether the outputs of another step that adds to what this one adds to name a file, where those
+ * and this one's name none alike: an older entry of this one may hold it, from before it moved.
+ */
+export function namedBeside({ node, run }: ExecuteArgs): ((abs: string) => boolean) | undefined {
+  const own = new Set([
+    node.id,
+    ...(node.addsToOutputsOf ?? []),
+    ...(run.overlapping?.get(node.id) ?? []).map((t) => t.id),
+  ])
+  const beside = new Map(
+    (node.addsToOutputsOf ?? [])
+      .flatMap((id) => run.overlapping?.get(id) ?? [])
+      .flatMap((t) => (own.has(t.id) ? [] : [[t.id, t] as const])),
+  )
+  if (beside.size === 0) return undefined
+  let names: ((abs: string) => boolean)[] | undefined
+  return (abs) =>
+    (names ??= [...beside.values()].map((t) =>
+      globsHold(t.projectDir, run.workspaceRoot, t.config.outputs),
+    )).some((holds) => holds(abs))
 }
 
 /**
