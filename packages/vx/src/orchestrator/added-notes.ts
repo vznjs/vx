@@ -1291,7 +1291,9 @@ export function gaveAway(
     const rel = path.relative(root, abs)
     if (!since.has(rel)) return false
     if (!then.has(rel)) return stays || (ran && since.get(rel) === now)
-    return then.get(rel) !== now && then.get(rel) !== since.get(rel)
+    if (then.get(rel) === now || then.get(rel) === since.get(rel)) return false
+    // Not one its last run wrote, and that one only while it did other work before.
+    return since.get(rel) === now || then.get(rel) !== mine.beside?.[node.id]
   }
 }
 
