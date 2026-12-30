@@ -1175,7 +1175,7 @@ export function noteWork(
     const its = readWorks(root, to.id)?.[0]
     // Work that writes into the pages of others (a banner) makes none of them.
     const sources = new Set(its?.sources)
-    const banner = its?.over !== undefined && its.over === doneBy(run, to, sources)
+    const banner = its?.over !== undefined && told(its.over) === told(doneBy(run, to, sources))
     if (to.config.cache === true && banner) return false
     return its?.beside?.[node.id] !== doneBy(run, node, sources)
   }
