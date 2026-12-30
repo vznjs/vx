@@ -2398,7 +2398,11 @@ export async function mayBeMovedUp(args: ExecuteArgs): Promise<(abs: string) => 
         const may = mayHaveMoved(run, maker, t)
         if (may === NO_PAGE || maker.config.cache !== true) return may
         const [told, sources] = [mayHaveMoved(run, maker, t, 'both'), await sourcesOf(args, t)]
-        return (abs: string) => may(abs) && (told(abs) || sources?.has(stemOf(abs)) !== false)
+        // One it made before, it may make again, whatever the page is named.
+        const once =
+          t.config.cache === true ? entriesHold(args, t, false) : madeByNote(run.workspaceRoot, t)
+        return (abs: string) =>
+          may(abs) && (told(abs) || sources?.has(stemOf(abs)) !== false || once(abs))
       }),
   )
   return (abs) => moved.some((m) => m(abs))
@@ -2451,10 +2455,10 @@ function laidBy(args: ExecuteArgs, t: TaskNode): ReadonlySet<string> {
 const entryFiles = (args: ExecuteArgs, node: TaskNode, hash: string): string[] =>
   filesOf(args, node, args.run.cache.memo.loadOutputFilesBatch([hash]).get(hash) ?? [])
 
-const filesOf = (
+export const filesOf = (
   { run }: ExecuteArgs,
   { projectDir }: TaskNode,
-  rows: readonly OutputFileRow[],
+  rows: readonly Pick<OutputFileRow, 'path'>[],
 ): string[] =>
   rows.map((r) =>
     r.path.startsWith(WORKSPACE_OUTPUT_PREFIX)

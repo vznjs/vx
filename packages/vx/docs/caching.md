@@ -1719,6 +1719,11 @@ dependant's. What only an uncached dependant's globs name goes before the
 upstream runs, so its entry never holds that task's files. A file it cannot
 place starts it clean.
 
+A file that a later task made, one that starts clean, goes too once the command
+or the scripts of either changed: a file may have moved from one to the other,
+and the upstream's tool may leave one that is up to date. The task it belongs
+to makes it again.
+
 A task that finds a file no entry or note places is not saved until the
 folder is deleted: after `vx cache clean`, say, with the folder kept. Files
 it once knew as another's stay so, in a copied checkout too.

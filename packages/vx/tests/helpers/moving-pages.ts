@@ -17,12 +17,12 @@ import { gitIn } from './workspace.js'
  * `lists`: as `records`, but a file tells which pages, so the script stays as it is.
  * `asks`: as `finds`, but a file beside the config tells which pages, as a Makefile;
  * `v` changes another one there. `reads`: a variable of the shell tells, `defines`: one of the config.
- * `+records`: the third is cached. `finds`: a tool that leaves a page that is up to date.
+ * `+records`: the third is cached; with a `~` behind it a step starts clean. `finds`: a tool that leaves a page that is up to date.
  */
 export async function days(kinds: string, acts: string): Promise<void> {
   const pages = ['a', 'b', 'c', 'd'].slice(0, acts.indexOf(' '))
   const names = ['one', 'two', 'three']
-  const tools = kinds.replace(/[!+]/g, '').split(' ')
+  const tools = kinds.replace(/[!+~]/g, '').split(' ')
   if (tools.length < 3) tools.push('records')
   const told: Record<string, string> = {}
   const scripts = async (who: string): Promise<void> => {
@@ -51,6 +51,7 @@ grep -v '^${n} ' ${rec} > .t 2>/dev/null; echo "${n} $(cat lib/${n})" >> .t; cat
         await writeFile(
           path.join(app, `${name}.sh`),
           `mkdir -p dist
+[ -e dist/z${name} ] || echo 1 > dist/z${name}
 for n in $(cat lib/its${name}); do
   grep -qx "$n $(cat lib/$n)" ${rec} 2>/dev/null && continue
   cp lib/$n dist/$n; { grep -v "^$n " ${rec} 2>/dev/null; echo "$n $(cat lib/$n)"; } > .t; cat .t > ${rec}; rm .t
@@ -90,6 +91,10 @@ done\n`,
             .replace(
               'inputs: {',
               `inputs: { ${kinds.includes('reads') ? `env: ['ITS_${name}'],` : ''}`,
+            )
+            .replace(
+              kinds.split(' ')[names.indexOf(name)]?.endsWith('~') ? ', clean: false' : '',
+              '',
             )
             .replace(
               'exec: {',

@@ -6,6 +6,7 @@
 // the pass never wrote, if a literal path, fails it (`missingOutputs`).
 
 import path from 'node:path'
+import { laidRows } from './laid-rows.js'
 import { isLocalExecutor } from './local-executor.js'
 import {
   copyFileSync,
@@ -146,6 +147,7 @@ import {
   noteStamped,
   noteLaid,
   noteWork,
+  onlyMadeBy,
   gaveAway,
   olderTill,
   writtenIn,
@@ -191,6 +193,7 @@ import {
   notUpstreams,
   ranAbove,
   heldByAdders,
+  filesOf,
   mayBeMovedUp,
   mayBeUntold,
   foundIsOwn,
@@ -673,6 +676,7 @@ export class OutputGuard {
     if (attempt === 1 && cleans) await this.clearLaterWriters()
     if (attempt === 1 && cleans && (keepOutputs || additive) && !this.unknown)
       await this.clearAway()
+    if (attempt === 1 && cleans && keepOutputs) await this.clearMoved()
     if (stamps && attempt === 1) await this.clearEarlierRun(held, spared?.page)
     if (stamps && outputs.length > 0) {
       const endStamp = span('miss: stamp outputs')
@@ -1448,7 +1452,13 @@ export class OutputGuard {
   private async noteWork(wrote: (f: string) => boolean, passed: boolean): Promise<void> {
     const { run, node } = this.args
     const others = sharers(this.args)
-    if (others.length === 0 || !isLocalExecutor(this.args.executor)) return
+    if (others.length === 0) return
+    if (!isLocalExecutor(this.args.executor)) {
+      // What came from its worker is its work, as a hit's is.
+      const laid = filesOf(this.args, node, laidRows(run.cache, node.id) ?? [])
+      if (passed && laid.length > 0) noteWork(run, node, others, laid, () => true)
+      return
+    }
     try {
       const now = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
       const pre = preRunOf(this.args, node.id)
@@ -1681,7 +1691,8 @@ export class OutputGuard {
   }
 
   /** Files of another machine that came after the command: the note is taken once they are here. */
-  async noteLanded(): Promise<void> {
+  async noteLanded(passed: boolean): Promise<void> {
+    await this.noteWork(() => true, passed)
     const cached = this.policy.keepOutputs && this.args.node.config.cache === true
     if (cached && !this.policy.additive) await this.noteOwn()
     else if (this.madeBefore !== undefined) await this.noteUncached()
@@ -3308,6 +3319,68 @@ export class OutputGuard {
   }
 
   /**
+   * Before a keeper's first attempt: removes pages a later step made, one that starts clean, since
+   * the work of either changed. This one's tool, which leaves a page that is up to date, makes it
+   * again if its making moved here, and else that step does, or its entry holds it.
+   */
+  private async clearMoved(): Promise<void> {
+    const { args, cleanArgs, wsCleanArgs } = this
+    const { node, run } = args
+    // One out of this run would not make them again.
+    const later = (run.overlapping?.get(node.id) ?? []).filter(
+      (w) =>
+        !keepsOutputs(w, run.cleanOutputs) && !node.outsideAdders?.some(({ id }) => id === w.id),
+    )
+    if (later.length === 0) return
+    const steps = [node, ...sharers(args)]
+    const moved = new Set(later.flatMap((w) => onlyMadeBy(run, w, node, steps)))
+    if (moved.size === 0) return
+    const own = keptAsOwn(args, node)
+    // One made of a page it took: that page is gone, and with it what it would be made of.
+    const renamed = await this.madeOnce(later)
+    const goes = (root: string, files: readonly string[], git: (f: string) => boolean): string[] =>
+      files
+        .filter((f) => moved.has(f) && !own(f) && !git(f) && !renamed(f))
+        .map((f) => relPosix(root, f))
+    // Its empty folders too: a copy finds what lies there.
+    const mine = foldersNamed(args)
+    const theirs = new Set(later.flatMap((w) => [...foldersNamed(args, w)]))
+    const emptyOf = (root: string, dirs: readonly string[]): string[] =>
+      dirs.filter((d) => theirs.has(d) && !mine.has(d)).map((d) => relPosix(root, d))
+    const { outputs, wsOutputs } = this.policy
+    const tree = outputs.length > 0 ? await resolveOutputTree(cleanArgs) : undefined
+    const wsTree = wsOutputs.length > 0 ? await resolveWorkspaceOutputTree(wsCleanArgs) : undefined
+    if (tree !== undefined) {
+      const rels = goes(node.projectDir, tree.files, cleanArgs.committed)
+      const emptyDirs = emptyOf(node.projectDir, tree.emptyDirs)
+      const { committed } = cleanArgs
+      if (rels.length + emptyDirs.length > 0)
+        await cleanOutputPaths({
+          projectDir: node.projectDir,
+          rels,
+          outputs,
+          committed,
+          emptyDirs,
+        })
+      run.gitFilesCache?.markOutputsChanged(node.projectDir, rels)
+    }
+    if (wsTree !== undefined) {
+      const rels = goes(run.workspaceRoot, wsTree.files, wsCleanArgs.committed)
+      const emptyDirs = emptyOf(run.workspaceRoot, wsTree.emptyDirs)
+      const { committed } = wsCleanArgs
+      if (rels.length + emptyDirs.length > 0)
+        await cleanOutputPaths({
+          projectDir: run.workspaceRoot,
+          rels,
+          outputs: wsOutputs,
+          committed,
+          emptyDirs,
+        })
+      run.gitFilesCache?.markWorkspaceOutputsChanged(run.workspaceRoot, rels)
+    }
+  }
+
+  /**
    * Before the first attempt: removes what tasks that run after this one
    * added to an upstream's outputs in an earlier run. The upstream is up to
    * date beside them, and a clean checkout would not hold them yet.
@@ -3330,6 +3403,8 @@ export class OutputGuard {
       return above.held.has(abs) || above.kept(abs)
     }
     const adders = [node, ...(run.overlapping?.get(node.id) ?? [])]
+    // One a step above may make by now, whose tool found it up to date, would be lost.
+    const moved = await mayBeMovedUp(this.args)
     // Of any of them: one after it may have written into such a page (a banner) and hold it as its own.
     const once = await this.madeOnce([...this.andAbove(), ...later])
     for (const w of later) {
@@ -3362,6 +3437,7 @@ export class OutputGuard {
         )
       const stays = (abs: string): boolean =>
         fromAbove(abs) ||
+        moved(abs) ||
         renamed(abs) ||
         (theirs.some((names) => names(abs)) && !inLine.some((names) => names(abs))) ||
         between.some((holds) => holds(abs)) ||
@@ -3538,6 +3614,9 @@ export class OutputGuard {
       (mine(f) || named(f) || noted.has(f)) &&
       // What this task wrote again in a run that was not saved is in doubt still.
       (doubted.some((d) => d.has(f)) || (!noted.has(f) && keepers.some((k) => k.unknown(f))))
+    // One it wrote last goes with the rest, its record among them, though a task above left it too.
+    let by: ReturnType<typeof madeBy> | undefined
+    const ownLast = (f: string): boolean => (by ??= madeBy(args))(f) === 'own'
     const owned = (f: string): boolean => {
       if (madeAbove(f)) return true
       if (anyones(f)) {
@@ -3547,7 +3626,8 @@ export class OutputGuard {
       return (
         upstreams(f) &&
         !(unsure?.(f) === true && mine(f)) &&
-        !((named(f) || added(f) || stamped(f)) && above?.(f) === true)
+        !((named(f) || added(f) || stamped(f)) && above?.(f) === true) &&
+        !(added(f) && ownLast(f))
       )
     }
     // Cleared in part, a tool's state file stays and tells of files that went.
@@ -3720,7 +3800,7 @@ export class OutputGuard {
         return at !== undefined && at === heldStat(f)?.ctimeMs
       }
       const pre = preRunOf(this.args, this.args.node.id)
-      const whose = madeBy(this.args, () => this.writesAll())
+      const whose = this.madeBy()
       // One it left as it lay and a later step makes since, though an entry of its names it still.
       const gave = this.given()
       const given = (f: string): boolean =>
@@ -3757,7 +3837,7 @@ export class OutputGuard {
     }
     // Nor is a page its clean spared for a dependant its own.
     if (this.spared.size > 0) {
-      const whose = madeBy(this.args, () => this.writesAll())
+      const whose = this.madeBy()
       // Nor one a later step makes, that lay here before this command and does still.
       const given = this.given()
       const lay = (f: string): number | undefined =>
@@ -4246,6 +4326,16 @@ export class OutputGuard {
     return before
   }
 
+  /** `madeBy`. One that started clean on a worker made what it brought: what it left here is another's. */
+  private madeBy(): ReturnType<typeof madeBy> {
+    const whose = madeBy(this.args, () => this.writesAll())
+    if (this.policy.keepOutputs || this.args.executor.capabilities?.remote !== true) return whose
+    return (abs) => {
+      const by = whose(abs)
+      return by === 'none' ? 'other' : by
+    }
+  }
+
   /** Whether its command wrote again each page its entries name: one it found is none of its own. */
   private writesAll(): boolean {
     if (this.wroteAll !== undefined) return this.wroteAll
@@ -4376,7 +4466,7 @@ export class OutputGuard {
       (this.putBack.has(abs) ||
         (this.policy.keepOutputs && notUpstreams(args, asIs)?.(abs) === true)) &&
       !inDoubt(abs)
-    const [whose, given] = [madeBy(args, () => this.writesAll()), this.given()]
+    const [whose, given] = [this.madeBy(), this.given()]
     return {
       left: (abs) =>
         (rowsAt(abs).some(([root, row]) => args.run.cache.memo.isOutputsCurrent(root, [row])) ||
