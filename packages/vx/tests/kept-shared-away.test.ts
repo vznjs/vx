@@ -389,3 +389,31 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a page that moved one step earlier stays in each later build that changes nothing',
+  async () => {
+    const steps = (makes: readonly string[]): string =>
+      makes
+        .map((its, i) => {
+          const command = `mkdir -p dist; for f in ${its}; do cmp -s lib/$f dist/$f || cp lib/$f dist/; done`
+          const after = i === 0 ? '' : `dependsOn: ['s${i}'], `
+          const task = step(`s${i + 1}`, command, "'lib/**'", `${after}cache: ${i % 2 === 0}`)
+          return i === 3 ? task : task.replace(', clean: false', '')
+        })
+        .join(', ')
+    const pages = ['p', 'q', 'r', 's', 't']
+    await start(steps(['p', 'q', 'r s', 't']))
+    for (const f of pages) await lib(f, f)
+    await build('s4')
+    await change(steps(['p', 'q r', 's', 't']))
+    for (let i = 0; i < 5; i++) {
+      await build('s4')
+      expect(
+        pages.map((f) => holds(f)),
+        `build ${i}`,
+      ).toEqual(pages)
+    }
+  },
+  TIMEOUT,
+)

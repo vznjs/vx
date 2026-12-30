@@ -754,7 +754,12 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
       } else {
         leftovers = found ?? ownLeftovers(placeOf(args), hash, heldRels, heldWsRels)
         const rowsAbove = upstreamRows(args)
-        const spared = madeAbove(args)
+        const made = madeAbove(args)
+        const wrote = wroteAbove(args)
+        const spared =
+          made === undefined && wrote === undefined
+            ? undefined
+            : (abs: string): boolean => made?.(abs) === true || wrote?.(abs) === true
         if (rowsAbove !== undefined || spared !== undefined) {
           const stays = (abs: string): boolean =>
             rowsAbove?.(abs) === true || spared?.(abs) === true
@@ -2406,6 +2411,19 @@ export async function mayBeMovedUp(args: ExecuteArgs): Promise<(abs: string) => 
       }),
   )
   return (abs) => moved.some((m) => m(abs))
+}
+
+/**
+ * Whether a step above wrote a page last, by its note, and this one's own names it no more: that
+ * one's tool may find it up to date in this run, though an old entry of this one holds it.
+ */
+function wroteAbove(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
+  const { run, node } = args
+  const above = (node.addsToOutputsOf ?? []).flatMap((id) => run.laterWriters?.node(id) ?? [])
+  if (above.length === 0) return undefined
+  const own = wroteLast(run, node)
+  const theirs = above.map((t) => wroteLast(run, t, true))
+  return (abs) => own(abs) === false && theirs.some((wrote) => wrote(abs) === true)
 }
 
 /**
