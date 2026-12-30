@@ -213,3 +213,41 @@ it.each([true, false])(
   },
   TIMEOUT,
 )
+
+it(
+  'a page that a step made in a run alone stays when a deleted source is back',
+  async () => {
+    const steps = (first: string[], last: string[]): string => {
+      const left = ['a', 'b', 'c'].filter((f) => !first.includes(f))
+      const noted = (f: string): string =>
+        `cmp -s lib/${f} dist/.r/${f} || { cp lib/${f} dist/${f}; cp lib/${f} dist/.r/${f}; }`
+      const commands = [
+        ['mkdir -p dist/.r', ...left.map((f) => `rm -f dist/.r/${f}`), ...first.map(noted)],
+        ['mkdir -p dist', ...last.map((f) => `cp lib/${f} dist/${f}`)],
+      ]
+      return commands
+        .map(
+          (command, i) => `s${i + 1}: { exec: { command: '${command.join('; ')}' },
+            inputs: { files: ['lib/**'] }, outputs: { files: ['dist/**'], clean: ${i === 1} },
+            ${i === 0 ? '' : "dependsOn: ['s1'],"} cache: true }`,
+        )
+        .join(', ')
+    }
+    await start(steps(['a', 'b'], ['c', 'd']))
+    for (const f of ['a', 'b', 'c', 'd']) await lib(f, f)
+    await build('s2')
+    await rm(path.join(app, 'lib/a'))
+    await change(steps(['b'], ['c', 'd']))
+    for (let i = 0; i < 2; i++) await build('s2')
+    await change(steps(['b', 'c'], ['d']))
+    await build('s1')
+    await lib('a', 'a')
+    await change(steps(['a', 'b', 'c'], ['d']))
+    for (let i = 0; i < 3; i++) {
+      if (i === 2) await rm(path.join(app, 'dist'), { recursive: true })
+      await build('s2')
+      expect(dist()).toEqual(['.r', 'a', 'b', 'c', 'd'])
+    }
+  },
+  TIMEOUT,
+)

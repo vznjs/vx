@@ -932,7 +932,12 @@ interface Works {
   readonly over?: string | undefined
   /** The work beside which it last passed, whether it wrote anything or not. */
   readonly beside?: Work | undefined
+  /** Each work of its own it ran, the first one first. */
+  readonly did?: readonly string[] | undefined
 }
+
+/** So many works a note keeps in `did`: a page left alone for more changes is rare. */
+const WORKS_KEPT = 50
 
 function readWorks(root: string, taskId: string): readonly [Works, string] | undefined {
   try {
@@ -1160,12 +1165,15 @@ export function noteWork(
     .filter((row) => row.files.length > 0)
   const rows = made.filter((row) => row.files.length > 0)
   const beside = passed ? now : was?.beside
+  const mine = now[node.id]!
+  const did = was?.did?.includes(mine) === true ? was.did : [...(was?.did ?? []), mine]
   const note = JSON.stringify({
     sources,
     made: rows,
     ...(past.length > 0 && { past }),
     over,
     beside,
+    did: did.slice(-WORKS_KEPT),
   })
   if (note !== text) writeNote(workOf(root, node.id), [note])
   // Till another step has run beside this work, it may be to make those this one left alone.
@@ -1285,7 +1293,7 @@ export function gaveAway(
   const under = (was: Works): Map<string, string | undefined> =>
     new Map(was.made.flatMap((row) => row.files.map((r) => [r, row.work[node.id]] as const)))
   const [then, since] = [under(mine), under(theirs)]
-  const works = mine.made.map((row) => row.work[node.id])
+  const did = mine.did ?? []
   // One its run of this work left out, and that one wrote beside the same work.
   const ran = mine.made.some((row) => row.found !== true && row.work[node.id] === now)
   return (abs) => {
@@ -1294,11 +1302,10 @@ export function gaveAway(
     if (!then.has(rel)) return stays || (ran && since.get(rel) === now)
     if (then.get(rel) === now || then.get(rel) === since.get(rel)) return false
     if (since.get(rel) === now) return true
-    // Not one it wrote after that one did, which was while it did other work before: its last run,
-    // or by the order of its rows, the newest first.
+    // Not one it wrote after that one did, which was while it did other work before.
     if (then.get(rel) === mine.beside?.[node.id]) return false
-    const before = works.indexOf(since.get(rel))
-    return before === -1 || before < works.indexOf(then.get(rel))
+    const [its, other] = [did.indexOf(then.get(rel)!), did.indexOf(since.get(rel)!)]
+    return other === -1 || other > its
   }
 }
 
