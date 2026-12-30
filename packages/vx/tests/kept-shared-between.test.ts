@@ -51,6 +51,8 @@ it.each([
   ['finds+ finds+~ records+', '1323 1223 a -+saved'],
   ['copies+~ copies+~ records~', '2213 1213 3213 3313 3213 - -'],
   ['finds+ finds~ records+', '3122 2122 - c'],
+  ['records+~ records~ finds+~', '3332 3132 2332 -'],
+  ['copies+ dates+~', '2111 2221 - b - rm'],
   // On workers, but for the last ones.
   ['finds records~ copies~', '1313+far 1311 here - -'],
 ])(

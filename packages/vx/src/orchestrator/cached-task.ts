@@ -34,6 +34,7 @@ import { GivenBack, runAttempts } from './attempt.js'
 import { forgetLaid } from './laid-rows.js'
 import {
   laidByCleanAbove,
+  laysMoved,
   noteAsAdder,
   notePagesThere,
   noteSourcesOf,
@@ -123,7 +124,10 @@ export async function restoreOrMiss(
   /** Its command ran and failed: nothing runs in the hit's place. */
   ranHere = false,
 ): Promise<TaskOutcome | null> {
-  if (!ranHere && (takesFromAbove(args, hash, hit) || (await keeperMoved(args)))) return null
+  if (!ranHere) {
+    if (takesFromAbove(args, hash, hit) || laysMoved(args, hash)) return null
+    if (await keeperMoved(args)) return null
+  }
   const describing = performance.now()
   const inputs = hit.source === 'remote' ? await remoteHitInputs(args, hash, hit) : undefined
   // The re-derivation is not the restore's time.

@@ -635,8 +635,10 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
       // Its entries also name a page a later one made, once it has written into that.
       const theirOwn = await Promise.all(overlapping.map((a) => renamedBy(args, a, true)))
       // The making moved there since: that step's record tells of it, and an entry names it still.
-      const gave =
-        overlapping.length > 0 ? overlapping.map((a) => gaveAway(args.run, node, a, true)) : []
+      // Where all goes, a step that starts clean makes its own again, so none of its stay here.
+      const gave = overlapping
+        .filter((a) => additive || keepsOutputs(a, args.run.cleanOutputs))
+        .map((a) => gaveAway(args.run, node, a, true))
       const renamed = (abs: string): boolean =>
         theirOwn.some((is) => is(abs)) ||
         gave.some((to) => to(abs)) ||
@@ -2151,6 +2153,28 @@ export function takesFromAbove(args: ExecuteArgs, hash: string, hit: CacheEntry)
     if ([...(lastMade(root, up.id)?.made ?? [])].some((f) => !names(f)))
       noteStartsClean(args, up, true)
   return true
+}
+
+/**
+ * Whether a hit of one that keeps its outputs would lay an old text of a page that a later step
+ * makes since: a run found it there and saved it before that step wrote it. Newer than its source
+ * then, a tool that goes by dates leaves it so. Its command makes it no more, and is saved without.
+ */
+export function laysMoved(args: ExecuteArgs, hash: string): boolean {
+  const { node, run } = args
+  const later = run.overlapping?.get(node.id) ?? []
+  if (later.length === 0 || !keepsOutputs(node, run.cleanOutputs)) return false
+  if (!isLocalExecutor(args.executor)) return false
+  const gave = later.map((a) => gaveAway(run, node, a))
+  return (run.cache.memo.loadOutputFilesBatch([hash]).get(hash) ?? []).some((row) => {
+    const f = row.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
+      ? path.join(run.workspaceRoot, row.path.slice(WORKSPACE_OUTPUT_PREFIX.length))
+      : path.join(node.projectDir, row.path)
+    if (!gave.some((to) => to(f))) return false
+    // As it was saved or laid, it is that step's as it is.
+    const st = heldStat(f)
+    return st === undefined || st.ino !== row.ino || st.ctimeMs !== row.ctimeMs
+  })
 }
 
 /** Whether a later task wrote again what this one left as `was` tells: by what that one noted of it. */
