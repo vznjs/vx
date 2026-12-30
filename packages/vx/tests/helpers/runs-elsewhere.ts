@@ -46,7 +46,7 @@ export default definePlugin({ dir: '${root}', dirname: '${root}' }, { executor: 
     const key = Bun.hash(at).toString(16).padStart(16, '0')
     const task = (projectDir) => ({ id: req.taskId, projectDir, command: req.command, outputs: req.outputs })
     await ctx.artifacts.save(key, task(at), { output: [], durationMs: 1 })
-    await ctx.artifacts.restore(key, task(req.cwd))
+    await ctx.artifacts.restore(key, { ...task(req.cwd), keep: req.keepOutputs, upstreamHolds: req.upstreamHolds })
     return { exitCode, durationMs: 1, stdout: '', stderr: '', violations: [] }
   },
 }) })`,
