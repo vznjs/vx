@@ -1415,7 +1415,7 @@ export class OutputGuard {
 
   private ofOtherWork: readonly string[] = []
 
-  private async noteWork(wrote: (f: string) => boolean): Promise<void> {
+  private async noteWork(wrote: (f: string) => boolean, passed: boolean): Promise<void> {
     const { run, node } = this.args
     const others = sharers(this.args)
     if (others.length === 0 || !isLocalExecutor(this.args.executor)) return
@@ -1431,6 +1431,7 @@ export class OutputGuard {
         now,
         its,
         (f) => this.foundIsOwn || this.older(this.look(f)),
+        passed,
       )
     } catch {
       // As in `noteOwn`.
@@ -1449,7 +1450,7 @@ export class OutputGuard {
         ...this.spared,
       ])
     const wrote = (f: string): boolean => foundAt.get(f) !== this.look(f)?.ctimeMs
-    await this.noteWork(wrote)
+    await this.noteWork(wrote, passed)
     // Pages the clean left, and the command did not (`rm -rf dist` in it).
     const lost = [...this.spared.keys()].filter((f) => this.look(f) === undefined)
     if (lost.length > 0) {
@@ -4312,8 +4313,6 @@ export class OutputGuard {
     const [whose, given] = [madeBy(args), this.given()]
     return {
       left: (abs) =>
-        // One a later step makes since, though an entry of this one names it still.
-        !given(abs) &&
         (rowsAt(abs).some(([root, row]) => args.run.cache.memo.isOutputsCurrent(root, [row])) ||
           rewritten(abs) ||
           // One a run that saved nothing made, and its tool has no need to write again.
@@ -4322,7 +4321,10 @@ export class OutputGuard {
           noUpstreams(abs) ||
           // Left out only where another made it: a tool that finds its page up to date does not tell.
           whose(abs) === 'own' ||
-          (whose(abs) === 'none' && ((this.unsure ??= abs), false))),
+          (whose(abs) === 'none' && ((this.unsure ??= abs), false))) &&
+        // One a later step makes since, though an entry of this one names it still. Asked last: the
+        // doubts of the others count.
+        !given(abs),
       wasLeft: (abs, was) =>
         // A hit takes no committed file away, whoever wrote it. Run on another
         // machine, the task has no `starts` to say so.

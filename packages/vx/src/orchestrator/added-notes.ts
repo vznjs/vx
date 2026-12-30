@@ -916,6 +916,10 @@ interface Works {
     readonly files: readonly string[]
     readonly found?: true
   }[]
+  /** Its own work under which it wrote into a page another step wrote in that run. */
+  readonly over?: string | undefined
+  /** An uncached one's: the work beside which it last passed, whether it wrote anything or not. */
+  readonly beside?: Work | undefined
 }
 
 function readWorks(root: string, taskId: string): readonly [Works, string] | undefined {
@@ -996,7 +1000,8 @@ const stem = (file: string): string => path.basename(file).split('.')[0]!
 
 /**
  * After a command that fills a folder with others: under which work of it and of each of `others`
- * it last wrote a page there. `wrote`: whether this run wrote it. A hit writes all.
+ * it last wrote a page there. `wrote`: whether this run wrote it. A hit writes all. Gives the pages
+ * of its work before that it left alone and an uncached step may make by now.
  */
 export function noteWork(
   run: { readonly workspaceRoot: string },
@@ -1005,6 +1010,7 @@ export function noteWork(
   pages: readonly string[],
   wrote: (f: string) => boolean,
   mayBeOwn: (f: string) => boolean = () => false,
+  passed = true,
 ): readonly string[] {
   const root = run.workspaceRoot
   // A task before it may have written its script since a step above asked.
@@ -1034,9 +1040,11 @@ export function noteWork(
   const first: Row | undefined =
     was === undefined ? { work: now, files: [], found: true } : undefined
   if (first !== undefined) made.push(first)
+  let over = was?.over
   for (const f of pages) {
     const rel = path.relative(root, f)
     const its = wrote(f)
+    if (its && (written.get(f) ?? node.id) !== node.id) over = now[node.id]
     if (its) written.set(f, node.id)
     if (its) made[0]!.files.push(rel)
     else if (written.has(f)) continue
@@ -1044,13 +1052,20 @@ export function noteWork(
     else if (mayBeOwn(f)) first.files.push(rel)
   }
   const rows = made.filter((row) => row.files.length > 0)
-  const note = JSON.stringify({ sources, made: rows })
+  const beside = node.config.cache === true ? undefined : passed ? now : was?.beside
+  const note = JSON.stringify({ sources, made: rows, over, beside })
   if (note !== text) writeNote(workOf(root, node.id), [note])
-  // The first run of this work left them alone: another step may make them by now.
-  const other = (row: { work: Work }): boolean => row.work[node.id] !== now[node.id]
-  return was?.made.every(other) === true
-    ? rows.filter(other).flatMap((row) => row.files.map((rel) => path.join(root, rel)))
-    : []
+  // Till an uncached step has run beside this work, it may be to make those this one left alone.
+  const old = rows
+    .filter((row) => row.work[node.id] !== now[node.id])
+    .flatMap((row) => row.files.map((rel) => path.join(root, rel)))
+  if (old.length === 0) return old
+  const told = others.every((to) => {
+    if (to.config.cache === true) return true
+    const its = readWorks(root, to.id)?.[0]
+    return its?.beside?.[node.id] === doneBy(run, node, new Set(its?.sources))
+  })
+  return told ? [] : old
 }
 
 /**
@@ -1088,6 +1103,8 @@ export function gaveAway(
   const mine = readWorks(root, node.id)?.[0]
   const theirs = readWorks(root, to.id)?.[0]
   if (mine === undefined || theirs === undefined) return () => false
+  // One that writes into the pages of others (a banner) makes none of them.
+  if (!stays && theirs.over === doneBy(run, to, new Set(theirs.sources))) return () => false
   const now = doneBy(run, node, new Set(mine.sources))
   const under = (was: Works): Map<string, string | undefined> =>
     new Map(was.made.flatMap((row) => row.files.map((r) => [r, row.work[node.id]] as const)))

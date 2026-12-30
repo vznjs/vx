@@ -2260,7 +2260,7 @@ function madeAbove(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
     return [
       (f: string) =>
         (last.made.has(f) || last.unknown.has(f)) &&
-        (gave(f) || (!added.has(f) && !named(f) && !stamped(f)) || left(f)),
+        ((!added.has(f) && !stamped(f) && (gave(f) || !named(f))) || left(f)),
     ]
   })
   return above.length === 0 ? undefined : (abs) => above.some((made) => made(abs))

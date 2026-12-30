@@ -10,9 +10,12 @@ import { vx } from './helpers/vx.js'
 removeEach()
 
 // Each word but an edit (`c=`), a plain build (`-`), `rm` or an order of the steps (`>132`) tells
-// which step makes a, b, c and d from there on; `+` does two at once. `!`: the second is uncached too.
+// which step makes a, b, c and d from there on; `+` does two at once. `!records`: the second is
+// uncached too. A word with `!` fails in `one` first, one with `.` runs `one` alone first.
 it.each([
   ['copies !records', '1123 1121+b= a= 1221+b= -'],
+  ['copies !records', '1123 1121+b= a= 1221+b=! -'],
+  ['copies !records', '1123 1121+b= a= 1221+b=. -'],
   ['copies !records', '1123 >213 >231 1133+c= >213 rm -'],
   ['records copies', '1223 1213+b= 1233 c= -'],
   ['records copies', '122 121+b= 123 c= -'],
@@ -45,7 +48,7 @@ grep -v '^${n} ' ${rec} > .t 2>/dev/null; echo "${n} $(cat lib/${n})" >> .t; cat
             : `[ ! -e ${rec} ] || { grep '^[${its.join('') || '-'}] ' ${rec} > .t; cmp -s .t ${rec} || cat .t > ${rec}; rm .t; }`
         await writeFile(
           path.join(app, `${name}.sh`),
-          `mkdir -p dist\necho ${name} > dist/z${name}\n${own}\n${its.map(make).join('\n')}\ntrue\n`,
+          `mkdir -p dist\necho ${name} > dist/z${name}\n${own}\n${its.map(make).join('\n')}\n[ ! -e stop${name} ]\n`,
         )
       }
     }
@@ -70,13 +73,20 @@ grep -v '^${n} ' ${rec} > .t 2>/dev/null; echo "${n} $(cat lib/${n})" >> .t; cat
       )
     await order(names)
     for (const [n, words] of acts.split(' ').entries()) {
-      for (const act of words.split('+')) {
+      for (const act of words.replace(/[!.]$/, '').split('+')) {
         if (act === 'rm') await rm(path.join(app, 'dist'), { recursive: true })
         else if (act.endsWith('=')) await lib(act[0]!, (text[act[0]!] = `${act[0]}${n}`))
         else if (act.startsWith('>'))
           await order(['1', '2', '3'].map((_n, i) => names[Number(act[i + 1]) - 1]!))
         else if (act !== '-') await scripts(act)
       }
+      // Its first run after the change fails once it has written, or it runs by itself.
+      if (words.endsWith('!')) {
+        await writeFile(path.join(app, 'stopone'), '')
+        expect((await vx(root, ['run', 'use', '--all'])).code).toBe(1)
+        await rm(path.join(app, 'stopone'))
+      }
+      if (words.endsWith('.')) await vx(root, ['run', 'packages/app#one'])
       const r = await vx(root, ['run', 'use', '--all'])
       expect(r.code, r.text).toBe(0)
       expect(
