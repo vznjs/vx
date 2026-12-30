@@ -21,6 +21,7 @@ it.each([
   ['finds= finds+= finds+~#', '3313 1311 3311 1311+b - rm'],
   ['finds= copies+~= copies+~#', '3313 1313 3313 1313+b - rm'],
   ['copies+~ records copies+ copies+~=', '4442 4142 4134 4124 - - rm'],
+  ['records+= records copies+= finds', '3431 3434 - - 3234 - 3224 - rm'],
 ])('no page is lost or old in the builds after a move: %s, %s', buildsAfterMoves, TIMEOUT)
 
 it.each([
@@ -165,7 +166,7 @@ it(
         })
         .join(', ')
     }
-    await start(await steps('2133'))
+    await start('')
     for (const f of pages) await lib(path.basename(f), f)
     const there: boolean[] = []
     for (const who of ['2133', '1133', '', '', '1233', '', '', '', '', '3233', '', '']) {
