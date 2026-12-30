@@ -84,33 +84,63 @@ it.each([
   TIMEOUT,
 )
 
-it(
-  'a page that moves between steps which name their pages stays, and goes once no step makes it, on workers',
-  async () => {
-    /** The first step fills `dist`, the later two name each page; one of them makes `y`, or none. */
+it.each([
+  ['dist/**', '1 3 2 3 2 0'],
+  ['each page', '3 1 1 0'],
+])(
+  'a page that moves between steps which name their pages stays, and goes once no step makes it, on workers: first %s, %s',
+  async (first, makes) => {
+    /** The later two steps name each page, the first one too or all of `dist`; one of them makes `y`, or none. */
     const steps = (who: number): string =>
       ['x', 's', 'i']
         .map((page, i) => {
           const its = who === i + 1 ? [page, 'y'] : [page]
           const command = ['mkdir -p dist', ...its.map((f) => `cp lib/${f} dist/${f}`)].join('; ')
-          const outputs =
-            i === 0 ? `'dist/**'], clean: false` : `${its.map((f) => `'dist/${f}'`).join(', ')}]`
+          const names = i === 0 && first === 'dist/**' ? [first] : its.map((f) => `dist/${f}`)
+          const outputs = `${names.map((f) => `'${f}'`).join(', ')}]${i === 0 ? ', clean: false' : ''}`
           return `s${i + 1}: { exec: { command: '${command}' }, inputs: { files: ['lib/**'] },
             outputs: { files: [${outputs} }, ${i === 0 ? '' : `dependsOn: ['s${i}'],`} cache: ${i > 0} }`
         })
         .join(', ')
-    await start(steps(1))
+    await start(steps(0))
     await lib('s', 's')
     await lib('i', 'i')
     await runsOnWorker()
     const there: string[][] = []
-    for (const who of [1, 3, 2, 3, 2, 0]) {
-      await change(steps(who))
+    for (const who of makes.split(' ')) {
+      await change(steps(Number(who)))
       await build('s3')
       there.push(dist())
     }
     const all = ['i', 's', 'x', 'y']
-    expect(there).toEqual([all, all, all, all, all, ['i', 's', 'x']])
+    expect(there).toEqual([...there.slice(1).map(() => all), ['i', 's', 'x']])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page made by the last step for a while stays once a step before the middle one makes it again',
+  async () => {
+    const steps = (first: string[], last: string[]): string =>
+      [first, ['i'], last]
+        .map((its, i) => {
+          const names = i === 1 ? ['dist/**'] : its.map((f) => `dist/${f}`)
+          const command = ['mkdir -p dist', ...its.map((f) => `cp lib/${f} dist/${f}`)].join('; ')
+          return `s${i + 1}: { exec: { command: '${command}' }, inputs: { files: ['lib/**'] },
+            outputs: { files: ${JSON.stringify(names)} }, ${i === 0 ? '' : `dependsOn: ['s${i}'],`} cache: ${i !== 1} }`
+        })
+        .join(', ')
+    const main = steps(['x', 'y'], ['s'])
+    await start(main)
+    await lib('s', 's')
+    await lib('i', 'i')
+    const there: string[][] = []
+    for (const conf of [main, steps(['x'], ['s', 'y']), main]) {
+      await change(conf)
+      await build('s3')
+      there.push(dist())
+    }
+    expect(there).toEqual(there.map(() => ['i', 's', 'x', 'y']))
   },
   TIMEOUT,
 )

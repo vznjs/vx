@@ -70,7 +70,7 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
     (m.inputs.inputs?.folded !== undefined &&
       (await args.run.closure?.moved(args, m.inputs.inputs.folded, false)) !== undefined)
   const lookAgain = local ? m.guard.lookAgain : undefined
-  const beside = local || !policy.additive ? undefined : namedBeside(args)
+  const beside = namedBeside(args)
   const base: ExecuteRequest = {
     taskId: node.id,
     ...(m.attempt > 1 ? { attempt: m.attempt } : {}),
@@ -112,14 +112,14 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
     ...(edited.length > 0 ? { editedOutputs: edited } : {}),
     ...(local ? {} : { onKeptEdit: (file: string) => m.guard.keptEdit(file) }),
     ...(policy.keepOutputs && !policy.additive ? { keepOutputs: true } : {}),
-    ...(policy.additive && !local
-      ? {
+    ...(local
+      ? {}
+      : {
           upstreamHolds: (abs) =>
-            upstreamRows(args)?.(abs) === true ||
-            upstreamFolders(args).has(abs) ||
-            beside?.(abs) === true,
-        }
-      : {}),
+            (policy.additive &&
+              (upstreamRows(args)?.(abs) === true || upstreamFolders(args).has(abs))) ||
+            beside(abs),
+        }),
     ...(policy.stability.strategy === 'immutable' ? {} : { rewrites: policy.stability.strategy }),
     ...(policy.remoteOnly ? { remoteOnly: true } : {}),
     ...(node.platform !== undefined ? { platform: node.platform } : {}),

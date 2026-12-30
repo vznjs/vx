@@ -421,7 +421,7 @@ export interface ExecuteRequest {
   readonly unsaved?: boolean
   /** `outputs.clean: false`: what an earlier run left under the outputs stays. */
   readonly keepOutputs?: boolean
-  /** Whether a dependency's result of this run holds a file (absolute): a landing leaves it. */
+  /** Whether a dependency's result of this run holds a file (absolute), or another task's outputs name it: a landing leaves it. */
   readonly upstreamHolds?: (abs: string) => boolean
   /**
    * `inputs.stability.strategy`, absent for the default `'immutable'`: whether
