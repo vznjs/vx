@@ -9,8 +9,8 @@ import { runsOnWorker } from './helpers/runs-elsewhere.js'
 
 removeEach()
 
-/** Steps that fill `dist`, and which makes a, b, c and d: `+` cached, `~` starts clean, `=` names each file, `dates` goes by the date. */
-function filled(kinds: string, who: string): string {
+/** Steps that fill `dist`, and which makes a, b, c and d: `+` cached, `~` starts clean, `=` names each file, `#` has its command in a script, `dates` goes by the date. */
+function filled(kinds: string, who: string, scripts = new Map<string, string>()): string {
   const pages = ['a', 'b', 'c', 'd']
   return kinds
     .split(' ')
@@ -35,7 +35,12 @@ function filled(kinds: string, who: string): string {
         ...its.map(make),
       ].join('; ')
       const after = i === 0 ? '' : `dependsOn: ['s${i}'], `
-      const task = step(`s${i + 1}`, command, "'lib/**'", `${after}cache: ${kind.includes('+')}`)
+      const script = `s${i + 1}.sh`
+      if (kind.includes('#')) scripts.set(script, command)
+      const [runs, reads] = scripts.has(script)
+        ? [`sh ${script}`, `'lib/**', '${script}'`]
+        : [command, "'lib/**'"]
+      const task = step(`s${i + 1}`, runs, reads, `${after}cache: ${kind.includes('+')}`)
       const names = [z, `${rec}/**`, ...its.map((f) => `dist/${f}`)].map((f) => `'${f}'`)
       const named = kind.includes('=') ? task.replace("'dist/**'", names.join(', ')) : task
       return kind.includes('~') ? named.replace(', clean: false', '') : named
@@ -58,6 +63,9 @@ it.each([
   ['finds= copies copies+~=', '3112 1112 - - rm'],
   ['copies+~= finds+~ dates+~= copies+~=', '1113 4113 2113 - rm'],
   ['finds+= records~ dates~ finds+~=', '3342 3122 2122+a - - rm'],
+  ['finds= copies copies+~= copies+~', '3332 3312 - rm'],
+  ['finds= finds+= finds+~#', '3313 1311 3311 1311+b - rm'],
+  ['finds= copies+~= copies+~#', '3313 1313 3313 1313+b - rm'],
   // On workers, but for the last ones.
   ['finds records~ copies~', '1313+far 1311 here - -'],
   ['finds copies finds~', '3311+far 3331 3311+here'],
@@ -66,6 +74,7 @@ it.each([
   async (kinds, acts) => {
     const pages = ['a', 'b', 'c', 'd']
     const text = Object.fromEntries(pages.map((p) => [p, p]))
+    const scripts = new Map<string, string>()
     for (const [n, words] of acts.split(' ').entries()) {
       for (const act of words.split('+')) {
         if (act === 'far') await runsOnWorker()
@@ -74,10 +83,11 @@ it.each([
         else if (act === 'rm') await rm(path.join(app, 'dist'), { recursive: true })
         else if (act.length === 1 && act !== '-') await lib(act, (text[act] = `${act}${n}`))
         else if (n === 0) {
-          await start(filled(kinds, act))
+          await start(filled(kinds, act, scripts))
           for (const f of pages) await lib(f, f)
-        } else if (act !== '-' && act !== 'saved') await change(filled(kinds, act))
+        } else if (act !== '-' && act !== 'saved') await change(filled(kinds, act, scripts))
       }
+      for (const [name, its] of scripts) await writeFile(path.join(app, name), its)
       const said = await build(`s${kinds.split(' ').length}`)
       if (words.endsWith('saved')) expect(said).not.toContain('not saved')
       expect(

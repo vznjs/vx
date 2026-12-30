@@ -1118,7 +1118,8 @@ export function noteWork(
   type Row = { work: Work; files: string[]; found?: true }
   const made: Row[] = [{ work: now, files: [] }]
   const under = new Map<string, Row>()
-  for (const { work, files, found } of was?.made ?? []) {
+  // One named again and found as it was is its own again.
+  for (const { work, files, found } of [...(was?.past ?? []), ...(was?.made ?? [])] as Row[]) {
     const row: Row =
       found === undefined && Bun.deepEquals(work, now)
         ? made[0]!

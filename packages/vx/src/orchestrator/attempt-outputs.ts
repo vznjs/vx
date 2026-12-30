@@ -3347,22 +3347,25 @@ export class OutputGuard {
     )
     if (later.length === 0) return
     const steps = [node, ...sharers(args)]
-    const moved = new Set(later.flatMap((w) => onlyMadeBy(run, w, node, steps)))
+    const moved = new Map(
+      later.flatMap((w) => onlyMadeBy(run, w, node, steps).map((f) => [f, w.id] as const)),
+    )
     if (moved.size === 0) return
     // Nor one a keeper above has by its notes: found up to date there, it is made no more.
     const kept = this.andAbove()
       .filter((t) => keepsOutputs(t, run.cleanOutputs))
       .map((t) => keptAsOwn(args, t))
-    // Nor one that a step above names and no later one does: that one ran, and as it overlaps
-    // none of them, nothing was cleared for it.
+    // Nor one that a step above names, that overlaps not the one that made it: it ran, and nothing
+    // was cleared for it.
     const above = this.andAbove()
-      .filter(
-        (t) =>
-          t !== node && !run.overlapping?.get(t.id)?.some((o) => later.some((w) => w.id === o.id)),
-      )
-      .map((t) => globsHold(t.projectDir, run.workspaceRoot, t.config.outputs))
+      .filter((t) => t !== node)
+      .map((t) => ({
+        names: globsHold(t.projectDir, run.workspaceRoot, t.config.outputs),
+        over: new Set(run.overlapping?.get(t.id)?.map(({ id }) => id)),
+      }))
     const own = (f: string): boolean =>
-      kept.some((has) => has(f)) || above.some((names) => names(f))
+      kept.some((has) => has(f)) ||
+      above.some(({ names, over }) => !over.has(moved.get(f)!) && names(f))
     // One made of a page it took: that page is gone, and with it what it would be made of.
     const renamed = await this.madeOnce(later)
     const goes = (root: string, files: readonly string[], git: (f: string) => boolean): string[] =>
