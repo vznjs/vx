@@ -7,7 +7,7 @@ import { app, holds, root } from './kept-shared-dist.js'
 import { lib, step } from './recorded-steps.js'
 import { runsOnWorker } from './runs-elsewhere.js'
 
-/** Steps that fill `dist`, and which makes a, b, c and d: `+` cached, `~` starts clean, `=` names each file, `#` has its command in a script, `!` marks every page after, `>` takes b away, `dates` goes by the date, `lists` by one record of all its files. */
+/** Steps that fill `dist`, and which makes a, b, c and d: `+` cached, `~` starts clean, `=` names each file, `#` has its command in a script, `*` reads that script but runs its command, `!` marks every page after, `>` takes b away, `dates` goes by the date, `lists` by one record of all its files. */
 function filled(kinds: string, who: string, scripts = new Map<string, string>()): string {
   const pages = ['a', 'b', 'c', 'd']
   return kinds
@@ -44,12 +44,14 @@ function filled(kinds: string, who: string, scripts = new Map<string, string>())
       ].join('; ')
       const after = i === 0 ? '' : `dependsOn: ['s${i}'], `
       const script = `s${i + 1}.sh`
-      if (kind.includes('#')) scripts.set(script, command)
+      if (/[#*]/.test(kind)) scripts.set(script, command)
       const [runs, reads] = scripts.has(script)
-        ? [`sh ${script}`, `'lib/**', '${script}'`]
+        ? [kind.includes('*') ? command : `sh ${script}`, `'lib/**', '${script}'`]
         : [command, "'lib/**'"]
       const task = step(`s${i + 1}`, runs, reads, `${after}cache: ${kind.includes('+')}`)
-      const names = [z, `${rec}/**`, ...its.map((f) => `dist/${f}`)].map((f) => `'${f}'`)
+      const names = [z, is('lists') ? all : `${rec}/**`, ...its.map((f) => `dist/${f}`)].map(
+        (f) => `'${f}'`,
+      )
       const named = kind.includes('=') ? task.replace("'dist/**'", names.join(', ')) : task
       return kind.includes('~') ? named.replace(', clean: false', '') : named
     })

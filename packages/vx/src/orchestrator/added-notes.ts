@@ -1380,13 +1380,14 @@ export function wroteAfter(run: Noted, node: TaskNode, other: TaskNode): (abs: s
 export function wroteLast(
   run: Noted,
   maker: TaskNode,
-  /** Not one that writes into the pages of others (a banner). */
+  /** Not one that writes into the pages of others (a banner), from its first run on (`began`). */
   alone = false,
 ): (abs: string) => boolean | undefined {
   const root = run.workspaceRoot
   const was = readWorks(root, maker.id)?.[0]
   if (was === undefined) return () => undefined
-  if (alone && was.over === doneBy(run, maker, new Set(was.sources))) return () => false
+  const marks = was.over !== was.began
+  if (alone && marks && was.over === doneBy(run, maker, new Set(was.sources))) return () => false
   const files = new Map(
     was.made.flatMap((row) =>
       row.files.map((r) => [path.join(root, r), row.found === true ? undefined : true] as const),

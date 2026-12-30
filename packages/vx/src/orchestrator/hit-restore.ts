@@ -120,6 +120,7 @@ import {
   mayHaveMoved,
   NO_PAGE,
   isBanner,
+  everBanner,
   madeUnder,
   wroteAfter,
   wroteLast,
@@ -2491,7 +2492,7 @@ export async function wroteAbove(
   const own = wroteLast(run, node)
   const theirs = above.map((t) => wroteLast(run, t, true))
   // The note of a banner names what it only marked, too.
-  const makes = isBanner(run.workspaceRoot, node)
+  const makes = everBanner(run.workspaceRoot, node)
     ? await Promise.all(above.map((t) => makesStill(args, t)))
     : []
   return (abs) =>

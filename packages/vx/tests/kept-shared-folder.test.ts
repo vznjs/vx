@@ -301,6 +301,16 @@ it.each([
     'copies+~ copies~ lists#',
     '1212 unlocked1213+b unlocked3213+b 1213 -',
   ],
+  [
+    'a file moves and the build runs before the lock and again after it',
+    'lists# finds#~ lists~',
+    '3232 unlocked3222 3222 -',
+  ],
+  [
+    'a file leaves a step that names its files, and a build runs before the lock',
+    'lists*+=~ records#~ lists+!~',
+    '1132 unlocked2132 2132 -',
+  ],
 ])('no file is gone where %s', (_name, kinds, acts) => buildsAfterMoves(kinds, acts), TIMEOUT)
 
 it.each(['s2', 's3'])(
