@@ -1141,8 +1141,9 @@ export function noteWork(
   if (first !== undefined) made.push(first)
   let { over, began } = was ?? {}
   // A banner writes into them from its first run on.
+  const last = was?.beside?.[node.id]
   const begins =
-    was?.beside !== undefined && was.beside[node.id] !== now[node.id] && !lastAsBanner(was, node)
+    last !== undefined && last !== now[node.id] && (!lastAsBanner(was, node) || began === last)
   for (const f of pages) {
     const rel = path.relative(root, f)
     const its = wrote(f)
@@ -1274,11 +1275,14 @@ export function onlyMadeBy(
       .filter((t) => t.id !== maker.id)
       .flatMap((t) => readWorks(root, t.id)?.[0]?.made.flatMap((row) => row.files) ?? []),
   )
-  return old
-    .flatMap((row) => row.files)
-    .filter((r) => !others.has(r))
-    .map((r) => path.join(root, r))
-    .filter((f) => writtenIn(run, f) === undefined)
+  const only = (rows: readonly { files: readonly string[] }[]): string[] =>
+    rows
+      .flatMap((row) => row.files)
+      .filter((r) => !others.has(r))
+      .map((r) => path.join(root, r))
+      .filter((f) => writtenIn(run, f) === undefined)
+  // All or none: a record it wrote as a banner would call those that went done.
+  return only(old).length === 0 ? [] : only(was.made)
 }
 
 /**
@@ -1343,6 +1347,29 @@ export function madeUnder(run: Noted, node: TaskNode): (abs: string) => boolean 
   const files = new Set(
     was.made
       .filter((row) => row.found !== true && row.work[node.id] === now)
+      .flatMap((row) => row.files.map((r) => path.join(run.workspaceRoot, r))),
+  )
+  return (abs) => files.has(abs)
+}
+
+/**
+ * Which pages a step wrote in its last run that passed, and `other` made none of since: it has not
+ * run beside that work yet, or is a banner, which only marked them.
+ */
+export function wroteAfter(run: Noted, node: TaskNode, other: TaskNode): (abs: string) => boolean {
+  const was = readWorks(run.workspaceRoot, node.id)?.[0]
+  const its = readWorks(run.workspaceRoot, other.id)?.[0]
+  const last = was?.beside?.[node.id]
+  if (last === undefined || its?.beside === undefined) return NO_PAGE
+  const marks = lastAsBanner(its, other) && its.began !== its.over
+  // One it did later, perhaps in a run that failed, or no work of its own by these notes: no.
+  const did = was!.did ?? []
+  const then = did.indexOf(its.beside[node.id] ?? '')
+  const older = then !== -1 && then < did.indexOf(last)
+  if (!older && !(marks && its.beside[node.id] === last)) return NO_PAGE
+  const files = new Set(
+    was!.made
+      .filter((row) => row.found !== true && row.work[node.id] === last)
       .flatMap((row) => row.files.map((r) => path.join(run.workspaceRoot, r))),
   )
   return (abs) => files.has(abs)

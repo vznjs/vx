@@ -296,4 +296,44 @@ it.each([
     'copies+~ copies~ lists#',
     '1212 unlocked1213+b 1213 -',
   ],
+  [
+    'the script is saved twice before the lock',
+    'copies+~ copies~ lists#',
+    '1212 unlocked1213+b unlocked3213+b 1213 -',
+  ],
 ])('no file is gone where %s', (_name, kinds, acts) => buildsAfterMoves(kinds, acts), TIMEOUT)
+
+it.each(['s2', 's3'])(
+  'a page that moved from a banner step stays as the next one moves (a build of %s between)',
+  async (task) => {
+    const steps = (second: string[], last: string[]): string => {
+      const records = (its: string[], record: string): string[] => [
+        `mkdir -p dist; touch ${record}`,
+        ...its.map((f) => `grep -qx "${f} $(cat lib/${f})" ${record} || cp lib/${f} dist/${f}`),
+        `(true; ${its.map((f) => `echo "${f} $(cat lib/${f})"; `).join('')}) > ${record}`,
+      ]
+      const mark = 'for f in dist/?; do grep -q made $f || echo made >> $f; done'
+      const commands = [
+        ['mkdir -p dist; [ -e dist/zero ] || echo > dist/zero'],
+        records(second, 'dist/.r2'),
+        [...records(last, 'dist/.r3'), mark],
+      ]
+      return commands
+        .map(
+          (command, i) => `s${i + 1}: { exec: { command: '${command.join('; ')}' },
+            inputs: { files: ['lib/**'] }, outputs: { files: ['dist/**'], clean: ${i === 1} },
+            ${i === 0 ? '' : `dependsOn: ['s${i}'],`} cache: ${i === 0} }`,
+        )
+        .join(', ')
+    }
+    await start(steps(['c', 'd'], ['a', 'b']))
+    for (const f of ['a', 'b', 'c', 'd']) await lib(f, f)
+    for (let i = 0; i < 2; i++) await build('s3')
+    await change(steps(['a', 'c', 'd'], ['b']))
+    await build(task)
+    await change(steps(['a', 'b', 'c', 'd'], []))
+    await build('s3')
+    expect(dist()).toEqual(['.r2', '.r3', 'a', 'b', 'c', 'd', 'zero'])
+  },
+  TIMEOUT,
+)

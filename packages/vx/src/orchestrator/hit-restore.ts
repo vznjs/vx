@@ -121,6 +121,7 @@ import {
   NO_PAGE,
   isBanner,
   madeUnder,
+  wroteAfter,
   wroteLast,
   noteMovedUp,
   ranAlone,
@@ -2536,6 +2537,7 @@ export function madeBy(
       banner: isBanner(run.workspaceRoot, t) && node.addsToOutputsOf?.includes(t.id) !== true,
       laid: laidBy(args, t),
       wrote: wroteLast(run, t),
+      before: wroteAfter(run, node, t),
       moved: mayHaveMoved(run, t, node),
       told: mayHaveMoved(run, t, node, 'one'),
     })),
@@ -2548,7 +2550,9 @@ export function madeBy(
     const { own, makes, others } = (notes ??= read())
     if (others.some((t) => t.laid.has(abs))) return 'other'
     // A banner after it only marked one this task makes.
-    const makers = others.filter((t) => t.wrote(abs) === true && !(t.banner && makes(abs)))
+    const makers = others.filter(
+      (t) => t.wrote(abs) === true && !(t.banner && makes(abs)) && !t.before(abs),
+    )
     if (makers.length > 0)
       return makers.some((t) => t.moved(abs) && (t.told(abs) || !anew())) ? 'none' : 'other'
     if (own(abs) === true) return 'own'
@@ -3646,15 +3650,14 @@ export async function sourcesAbove(
   return sources
 }
 
-/** Which pages a step makes by the work it does now, but one whose source is gone. */
+/** Which pages a step made here by its note, in whichever of its runs, but one whose source is gone. */
 export async function makesStill(
   args: ExecuteArgs,
   node: TaskNode,
 ): Promise<(abs: string) => boolean> {
-  const made = madeUnder(args.run, node)
-  if (made === NO_PAGE) return NO_PAGE
+  const made = wroteLast(args.run, node, true)
   const sources = await sourcesOf(args, node)
-  return (abs) => made(abs) && sources?.has(stemOf(abs)) !== false
+  return (abs) => made(abs) === true && sources?.has(stemOf(abs)) !== false
 }
 
 async function sourcesOf(
