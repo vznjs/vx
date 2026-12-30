@@ -1,0 +1,74 @@
+// Steps that fill one `dist`, whose pages move between them, and the builds after.
+import { rm, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { expect } from 'bun:test'
+import { build, change, start } from './joined-steps.js'
+import { app, holds, root } from './kept-shared-dist.js'
+import { lib, step } from './recorded-steps.js'
+import { runsOnWorker } from './runs-elsewhere.js'
+
+/** Steps that fill `dist`, and which makes a, b, c and d: `+` cached, `~` starts clean, `=` names each file, `#` has its command in a script, `dates` goes by the date. */
+function filled(kinds: string, who: string, scripts = new Map<string, string>()): string {
+  const pages = ['a', 'b', 'c', 'd']
+  return kinds
+    .split(' ')
+    .map((kind, i) => {
+      const [is, z, rec] = [(k: string) => kind.startsWith(k), `dist/z${i}`, `dist/.r${i}`]
+      const make = (f: string): string => {
+        const copy = `cp lib/${f} dist/${f}`
+        if (is('copies')) return copy
+        if (is('dates')) return `[ -e dist/${f} ] && [ ! lib/${f} -nt dist/${f} ] || ${copy}`
+        if (is('finds')) return `cmp -s lib/${f} dist/${f} || ${copy}`
+        return `cmp -s lib/${f} ${rec}/${f} || { ${copy}; cp lib/${f} ${rec}/${f}; }`
+      }
+      const its = pages.filter((_p, n) => who[n] === String(i + 1))
+      const command = [
+        // One that copies makes the folder of the second one's record too.
+        `mkdir -p dist ${is('records') ? rec : is('copies') ? 'dist/.r1' : ''}`,
+        is('copies') ? `echo > ${z}` : `[ -e ${z} ] || echo > ${z}`,
+        // What it no longer makes leaves the record.
+        ...(is('records')
+          ? pages.filter((f) => !its.includes(f)).map((f) => `rm -f ${rec}/${f}`)
+          : []),
+        ...its.map(make),
+      ].join('; ')
+      const after = i === 0 ? '' : `dependsOn: ['s${i}'], `
+      const script = `s${i + 1}.sh`
+      if (kind.includes('#')) scripts.set(script, command)
+      const [runs, reads] = scripts.has(script)
+        ? [`sh ${script}`, `'lib/**', '${script}'`]
+        : [command, "'lib/**'"]
+      const task = step(`s${i + 1}`, runs, reads, `${after}cache: ${kind.includes('+')}`)
+      const names = [z, `${rec}/**`, ...its.map((f) => `dist/${f}`)].map((f) => `'${f}'`)
+      const named = kind.includes('=') ? task.replace("'dist/**'", names.join(', ')) : task
+      return kind.includes('~') ? named.replace(', clean: false', '') : named
+    })
+    .join(', ')
+}
+
+/** Builds after each word of `acts`: a move (who makes each page), an edit of a page, `rm`. Each page is as its source. */
+export async function buildsAfterMoves(kinds: string, acts: string): Promise<void> {
+  const pages = ['a', 'b', 'c', 'd']
+  const text = Object.fromEntries(pages.map((p) => [p, p]))
+  const scripts = new Map<string, string>()
+  for (const [n, words] of acts.split(' ').entries()) {
+    for (const act of words.split('+')) {
+      if (act === 'far') await runsOnWorker()
+      else if (act === 'one') await build('s1')
+      else if (act === 'here') await writeFile(path.join(root, '.vx/here'), '')
+      else if (act === 'rm') await rm(path.join(app, 'dist'), { recursive: true })
+      else if (act.length === 1 && act !== '-') await lib(act, (text[act] = `${act}${n}`))
+      else if (n === 0) {
+        await start(filled(kinds, act, scripts))
+        for (const f of pages) await lib(f, f)
+      } else if (act !== '-' && act !== 'saved') await change(filled(kinds, act, scripts))
+    }
+    for (const [name, its] of scripts) await writeFile(path.join(app, name), its)
+    const said = await build(`s${kinds.split(' ').length}`)
+    if (words.endsWith('saved')) expect(said).not.toContain('not saved')
+    expect(
+      pages.map((f) => holds(f)),
+      `${n} ${words}`,
+    ).toEqual(pages.map((f) => text[f]!))
+  }
+}

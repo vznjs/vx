@@ -926,6 +926,8 @@ interface Works {
     readonly files: readonly string[]
     readonly found?: true
   }[]
+  /** Pages its outputs name no more, that lie there still as it last wrote them under that work. */
+  readonly past?: Works['made']
   /** Its own work under which it wrote into a page another step wrote in that run. */
   readonly over?: string | undefined
   /** The work beside which it last passed, whether it wrote anything or not. */
@@ -1116,7 +1118,8 @@ export function noteWork(
   type Row = { work: Work; files: string[]; found?: true }
   const made: Row[] = [{ work: now, files: [] }]
   const under = new Map<string, Row>()
-  for (const { work, files, found } of was?.made ?? []) {
+  // One named again and found as it was is its own again.
+  for (const { work, files, found } of [...(was?.past ?? []), ...(was?.made ?? [])]) {
     const row: Row =
       found === undefined && Bun.deepEquals(work, now)
         ? made[0]!
@@ -1139,9 +1142,30 @@ export function noteWork(
     else if (first === undefined) under.get(rel)?.files.push(rel)
     else if (mayBeOwn(f)) first.files.push(rel)
   }
+  // One its outputs name no more, that lies there still: a step above may have found it.
+  const names = new Set(pages)
+  const past = [
+    ...(was?.past ?? []),
+    ...(was?.made ?? []).filter(({ work }) => !Bun.deepEquals(work, now)),
+  ]
+    .map(({ work, files, found }) => ({
+      work,
+      ...(found && { found }),
+      files: files.filter((rel) => {
+        const abs = path.join(root, rel)
+        return !names.has(abs) && !written.has(abs) && existsSync(abs)
+      }),
+    }))
+    .filter((row) => row.files.length > 0)
   const rows = made.filter((row) => row.files.length > 0)
   const beside = passed ? now : was?.beside
-  const note = JSON.stringify({ sources, made: rows, over, beside })
+  const note = JSON.stringify({
+    sources,
+    made: rows,
+    ...(past.length > 0 && { past }),
+    over,
+    beside,
+  })
   if (note !== text) writeNote(workOf(root, node.id), [note])
   // Till another step has run beside this work, it may be to make those this one left alone.
   const old = rows.filter((row) => row.work[node.id] !== now[node.id])
@@ -1196,7 +1220,7 @@ export function mayHaveMoved(
   if (was === undefined) return NO_PAGE
   const sources = new Set(was.sources)
   const [by, here] = [doneBy(run, maker, sources), doneBy(run, node, sources)]
-  const old = was.made.filter(({ work }) => {
+  const old = [...was.made, ...(was.past ?? [])].filter(({ work }) => {
     const [then, there] = [work[maker.id], work[node.id]]
     if (then === by || there === here) return false
     const [its, other] = [told(then) !== told(by), told(there) !== told(here)]

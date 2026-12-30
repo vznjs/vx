@@ -630,8 +630,8 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   them off the key too), `remoteOnly?` (`exec.remote: 'only'`:
   leave outputs off this disk), `keepOutputs?` (`outputs.clean: false`),
   `upstreamHolds?` (whether a dependency's result of this run holds a file,
-  for a task that adds to its outputs: a restore given it as
-  `ArtifactTask.upstreamHolds` leaves that file),
+  for a task that adds to its outputs, or another task's outputs name it: a
+  restore given it as `ArtifactTask.upstreamHolds` leaves that file),
   `rewrites?` (`inputs.stability.strategy` when not `immutable`: whether a
   write that left an input's bytes withholds the entry), `committedOutputs?`
   (committed outputs an earlier build changed, absolute path to the blob the

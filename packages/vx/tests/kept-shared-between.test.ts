@@ -1,45 +1,9 @@
 // Pages that move between cached and uncached steps of one `dist`, some with a record, and the builds after.
-import { rm, writeFile } from 'node:fs/promises'
-import path from 'node:path'
-import { expect, it } from 'bun:test'
-import { build, change, start } from './helpers/joined-steps.js'
-import { app, dist, holds, removeEach, root, TIMEOUT } from './helpers/kept-shared-dist.js'
-import { lib, step } from './helpers/recorded-steps.js'
-import { runsOnWorker } from './helpers/runs-elsewhere.js'
+import { it } from 'bun:test'
+import { buildsAfterMoves } from './helpers/filled-dist.js'
+import { removeEach, TIMEOUT } from './helpers/kept-shared-dist.js'
 
 removeEach()
-
-/** Steps that fill `dist`, and which makes a, b, c and d: `+` cached, `~` starts clean, `dates` goes by the date. */
-function filled(kinds: string, who: string): string {
-  const pages = ['a', 'b', 'c', 'd']
-  return kinds
-    .split(' ')
-    .map((kind, i) => {
-      const [is, z, rec] = [(k: string) => kind.startsWith(k), `dist/z${i}`, `dist/.r${i}`]
-      const make = (f: string): string => {
-        const copy = `cp lib/${f} dist/${f}`
-        if (is('copies')) return copy
-        if (is('dates')) return `[ -e dist/${f} ] && [ ! lib/${f} -nt dist/${f} ] || ${copy}`
-        if (is('finds')) return `cmp -s lib/${f} dist/${f} || ${copy}`
-        return `cmp -s lib/${f} ${rec}/${f} || { ${copy}; cp lib/${f} ${rec}/${f}; }`
-      }
-      const its = pages.filter((_p, n) => who[n] === String(i + 1))
-      const command = [
-        // One that copies makes the folder of the second one's record too.
-        `mkdir -p dist ${is('records') ? rec : is('copies') ? 'dist/.r1' : ''}`,
-        is('copies') ? `echo > ${z}` : `[ -e ${z} ] || echo > ${z}`,
-        // What it no longer makes leaves the record.
-        ...(is('records')
-          ? pages.filter((f) => !its.includes(f)).map((f) => `rm -f ${rec}/${f}`)
-          : []),
-        ...its.map(make),
-      ].join('; ')
-      const after = i === 0 ? '' : `dependsOn: ['s${i}'], `
-      const task = step(`s${i + 1}`, command, "'lib/**'", `${after}cache: ${kind.includes('+')}`)
-      return kind.includes('~') ? task.replace(', clean: false', '') : task
-    })
-    .join(', ')
-}
 
 it.each([
   ['finds+ dates+~', '1122 1222+b - - rm'],
@@ -56,61 +20,4 @@ it.each([
   // On workers, but for the last ones.
   ['finds records~ copies~', '1313+far 1311 here - -'],
   ['finds copies finds~', '3311+far 3331 3311+here'],
-])(
-  'no page is lost or old in the builds after a move: %s, %s',
-  async (kinds, acts) => {
-    const pages = ['a', 'b', 'c', 'd']
-    const text = Object.fromEntries(pages.map((p) => [p, p]))
-    for (const [n, words] of acts.split(' ').entries()) {
-      for (const act of words.split('+')) {
-        if (act === 'far') await runsOnWorker()
-        else if (act === 'one') await build('s1')
-        else if (act === 'here') await writeFile(path.join(root, '.vx/here'), '')
-        else if (act === 'rm') await rm(path.join(app, 'dist'), { recursive: true })
-        else if (act.length === 1 && act !== '-') await lib(act, (text[act] = `${act}${n}`))
-        else if (n === 0) {
-          await start(filled(kinds, act))
-          for (const f of pages) await lib(f, f)
-        } else if (act !== '-' && act !== 'saved') await change(filled(kinds, act))
-      }
-      const said = await build(`s${kinds.split(' ').length}`)
-      if (words.endsWith('saved')) expect(said).not.toContain('not saved')
-      expect(
-        pages.map((f) => holds(f)),
-        `${n} ${words}`,
-      ).toEqual(pages.map((f) => text[f]!))
-    }
-  },
-  TIMEOUT,
-)
-
-it(
-  'a page that moves between steps which name their pages stays, and goes once no step makes it, on workers',
-  async () => {
-    /** The first step fills `dist`, the later two name each page; one of them makes `y`, or none. */
-    const steps = (who: number): string =>
-      ['x', 's', 'i']
-        .map((page, i) => {
-          const its = who === i + 1 ? [page, 'y'] : [page]
-          const command = ['mkdir -p dist', ...its.map((f) => `cp lib/${f} dist/${f}`)].join('; ')
-          const outputs =
-            i === 0 ? `'dist/**'], clean: false` : `${its.map((f) => `'dist/${f}'`).join(', ')}]`
-          return `s${i + 1}: { exec: { command: '${command}' }, inputs: { files: ['lib/**'] },
-            outputs: { files: [${outputs} }, ${i === 0 ? '' : `dependsOn: ['s${i}'],`} cache: ${i > 0} }`
-        })
-        .join(', ')
-    await start(steps(1))
-    await lib('s', 's')
-    await lib('i', 'i')
-    await runsOnWorker()
-    const there: string[][] = []
-    for (const who of [1, 3, 2, 3, 2, 0]) {
-      await change(steps(who))
-      await build('s3')
-      there.push(dist())
-    }
-    const all = ['i', 's', 'x', 'y']
-    expect(there).toEqual([all, all, all, all, all, ['i', 's', 'x']])
-  },
-  TIMEOUT,
-)
+])('no page is lost or old in the builds after a move: %s, %s', buildsAfterMoves, TIMEOUT)

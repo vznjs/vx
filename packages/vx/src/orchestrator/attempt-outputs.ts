@@ -148,6 +148,8 @@ import {
   noteLaid,
   noteWork,
   NONE_OLD,
+  mayHaveMoved,
+  NO_PAGE,
   onlyMadeBy,
   gaveAway,
   olderTill,
@@ -196,6 +198,7 @@ import {
   heldByAdders,
   filesOf,
   mayBeMovedUp,
+  wroteAbove,
   mayBeUntold,
   foundIsOwn,
   madeBy,
@@ -3346,13 +3349,28 @@ export class OutputGuard {
     )
     if (later.length === 0) return
     const steps = [node, ...sharers(args)]
-    const moved = new Set(later.flatMap((w) => onlyMadeBy(run, w, node, steps)))
+    const moved = new Map(
+      later.flatMap((w) => onlyMadeBy(run, w, node, steps).map((f) => [f, w.id] as const)),
+    )
     if (moved.size === 0) return
     // Nor one a keeper above has by its notes: found up to date there, it is made no more.
     const kept = this.andAbove()
       .filter((t) => keepsOutputs(t, run.cleanOutputs))
       .map((t) => keptAsOwn(args, t))
-    const own = (f: string): boolean => kept.some((has) => has(f))
+    // Nor one that a step above names, that overlaps not the one that made it: it ran, and nothing
+    // was cleared for it. One that starts clean cleared none of that one's either.
+    const above = this.andAbove()
+      .filter((t) => t !== node)
+      .map((t) => ({
+        names: globsHold(t.projectDir, run.workspaceRoot, t.config.outputs),
+        over: new Set(run.overlapping?.get(t.id)?.map(({ id }) => id)),
+        may: keepsOutputs(t, run.cleanOutputs)
+          ? NO_PAGE
+          : (f: string) => later.some((w) => w.id === moved.get(f) && mayHaveMoved(run, w, t)(f)),
+      }))
+    const own = (f: string): boolean =>
+      kept.some((has) => has(f)) ||
+      above.some(({ names, over, may }) => names(f) && (!over.has(moved.get(f)!) || may(f)))
     // One made of a page it took: that page is gone, and with it what it would be made of.
     const renamed = await this.madeOnce(later)
     const goes = (root: string, files: readonly string[], git: (f: string) => boolean): string[] =>
@@ -3419,9 +3437,22 @@ export class OutputGuard {
       }
       return above.held.has(abs) || above.kept(abs)
     }
+    // One a step above names, that overlaps not the one that left it, is that step's now: it ran,
+    // and may have found it up to date.
+    let naming: { names: (abs: string) => boolean; over: ReadonlySet<string> }[] | undefined
+    const namedAbove = (w: TaskNode, abs: string): boolean =>
+      (naming ??= [...under].flatMap((id) => {
+        const t = run.laterWriters!.node(id)
+        // One whose outputs never land here found none.
+        if (t?.config.outputs === undefined || t.config.exec?.remote === 'only') return []
+        return {
+          names: globsHold(t.projectDir, run.workspaceRoot, t.config.outputs),
+          over: new Set(run.overlapping?.get(id)?.map((o) => o.id)),
+        }
+      })).some(({ names, over }) => !over.has(w.id) && names(abs))
     const adders = [node, ...(run.overlapping?.get(node.id) ?? [])]
     // One a step above may make by now, whose tool found it up to date, would be lost.
-    const moved = await mayBeMovedUp(this.args)
+    const moved = await mayBeMovedUp(this.args, later)
     // Of any of them: one after it may have written into such a page (a banner) and hold it as its own.
     const once = await this.madeOnce([...this.andAbove(), ...later])
     for (const w of later) {
@@ -3454,6 +3485,7 @@ export class OutputGuard {
         )
       const stays = (abs: string): boolean =>
         fromAbove(abs) ||
+        namedAbove(w, abs) ||
         moved(abs) ||
         renamed(abs) ||
         (theirs.some((names) => names(abs)) && !inLine.some((names) => names(abs))) ||
@@ -3681,8 +3713,12 @@ export class OutputGuard {
     const away = keepOutputs ? this.awayStays() : undefined
     // One a step above may make by now, whose tool found it up to date, would be lost.
     const moved = await mayBeMovedUp(args)
+    // One a step above wrote since, that found it up to date in this run: its record tells of it.
+    const theirs = wroteAbove(args)
     const stays = (f: string): boolean =>
-      ((beside?.(f) === true || away?.(f) === true) && !named(f) && !noted.has(f)) || moved(f)
+      ((beside?.(f) === true || away?.(f) === true) && !named(f) && !noted.has(f)) ||
+      moved(f) ||
+      theirs?.(f) === true
     // One a later step makes since: its record tells of it, and nobody would write it again.
     const given = this.given(true)
     const untold = keepOutputs ? await mayBeUntold(args, async () => all) : undefined
@@ -3690,11 +3726,11 @@ export class OutputGuard {
       (f) => !owned(f) && !spared(f) && !stays(f) && !given(f) && untold?.(f) !== true,
     )
     // Those of a cached one go all together: with its record left, it makes none again.
-    const theirs = this.gave(true, true).map((to) => all.filter(to))
+    const takers = this.gave(true, true).map((to) => all.filter(to))
     for (let kept = -1; kept !== goes.length;) {
       kept = goes.length
       const go = new Set(goes.filter((f) => !renamed(f)))
-      const stay = new Set(theirs.filter((lie) => !lie.every((f) => go.has(f))).flat())
+      const stay = new Set(takers.filter((lie) => !lie.every((f) => go.has(f))).flat())
       if (stay.size > 0) goes = goes.filter((f) => !stay.has(f))
     }
     const going = new Set(goes.filter((f) => !renamed(f)))

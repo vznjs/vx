@@ -1575,6 +1575,7 @@ async function runOnBus(
       probesAfterWrites: lateProbes,
       earlyHeld: earlyHeld.promise,
       processSecrets: () => (ownSecrets ??= new ProcessSecrets()),
+      steps: () => [...nodes.values(), ...prepared.keyOnly.values()],
       othersWriteInto: (folder, id) => othersWriteInto(workspaceRoot, nodes, folder, id),
       ...overlappingOf(workspaceRoot, nodes, prepared.keyOnly, prepared.outsideWriters),
       fingerprintWatch,

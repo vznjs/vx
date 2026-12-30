@@ -757,21 +757,12 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         const wrote = wroteAbove(args)
         const back = await backAbove(args)
         const named = namedBeside(args)
-        const spared =
-          made === undefined && wrote === undefined && back === undefined && named === undefined
-            ? undefined
-            : (abs: string): boolean =>
-                made?.(abs) === true ||
-                wrote?.(abs) === true ||
-                back?.(abs) === true ||
-                named?.(abs) === true
-        if (rowsAbove !== undefined || spared !== undefined) {
-          const stays = (abs: string): boolean =>
-            rowsAbove?.(abs) === true || spared?.(abs) === true
-          leftovers = {
-            rels: leftovers.rels.filter((r) => !stays(path.join(node.projectDir, r))),
-            wsRels: leftovers.wsRels.filter((r) => !stays(path.join(args.run.workspaceRoot, r))),
-          }
+        const spared = (abs: string): boolean =>
+          made?.(abs) === true || wrote?.(abs) === true || back?.(abs) === true || named(abs)
+        const stays = (abs: string): boolean => rowsAbove?.(abs) === true || spared(abs)
+        leftovers = {
+          rels: leftovers.rels.filter((r) => !stays(path.join(node.projectDir, r))),
+          wsRels: leftovers.wsRels.filter((r) => !stays(path.join(args.run.workspaceRoot, r))),
         }
         empties = [...(walked?.proj.emptyDirs ?? []), ...(walked?.ws.emptyDirs ?? [])]
         beside = [...(walked?.proj.files ?? []), ...(walked?.ws.files ?? [])]
@@ -2423,9 +2414,13 @@ export function foundIsOwn(args: ExecuteArgs): boolean {
  * Whether a page there may be made by a task before this one now, whose tool found it. Of a cached
  * task's, where no command tells of a change: only one whose source, by its name, is there.
  */
-export async function mayBeMovedUp(args: ExecuteArgs): Promise<(abs: string) => boolean> {
+export async function mayBeMovedUp(
+  args: ExecuteArgs,
+  /** Tasks after it that fill the folder too, though they name no file of its own. */
+  later: readonly TaskNode[] = [],
+): Promise<(abs: string) => boolean> {
   const { node, run } = args
-  const steps = [node, ...sharers(args)]
+  const steps = [...new Set([node, ...sharers(args), ...later])]
   const moved = await Promise.all(
     steps
       .filter((t) => node.addsToOutputsOf?.includes(t.id))
@@ -2480,7 +2475,7 @@ async function backAbove(args: ExecuteArgs): Promise<((abs: string) => boolean) 
  * Whether a step above wrote a page last, by its note, and this one's own names it no more: that
  * one's tool may find it up to date in this run, though an old entry of this one holds it.
  */
-function wroteAbove(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
+export function wroteAbove(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
   const { run, node } = args
   const above = (node.addsToOutputsOf ?? []).flatMap((id) => run.laterWriters?.node(id) ?? [])
   if (above.length === 0) return undefined
@@ -2490,26 +2485,24 @@ function wroteAbove(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
 }
 
 /**
- * Whether the outputs of another step that adds to what this one adds to name a file, where those
- * and this one's name none alike: an older entry of this one may hold it, from before it moved.
+ * Whether the outputs of another step of the run name a file, where those and this one's name none
+ * alike: an older entry of this one may hold it, from before its making moved there.
  */
-export function namedBeside({ node, run }: ExecuteArgs): ((abs: string) => boolean) | undefined {
-  const own = new Set([
-    node.id,
-    ...(node.addsToOutputsOf ?? []),
-    ...(run.overlapping?.get(node.id) ?? []).map((t) => t.id),
-  ])
-  const beside = new Map(
-    (node.addsToOutputsOf ?? [])
-      .flatMap((id) => run.overlapping?.get(id) ?? [])
-      .flatMap((t) => (own.has(t.id) ? [] : [[t.id, t] as const])),
-  )
-  if (beside.size === 0) return undefined
+export function namedBeside({ node, run }: ExecuteArgs): (abs: string) => boolean {
   let names: ((abs: string) => boolean)[] | undefined
-  return (abs) =>
-    (names ??= [...beside.values()].map((t) =>
-      globsHold(t.projectDir, run.workspaceRoot, t.config.outputs),
-    )).some((holds) => holds(abs))
+  const read = (): ((abs: string) => boolean)[] => {
+    const own = new Set([
+      node.id,
+      ...(node.addsToOutputsOf ?? []),
+      ...(run.overlapping?.get(node.id) ?? []).map((t) => t.id),
+    ])
+    return (run.steps?.() ?? [])
+      .filter(
+        (t) => t.config.outputs !== undefined && t.config.exec?.remote !== 'only' && !own.has(t.id),
+      )
+      .map((t) => globsHold(t.projectDir, run.workspaceRoot, t.config.outputs))
+  }
+  return (abs) => (names ??= read()).some((holds) => holds(abs))
 }
 
 /**
