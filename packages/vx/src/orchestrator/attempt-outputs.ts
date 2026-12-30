@@ -3348,7 +3348,11 @@ export class OutputGuard {
     const steps = [node, ...sharers(args)]
     const moved = new Set(later.flatMap((w) => onlyMadeBy(run, w, node, steps)))
     if (moved.size === 0) return
-    const own = keptAsOwn(args, node)
+    // Nor one a keeper above has by its notes: found up to date there, it is made no more.
+    const kept = this.andAbove()
+      .filter((t) => keepsOutputs(t, run.cleanOutputs))
+      .map((t) => keptAsOwn(args, t))
+    const own = (f: string): boolean => kept.some((has) => has(f))
     // One made of a page it took: that page is gone, and with it what it would be made of.
     const renamed = await this.madeOnce(later)
     const goes = (root: string, files: readonly string[], git: (f: string) => boolean): string[] =>
