@@ -636,11 +636,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
       const theirOwn = await Promise.all(overlapping.map((a) => renamedBy(args, a, true)))
       // The making moved there since: that step's record tells of it, and an entry names it still.
       const gave =
-        overlapping.length > 0
-          ? overlapping
-              .filter((a) => keepsOutputs(a, args.run.cleanOutputs))
-              .map((a) => gaveAway(args.run, node, a, true))
-          : []
+        overlapping.length > 0 ? overlapping.map((a) => gaveAway(args.run, node, a, true)) : []
       const renamed = (abs: string): boolean =>
         theirOwn.some((is) => is(abs)) ||
         gave.some((to) => to(abs)) ||
