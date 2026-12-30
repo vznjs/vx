@@ -2414,9 +2414,13 @@ export function foundIsOwn(args: ExecuteArgs): boolean {
  * Whether a page there may be made by a task before this one now, whose tool found it. Of a cached
  * task's, where no command tells of a change: only one whose source, by its name, is there.
  */
-export async function mayBeMovedUp(args: ExecuteArgs): Promise<(abs: string) => boolean> {
+export async function mayBeMovedUp(
+  args: ExecuteArgs,
+  /** Tasks after it that fill the folder too, though they name no file of its own. */
+  later: readonly TaskNode[] = [],
+): Promise<(abs: string) => boolean> {
   const { node, run } = args
-  const steps = [node, ...sharers(args)]
+  const steps = [...new Set([node, ...sharers(args), ...later])]
   const moved = await Promise.all(
     steps
       .filter((t) => node.addsToOutputsOf?.includes(t.id))
@@ -2471,7 +2475,7 @@ async function backAbove(args: ExecuteArgs): Promise<((abs: string) => boolean) 
  * Whether a step above wrote a page last, by its note, and this one's own names it no more: that
  * one's tool may find it up to date in this run, though an old entry of this one holds it.
  */
-function wroteAbove(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
+export function wroteAbove(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
   const { run, node } = args
   const above = (node.addsToOutputsOf ?? []).flatMap((id) => run.laterWriters?.node(id) ?? [])
   if (above.length === 0) return undefined

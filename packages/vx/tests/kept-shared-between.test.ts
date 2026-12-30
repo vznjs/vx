@@ -9,7 +9,7 @@ import { runsOnWorker } from './helpers/runs-elsewhere.js'
 
 removeEach()
 
-/** Steps that fill `dist`, and which makes a, b, c and d: `+` cached, `~` starts clean, `dates` goes by the date. */
+/** Steps that fill `dist`, and which makes a, b, c and d: `+` cached, `~` starts clean, `=` names each file, `dates` goes by the date. */
 function filled(kinds: string, who: string): string {
   const pages = ['a', 'b', 'c', 'd']
   return kinds
@@ -36,7 +36,9 @@ function filled(kinds: string, who: string): string {
       ].join('; ')
       const after = i === 0 ? '' : `dependsOn: ['s${i}'], `
       const task = step(`s${i + 1}`, command, "'lib/**'", `${after}cache: ${kind.includes('+')}`)
-      return kind.includes('~') ? task.replace(', clean: false', '') : task
+      const names = [z, `${rec}/**`, ...its.map((f) => `dist/${f}`)].map((f) => `'${f}'`)
+      const named = kind.includes('=') ? task.replace("'dist/**'", names.join(', ')) : task
+      return kind.includes('~') ? named.replace(', clean: false', '') : named
     })
     .join(', ')
 }
@@ -53,6 +55,9 @@ it.each([
   ['finds+ finds~ records+', '3122 2122 - c'],
   ['records+~ records~ finds+~', '3332 3132 2332 -'],
   ['copies+ dates+~', '2111 2221 - b - rm'],
+  ['finds= copies copies+~=', '3112 1112 - - rm'],
+  ['copies+~= finds+~ dates+~= copies+~=', '1113 4113 2113 - rm'],
+  ['finds+= records~ dates~ finds+~=', '3342 3122 2122+a - - rm'],
   // On workers, but for the last ones.
   ['finds records~ copies~', '1313+far 1311 here - -'],
   ['finds copies finds~', '3311+far 3331 3311+here'],
