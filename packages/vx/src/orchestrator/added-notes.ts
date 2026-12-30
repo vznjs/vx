@@ -1089,8 +1089,10 @@ interface OldPages {
   readonly all: readonly string[]
   readonly beside: readonly string[]
   readonly later: readonly string[]
+  /** As `later`, where that one marks the pages of others (a banner). */
+  readonly marked: readonly string[]
 }
-export const NONE_OLD: OldPages = { all: [], beside: [], later: [] }
+export const NONE_OLD: OldPages = { all: [], beside: [], later: [], marked: [] }
 
 /**
  * After a command that fills a folder with others: under which work of it and of each of `others`
@@ -1189,19 +1191,22 @@ export function noteWork(
   // Till another step has run beside this work, it may be to make those this one left alone.
   const old = rows.filter((row) => row.work[node.id] !== now[node.id])
   if (old.length === 0) return NONE_OLD
+  const marks = (to: TaskNode): boolean => lastAsBanner(readWorks(root, to.id)?.[0], to)
   const untold = (to: TaskNode): boolean => {
     const its = readWorks(root, to.id)?.[0]
-    if (to.config.cache === true && lastAsBanner(its, to)) return false
     return its?.beside?.[node.id] !== doneBy(run, node, new Set(its?.sources))
   }
   const pagesOf = (from: readonly Row[]): string[] =>
     from.flatMap((row) => row.files.map((rel) => path.join(root, rel)))
   // The entries of a cached one tell what it made till now: only where its work changed too.
   const cached = later.filter((to) => to.config.cache === true && untold(to))
+  const since = (steps: readonly TaskNode[]): string[] =>
+    pagesOf(old.filter((row) => steps.some((to) => row.work[to.id] !== now[to.id])))
   return {
     all: pagesOf(old),
     beside: others.some((to) => to.config.cache !== true && untold(to)) ? pagesOf(old) : [],
-    later: pagesOf(old.filter((row) => cached.some((to) => row.work[to.id] !== now[to.id]))),
+    later: since(cached.filter((to) => !marks(to))),
+    marked: since(cached.filter(marks)),
   }
 }
 
