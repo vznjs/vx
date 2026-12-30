@@ -354,3 +354,38 @@ it.each([[true], [false]])(
   },
   TIMEOUT,
 )
+
+it(
+  'a page moves to a first step in two builds, once both made another one',
+  async () => {
+    const steps = (one: string, two: string): string =>
+      [
+        step(
+          'one',
+          `mkdir -p dist; for f in $(cat lib/its); do cmp -s lib/$f dist/$f || cp lib/$f dist/; done; ${one}`,
+          "'lib/**'",
+          'cache: false',
+        ),
+        step('two', `cp ${two} dist/`, "'lib/?'", "dependsOn: ['one'], cache: true").replace(
+          ', clean: false',
+          '',
+        ),
+      ].join(', ')
+    await start(steps('true', 'lib/p lib/q lib/s'))
+    for (const f of ['p', 'q', 'r', 's']) await lib(f, f)
+    const builds: [its: string, one: string, two: string][] = [
+      ['r', 'true', 'lib/p lib/q lib/s'],
+      ['r s', 'echo', 'lib/p lib/q lib/s'],
+      ['r s', 'echo', 'lib/p lib/q'],
+      ['r s q', 'echo', 'lib/p lib/q'],
+      ['r s q', 'echo', 'lib/p'],
+    ]
+    for (const [its, one, two] of builds) {
+      await lib('its', its)
+      await change(steps(one, two))
+      await build('two')
+      expect(['p', 'q', 'r', 's'].map((f) => holds(f))).toEqual(['p', 'q', 'r', 's'])
+    }
+  },
+  TIMEOUT,
+)
