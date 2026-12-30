@@ -756,7 +756,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         leftovers = found ?? ownLeftovers(placeOf(args), hash, heldRels, heldWsRels)
         const rowsAbove = upstreamRows(args)
         const made = madeAbove(args)
-        const wrote = wroteAbove(args)
+        const wrote = await wroteAbove(args)
         const back = await backAbove(args)
         const named = namedBeside(args)
         const spared = (abs: string): boolean =>
@@ -2477,14 +2477,18 @@ async function backAbove(args: ExecuteArgs): Promise<((abs: string) => boolean) 
  * Whether a step above wrote a page last, by its note, and this one's own names it no more: that
  * one's tool may find it up to date in this run, though an old entry of this one holds it.
  */
-export function wroteAbove(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
+export async function wroteAbove(
+  args: ExecuteArgs,
+): Promise<((abs: string) => boolean) | undefined> {
   const { run, node } = args
   const above = (node.addsToOutputsOf ?? []).flatMap((id) => run.laterWriters?.node(id) ?? [])
   if (above.length === 0) return undefined
   const own = wroteLast(run, node)
   const theirs = above.map((t) => wroteLast(run, t, true))
   // The note of a banner names what it only marked, too.
-  const makes = isBanner(run.workspaceRoot, node) ? above.map((t) => madeUnder(run, t)) : []
+  const makes = isBanner(run.workspaceRoot, node)
+    ? await Promise.all(above.map((t) => makesStill(args, t)))
+    : []
   return (abs) =>
     (own(abs) === false && theirs.some((wrote) => wrote(abs) === true)) ||
     makes.some((made) => made(abs))
@@ -3631,6 +3635,17 @@ export async function sourcesAbove(
     for (const name of its) sources.add(name)
   }
   return sources
+}
+
+/** Which pages a step makes by the work it does now, but one whose source is gone. */
+export async function makesStill(
+  args: ExecuteArgs,
+  node: TaskNode,
+): Promise<(abs: string) => boolean> {
+  const made = madeUnder(args.run, node)
+  if (made === NO_PAGE) return NO_PAGE
+  const sources = await sourcesOf(args, node)
+  return (abs) => made(abs) && sources?.has(stemOf(abs)) !== false
 }
 
 async function sourcesOf(

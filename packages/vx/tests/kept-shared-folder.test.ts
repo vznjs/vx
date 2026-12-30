@@ -4,6 +4,7 @@ import { rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { build, change, start } from './helpers/joined-steps.js'
+import { buildsAfterMoves } from './helpers/filled-dist.js'
 import { app, dist, removeEach, TIMEOUT } from './helpers/kept-shared-dist.js'
 import { lib } from './helpers/recorded-steps.js'
 
@@ -126,6 +127,42 @@ it(
       there.push(dist())
     }
     expect(there).toEqual(there.map(() => ['.r', 'a', 'c', 'd', 'zero']))
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page of a step that names its files stays when the first step makes less',
+  () => buildsAfterMoves('records+ finds=+# records~', '1133 1223 - - - - 3223 - rm'),
+  TIMEOUT,
+)
+
+it(
+  'a page that moved from a step that joins two others stays in the build after it',
+  async () => {
+    const steps = (first: string[], last: string[]): string => {
+      const found = (f: string): string => `cmp -s lib/${f} dist/${f} || cp lib/${f} dist/${f}`
+      const commands = [
+        ['mkdir -p dist', ...first.map(found)].join('; '),
+        ['mkdir -p dist', found('d')].join('; '),
+        [...last.map((f) => `cp lib/${f} dist/${f}`), 'cd dist', 'cat a b > ab', 'rm a b'].join(
+          '; ',
+        ),
+      ]
+      return commands
+        .map(
+          (command, i) => `s${i + 1}: { exec: { command: '${command}' },
+            inputs: { files: ['lib/**'] }, outputs: { files: ['dist/**'], clean: ${i === 2} },
+            ${i === 0 ? '' : `dependsOn: ['s${i}'],`} cache: ${i === 2} }`,
+        )
+        .join(', ')
+    }
+    await start(steps(['a', 'b'], ['c']))
+    for (const f of ['a', 'b', 'c', 'd']) await lib(f, f)
+    await build('s3')
+    await change(steps(['a', 'b', 'c'], []))
+    await build('s3')
+    expect(dist()).toEqual(['ab', 'c', 'd'])
   },
   TIMEOUT,
 )
