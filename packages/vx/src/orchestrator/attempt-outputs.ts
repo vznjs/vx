@@ -3437,6 +3437,19 @@ export class OutputGuard {
       }
       return above.held.has(abs) || above.kept(abs)
     }
+    // One a step above names, that overlaps not the one that left it, is that step's now: it ran,
+    // and may have found it up to date.
+    let naming: { names: (abs: string) => boolean; over: ReadonlySet<string> }[] | undefined
+    const namedAbove = (w: TaskNode, abs: string): boolean =>
+      (naming ??= [...under].flatMap((id) => {
+        const t = run.laterWriters!.node(id)
+        // One whose outputs never land here found none.
+        if (t?.config.outputs === undefined || t.config.exec?.remote === 'only') return []
+        return {
+          names: globsHold(t.projectDir, run.workspaceRoot, t.config.outputs),
+          over: new Set(run.overlapping?.get(id)?.map((o) => o.id)),
+        }
+      })).some(({ names, over }) => !over.has(w.id) && names(abs))
     const adders = [node, ...(run.overlapping?.get(node.id) ?? [])]
     // One a step above may make by now, whose tool found it up to date, would be lost.
     const moved = await mayBeMovedUp(this.args, later)
@@ -3472,6 +3485,7 @@ export class OutputGuard {
         )
       const stays = (abs: string): boolean =>
         fromAbove(abs) ||
+        namedAbove(w, abs) ||
         moved(abs) ||
         renamed(abs) ||
         (theirs.some((names) => names(abs)) && !inLine.some((names) => names(abs))) ||
