@@ -4,7 +4,7 @@ import { rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { build, change, start } from './helpers/joined-steps.js'
-import { app, removeEach, TIMEOUT } from './helpers/kept-shared-dist.js'
+import { app, dist, removeEach, TIMEOUT } from './helpers/kept-shared-dist.js'
 import { lib } from './helpers/recorded-steps.js'
 
 removeEach()
@@ -56,6 +56,40 @@ it.each([
       there.push(pages.filter((f) => !existsSync(path.join(app, 'dist', f))).join(' '))
     }
     expect(there).toEqual(there.map(() => ''))
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page of a step beside a banner step stays where a source is gone after a step run alone',
+  async () => {
+    /** The second step leaves what is up to date, the third copies, the last marks every page. */
+    const steps = (second: string[], third: string[]): string => {
+      const leaves = second.map((f) => `cmp -s lib/${f} dist/${f} || cp lib/${f} dist/${f}`)
+      const mark = 'for f in dist/*; do grep -q made $f || echo made >> $f; done'
+      const commands = [
+        'mkdir -p dist; echo 1 > dist/zero',
+        ['mkdir -p dist', ...leaves].join('; '),
+        ['mkdir -p dist', ...third.map((f) => `cp lib/${f} dist/${f}`)].join('; '),
+        mark,
+      ]
+      return commands
+        .map(
+          (command, i) => `s${i + 1}: { exec: { command: '${command}' },
+            inputs: { files: ['lib/**'] }, outputs: { files: ['dist/**'], clean: ${i % 3 > 0} },
+            ${i === 0 ? '' : `dependsOn: ['s${i}'],`} cache: ${i % 2 > 0} }`,
+        )
+        .join(', ')
+    }
+    await start(steps(['a', 'h', 'o'], ['m']))
+    for (const f of ['a', 'h', 'o', 'm']) await lib(f, f)
+    await build('s4')
+    await change(steps(['h', 'o'], ['a', 'm']))
+    await build('s3')
+    await rm(path.join(app, 'lib/o'))
+    await change(steps(['h'], ['a', 'm']))
+    await build('s4')
+    expect(dist()).toEqual(['a', 'h', 'm', 'zero'])
   },
   TIMEOUT,
 )

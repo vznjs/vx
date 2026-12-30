@@ -1173,9 +1173,7 @@ export function noteWork(
   if (old.length === 0) return NONE_OLD
   const untold = (to: TaskNode): boolean => {
     const its = readWorks(root, to.id)?.[0]
-    // One that wrote into the pages of others as it last ran (a banner) makes none of them.
-    const banner = its?.over !== undefined && its.over === its.beside?.[to.id]
-    if (to.config.cache === true && banner) return false
+    if (to.config.cache === true && lastAsBanner(its, to)) return false
     return its?.beside?.[node.id] !== doneBy(run, node, new Set(its?.sources))
   }
   const pagesOf = (from: readonly Row[]): string[] =>
@@ -1296,6 +1294,13 @@ export function gaveAway(
     return then.get(rel) !== now && then.get(rel) !== since.get(rel)
   }
 }
+
+/** Whether it wrote into the pages of others as it last ran (a banner): it makes none of them. */
+const lastAsBanner = (was: Works | undefined, node: TaskNode): boolean =>
+  was?.over !== undefined && was.over === was.beside?.[node.id]
+
+export const isBanner = (root: string, node: TaskNode): boolean =>
+  lastAsBanner(readWorks(root, node.id)?.[0], node)
 
 /** Whether `maker`'s note says it wrote a page itself: undefined where it cannot tell. */
 export function wroteLast(

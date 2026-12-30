@@ -152,6 +152,7 @@ import {
   NO_PAGE,
   onlyMadeBy,
   gaveAway,
+  isBanner,
   olderTill,
   writtenIn,
   lastMade,
@@ -1100,11 +1101,12 @@ export class OutputGuard {
     return false
   }
 
-  /** By step that keeps its outputs, cached or not, the pages it makes now (`gaveAway`). */
+  /** By step that keeps its outputs, cached (no banner) or not, the pages it makes now (`gaveAway`). */
   private gave(cached: boolean, stays: boolean): ((abs: string) => boolean)[] {
     const { node, run } = this.args
     return (run.overlapping?.get(node.id) ?? [])
       .filter((a) => (a.config.cache === true) === cached && keepsOutputs(a, run.cleanOutputs))
+      .filter((a) => !cached || !isBanner(run.workspaceRoot, a))
       .map((a) => gaveAway(run, node, a, stays))
   }
 
