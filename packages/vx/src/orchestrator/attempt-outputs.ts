@@ -147,6 +147,7 @@ import {
   noteStamped,
   noteLaid,
   noteWork,
+  NONE_OLD,
   onlyMadeBy,
   gaveAway,
   olderTill,
@@ -1094,10 +1095,10 @@ export class OutputGuard {
   }
 
   /** The pages an uncached step that keeps its outputs makes now, and this task did (`gaveAway`). */
-  private given(stays = false): (abs: string) => boolean {
+  private given(stays = false, cached = false): (abs: string) => boolean {
     const { node, run } = this.args
     const gave = (run.overlapping?.get(node.id) ?? [])
-      .filter((a) => a.config.cache !== true && keepsOutputs(a, run.cleanOutputs))
+      .filter((a) => (cached || a.config.cache !== true) && keepsOutputs(a, run.cleanOutputs))
       .map((a) => gaveAway(run, node, a, stays))
     return (f) => gave.some((to) => to(f))
   }
@@ -1447,7 +1448,7 @@ export class OutputGuard {
   }
   private olderTill: number | undefined
 
-  private ofOtherWork: readonly string[] = []
+  private ofOtherWork = NONE_OLD
 
   private async noteWork(wrote: (f: string) => boolean, passed: boolean): Promise<void> {
     const { run, node } = this.args
@@ -1472,6 +1473,7 @@ export class OutputGuard {
         its,
         (f) => this.foundIsOwn || this.older(this.look(f)),
         passed,
+        run.overlapping?.get(node.id),
       )
     } catch {
       // As in `noteOwn`.
@@ -3667,7 +3669,7 @@ export class OutputGuard {
     const stays = (f: string): boolean =>
       ((beside?.(f) === true || away?.(f) === true) && !named(f) && !noted.has(f)) || moved(f)
     // One a later step makes since: its record tells of it, and nobody would write it again.
-    const given = this.given(true)
+    const given = this.given(true, true)
     const untold = keepOutputs ? await mayBeUntold(args, async () => all) : undefined
     const goes = all.filter(
       (f) => !owned(f) && !spared(f) && !stays(f) && !given(f) && untold?.(f) !== true,
@@ -3811,14 +3813,11 @@ export class OutputGuard {
         (f) => added(f) && liesAs(f, pre?.get(f)) && whose(f) === 'none',
       )
       if (moved !== undefined) return this.unsaved(this.foundUnsure(moved))
-      // A later step whose record no entry holds makes it perhaps, and that one's next run would
-      // not write over what a hit of this lays.
-      const old =
-        kept === undefined ? undefined : this.ofOtherWork.find((f) => !added(f) && heldStat(f))
-      if (old !== undefined)
-        return this.unsaved(
-          `${relPosix(this.args.run.workspaceRoot, old)} was there before this build, and a task after it may make it now: the next build tells`,
-        )
+      const { beside: uncached, later } = this.ofOtherWork
+      const old = [...(kept === undefined ? [] : uncached), ...later].find(
+        (f) => !added(f) && heldStat(f),
+      )
+      if (old !== undefined) return this.unsaved(this.madeLaterPerhaps(old))
       const below = addersFolders(this.args, () => false)
       const named = foldersNamed(this.args)
       const folders = (dirs: readonly string[]): string[] =>
@@ -3929,7 +3928,17 @@ export class OutputGuard {
         `it wrote into ${relPosix(this.args.run.workspaceRoot, this.anyones)}, and nothing tells whether a task before it made that file: delete the outputs of both, with any record their tools keep of them, to save`,
       )
     if (this.unsure !== undefined) return this.unsaved(this.foundUnsure(this.unsure))
+    if (this.ofOtherWork.later.length > 0) {
+      const its = new Set([...(mine.ownOutputFiles ?? []), ...(mine.ownWsOutputFiles ?? [])])
+      const old = this.ofOtherWork.later.find((f) => its.has(f))
+      if (old !== undefined) return this.unsaved(this.madeLaterPerhaps(old))
+    }
     return mine
+  }
+
+  /** The next run of a later step would not write over what a hit of this one lays. */
+  private madeLaterPerhaps(page: string): string {
+    return `${relPosix(this.args.run.workspaceRoot, page)} was there before this build, and a task after it may make it now: the next build tells`
   }
 
   private noteFolders(root: string, files: Iterable<string>, empty: Iterable<string>): void {
@@ -4460,9 +4469,17 @@ export class OutputGuard {
       this.unsure ??= abs
       return true
     }
+    // Nor one whose making moved to a later step since, by the notes of both: in no doubt either.
+    let gave: ((abs: string) => boolean)[] | undefined
+    const makesNoMore = (abs: string): boolean =>
+      heldStat(abs) !== undefined &&
+      (gave ??= (args.run.overlapping?.get(node.id) ?? []).map((a) =>
+        gaveAway(args.run, node, a),
+      )).some((to) => to(abs))
     const rewritten = (abs: string): boolean =>
       (rowsAt(abs).length > 0 || own(abs)) &&
       !madeBelow(abs) &&
+      !makesNoMore(abs) &&
       (this.putBack.has(abs) ||
         (this.policy.keepOutputs && notUpstreams(args, asIs)?.(abs) === true)) &&
       !inDoubt(abs)

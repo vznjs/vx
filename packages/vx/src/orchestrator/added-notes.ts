@@ -928,7 +928,7 @@ interface Works {
   }[]
   /** Its own work under which it wrote into a page another step wrote in that run. */
   readonly over?: string | undefined
-  /** An uncached one's: the work beside which it last passed, whether it wrote anything or not. */
+  /** The work beside which it last passed, whether it wrote anything or not. */
   readonly beside?: Work | undefined
 }
 
@@ -1075,10 +1075,17 @@ type Noted = { readonly workspaceRoot: string; readonly gitFilesCache?: GitFiles
 
 const stem = (file: string): string => path.basename(file).split('.')[0]!
 
+/** Pages of a step's earlier work it left alone, that an uncached step, or a cached `later` one, may make by now. */
+interface OldPages {
+  readonly beside: readonly string[]
+  readonly later: readonly string[]
+}
+export const NONE_OLD: OldPages = { beside: [], later: [] }
+
 /**
  * After a command that fills a folder with others: under which work of it and of each of `others`
  * it last wrote a page there. `wrote`: whether this run wrote it. A hit writes all. Gives the pages
- * of its work before that it left alone and an uncached step may make by now.
+ * of its work before that it left alone and another step may make by now.
  */
 export function noteWork(
   run: Noted,
@@ -1088,7 +1095,8 @@ export function noteWork(
   wrote: (f: string) => boolean,
   mayBeOwn: (f: string) => boolean = () => false,
   passed = true,
-): readonly string[] {
+  later: readonly TaskNode[] = [],
+): OldPages {
   const root = run.workspaceRoot
   // A task before it may have written its script since a step above asked.
   scripts.get(run)?.delete(node.id)
@@ -1132,20 +1140,42 @@ export function noteWork(
     else if (mayBeOwn(f)) first.files.push(rel)
   }
   const rows = made.filter((row) => row.files.length > 0)
-  const beside = node.config.cache === true ? undefined : passed ? now : was?.beside
+  const beside = passed ? now : was?.beside
   const note = JSON.stringify({ sources, made: rows, over, beside })
   if (note !== text) writeNote(workOf(root, node.id), [note])
-  // Till an uncached step has run beside this work, it may be to make those this one left alone.
-  const old = rows
-    .filter((row) => row.work[node.id] !== now[node.id])
-    .flatMap((row) => row.files.map((rel) => path.join(root, rel)))
-  if (old.length === 0) return old
-  const known = others.every((to) => {
-    if (to.config.cache === true) return true
+  // Till another step has run beside this work, it may be to make those this one left alone.
+  const old = rows.filter((row) => row.work[node.id] !== now[node.id])
+  if (old.length === 0) return NONE_OLD
+  const untold = (to: TaskNode): boolean => {
     const its = readWorks(root, to.id)?.[0]
-    return its?.beside?.[node.id] === doneBy(run, node, new Set(its?.sources))
-  })
-  return known ? [] : old
+    // Work that writes into the pages of others (a banner) makes none of them.
+    if (to.config.cache === true && its?.over !== undefined) return false
+    return its?.beside?.[node.id] !== doneBy(run, node, new Set(its?.sources))
+  }
+  const pagesOf = (from: readonly Row[]): string[] =>
+    from.flatMap((row) => row.files.map((rel) => path.join(root, rel)))
+  // The entries of a cached one tell what it made till now: only where its work changed too.
+  const cached = later.filter((to) => to.config.cache === true && untold(to))
+  return {
+    beside: others.some((to) => to.config.cache !== true && untold(to)) ? pagesOf(old) : [],
+    later: pagesOf(old.filter((row) => cached.some((to) => row.work[to.id] !== now[to.id]))),
+  }
+}
+
+/** Notes a page that a later step gave up as one of `maker`, which found it in this run. */
+export function noteMovedUp(run: Noted, maker: TaskNode, abs: string): void {
+  const root = run.workspaceRoot
+  const was = readWorks(root, maker.id)?.[0]
+  const work = was?.beside
+  if (was === undefined || work === undefined) return
+  const rel = path.relative(root, abs)
+  if (was.made.some((row) => row.files.includes(rel))) return
+  const now = was.made.find((row) => row.found === undefined && Bun.deepEquals(row.work, work))
+  const made = [
+    { work, files: [...(now?.files ?? []), rel] },
+    ...was.made.filter((row) => row !== now),
+  ]
+  writeNote(workOf(root, maker.id), [JSON.stringify({ ...was, made })])
 }
 
 export const NO_PAGE = (): boolean => false
