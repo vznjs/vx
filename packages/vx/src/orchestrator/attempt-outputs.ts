@@ -373,6 +373,9 @@ interface Spared {
   uncached?: true
 }
 
+/** What the steps of this run that are not saved left alone of their earlier work: a later step may make it now. */
+const inDoubtNow = new WeakMap<ExecuteArgs['run'], Set<string>>()
+
 export class OutputGuard {
   readonly cleanArgs
   readonly wsCleanArgs
@@ -3285,10 +3288,18 @@ export class OutputGuard {
       })).some((to) => to.length > 0 && to.every((gave) => gave(f)))
     // One a step above may make by now, whose tool found it up to date, would be lost.
     const moved = added === undefined ? (): boolean => false : await mayBeMovedUp(args)
-    const later =
-      added &&
-      ((f: string): boolean =>
-        added(f) && once?.(f) !== true && writtenIn(run, f) === undefined && !above(f) && !moved(f))
+    const mayGo = (f: string): boolean =>
+      once?.(f) !== true && writtenIn(run, f) === undefined && !above(f) && !moved(f)
+    // With one it wrote itself go all it wrote: a record left would call that one done.
+    const by = added === undefined ? undefined : madeBy(args)
+    const ownNow = (f: string): boolean => by?.(f) === 'own'
+    const whole =
+      added !== undefined &&
+      [
+        ...(await this.outputsNow()).filter((f) => !cleanArgs.committed(f)),
+        ...(await this.wsOutputsNow()).filter((f) => !wsCleanArgs.committed(f)),
+      ].some((f) => added(f) && ownNow(f) && mayGo(f))
+    const later = added && ((f: string): boolean => (added(f) || (whole && ownNow(f))) && mayGo(f))
     if (away === undefined && later === undefined) return
     const own = keptAsOwn(args, node)
     const awayStays = keeper ? this.awayStays() : undefined
@@ -3312,7 +3323,8 @@ export class OutputGuard {
     if (files.length + wsFiles.length === 0) return
     // First: a run stopped half way has taken some.
     noteTakenFrom(args, [...files, ...wsFiles])
-    if (later !== undefined) this.ranWithout = [...files, ...wsFiles].filter(later)
+    if (added !== undefined)
+      this.ranWithout = [...files, ...wsFiles].filter((f) => added(f) && later?.(f) === true)
     const keep = upstreamFolders(args)
     const rels = files.map((f) => relPosix(node.projectDir, f))
     const wsRels = wsFiles.map((f) => relPosix(run.workspaceRoot, f))
@@ -3995,11 +4007,14 @@ export class OutputGuard {
         `it wrote into ${relPosix(this.args.run.workspaceRoot, this.anyones)}, and nothing tells whether a task before it made that file: delete the outputs of both, with any record their tools keep of them, to save`,
       )
     if (this.unsure !== undefined) return this.unsaved(this.foundUnsure(this.unsure))
-    if (this.ofOtherWork.later.length > 0) {
-      const its = new Set([...(mine.ownOutputFiles ?? []), ...(mine.ownWsOutputFiles ?? [])])
-      const old = this.ofOtherWork.later.find((f) => its.has(f))
-      if (old !== undefined) return this.unsaved(this.madeLaterPerhaps(old))
-    }
+    const its = new Set([...(mine.ownOutputFiles ?? []), ...(mine.ownWsOutputFiles ?? [])])
+    const old = this.ofOtherWork.later.find((f) => its.has(f))
+    if (old !== undefined) return this.unsaved(this.madeLaterPerhaps(old))
+    // One a step above left alone and is not saved: with this one saved, no entry would hold it.
+    const either = [...(inDoubtNow.get(this.args.run) ?? [])].find(
+      (f) => !its.has(f) && (this.stampedBefore?.has(f) || this.wsStampedBefore?.has(f)),
+    )
+    if (either !== undefined) return this.unsaved(this.foundUnsure(either))
     return mine
   }
 
@@ -4369,6 +4384,12 @@ export class OutputGuard {
 
   /** The footer counted it `not saved` and nothing said why; `vx why` reads this line back. */
   private unsaved(why: string): undefined {
+    const { all } = this.ofOtherWork
+    if (all.length > 0) {
+      const doubt = inDoubtNow.get(this.args.run) ?? new Set()
+      for (const f of all) doubt.add(f)
+      inDoubtNow.set(this.args.run, doubt)
+    }
     warnOf(this.args.log)(`[vx] ${this.args.node.id}: ${why} — the result stands, but is not saved`)
     return undefined
   }

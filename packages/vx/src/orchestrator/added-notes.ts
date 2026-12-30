@@ -1079,10 +1079,11 @@ const stem = (file: string): string => path.basename(file).split('.')[0]!
 
 /** Pages of a step's earlier work it left alone, that an uncached step, or a cached `later` one, may make by now. */
 interface OldPages {
+  readonly all: readonly string[]
   readonly beside: readonly string[]
   readonly later: readonly string[]
 }
-export const NONE_OLD: OldPages = { beside: [], later: [] }
+export const NONE_OLD: OldPages = { all: [], beside: [], later: [] }
 
 /**
  * After a command that fills a folder with others: under which work of it and of each of `others`
@@ -1172,8 +1173,9 @@ export function noteWork(
   if (old.length === 0) return NONE_OLD
   const untold = (to: TaskNode): boolean => {
     const its = readWorks(root, to.id)?.[0]
-    // Work that writes into the pages of others (a banner) makes none of them.
-    if (to.config.cache === true && its?.over !== undefined) return false
+    // One that wrote into the pages of others as it last ran (a banner) makes none of them.
+    const banner = its?.over !== undefined && its.over === its.beside?.[to.id]
+    if (to.config.cache === true && banner) return false
     return its?.beside?.[node.id] !== doneBy(run, node, new Set(its?.sources))
   }
   const pagesOf = (from: readonly Row[]): string[] =>
@@ -1181,6 +1183,7 @@ export function noteWork(
   // The entries of a cached one tell what it made till now: only where its work changed too.
   const cached = later.filter((to) => to.config.cache === true && untold(to))
   return {
+    all: pagesOf(old),
     beside: others.some((to) => to.config.cache !== true && untold(to)) ? pagesOf(old) : [],
     later: pagesOf(old.filter((row) => cached.some((to) => row.work[to.id] !== now[to.id]))),
   }
