@@ -15,6 +15,7 @@ import type { GitFilesCache } from '../cache/index.js'
 import type { TaskNode } from '../graph/index.js'
 import {
   expandEnvNames,
+  isLiteralPattern,
   lstatOrAbsent,
   outputMatcher,
   relPosix,
@@ -1023,7 +1024,7 @@ function filesBeside(
   const { files: globs = [], workspaceFiles = [] } = config.inputs ?? {}
   const [input, output] = [outputMatcher(globs), outputMatcher(config.outputs?.files ?? [])]
   const committed = run.gitFilesCache?.committedIn(projectDir)
-  const alone = (glob: string): boolean => !/[*?[{!]/.test(glob)
+  const alone = (glob: string): boolean => !glob.startsWith('!') && isLiteralPattern(glob)
   const asked = [
     ...namesOf(projectDir)
       .filter((n) => input(n))
@@ -1152,13 +1153,13 @@ export const NO_PAGE = (): boolean => false
 /**
  * Which pages `maker` last wrote while both it and `node` did other work than now: the making may
  * have moved from one to the other, and a tool that finds its page up to date does not tell.
- * `anew`: not where only what no command tells changed, as `node` leaves no page of its own alone.
+ * `commands`: only where the command of `one` of them changed, or those of `both`.
  */
 export function mayHaveMoved(
   run: Noted,
   maker: TaskNode,
   node: TaskNode,
-  anew = false,
+  commands?: 'one' | 'both',
 ): (abs: string) => boolean {
   const root = run.workspaceRoot
   const was = readWorks(root, maker.id)?.[0]
@@ -1168,7 +1169,8 @@ export function mayHaveMoved(
   const old = was.made.filter(({ work }) => {
     const [then, there] = [work[maker.id], work[node.id]]
     if (then === by || there === here) return false
-    return !anew || told(then) !== told(by) || told(there) !== told(here)
+    const [its, other] = [told(then) !== told(by), told(there) !== told(here)]
+    return commands === undefined || (commands === 'both' ? its && other : its || other)
   })
   if (old.length === 0) return NO_PAGE
   const files = new Set(old.flatMap((o) => o.files.map((r) => path.join(root, r))))

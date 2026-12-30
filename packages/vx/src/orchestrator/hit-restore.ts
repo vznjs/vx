@@ -2397,7 +2397,7 @@ export async function mayBeMovedUp(args: ExecuteArgs): Promise<(abs: string) => 
       .map(async ({ maker, t }) => {
         const may = mayHaveMoved(run, maker, t)
         if (may === NO_PAGE || maker.config.cache !== true) return may
-        const [told, sources] = [mayHaveMoved(run, maker, t, true), await sourcesOf(args, t)]
+        const [told, sources] = [mayHaveMoved(run, maker, t, 'both'), await sourcesOf(args, t)]
         return (abs: string) => may(abs) && (told(abs) || sources?.has(stemOf(abs)) !== false)
       }),
   )
@@ -2420,7 +2420,7 @@ export function madeBy(
       laid: laidBy(args, t),
       wrote: wroteLast(run, t),
       moved: mayHaveMoved(run, t, node),
-      told: mayHaveMoved(run, t, node, true),
+      told: mayHaveMoved(run, t, node, 'one'),
     })),
   })
   let older: boolean | undefined
