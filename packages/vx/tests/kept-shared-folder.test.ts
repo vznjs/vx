@@ -1,0 +1,61 @@
+// Pages that move between cached steps of one `dist`, some of them in a folder in it.
+import { existsSync } from 'node:fs'
+import { rm, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { expect, it } from 'bun:test'
+import { build, change, start } from './helpers/joined-steps.js'
+import { app, removeEach, TIMEOUT } from './helpers/kept-shared-dist.js'
+import { lib } from './helpers/recorded-steps.js'
+
+removeEach()
+
+it.each([
+  ['copies# finds=# records~', '2133 1133 - - 1233 - - - - 3233 - -'],
+  ['copies finds copies~', '2133 1133 - - 1223 - - - - 3223 - rm'],
+  ['records# finds=# records~', '1133 1233 1223 - - 1323 1223 3223 - rm'],
+])(
+  'a page beside a folder of others stays in the builds after a move: %s, %s',
+  async (kinds, acts) => {
+    const pages = ['x.js', 'x.d.ts', 'y/z.js', 'y/z.d.ts']
+    /** Steps as in `filled-dist.ts`, all cached; `who` makes each page. */
+    const steps = async (who: string): Promise<string> => {
+      const tasks = kinds.split(' ').map(async (kind, i) => {
+        const its = pages.filter((_p, n) => who[n] === String(i + 1))
+        const [z, rec, script] = [`dist/z${i}`, `dist/.r${i}`, `s${i + 1}.sh`]
+        const make = (f: string): string => {
+          const [from, noted] = [`lib/${path.basename(f)}`, `${rec}/${path.basename(f)}`]
+          const copy = `cp ${from} dist/${f}`
+          if (kind.startsWith('copies')) return copy
+          if (kind.startsWith('finds')) return `cmp -s ${from} dist/${f} || ${copy}`
+          return `cmp -s ${from} ${noted} || { ${copy}; cp ${from} ${noted}; }`
+        }
+        const left = pages.filter((f) => !its.includes(f)).map((f) => `${rec}/${path.basename(f)}`)
+        const command = [
+          'mkdir -p dist/y',
+          kind.startsWith('copies') ? `echo > ${z}` : `[ -e ${z} ] || echo > ${z}`,
+          ...(kind.startsWith('records') ? [`mkdir -p ${rec}`, `rm -f ${left.join(' ')}`] : []),
+          ...its.map(make),
+        ].join('; ')
+        const inScript = kind.includes('#')
+        if (inScript) await writeFile(path.join(app, script), command)
+        const files = kind.includes('=') ? [z, ...its.map((f) => `dist/${f}`)] : ['dist/**']
+        return `s${i + 1}: { exec: { command: '${inScript ? `sh ${script}` : command}' },
+          inputs: { files: ['lib/**'${inScript ? `, '${script}'` : ''}] },
+          outputs: { files: ${JSON.stringify(files)}, clean: ${kind.includes('~')} },
+          ${i === 0 ? '' : `dependsOn: ['s${i}'],`} cache: true }`
+      })
+      return (await Promise.all(tasks)).join(', ')
+    }
+    await start('')
+    for (const f of pages) await lib(path.basename(f), f)
+    const there: string[] = []
+    for (const act of acts.split(' ')) {
+      if (act === 'rm') await rm(path.join(app, 'dist'), { recursive: true })
+      else if (act !== '-') await change(await steps(act))
+      await build('s3')
+      there.push(pages.filter((f) => !existsSync(path.join(app, 'dist', f))).join(' '))
+    }
+    expect(there).toEqual(there.map(() => ''))
+  },
+  TIMEOUT,
+)
