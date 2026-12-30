@@ -1094,12 +1094,17 @@ export class OutputGuard {
     return false
   }
 
-  /** The pages an uncached step that keeps its outputs makes now, and this task did (`gaveAway`). */
-  private given(stays = false, cached = false): (abs: string) => boolean {
+  /** By step that keeps its outputs, cached or not, the pages it makes now (`gaveAway`). */
+  private gave(cached: boolean, stays: boolean): ((abs: string) => boolean)[] {
     const { node, run } = this.args
-    const gave = (run.overlapping?.get(node.id) ?? [])
-      .filter((a) => (cached || a.config.cache !== true) && keepsOutputs(a, run.cleanOutputs))
+    return (run.overlapping?.get(node.id) ?? [])
+      .filter((a) => (a.config.cache === true) === cached && keepsOutputs(a, run.cleanOutputs))
       .map((a) => gaveAway(run, node, a, stays))
+  }
+
+  /** The pages an uncached step that keeps its outputs makes now, and this task did (`gaveAway`). */
+  private given(stays = false): (abs: string) => boolean {
+    const gave = this.gave(false, stays)
     return (f) => gave.some((to) => to(f))
   }
 
@@ -3675,11 +3680,19 @@ export class OutputGuard {
     const stays = (f: string): boolean =>
       ((beside?.(f) === true || away?.(f) === true) && !named(f) && !noted.has(f)) || moved(f)
     // One a later step makes since: its record tells of it, and nobody would write it again.
-    const given = this.given(true, true)
+    const given = this.given(true)
     const untold = keepOutputs ? await mayBeUntold(args, async () => all) : undefined
-    const goes = all.filter(
+    let goes = all.filter(
       (f) => !owned(f) && !spared(f) && !stays(f) && !given(f) && untold?.(f) !== true,
     )
+    // Those of a cached one go all together: with its record left, it makes none again.
+    const theirs = this.gave(true, true).map((to) => all.filter(to))
+    for (let kept = -1; kept !== goes.length;) {
+      kept = goes.length
+      const go = new Set(goes.filter((f) => !renamed(f)))
+      const stay = new Set(theirs.filter((lie) => !lie.every((f) => go.has(f))).flat())
+      if (stay.size > 0) goes = goes.filter((f) => !stay.has(f))
+    }
     const going = new Set(goes.filter((f) => !renamed(f)))
     // Its own still, though a later step wrote into it and this command leaves it alone.
     if (going.size < goes.length && !this.lastWasAnother())
@@ -3811,10 +3824,18 @@ export class OutputGuard {
       const whose = this.madeBy()
       // One it left as it lay and a later step makes since, though an entry of its names it still.
       const gave = this.given()
-      const given = (f: string): boolean =>
-        gave(f) && (this.foundAt?.get(f) ?? this.spared.get(f)) === heldStat(f)?.ctimeMs
+      const lay = (f: string): boolean =>
+        (this.foundAt?.get(f) ?? this.spared.get(f)) === heldStat(f)?.ctimeMs
+      const given = (f: string): boolean => gave(f) && lay(f)
+      // One that a later step wrote by its note, uncached and with a clean start perhaps.
+      const makers = (this.args.run.overlapping?.get(this.args.node.id) ?? []).map((a) =>
+        wroteLast(this.args.run, a, true),
+      )
+      const byLater = (f: string): boolean =>
+        lay(f) && whose(f) === 'other' && makers.some((wrote) => wrote(f) === true)
       const added = (f: string): boolean =>
-        whose(f) !== 'own' && (given(f) || (!ours(f) && (theirs(f) || found(f) || beside(f))))
+        whose(f) !== 'own' &&
+        (given(f) || (!ours(f) && (theirs(f) || found(f) || beside(f) || byLater(f))))
       const moved = [...files, ...wsFiles].find(
         (f) => added(f) && liesAs(f, pre?.get(f)) && whose(f) === 'none',
       )
