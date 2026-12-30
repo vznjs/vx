@@ -1107,7 +1107,7 @@ export class OutputGuard {
   }
 
   /** By step that keeps its outputs, cached or not, the pages it makes now (`gaveAway`). */
-  private gave(cached: boolean, stays: boolean): ((abs: string) => boolean)[] {
+  private gave(cached: boolean, stays: boolean | 'both'): ((abs: string) => boolean)[] {
     const { node, run } = this.args
     return (run.overlapping?.get(node.id) ?? [])
       .filter((a) => (a.config.cache === true) === cached && keepsOutputs(a, run.cleanOutputs))
@@ -1115,7 +1115,7 @@ export class OutputGuard {
   }
 
   /** The pages an uncached step that keeps its outputs makes now, and this task did (`gaveAway`). */
-  private given(stays = false): (abs: string) => boolean {
+  private given(stays: boolean | 'both' = false): (abs: string) => boolean {
     const gave = this.gave(false, stays)
     return (f) => gave.some((to) => to(f))
   }
@@ -3764,13 +3764,16 @@ export class OutputGuard {
       moved(f) ||
       theirs?.(f) === true
     // One a later step makes since: its record tells of it, and nobody would write it again.
-    const given = this.given(true)
+    const given = this.given('both')
     const untold = keepOutputs ? await mayBeUntold(args, async () => all) : undefined
     let goes = all.filter(
       (f) => !owned(f) && !spared(f) && !stays(f) && !given(f) && untold?.(f) !== true,
     )
+    // Its own go all or none: a record that stays would call those that went done.
+    if (keepOutputs && goes.some(ownLast) && all.some((f) => !owned(f) && moved(f) && ownLast(f)))
+      goes = goes.filter((f) => !ownLast(f))
     // Those of a cached one go all together: with its record left, it makes none again.
-    const takers = this.gave(true, true).map((to) => all.filter(to))
+    const takers = this.gave(true, 'both').map((to) => all.filter(to))
     for (let kept = -1; kept !== goes.length;) {
       kept = goes.length
       const go = new Set(goes.filter((f) => !renamed(f)))

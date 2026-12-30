@@ -7,17 +7,19 @@ import { app, holds, root } from './kept-shared-dist.js'
 import { lib, step } from './recorded-steps.js'
 import { runsOnWorker } from './runs-elsewhere.js'
 
-/** Steps that fill `dist`, and which makes a, b, c and d: `+` cached, `~` starts clean, `=` names each file, `#` has its command in a script, `dates` goes by the date. */
+/** Steps that fill `dist`, and which makes a, b, c and d: `+` cached, `~` starts clean, `=` names each file, `#` has its command in a script, `dates` goes by the date, `lists` by one record of all its files. */
 function filled(kinds: string, who: string, scripts = new Map<string, string>()): string {
   const pages = ['a', 'b', 'c', 'd']
   return kinds
     .split(' ')
     .map((kind, i) => {
       const [is, z, rec] = [(k: string) => kind.startsWith(k), `dist/z${i}`, `dist/.r${i}`]
+      const all = `dist/.all${i}`
       const make = (f: string): string => {
         const copy = `cp lib/${f} dist/${f}`
         if (is('copies')) return copy
         if (is('dates')) return `[ -e dist/${f} ] && [ ! lib/${f} -nt dist/${f} ] || ${copy}`
+        if (is('lists')) return `grep -qx "${f} $(cat lib/${f})" ${all} || ${copy}`
         if (is('finds')) return `cmp -s lib/${f} dist/${f} || ${copy}`
         return `cmp -s lib/${f} ${rec}/${f} || { ${copy}; cp lib/${f} ${rec}/${f}; }`
       }
@@ -30,7 +32,11 @@ function filled(kinds: string, who: string, scripts = new Map<string, string>())
         ...(is('records')
           ? pages.filter((f) => !its.includes(f)).map((f) => `rm -f ${rec}/${f}`)
           : []),
+        ...(is('lists') ? [`touch ${all}`] : []),
         ...its.map(make),
+        ...(is('lists')
+          ? [`(true; ${its.map((f) => `echo "${f} $(cat lib/${f})"; `).join('')}) > ${all}`]
+          : []),
       ].join('; ')
       const after = i === 0 ? '' : `dependsOn: ['s${i}'], `
       const script = `s${i + 1}.sh`
@@ -46,7 +52,7 @@ function filled(kinds: string, who: string, scripts = new Map<string, string>())
     .join(', ')
 }
 
-/** Builds after each word of `acts`: a move (who makes each page), an edit of a page, `rm`. Each page is as its source. */
+/** Builds after each word of `acts`: a move (who makes each page), the same `unlocked` (saved in scripts alone), an edit of a page, `rm`. Each page is as its source. */
 export async function buildsAfterMoves(kinds: string, acts: string): Promise<void> {
   const pages = ['a', 'b', 'c', 'd']
   const text = Object.fromEntries(pages.map((p) => [p, p]))
@@ -57,6 +63,7 @@ export async function buildsAfterMoves(kinds: string, acts: string): Promise<voi
       else if (act === 'one') await build('s1')
       else if (act === 'here') await writeFile(path.join(root, '.vx/here'), '')
       else if (act === 'rm') await rm(path.join(app, 'dist'), { recursive: true })
+      else if (act.startsWith('unlocked')) filled(kinds, act.slice(8), scripts)
       else if (act.length === 1 && act !== '-') await lib(act, (text[act] = `${act}${n}`))
       else if (n === 0) {
         await start(filled(kinds, act, scripts))
