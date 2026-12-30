@@ -1306,7 +1306,8 @@ export function gaveAway(
   // One that writes into the pages of others (a banner) makes none of them.
   if (stays === false && theirs.over === doneBy(run, to, new Set(theirs.sources)))
     return () => false
-  const both = stays === 'both' && theirs.began === doneBy(run, to, new Set(theirs.sources))
+  // Whichever work it did then: a script may change again before the lock follows.
+  const both = stays === 'both' && theirs.began !== undefined
   const now = doneBy(run, node, new Set(mine.sources))
   const under = (was: Works): Map<string, string | undefined> =>
     new Map(was.made.flatMap((row) => row.files.map((r) => [r, row.work[node.id]] as const)))
