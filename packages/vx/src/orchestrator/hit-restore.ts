@@ -632,8 +632,15 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
       const itsOwn = stayed.length > 0 ? entriesHold(args, node, false) : undefined
       // Its entries also name a page a later one made, once it has written into that.
       const theirOwn = await Promise.all(overlapping.map((a) => renamedBy(args, a, true)))
+      // The making moved there since: that step's record tells of it, and an entry names it still.
+      const gave =
+        overlapping.length > 0
+          ? uncachedAdders(args).map((a) => gaveAway(args.run, node, a, true))
+          : []
       const renamed = (abs: string): boolean =>
-        theirOwn.some((is) => is(abs)) || (stayed.some((is) => is(abs)) && itsOwn?.(abs) !== true)
+        theirOwn.some((is) => is(abs)) ||
+        gave.some((to) => to(abs)) ||
+        (stayed.some((is) => is(abs)) && itsOwn?.(abs) !== true)
       if (!additive) {
         // A file of a dependant that is not in this run stays: nothing here lays
         // it again, and a committed record that names it stays too.
@@ -1031,8 +1038,11 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
   if (addedGlobs.length > 0) noteShort(args, [])
   if (!skipRestore && anyOutputs) noteRan(args, hash, false)
   const laidFiles = (): string[] => filesOf(args, node, hit.outputRows ?? [])
-  if (!skipRestore && anyOutputs && sharers(args).length > 0)
-    noteWork(args.run, node, sharers(args), laidFiles(), () => true)
+  if (!skipRestore && anyOutputs && sharers(args).length > 0) {
+    // A page of its entry that a later step makes since is no work of this one's.
+    const gave = (args.run.overlapping?.get(node.id) ?? []).map((a) => gaveAway(args.run, node, a))
+    noteWork(args.run, node, sharers(args), laidFiles(), (f) => !gave.some((to) => to(f)))
+  }
   if (!skipRestore && anyOutputs && taskPolicy(args).keepOutputs) {
     const laid = laidFiles()
     noteOwnFiles(args, laid)
@@ -2245,10 +2255,12 @@ function madeAbove(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
       if (found !== undefined && sameAdded(found, f, st)) return true
       return was !== undefined && (sameAdded(was, f, st) || holdsBytesOf(was, f))
     }
+    // One that step makes since, though an entry of this one names it still.
+    const gave = gaveAway(run, node, up, true)
     return [
       (f: string) =>
         (last.made.has(f) || last.unknown.has(f)) &&
-        ((!added.has(f) && !named(f) && !stamped(f)) || left(f)),
+        (gave(f) || (!added.has(f) && !named(f) && !stamped(f)) || left(f)),
     ]
   })
   return above.length === 0 ? undefined : (abs) => above.some((made) => made(abs))

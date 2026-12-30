@@ -1076,6 +1076,8 @@ export function gaveAway(
   run: { readonly workspaceRoot: string },
   node: TaskNode,
   to: TaskNode,
+  /** Only asked whether it may stay: also one that one wrote while `node` did other work. */
+  stays = false,
 ): (abs: string) => boolean {
   const root = run.workspaceRoot
   const mine = readWorks(root, node.id)?.[0]
@@ -1085,9 +1087,12 @@ export function gaveAway(
   const under = (was: Works): Map<string, string | undefined> =>
     new Map(was.made.flatMap((row) => row.files.map((r) => [r, row.work[node.id]] as const)))
   const [then, since] = [under(mine), under(theirs)]
+  // One its run of this work left out, and that one wrote beside the same work.
+  const ran = mine.made.some((row) => row.found !== true && row.work[node.id] === now)
   return (abs) => {
     const rel = path.relative(root, abs)
-    if (!then.has(rel) || !since.has(rel)) return false
+    if (!since.has(rel)) return false
+    if (!then.has(rel)) return stays || (ran && since.get(rel) === now)
     return then.get(rel) !== now && then.get(rel) !== since.get(rel)
   }
 }

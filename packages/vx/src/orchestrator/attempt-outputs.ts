@@ -1088,11 +1088,11 @@ export class OutputGuard {
   }
 
   /** The pages an uncached step that keeps its outputs makes now, and this task did (`gaveAway`). */
-  private given(): (abs: string) => boolean {
+  private given(stays = false): (abs: string) => boolean {
     const { node, run } = this.args
     const gave = (run.overlapping?.get(node.id) ?? [])
       .filter((a) => a.config.cache !== true && keepsOutputs(a, run.cleanOutputs))
-      .map((a) => gaveAway(run, node, a))
+      .map((a) => gaveAway(run, node, a, stays))
     return (f) => gave.some((to) => to(f))
   }
 
@@ -1134,7 +1134,7 @@ export class OutputGuard {
       const steps = run.overlapping?.get(node.id) ?? []
       const renamed = await Promise.all(steps.map((a) => renamedBy(this.args, a)))
       // One this task made till now and that step makes since: an entry of this one names it still.
-      const given = this.given()
+      const given = this.given(true)
       return {
         named: () => false,
         // One a failed attempt wrote into goes with that attempt's work.
@@ -3199,11 +3199,21 @@ export class OutputGuard {
     const added =
       this.wroteOver === 'known' || this.owesClean ? addedLater(args, undefined, true) : undefined
     const once = added === undefined ? undefined : await this.madeOnce()
-    // One a step before it wrote in this run is that one's by now.
+    // One a step before it wrote in this run is that one's by now, and one that step's record told
+    // it to leave alone.
+    const steps = run.overlapping?.get(node.id) ?? []
+    let kept: ((f: string) => boolean)[][] | undefined
+    const above = (f: string): boolean =>
+      (kept ??= (node.addsToOutputsOf ?? []).flatMap((id) => {
+        const up = run.laterWriters?.node(id)
+        return up === undefined || up.config.cache === true || !keepsOutputs(up, run.cleanOutputs)
+          ? []
+          : [steps.map((a) => gaveAway(run, a, up, true))]
+      })).some((to) => to.length > 0 && to.every((gave) => gave(f)))
     const later =
       added &&
       ((f: string): boolean =>
-        added(f) && once?.(f) !== true && writtenIn(args.run, f) === undefined)
+        added(f) && once?.(f) !== true && writtenIn(run, f) === undefined && !above(f))
     if (away === undefined && later === undefined) return
     const own = keptAsOwn(args, node)
     const awayStays = keeper ? this.awayStays() : undefined
@@ -3213,10 +3223,10 @@ export class OutputGuard {
         ? undefined
         : (f: string): boolean => awayStays?.(f) === true || (uncached?.(f) === true && !own(f))
     // One that adds to others finds theirs too, which that task may have written again.
-    const above = upstreamOwns(args)
+    const upstreams = upstreamOwns(args)
     const theirs = (f: string): boolean =>
       later?.(f) === true ||
-      (!own(f) && above?.(f) !== true && away?.(f) === true && stays?.(f) !== true)
+      (!own(f) && upstreams?.(f) !== true && away?.(f) === true && stays?.(f) !== true)
     const files = (await this.outputsNow()).filter((f) => !cleanArgs.committed(f) && theirs(f))
     const wsFiles = (await this.wsOutputsNow()).filter(
       (f) => !wsCleanArgs.committed(f) && theirs(f),
@@ -3524,7 +3534,7 @@ export class OutputGuard {
     const stays = (f: string): boolean =>
       ((beside?.(f) === true || away?.(f) === true) && !named(f) && !noted.has(f)) || moved(f)
     // One a later step makes since: its record tells of it, and nobody would write it again.
-    const given = this.given()
+    const given = this.given(true)
     const goes = all.filter((f) => !owned(f) && !spared(f) && !stays(f) && !given(f))
     const going = new Set(goes.filter((f) => !renamed(f)))
     // Its own still, though a later step wrote into it and this command leaves it alone.
@@ -3655,10 +3665,14 @@ export class OutputGuard {
       }
       const pre = preRunOf(this.args, this.args.node.id)
       const whose = madeBy(this.args)
+      // One it left as it lay and a later step makes since, though an entry of its names it still.
+      const gave = this.given()
+      const given = (f: string): boolean =>
+        gave(f) && (this.foundAt?.get(f) ?? this.spared.get(f)) === heldStat(f)?.ctimeMs
       const added = (f: string): boolean =>
-        !ours(f) && (theirs(f) || found(f) || beside(f)) && whose(f) !== 'own'
+        whose(f) !== 'own' && (given(f) || (!ours(f) && (theirs(f) || found(f) || beside(f))))
       const moved = [...files, ...wsFiles].find(
-        (f) => added(f) && liesAs(f, pre?.get(f)) && whose(f) === 'none',
+        (f) => added(f) && liesAs(f, pre?.get(f)) && whose(f) === 'none' && !given(f),
       )
       if (moved !== undefined) return this.unsaved(this.foundUnsure(moved))
       const below = addersFolders(this.args, () => false)
@@ -4272,18 +4286,20 @@ export class OutputGuard {
       (this.putBack.has(abs) ||
         (this.policy.keepOutputs && notUpstreams(args, asIs)?.(abs) === true)) &&
       !inDoubt(abs)
-    const whose = madeBy(args)
+    const [whose, given] = [madeBy(args), this.given()]
     return {
       left: (abs) =>
-        rowsAt(abs).some(([root, row]) => args.run.cache.memo.isOutputsCurrent(root, [row])) ||
-        rewritten(abs) ||
-        // One a run that saved nothing made, and its tool has no need to write again.
-        (this.policy.keepOutputs && added(abs)) ||
-        stampedStill(abs) ||
-        noUpstreams(abs) ||
-        // Left out only where another made it: a tool that finds its page up to date does not tell.
-        whose(abs) === 'own' ||
-        (whose(abs) === 'none' && ((this.unsure ??= abs), false)),
+        // One a later step makes since, though an entry of this one names it still.
+        !given(abs) &&
+        (rowsAt(abs).some(([root, row]) => args.run.cache.memo.isOutputsCurrent(root, [row])) ||
+          rewritten(abs) ||
+          // One a run that saved nothing made, and its tool has no need to write again.
+          (this.policy.keepOutputs && added(abs)) ||
+          stampedStill(abs) ||
+          noUpstreams(abs) ||
+          // Left out only where another made it: a tool that finds its page up to date does not tell.
+          whose(abs) === 'own' ||
+          (whose(abs) === 'none' && ((this.unsure ??= abs), false))),
       wasLeft: (abs, was) =>
         // A hit takes no committed file away, whoever wrote it. Run on another
         // machine, the task has no `starts` to say so.
