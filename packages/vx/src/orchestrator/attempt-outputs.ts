@@ -3370,7 +3370,7 @@ export class OutputGuard {
       }))
     const own = (f: string): boolean =>
       kept.some((has) => has(f)) ||
-      above.some(({ names, over, may }) => (!over.has(moved.get(f)!) && names(f)) || may(f))
+      above.some(({ names, over, may }) => names(f) && (!over.has(moved.get(f)!) || may(f)))
     // One made of a page it took: that page is gone, and with it what it would be made of.
     const renamed = await this.madeOnce(later)
     const goes = (root: string, files: readonly string[], git: (f: string) => boolean): string[] =>
