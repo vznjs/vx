@@ -2165,16 +2165,19 @@ export function laysMoved(args: ExecuteArgs, hash: string): boolean {
   const later = run.overlapping?.get(node.id) ?? []
   if (later.length === 0 || !keepsOutputs(node, run.cleanOutputs)) return false
   if (!isLocalExecutor(args.executor)) return false
-  const gave = later.map((a) => gaveAway(run, node, a))
-  const made = wroteLast(run, node)
+  // Read only where a page is not as it was saved or laid.
+  let gave: ((abs: string) => boolean)[] | undefined
+  let made: ((abs: string) => boolean | undefined) | undefined
   return (run.cache.memo.loadOutputFilesBatch([hash]).get(hash) ?? []).some((row) => {
     const f = row.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
       ? path.join(run.workspaceRoot, row.path.slice(WORKSPACE_OUTPUT_PREFIX.length))
       : path.join(node.projectDir, row.path)
-    if (made(f) === false || !gave.some((to) => to(f))) return false
     // As it was saved or laid, it is that step's as it is.
     const st = heldStat(f)
-    return st === undefined || st.ino !== row.ino || st.ctimeMs !== row.ctimeMs
+    if (st !== undefined && st.ino === row.ino && Math.floor(st.ctimeMs) === row.ctimeMs)
+      return false
+    if ((made ??= wroteLast(run, node))(f) === false) return false
+    return (gave ??= later.map((a) => gaveAway(run, node, a))).some((to) => to(f))
   })
 }
 

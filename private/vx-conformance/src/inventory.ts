@@ -1688,6 +1688,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'module-page-claims',
     'module-shape-drift',
     'module-surface-drift',
+    'moved-page-hit',
     'no-old-names.unsafe',
     'npm-pack.unsafe',
     'fuzz-keys.unsafe',
