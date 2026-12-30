@@ -930,6 +930,8 @@ interface Works {
   readonly past?: Works['made']
   /** Its own work under which it wrote into a page another step wrote in that run. */
   readonly over?: string | undefined
+  /** Its work as it began to write such pages, which it had left alone till then: it may make them now. */
+  readonly began?: string | undefined
   /** The work beside which it last passed, whether it wrote anything or not. */
   readonly beside?: Work | undefined
   /** Each work of its own it ran, the first one first. */
@@ -1137,11 +1139,17 @@ export function noteWork(
   const first: Row | undefined =
     was === undefined ? { work: now, files: [], found: true } : undefined
   if (first !== undefined) made.push(first)
-  let over = was?.over
+  let { over, began } = was ?? {}
+  // A banner writes into them from its first run on.
+  const begins =
+    was?.beside !== undefined && was.beside[node.id] !== now[node.id] && !lastAsBanner(was, node)
   for (const f of pages) {
     const rel = path.relative(root, f)
     const its = wrote(f)
-    if (its && (written.get(f) ?? node.id) !== node.id) over = now[node.id]
+    if (its && (written.get(f) ?? node.id) !== node.id) {
+      over = now[node.id]
+      if (begins) began = over
+    }
     if (its) written.set(f, node.id)
     if (its) made[0]!.files.push(rel)
     else if (written.has(f)) continue
@@ -1172,6 +1180,7 @@ export function noteWork(
     made: rows,
     ...(past.length > 0 && { past }),
     over,
+    began,
     beside,
     did: did.slice(-WORKS_KEPT),
   })
@@ -1282,7 +1291,7 @@ export function gaveAway(
   to: TaskNode,
   /**
    * Only asked whether it may stay: also one that one wrote while `node` did other work. `both`:
-   * one that both wrote in one run too, as either may make it by now.
+   * one that both wrote in one run too, where that one began to then (`began`).
    */
   stays: boolean | 'both' = false,
 ): (abs: string) => boolean {
@@ -1293,6 +1302,7 @@ export function gaveAway(
   // One that writes into the pages of others (a banner) makes none of them.
   if (stays === false && theirs.over === doneBy(run, to, new Set(theirs.sources)))
     return () => false
+  const both = stays === 'both' && theirs.began === doneBy(run, to, new Set(theirs.sources))
   const now = doneBy(run, node, new Set(mine.sources))
   const under = (was: Works): Map<string, string | undefined> =>
     new Map(was.made.flatMap((row) => row.files.map((r) => [r, row.work[node.id]] as const)))
@@ -1305,7 +1315,7 @@ export function gaveAway(
     if (!since.has(rel)) return false
     if (!then.has(rel)) return stays !== false || (ran && since.get(rel) === now)
     if (then.get(rel) === now) return false
-    if (then.get(rel) === since.get(rel)) return stays === 'both'
+    if (then.get(rel) === since.get(rel)) return both
     if (since.get(rel) === now) return true
     // Not one it wrote after that one did, which was while it did other work before.
     if (then.get(rel) === mine.beside?.[node.id]) return false
