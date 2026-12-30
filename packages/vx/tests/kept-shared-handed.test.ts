@@ -1,11 +1,12 @@
 // Pages whose making moves twice, among steps that find, copy or record them.
-import { rm } from 'node:fs/promises'
+import { rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { build, change, start } from './helpers/joined-steps.js'
-import { app, holds, removeEach, TIMEOUT } from './helpers/kept-shared-dist.js'
+import { app, holds, removeEach, root, TIMEOUT } from './helpers/kept-shared-dist.js'
 import { days } from './helpers/moving-pages.js'
 import { lib, step } from './helpers/recorded-steps.js'
+import { runsOnWorker } from './helpers/runs-elsewhere.js'
 
 removeEach()
 
@@ -64,14 +65,12 @@ function filled(kinds: string, who: string): string {
       const there = kind.startsWith('dates')
         ? '[ -e dist/$f ] && [ ! lib/$f -nt dist/$f ]'
         : kind.startsWith('records')
-          ? `cmp -s lib/$f dist/.${i}/$f`
+          ? `cmp -s lib/$f dist/.r/${i}/$f`
           : kind.startsWith('finds')
             ? 'cmp -s lib/$f dist/$f'
             : 'false'
-      const noted = kind.startsWith('records')
-        ? `; mkdir -p dist/.${i}; cp lib/$f dist/.${i}/$f`
-        : ''
-      const command = `mkdir -p dist; ${mark}; for f in ${its}; do ${there} || { cp lib/$f dist/$f${noted}; }; done`
+      const noted = kind.startsWith('records') ? `; cp lib/$f dist/.r/${i}/$f` : ''
+      const command = `mkdir -p dist/.r/${kind.startsWith('records') ? i : ''}; ${mark}; for f in ${its}; do ${there} || { cp lib/$f dist/$f${noted}; }; done`
       const after = i === 0 ? '' : `dependsOn: ['s${i}'], `
       const task = step(`s${i + 1}`, command, "'lib/**'", `${after}cache: ${kind.includes('+')}`)
       return kind.includes('~') ? task.replace(', clean: false', '') : task
@@ -85,6 +84,8 @@ it.each([
   ['copies+ finds+~ copies+', '3311 3321 - 3323 - rm'],
   ['copies copies+~ records+', '3322 3332 3232 - rm'],
   ['finds copies+', '2212 2222+rm 2212 - - rm'],
+  // On workers, but for the last ones.
+  ['finds records~ copies~', '1313+far 1311 here - -'],
 ])(
   'no page is lost or old in the builds after a move: %s, %s',
   async (kinds, acts) => {
@@ -92,7 +93,9 @@ it.each([
     const text = Object.fromEntries(pages.map((p) => [p, p]))
     for (const [n, words] of acts.split(' ').entries()) {
       for (const act of words.split('+')) {
-        if (act === 'rm') await rm(path.join(app, 'dist'), { recursive: true })
+        if (act === 'far') await runsOnWorker()
+        else if (act === 'here') await writeFile(path.join(root, '.vx/here'), '')
+        else if (act === 'rm') await rm(path.join(app, 'dist'), { recursive: true })
         else if (act.length === 1 && act !== '-') await lib(act, (text[act] = `${act}${n}`))
         else if (n === 0) {
           await start(filled(kinds, act))

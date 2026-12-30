@@ -1768,11 +1768,17 @@ export class OutputGuard {
     // By path alone: a later task may write each of them again.
     const last = this.madeBefore
     const told = last?.running === false ? last.unknown : undefined
+    // One its worker made with the bytes that lay here already is not laid anew.
+    const brought = new Set(
+      isLocalExecutor(this.args.executor)
+        ? []
+        : filesOf(this.args, node, laidRows(run.cache, node.id) ?? []),
+    )
     const own = new Set(
       now.filter((f) => {
         // One it found and wrote again too, whoever made it: a page too many beats one lost.
         if (this.over.has(f)) return false
-        return last?.made.has(f) === true || !liesAs(f, pre.get(f), this.look)
+        return last?.made.has(f) === true || !liesAs(f, pre.get(f), this.look) || brought.has(f)
       }),
     )
     // What an earlier command made and this run left may be a step's that is yet to be declared.
