@@ -174,3 +174,42 @@ it(
   },
   TIMEOUT,
 )
+
+it.each([true, false])(
+  'an edit takes no page of a step whose record stays, where the last one joins (cached: %p)',
+  async (cached) => {
+    // One record of all its sources: it writes only what changed since.
+    const record =
+      'mkdir -p dist; touch dist/.r; for f in in util; do ' +
+      'grep -qx "$f $(cat lib/$f)" dist/.r || cp lib/$f dist/$f.js; done; ' +
+      'for f in in util; do echo "$f $(cat lib/$f)"; done > dist/.r'
+    const step = (name: string, command: string, more: string): string =>
+      `${name}: { exec: { command: '${command}' }, inputs: { files: ['lib/**'] }, ${more} }`
+    const cache = `cache: ${cached}, outputs: { files: ['dist/**'] }`
+    await start(
+      [
+        step(
+          'types',
+          'mkdir -p dist; cmp -s lib/util dist/util.ts || cp lib/util dist/util.ts',
+          "outputs: { files: ['dist/**'], clean: false }",
+        ),
+        step('compile', record, `dependsOn: ['types'], ${cache}`),
+        step(
+          'bundle',
+          'cat dist/in.js > dist/app; rm dist/in.js',
+          `dependsOn: ['compile'], ${cache}`,
+        ),
+      ].join(', '),
+    )
+    await lib('util', 'util')
+    for (const text of ['one', 'two', 'three']) {
+      await lib('in', text)
+      await build('bundle')
+      expect(dist()).toEqual(['.r', 'app', 'util.js', 'util.ts'])
+    }
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await build('bundle')
+    expect(dist()).toEqual(['.r', 'app', 'util.js', 'util.ts'])
+  },
+  TIMEOUT,
+)

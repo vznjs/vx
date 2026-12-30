@@ -3751,16 +3751,20 @@ export async function madeOfTaken(
   const pages = new Map<string, Set<string>>()
   /** What that task made of them, whatever its name: this one may have written into it since. */
   const theirs = new Set<string>()
+  // Made of its own pages alone, a page goes with them: its tool's record, perhaps.
+  const own = lastAdded(args.run.workspaceRoot, w.id)
+  let ofOthers = false
   // Also one out of the config since: nobody makes again what it took.
   const away = awayAdders(args, w.id).map((a) => ({ ...w, id: a.id, projectDir: a.projectDir }))
   for (const a of [...(args.run.overlapping?.get(w.id) ?? []), ...away])
     for (const [f, { stays, to }] of await takenBy(args, a)) {
       if (stays) for (const made of to) theirs.add(made)
+      if (stays && !own.has(f)) ofOthers = true
       const ends = pages.get(stemOf(f)) ?? new Set()
       pages.set(stemOf(f), stays ? ends.add(lastEnd(f)) : ends)
     }
   if (![...pages.values()].some((ends) => ends.size > 0)) return renamed
-  const joined = new Set(lastJoined(args.run.workspaceRoot, w.id))
+  const joined = new Set(ofOthers ? lastJoined(args.run.workspaceRoot, w.id) : [])
   return (abs) => {
     if (renamed(abs) || theirs.has(abs)) return true
     const of = piecesOf(stemOf(abs)).flatMap((name) => pages.get(name) ?? [])
