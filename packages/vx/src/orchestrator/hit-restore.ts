@@ -635,7 +635,9 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
       // The making moved there since: that step's record tells of it, and an entry names it still.
       const gave =
         overlapping.length > 0
-          ? uncachedAdders(args).map((a) => gaveAway(args.run, node, a, true))
+          ? overlapping
+              .filter((a) => keepsOutputs(a, args.run.cleanOutputs))
+              .map((a) => gaveAway(args.run, node, a, true))
           : []
       const renamed = (abs: string): boolean =>
         theirOwn.some((is) => is(abs)) ||

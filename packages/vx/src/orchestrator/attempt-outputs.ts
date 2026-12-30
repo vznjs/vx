@@ -3220,10 +3220,12 @@ export class OutputGuard {
           ? []
           : [steps.map((a) => gaveAway(run, a, up, true))]
       })).some((to) => to.length > 0 && to.every((gave) => gave(f)))
+    // One a step above may make by now, whose tool found it up to date, would be lost.
+    const moved = added === undefined ? (): boolean => false : mayBeMovedUp(args)
     const later =
       added &&
       ((f: string): boolean =>
-        added(f) && once?.(f) !== true && writtenIn(run, f) === undefined && !above(f))
+        added(f) && once?.(f) !== true && writtenIn(run, f) === undefined && !above(f) && !moved(f))
     if (away === undefined && later === undefined) return
     const own = keptAsOwn(args, node)
     const awayStays = keeper ? this.awayStays() : undefined
@@ -3441,7 +3443,11 @@ export class OutputGuard {
     // One that owes a clean start has lost a later step's pages (`clearAway`): with its own record
     // left, nobody would make those that are its own by now.
     const made = this.owesClean ? lastMade(run.workspaceRoot, node.id)?.made : undefined
-    let added = mayGo ? addedLast(args) : (f: string) => made?.has(f) === true
+    // One that was the first step of the folder till now noted them by its work alone.
+    const whose = this.owesClean ? madeBy(args) : undefined
+    let added = mayGo
+      ? addedLast(args)
+      : (f: string) => made?.has(f) === true || whose?.(f) === 'own'
     // A task above that kept it without writing it cannot tell either.
     const doubted = (node.addsToOutputsOf ?? []).flatMap((id) => {
       const up = run.laterWriters?.node(id)
@@ -3490,6 +3496,7 @@ export class OutputGuard {
       mayGo && noted.has(f) && (unsure?.(f) === true || below.some((left) => left(f)))
     // Nobody knows who made it: gone, it may be lost, and with it kept no entry is made.
     const anyones = (f: string): boolean =>
+      whose?.(f) !== 'own' &&
       // One a step behind wrote again as well is as unsure.
       (unsure?.(f) === true || below.some((left) => left(f))) &&
       (mine(f) || named(f) || noted.has(f)) &&
