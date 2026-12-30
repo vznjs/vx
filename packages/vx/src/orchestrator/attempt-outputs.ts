@@ -1232,8 +1232,10 @@ export class OutputGuard {
       const st = renamed.some((is) => is(f)) && !own(f) ? heldStat(f) : undefined
       if (st !== undefined) this.spared.set(f, st.ctimeMs)
     }
+    const untold = await mayBeUntold(args, async () => all)
     const kept = (f: string): boolean =>
       (beside?.(f) === true && left?.has(f) !== true) ||
+      untold?.(f) === true ||
       stays?.(f) === true ||
       renamed.some((is) => is(f))
     const saved = taskEntryHashes(run.cache, node.id).length > 0

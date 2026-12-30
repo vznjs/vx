@@ -1512,7 +1512,7 @@ export async function mayBeUntold(
   args: ExecuteArgs,
   found: () => Promise<readonly string[]>,
 ): Promise<((abs: string) => boolean) | undefined> {
-  if (args.node.config.cache !== true || lastOwnFiles(args) !== undefined) return undefined
+  if (args.node.config.cache !== true) return undefined
   const root = args.run.workspaceRoot
   const steps = uncachedAdders(args)
     .filter((a) => lastMade(root, a.id) === undefined && lastAdded(root, a.id).size === 0)
@@ -1525,7 +1525,10 @@ export async function mayBeUntold(
   const its = await Promise.all(
     steps.map(async ({ a, names }) => ({ names, sources: await sourcesOf(args, a) })),
   )
+  // Its last run tells what is its own.
+  const own = lastOwnFiles(args)
   return (abs) =>
+    own?.has(abs) !== true &&
     its.some(
       ({ names, sources }) =>
         names(abs) && (!named.has(abs) || sources?.has(stemOf(abs)) !== false),

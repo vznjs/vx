@@ -13,6 +13,7 @@ it.each([
   ['records !records +records', '1113 1133 - 3133 b= 3123'],
   ['copies records', '1133 3133 forget -'],
   ['records copies', '1223 1233 forget'],
+  ['copies copies', '1212 3212 - rm forget c='],
 ])('no page is lost as its making moves twice: %s, %s', days, TIMEOUT)
 
 it.each([
