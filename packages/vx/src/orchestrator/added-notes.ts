@@ -1173,11 +1173,10 @@ export function noteWork(
   if (old.length === 0) return NONE_OLD
   const untold = (to: TaskNode): boolean => {
     const its = readWorks(root, to.id)?.[0]
-    // Work that writes into the pages of others (a banner) makes none of them.
-    const sources = new Set(its?.sources)
-    const banner = its?.over !== undefined && told(its.over) === told(doneBy(run, to, sources))
+    // One that wrote into the pages of others as it last ran (a banner) makes none of them.
+    const banner = its?.over !== undefined && its.over === its.beside?.[to.id]
     if (to.config.cache === true && banner) return false
-    return its?.beside?.[node.id] !== doneBy(run, node, sources)
+    return its?.beside?.[node.id] !== doneBy(run, node, new Set(its?.sources))
   }
   const pagesOf = (from: readonly Row[]): string[] =>
     from.flatMap((row) => row.files.map((rel) => path.join(root, rel)))
