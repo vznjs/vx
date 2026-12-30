@@ -144,3 +144,47 @@ it(
   },
   TIMEOUT,
 )
+
+it.each([
+  ['each page', 1],
+  ['dist/**', 2],
+])(
+  'a page that moves up two steps stays, and goes once no step makes it: first names %s, %d builds after each',
+  async (first, builds) => {
+    /** So many steps keep `dist` and leave a page that is up to date; the second names each of its pages. */
+    const steps = (...makes: string[][]): string =>
+      makes
+        .map((its, i) => {
+          const copy = (f: string): string =>
+            `${i < builds ? `cmp -s lib/${f} dist/${f} || ` : ''}cp lib/${f} dist/${f}`
+          const names = i === 2 || (i === 0 && first === 'dist/**') ? ['**'] : its
+          return `s${i + 1}: { exec: { command: '${['mkdir -p dist', ...its.map(copy)].join('; ')}' },
+            inputs: { files: ['lib/**'] },
+            outputs: { files: ${JSON.stringify(names.map((f) => `dist/${f}`))}, clean: ${i > builds - 1} },
+            ${i === 0 ? '' : `dependsOn: ['s${i}'],`} cache: ${i > 0} }`
+        })
+        .join(', ')
+    const there: string[][] = []
+    const moves = [
+      [['s'], ['i'], ['x', 'y']],
+      [['s'], ['i', 'y'], ['x']],
+      [['s', 'y'], ['i'], ['x']],
+      [['s'], ['i'], ['x']],
+    ]
+    await start(steps(...moves[0]!))
+    await lib('s', 's')
+    await lib('i', 'i')
+    for (const makes of moves) {
+      await change(steps(...makes))
+      for (let n = 0; n < builds; n++) await build('s3')
+      there.push(dist())
+    }
+    const all = ['i', 's', 'x', 'y']
+    expect(there.slice(0, 3)).toEqual([all, all, all])
+    // By its command alone nobody can tell; its source gone does.
+    await rm(path.join(app, 'lib/y'))
+    await build('s3')
+    expect(dist()).toEqual(['i', 's', 'x'])
+  },
+  TIMEOUT,
+)

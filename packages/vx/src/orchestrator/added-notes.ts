@@ -1138,6 +1138,15 @@ export function noteWork(
     else if (written.has(f)) continue
     else if (first === undefined) under.get(rel)?.files.push(rel)
     else if (mayBeOwn(f)) first.files.push(rel)
+    under.delete(rel)
+  }
+  // One its outputs name no more, that lies there still: a step above may have found it.
+  const past = new Set<string>()
+  for (const [rel, row] of under) {
+    const abs = path.join(root, rel)
+    if (row === made[0] || written.has(abs) || !existsSync(abs)) continue
+    row.files.push(rel)
+    past.add(rel)
   }
   const rows = made.filter((row) => row.files.length > 0)
   const beside = passed ? now : was?.beside
@@ -1153,7 +1162,9 @@ export function noteWork(
     return its?.beside?.[node.id] !== doneBy(run, node, new Set(its?.sources))
   }
   const pagesOf = (from: readonly Row[]): string[] =>
-    from.flatMap((row) => row.files.map((rel) => path.join(root, rel)))
+    from.flatMap((row) =>
+      row.files.filter((rel) => !past.has(rel)).map((rel) => path.join(root, rel)),
+    )
   // The entries of a cached one tell what it made till now: only where its work changed too.
   const cached = later.filter((to) => to.config.cache === true && untold(to))
   return {
