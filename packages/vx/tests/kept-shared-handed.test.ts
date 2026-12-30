@@ -20,3 +20,18 @@ it.each([
   ['copies copies lists', '1123 3123 - b= - -saved'],
   ['copies copies lists', '1123 3123 - b= - 3323 - b= -saved'],
 ])('all is saved again after a page moved: %s, %s', days, TIMEOUT)
+
+it.each([
+  ['asks !asks +asks', '1123 1133 - rm'],
+  ['finds !asks +asks', '1223 1233 b= rm'],
+  ['finds !asks +finds', '2 1 2 1 rm'],
+  ['asks records +asks', '1213 2132 - 2212+a= 3131+a= rm'],
+  ['reads !reads +reads', '1123 1133 rm'],
+  ['defines !defines +defines', '1123 1133 rm'],
+])('a file beside the config or a variable moves a page: %s, %s', days, TIMEOUT)
+
+it.each([
+  ['asks !asks +asks', '1123 a= a= -saved'],
+  ['copies copies asks', '1233 v - v -saved'],
+  ['copies !asks +copies', '1123 v - v -saved'],
+])('a changed file beside the config moves none: %s, %s', days, TIMEOUT)
