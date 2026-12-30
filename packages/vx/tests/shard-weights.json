@@ -396,7 +396,7 @@
   "kept-stopped-recorded.test.ts": 53500,
   "kept-shared-made.test.ts": 54000,
   "kept-shared-moved.test.ts": 46000,
-  "kept-shared-away.test.ts": 44000,
+  "kept-shared-away.test.ts": 46000,
   "kept-shared-copied.test.ts": 51000,
   "kept-shared-given.test.ts": 42000,
   "kept-shared-handed.test.ts": 40000,
