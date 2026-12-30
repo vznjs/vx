@@ -152,6 +152,8 @@ import {
   NO_PAGE,
   onlyMadeBy,
   gaveAway,
+  isBanner,
+  everBanner,
   olderTill,
   writtenIn,
   lastMade,
@@ -198,6 +200,7 @@ import {
   heldByAdders,
   filesOf,
   mayBeMovedUp,
+  makesStill,
   wroteAbove,
   mayBeUntold,
   foundIsOwn,
@@ -375,6 +378,9 @@ interface Spared {
 
 /** What the steps of this run that are not saved left alone of their earlier work: a later step may make it now. */
 const inDoubtNow = new WeakMap<ExecuteArgs['run'], Set<string>>()
+
+/** Which step of a run first left a page a later one may have made of another: that step may have found it. */
+const leftFirst = new WeakMap<ExecuteArgs['run'], Map<string, string>>()
 
 export class OutputGuard {
   readonly cleanArgs
@@ -1114,6 +1120,15 @@ export class OutputGuard {
     return (f) => gave.some((to) => to(f))
   }
 
+  /** As `given`, of any later step but a banner, whose note names pages it only marked. */
+  private givenSince(): (abs: string) => boolean {
+    const { node, run } = this.args
+    const gave = (run.overlapping?.get(node.id) ?? [])
+      .filter((a) => !everBanner(run.workspaceRoot, a))
+      .map((a) => gaveAway(run, node, a))
+    return (f) => gave.some((to) => to(f))
+  }
+
   /**
    * The pages a dependant that keeps its outputs made here, where its tool's
    * record is one no clean takes (`strayRecord`): it names them still.
@@ -1221,9 +1236,13 @@ export class OutputGuard {
       doubted = new Set([...doubted, ...either])
       noteDoubted(args, [...doubted])
     }
-    const given = doubted.size === 0 ? undefined : this.given()
-    for (const f of given === undefined ? [] : all) {
-      const st = doubted.has(f) && given?.(f) !== true ? heldStat(f) : undefined
+    // One a later step makes since is not this one's, though its entry names it still: but for one
+    // of `either`, which this one made for a while, that one not in the config.
+    const mayGo = new Set(either)
+    const [given, since] = [this.given(), this.givenSince()]
+    const gave = (f: string): boolean => given(f) || (!mayGo.has(f) && since(f))
+    for (const f of doubted.size === 0 ? [] : all) {
+      const st = doubted.has(f) && !gave(f) ? heldStat(f) : undefined
       if (st !== undefined) this.lain.set(f, identityOf(st))
     }
     this.doubts = this.lain.size > 0
@@ -1303,7 +1322,7 @@ export class OutputGuard {
     const adds = adders.map((a) => globsHold(a.projectDir, run.workspaceRoot, a.config.outputs))
     // Named by an entry, or left by a run that saved none (`--no-cache`).
     const inEntry = keptAsOwn(args, node)
-    const ours = (f: string): boolean => inEntry(f) || left?.has(f) === true
+    const ours = (f: string): boolean => (inEntry(f) || left?.has(f) === true) && !gave(f)
     const rewritten = (f: string): boolean => adds.some((names) => names(f))
     const another = (f: string): boolean => rewritten(f) && !ours(f)
     // One in doubt may be this task's though a later one wrote it again: gone, nobody makes it.
@@ -3385,9 +3404,17 @@ export class OutputGuard {
       above.some(({ names, over, may }) => names(f) && (!over.has(moved.get(f)!) || may(f)))
     // One made of a page it took: that page is gone, and with it what it would be made of.
     const renamed = await this.madeOnce(later)
+    // Nor one a step above was left for that reason: its tool found it up to date, and makes it no more.
+    const left = leftFirst.get(run) ?? new Map<string, string>()
+    leftFirst.set(run, left)
+    const line = new Set(this.andAbove().map((t) => t.id))
+    const spared = (f: string): boolean => {
+      if (renamed(f) && !left.has(f)) left.set(f, node.id)
+      return renamed(f) || (left.has(f) && line.has(left.get(f)!))
+    }
     const goes = (root: string, files: readonly string[], git: (f: string) => boolean): string[] =>
       files
-        .filter((f) => moved.has(f) && !own(f) && !git(f) && !renamed(f))
+        .filter((f) => moved.has(f) && !own(f) && !git(f) && !spared(f))
         .map((f) => relPosix(root, f))
     // Its empty folders too: a copy finds what lies there.
     const mine = foldersNamed(args)
@@ -3471,6 +3498,10 @@ export class OutputGuard {
       if (keepsOutputs(w, run.cleanOutputs)) continue
       const its = await madeOfTaken(this.args, w)
       const renamed = (f: string): boolean => its(f) || once(f)
+      // One a step before it makes by now, that this one only marked since (a banner).
+      const marked = isBanner(run.workspaceRoot, w)
+        ? await Promise.all(this.andAbove().map((t) => makesStill(this.args, t)))
+        : []
       // One a task between them keeps, or one beside this task in a folder of its own, and
       // has no need to write: its tool's record names it still.
       const beside = (w.addsToOutputsOf ?? [])
@@ -3500,6 +3531,7 @@ export class OutputGuard {
         namedAbove(w, abs) ||
         moved(abs) ||
         renamed(abs) ||
+        marked.some((made) => made(abs)) ||
         (theirs.some((names) => names(abs)) && !inLine.some((names) => names(abs))) ||
         between.some((holds) => holds(abs)) ||
         (outside.includes(w) && nextCommit!(w.projectDir, abs))
@@ -3726,7 +3758,7 @@ export class OutputGuard {
     // One a step above may make by now, whose tool found it up to date, would be lost.
     const moved = await mayBeMovedUp(args)
     // One a step above wrote since, that found it up to date in this run: its record tells of it.
-    const theirs = wroteAbove(args)
+    const theirs = await wroteAbove(args)
     const stays = (f: string): boolean =>
       ((beside?.(f) === true || away?.(f) === true) && !named(f) && !noted.has(f)) ||
       moved(f) ||
@@ -3875,7 +3907,8 @@ export class OutputGuard {
       const pre = preRunOf(this.args, this.args.node.id)
       const whose = this.madeBy()
       // One it left as it lay and a later step makes since, though an entry of its names it still.
-      const gave = this.given()
+      const [byUncached, since] = [this.given(), this.givenSince()]
+      const gave = (f: string): boolean => byUncached(f) || since(f)
       const lay = (f: string): boolean =>
         (this.foundAt?.get(f) ?? this.spared.get(f)) === heldStat(f)?.ctimeMs
       const given = (f: string): boolean => gave(f) && lay(f)

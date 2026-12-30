@@ -932,7 +932,12 @@ interface Works {
   readonly over?: string | undefined
   /** The work beside which it last passed, whether it wrote anything or not. */
   readonly beside?: Work | undefined
+  /** Each work of its own it ran, the first one first. */
+  readonly did?: readonly string[] | undefined
 }
+
+/** So many works a note keeps in `did`: a page left alone for more changes is rare. */
+const WORKS_KEPT = 50
 
 function readWorks(root: string, taskId: string): readonly [Works, string] | undefined {
   try {
@@ -1160,12 +1165,15 @@ export function noteWork(
     .filter((row) => row.files.length > 0)
   const rows = made.filter((row) => row.files.length > 0)
   const beside = passed ? now : was?.beside
+  const mine = now[node.id]!
+  const did = was?.did?.includes(mine) === true ? was.did : [...(was?.did ?? []), mine]
   const note = JSON.stringify({
     sources,
     made: rows,
     ...(past.length > 0 && { past }),
     over,
     beside,
+    did: did.slice(-WORKS_KEPT),
   })
   if (note !== text) writeNote(workOf(root, node.id), [note])
   // Till another step has run beside this work, it may be to make those this one left alone.
@@ -1173,9 +1181,7 @@ export function noteWork(
   if (old.length === 0) return NONE_OLD
   const untold = (to: TaskNode): boolean => {
     const its = readWorks(root, to.id)?.[0]
-    // One that wrote into the pages of others as it last ran (a banner) makes none of them.
-    const banner = its?.over !== undefined && its.over === its.beside?.[to.id]
-    if (to.config.cache === true && banner) return false
+    if (to.config.cache === true && lastAsBanner(its, to)) return false
     return its?.beside?.[node.id] !== doneBy(run, node, new Set(its?.sources))
   }
   const pagesOf = (from: readonly Row[]): string[] =>
@@ -1287,14 +1293,44 @@ export function gaveAway(
   const under = (was: Works): Map<string, string | undefined> =>
     new Map(was.made.flatMap((row) => row.files.map((r) => [r, row.work[node.id]] as const)))
   const [then, since] = [under(mine), under(theirs)]
+  const did = mine.did ?? []
   // One its run of this work left out, and that one wrote beside the same work.
   const ran = mine.made.some((row) => row.found !== true && row.work[node.id] === now)
   return (abs) => {
     const rel = path.relative(root, abs)
     if (!since.has(rel)) return false
     if (!then.has(rel)) return stays || (ran && since.get(rel) === now)
-    return then.get(rel) !== now && then.get(rel) !== since.get(rel)
+    if (then.get(rel) === now || then.get(rel) === since.get(rel)) return false
+    if (since.get(rel) === now) return true
+    // Not one it wrote after that one did, which was while it did other work before.
+    if (then.get(rel) === mine.beside?.[node.id]) return false
+    const [its, other] = [did.indexOf(then.get(rel)!), did.indexOf(since.get(rel)!)]
+    return other === -1 || other > its
   }
+}
+
+/** Whether it wrote into the pages of others as it last ran (a banner): it makes none of them. */
+const lastAsBanner = (was: Works | undefined, node: TaskNode): boolean =>
+  was?.over !== undefined && was.over === was.beside?.[node.id]
+
+export const isBanner = (root: string, node: TaskNode): boolean =>
+  lastAsBanner(readWorks(root, node.id)?.[0], node)
+
+/** Whether any run of it wrote into the pages of others: its note names more than it makes. */
+export const everBanner = (root: string, node: TaskNode): boolean =>
+  readWorks(root, node.id)?.[0].over !== undefined
+
+/** Which pages a step makes by the work it does now: one a banner step marked since too. */
+export function madeUnder(run: Noted, node: TaskNode): (abs: string) => boolean {
+  const was = readWorks(run.workspaceRoot, node.id)?.[0]
+  if (was === undefined || lastAsBanner(was, node)) return NO_PAGE
+  const now = doneBy(run, node, new Set(was.sources))
+  const files = new Set(
+    was.made
+      .filter((row) => row.found !== true && row.work[node.id] === now)
+      .flatMap((row) => row.files.map((r) => path.join(run.workspaceRoot, r))),
+  )
+  return (abs) => files.has(abs)
 }
 
 /** Whether `maker`'s note says it wrote a page itself: undefined where it cannot tell. */

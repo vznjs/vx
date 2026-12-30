@@ -119,6 +119,8 @@ import {
   rightsOf,
   mayHaveMoved,
   NO_PAGE,
+  isBanner,
+  madeUnder,
   wroteLast,
   noteMovedUp,
   ranAlone,
@@ -754,7 +756,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         leftovers = found ?? ownLeftovers(placeOf(args), hash, heldRels, heldWsRels)
         const rowsAbove = upstreamRows(args)
         const made = madeAbove(args)
-        const wrote = wroteAbove(args)
+        const wrote = await wroteAbove(args)
         const back = await backAbove(args)
         const named = namedBeside(args)
         const spared = (abs: string): boolean =>
@@ -2426,8 +2428,12 @@ export async function mayBeMovedUp(
       .filter((t) => node.addsToOutputsOf?.includes(t.id))
       .flatMap((t) => steps.filter((maker) => maker !== t).map((maker) => ({ maker, t })))
       .map(async ({ maker, t }) => {
-        const may = mayHaveMoved(run, maker, t)
-        if (may === NO_PAGE || maker.config.cache !== true) return may
+        const could = mayHaveMoved(run, maker, t)
+        if (could === NO_PAGE) return could
+        // A hit ran no tool: what it makes now, its entry names.
+        const hit = isHit(args, t) ? laidBy(args, t) : undefined
+        const may = (abs: string): boolean => could(abs) && hit?.has(abs) !== false
+        if (maker.config.cache !== true) return may
         const [told, sources] = [mayHaveMoved(run, maker, t, 'both'), await sourcesOf(args, t)]
         // One it made before, it may make again, whatever the page is named.
         const once =
@@ -2475,13 +2481,21 @@ async function backAbove(args: ExecuteArgs): Promise<((abs: string) => boolean) 
  * Whether a step above wrote a page last, by its note, and this one's own names it no more: that
  * one's tool may find it up to date in this run, though an old entry of this one holds it.
  */
-export function wroteAbove(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
+export async function wroteAbove(
+  args: ExecuteArgs,
+): Promise<((abs: string) => boolean) | undefined> {
   const { run, node } = args
   const above = (node.addsToOutputsOf ?? []).flatMap((id) => run.laterWriters?.node(id) ?? [])
   if (above.length === 0) return undefined
   const own = wroteLast(run, node)
   const theirs = above.map((t) => wroteLast(run, t, true))
-  return (abs) => own(abs) === false && theirs.some((wrote) => wrote(abs) === true)
+  // The note of a banner names what it only marked, too.
+  const makes = isBanner(run.workspaceRoot, node)
+    ? await Promise.all(above.map((t) => makesStill(args, t)))
+    : []
+  return (abs) =>
+    (own(abs) === false && theirs.some((wrote) => wrote(abs) === true)) ||
+    makes.some((made) => made(abs))
 }
 
 /**
@@ -2517,7 +2531,9 @@ export function madeBy(
   const { run, node } = args
   const read = () => ({
     own: wroteLast(run, node),
+    makes: madeUnder(run, node),
     others: sharers(args).map((t) => ({
+      banner: isBanner(run.workspaceRoot, t) && node.addsToOutputsOf?.includes(t.id) !== true,
       laid: laidBy(args, t),
       wrote: wroteLast(run, t),
       moved: mayHaveMoved(run, t, node),
@@ -2529,9 +2545,10 @@ export function madeBy(
   return (abs) => {
     const by = writtenIn(run, abs)
     if (by !== undefined && by !== node.id) return 'other'
-    const { own, others } = (notes ??= read())
+    const { own, makes, others } = (notes ??= read())
     if (others.some((t) => t.laid.has(abs))) return 'other'
-    const makers = others.filter((t) => t.wrote(abs) === true)
+    // A banner after it only marked one this task makes.
+    const makers = others.filter((t) => t.wrote(abs) === true && !(t.banner && makes(abs)))
     if (makers.length > 0)
       return makers.some((t) => t.moved(abs) && (t.told(abs) || !anew())) ? 'none' : 'other'
     if (own(abs) === true) return 'own'
@@ -2547,6 +2564,11 @@ export function madeBy(
 function laidBy(args: ExecuteArgs, t: TaskNode): ReadonlySet<string> {
   const o = seenOf.get(args.run)?.get(t.id)
   return new Set(o?.hash === undefined || !isCacheHit(o.status) ? [] : entryFiles(args, t, o.hash))
+}
+
+const isHit = (args: ExecuteArgs, t: TaskNode): boolean => {
+  const o = seenOf.get(args.run)?.get(t.id)
+  return o?.hash !== undefined && isCacheHit(o.status)
 }
 
 const entryFiles = (args: ExecuteArgs, node: TaskNode, hash: string): string[] =>
@@ -3624,6 +3646,17 @@ export async function sourcesAbove(
   return sources
 }
 
+/** Which pages a step makes by the work it does now, but one whose source is gone. */
+export async function makesStill(
+  args: ExecuteArgs,
+  node: TaskNode,
+): Promise<(abs: string) => boolean> {
+  const made = madeUnder(args.run, node)
+  if (made === NO_PAGE) return NO_PAGE
+  const sources = await sourcesOf(args, node)
+  return (abs) => made(abs) && sources?.has(stemOf(abs)) !== false
+}
+
 async function sourcesOf(
   { run }: ExecuteArgs,
   node: TaskNode,
@@ -3727,16 +3760,20 @@ export async function madeOfTaken(
   const pages = new Map<string, Set<string>>()
   /** What that task made of them, whatever its name: this one may have written into it since. */
   const theirs = new Set<string>()
+  // Made of its own pages alone, a page goes with them: its tool's record, perhaps.
+  const own = lastAdded(args.run.workspaceRoot, w.id)
+  let ofOthers = false
   // Also one out of the config since: nobody makes again what it took.
   const away = awayAdders(args, w.id).map((a) => ({ ...w, id: a.id, projectDir: a.projectDir }))
   for (const a of [...(args.run.overlapping?.get(w.id) ?? []), ...away])
     for (const [f, { stays, to }] of await takenBy(args, a)) {
       if (stays) for (const made of to) theirs.add(made)
+      if (stays && !own.has(f)) ofOthers = true
       const ends = pages.get(stemOf(f)) ?? new Set()
       pages.set(stemOf(f), stays ? ends.add(lastEnd(f)) : ends)
     }
   if (![...pages.values()].some((ends) => ends.size > 0)) return renamed
-  const joined = new Set(lastJoined(args.run.workspaceRoot, w.id))
+  const joined = new Set(ofOthers ? lastJoined(args.run.workspaceRoot, w.id) : [])
   return (abs) => {
     if (renamed(abs) || theirs.has(abs)) return true
     const of = piecesOf(stemOf(abs)).flatMap((name) => pages.get(name) ?? [])
