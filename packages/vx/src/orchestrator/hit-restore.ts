@@ -119,6 +119,8 @@ import {
   rightsOf,
   mayHaveMoved,
   NO_PAGE,
+  isBanner,
+  madeUnder,
   wroteLast,
   noteMovedUp,
   ranAlone,
@@ -2481,7 +2483,11 @@ export function wroteAbove(args: ExecuteArgs): ((abs: string) => boolean) | unde
   if (above.length === 0) return undefined
   const own = wroteLast(run, node)
   const theirs = above.map((t) => wroteLast(run, t, true))
-  return (abs) => own(abs) === false && theirs.some((wrote) => wrote(abs) === true)
+  // The note of a banner names what it only marked, too.
+  const makes = isBanner(run.workspaceRoot, node) ? above.map((t) => madeUnder(run, t)) : []
+  return (abs) =>
+    (own(abs) === false && theirs.some((wrote) => wrote(abs) === true)) ||
+    makes.some((made) => made(abs))
 }
 
 /**
@@ -2517,7 +2523,9 @@ export function madeBy(
   const { run, node } = args
   const read = () => ({
     own: wroteLast(run, node),
+    makes: madeUnder(run, node),
     others: sharers(args).map((t) => ({
+      banner: isBanner(run.workspaceRoot, t),
       laid: laidBy(args, t),
       wrote: wroteLast(run, t),
       moved: mayHaveMoved(run, t, node),
@@ -2529,9 +2537,10 @@ export function madeBy(
   return (abs) => {
     const by = writtenIn(run, abs)
     if (by !== undefined && by !== node.id) return 'other'
-    const { own, others } = (notes ??= read())
+    const { own, makes, others } = (notes ??= read())
     if (others.some((t) => t.laid.has(abs))) return 'other'
-    const makers = others.filter((t) => t.wrote(abs) === true)
+    // A banner only marked one this task makes.
+    const makers = others.filter((t) => t.wrote(abs) === true && !(t.banner && makes(abs)))
     if (makers.length > 0)
       return makers.some((t) => t.moved(abs) && (t.told(abs) || !anew())) ? 'none' : 'other'
     if (own(abs) === true) return 'own'

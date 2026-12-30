@@ -3473,6 +3473,10 @@ export class OutputGuard {
       if (keepsOutputs(w, run.cleanOutputs)) continue
       const its = await madeOfTaken(this.args, w)
       const renamed = (f: string): boolean => its(f) || once(f)
+      // One a step before it makes by now, that this one only marked since (a banner).
+      const marked = isBanner(run.workspaceRoot, w)
+        ? wroteAbove({ ...this.args, node: w })
+        : undefined
       // One a task between them keeps, or one beside this task in a folder of its own, and
       // has no need to write: its tool's record names it still.
       const beside = (w.addsToOutputsOf ?? [])
@@ -3502,6 +3506,7 @@ export class OutputGuard {
         namedAbove(w, abs) ||
         moved(abs) ||
         renamed(abs) ||
+        marked?.(abs) === true ||
         (theirs.some((names) => names(abs)) && !inLine.some((names) => names(abs))) ||
         between.some((holds) => holds(abs)) ||
         (outside.includes(w) && nextCommit!(w.projectDir, abs))

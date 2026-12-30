@@ -93,3 +93,39 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a page that moved from a banner step to one with a record stays in the builds after it',
+  async () => {
+    const steps = (second: string[], last: string[]): string => {
+      const noted = (f: string): string =>
+        `cmp -s lib/${f} dist/.r/${f} || { cp lib/${f} dist/${f}; cp lib/${f} dist/.r/${f}; }`
+      const left = ['a', 'd'].filter((f) => !second.includes(f)).map((f) => `rm -f dist/.r/${f}`)
+      const mark = 'for f in dist/?; do grep -q made $f || echo made >> $f; done'
+      const commands = [
+        'mkdir -p dist; echo 1 > dist/zero',
+        ['mkdir -p dist/.r', ...left, ...second.map(noted)].join('; '),
+        'mkdir -p dist; cp lib/c dist/c',
+        ['mkdir -p dist', ...last.map((f) => `cp lib/${f} dist/${f}`), mark].join('; '),
+      ]
+      return commands
+        .map(
+          (command, i) => `s${i + 1}: { exec: { command: '${command}' },
+            inputs: { files: ['lib/**'] }, outputs: { files: ['dist/**'], clean: ${i === 3} },
+            ${i === 0 ? '' : `dependsOn: ['s${i}'],`} cache: ${i !== 2} }`,
+        )
+        .join(', ')
+    }
+    await start(steps(['a'], ['d']))
+    for (const f of ['a', 'c', 'd']) await lib(f, f)
+    await build('s4')
+    await change(steps(['a', 'd'], []))
+    const there: string[][] = []
+    for (let i = 0; i < 3; i++) {
+      await build('s4')
+      there.push(dist())
+    }
+    expect(there).toEqual(there.map(() => ['.r', 'a', 'c', 'd', 'zero']))
+  },
+  TIMEOUT,
+)

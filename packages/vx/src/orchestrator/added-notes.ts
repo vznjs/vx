@@ -1302,6 +1302,19 @@ const lastAsBanner = (was: Works | undefined, node: TaskNode): boolean =>
 export const isBanner = (root: string, node: TaskNode): boolean =>
   lastAsBanner(readWorks(root, node.id)?.[0], node)
 
+/** Which pages a step makes by the work it does now: one a banner step marked since too. */
+export function madeUnder(run: Noted, node: TaskNode): (abs: string) => boolean {
+  const was = readWorks(run.workspaceRoot, node.id)?.[0]
+  if (was === undefined || lastAsBanner(was, node)) return NO_PAGE
+  const now = doneBy(run, node, new Set(was.sources))
+  const files = new Set(
+    was.made
+      .filter((row) => row.found !== true && row.work[node.id] === now)
+      .flatMap((row) => row.files.map((r) => path.join(run.workspaceRoot, r))),
+  )
+  return (abs) => files.has(abs)
+}
+
 /** Whether `maker`'s note says it wrote a page itself: undefined where it cannot tell. */
 export function wroteLast(
   run: Noted,
