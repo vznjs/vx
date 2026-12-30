@@ -7,7 +7,7 @@ import { expect, it } from 'bun:test'
 import { build, change, start } from './helpers/joined-steps.js'
 import { app, dist, holds, removeEach, root, src, TIMEOUT } from './helpers/kept-shared-dist.js'
 import { COMPILE, js, lib, step, TYPES } from './helpers/recorded-steps.js'
-import { runsElsewhere } from './helpers/runs-elsewhere.js'
+import { runsElsewhere, runsOnWorker } from './helpers/runs-elsewhere.js'
 import { vx } from './helpers/vx.js'
 
 removeEach()
@@ -278,6 +278,79 @@ it(
     await build('all')
     expect(dist()).toEqual(['x', 'x.d', 'y.d'])
     expect(holds('x.d')).toBe('x1')
+  },
+  TIMEOUT,
+)
+
+it(
+  'builds on a worker are saved after a page moved, though dist here came from the cache',
+  async () => {
+    const steps = (one: string, two: string): string =>
+      [one, two]
+        .map((its, i) =>
+          step(
+            ['one', 'two'][i]!,
+            `mkdir -p dist; for f in ${its}; do cp lib/$f dist/$f; done`,
+            "'lib/**'",
+            `${i === 0 ? '' : "dependsOn: ['one'], "}cache: true`,
+          ).replace(', clean: false', ''),
+        )
+        .join(', ')
+    await start(steps('p q', 'r'))
+    for (const f of ['p', 'q', 'r']) await lib(f, f)
+    const run = async (): Promise<string> => {
+      const r = await vx(root, ['run', 'two', '--all'])
+      expect(r.code, r.text).toBe(0)
+      expect(['p', 'q', 'r'].map((f) => holds(f))).toEqual(['p', 'q', 'r'])
+      return r.text
+    }
+    await runsOnWorker()
+    await run()
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await run()
+    await change(steps('p', 'q r'))
+    expect(await run()).not.toContain('not saved')
+    await lib('x', 'x1')
+    expect(await run()).not.toContain('not saved')
+  },
+  TIMEOUT,
+)
+
+it.each([[true], [false]])(
+  'a page moves to a first step that finds it there, after a build on a worker: %p',
+  async (worker) => {
+    // `icon` has no source of its name, and only one of the two commands tells of the move.
+    const steps = (one: string): string =>
+      [
+        step('one', `mkdir -p dist; cp -u lib/p dist/; ${one}`, "'lib/**'", 'cache: true'),
+        step('two', 'sh ./tw*.sh', "'lib/**', 'two.sh'", "dependsOn: ['one'], cache: true").replace(
+          ', clean: false',
+          '',
+        ),
+        step(
+          'use',
+          'mkdir -p out; cat dist/* > out/all',
+          '',
+          "dependsOn: ['two'], cache: true",
+        ).replace("['dist/**']", "['out/**']"),
+      ].join(', ')
+    const two = (text: string): Promise<void> => writeFile(path.join(app, 'two.sh'), text)
+    await start(steps('true'))
+    for (const f of ['p', 'q']) await lib(f, f)
+    await two('mkdir -p dist; cp lib/q dist/; cp lib/q dist/icon')
+    if (worker) await runsOnWorker()
+    const run = async (): Promise<void> => {
+      const r = await vx(root, ['run', 'use', '--all'])
+      expect(r.code, r.text).toBe(0)
+      expect(['p', 'q', 'icon'].map((f) => holds(f))).toEqual(['p', 'q', 'q'])
+      expect(await readFile(path.join(app, 'out/all'), 'utf8')).toBe('q\np\nq\n')
+    }
+    await run()
+    await writeFile(path.join(root, '.vx/here'), '')
+    await two('mkdir -p dist; cp lib/q dist/')
+    await change(steps('cp -u lib/q dist/icon'))
+    await run()
+    await run()
   },
   TIMEOUT,
 )

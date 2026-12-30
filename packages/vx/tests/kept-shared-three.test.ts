@@ -32,7 +32,9 @@ it.each([
     await lib('z')
     await build('last')
     await change(three)
-    expect(await build('last')).toContain('not saved')
+    // What the later one made as one goes first, so the first one's tool tells its own.
+    expect((await build('last')).includes('not saved')).toBe(name === 'first')
+    expect(dist()).toEqual([...all, 'z', 'z.gz'])
     for (let i = 0; i < 2; i++) {
       await rm(path.join(app, 'dist'), { recursive: true })
       expect(await build('last')).not.toContain('not saved')

@@ -1178,6 +1178,36 @@ export function mayHaveMoved(
 }
 
 /**
+ * The pages only `maker` ever wrote, of all `steps`, and last while it or `node` did other work
+ * than now: no other step's record names one.
+ */
+export function onlyMadeBy(
+  run: Noted,
+  maker: TaskNode,
+  node: TaskNode,
+  steps: readonly TaskNode[],
+): string[] {
+  const root = run.workspaceRoot
+  const was = readWorks(root, maker.id)?.[0]
+  // One that writes into the pages of others (a banner) makes none of them.
+  if (was === undefined || was.over !== undefined) return []
+  const sources = new Set(was.sources)
+  const now = [maker, node].map((t) => [t.id, doneBy(run, t, sources)] as const)
+  const old = was.made.filter(({ work }) => now.some(([id, by]) => work[id] !== by))
+  if (old.length === 0) return []
+  const others = new Set(
+    steps
+      .filter((t) => t.id !== maker.id)
+      .flatMap((t) => readWorks(root, t.id)?.[0]?.made.flatMap((row) => row.files) ?? []),
+  )
+  return old
+    .flatMap((row) => row.files)
+    .filter((r) => !others.has(r))
+    .map((r) => path.join(root, r))
+    .filter((f) => writtenIn(run, f) === undefined)
+}
+
+/**
  * Which pages `node` wrote only while it did other work than now, and `to` since: the making moved
  * to that one, though an entry of `node` names them still.
  */

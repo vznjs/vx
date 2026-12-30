@@ -35,3 +35,16 @@ it.each([
   ['copies copies asks', '1233 v - v -saved'],
   ['copies !asks +copies', '1123 v - v -saved'],
 ])('a changed file beside the config moves none: %s, %s', days, TIMEOUT)
+
+it.each([
+  ['finds copies~ +copies~', '1233 1231 -'],
+  ['finds !copies~ +copies~', '1233 1231 -'],
+  ['finds copies~ +asks~', '1233 1231 - 1233 1231'],
+  ['finds finds~ +lists~', '333 1112 -'],
+])('a page moves to a first step that finds it there: %s, %s', days, TIMEOUT)
+
+it.each([['finds !lists~ +records~', '1333 3131 3321 2333 b=']])(
+  'a step that starts clean clears its record too: %s, %s',
+  days,
+  TIMEOUT,
+)
