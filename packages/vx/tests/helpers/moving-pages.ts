@@ -12,12 +12,15 @@ import { vx } from './vx.js'
  * which step makes a, b, c and d from there on; `+` does two at once. `!records`: the second is
  * uncached too. A word with `!` fails in `one` first, one with `.` runs `one` alone first.
  * `--force` builds all, `mid` names the second step so from there on.
+ * `forget` deletes `.vx/cache`, the entries in the home folder stay; with `-saved` nothing is left unsaved.
+ * `lists`: as `records`, but a file tells which pages, so the script stays as it is.
  * `+records`: the third is cached. `finds`: a tool that leaves a page that is up to date.
  */
 export async function days(kinds: string, acts: string): Promise<void> {
   const pages = ['a', 'b', 'c', 'd'].slice(0, acts.indexOf(' '))
   const names = ['one', 'two', 'three']
-  const tools = [...kinds.replace(/[!+]/g, '').split(' '), 'records']
+  const tools = kinds.replace(/[!+]/g, '').split(' ')
+  if (tools.length < 3) tools.push('records')
   const scripts = async (who: string): Promise<void> => {
     for (const [i, name] of names.entries()) {
       const its = pages.filter((_p, n) => who[n] === String(i + 1))
@@ -29,6 +32,18 @@ export async function days(kinds: string, acts: string): Promise<void> {
             ? `cmp -s lib/${n} dist/${n} || cp lib/${n} dist/${n}`
             : `grep -qx "${n} $(cat lib/${n})" ${rec} 2>/dev/null || { cp lib/${n} dist/${n}
 grep -v '^${n} ' ${rec} > .t 2>/dev/null; echo "${n} $(cat lib/${n})" >> .t; cat .t > ${rec}; rm .t; }`
+      if (tools[i] === 'lists') {
+        await lib(`its${name}`, its.join(' '))
+        await writeFile(
+          path.join(app, `${name}.sh`),
+          `mkdir -p dist
+for n in $(cat lib/its${name}); do
+  grep -qx "$n $(cat lib/$n)" ${rec} 2>/dev/null && continue
+  cp lib/$n dist/$n; { grep -v "^$n " ${rec} 2>/dev/null; echo "$n $(cat lib/$n)"; } > .t; cat .t > ${rec}; rm .t
+done\n`,
+        )
+        continue
+      }
       // What it no longer makes leaves the record.
       const own =
         tools[i] !== 'records'
@@ -65,9 +80,14 @@ grep -v '^${n} ' ${rec} > .t 2>/dev/null; echo "${n} $(cat lib/${n})" >> .t; cat
     )
   }
   await order(names)
+  const home = path.join(root, '.vx', 'tmp')
+  const env = acts.includes('forget')
+    ? { env: { VX_CACHE_DIR: undefined, HOME: home, XDG_CACHE_HOME: home } }
+    : {}
   for (const [n, words] of acts.split(' ').entries()) {
     for (const act of words.replace(/[!.]$/, '').split('+')) {
       if (act === 'rm') await rm(path.join(app, 'dist'), { recursive: true })
+      else if (act === 'forget') await rm(path.join(root, '.vx', 'cache'), { recursive: true })
       else if (act.endsWith('=')) await lib(act[0]!, (text[act[0]!] = `${act[0]}${n}`))
       else if (act.startsWith('>'))
         await order(['1', '2', '3'].map((_n, i) => names[Number(act[i + 1]) - 1]!))
@@ -84,8 +104,9 @@ grep -v '^${n} ' ${rec} > .t 2>/dev/null; echo "${n} $(cat lib/${n})" >> .t; cat
     }
     if (words.endsWith('.')) await vx(root, ['run', 'packages/app#one'])
     const flags = words.startsWith('--') ? [words] : []
-    const r = await vx(root, ['run', 'use', '--all', ...flags])
+    const r = await vx(root, ['run', 'use', '--all', ...flags], env)
     expect(r.code, r.text).toBe(0)
+    if (words === '-saved') expect(r.text).not.toContain('not saved')
     expect(
       pages.map((p) => holds(p)),
       `${n} ${words}`,

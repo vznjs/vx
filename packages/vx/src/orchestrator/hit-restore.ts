@@ -685,10 +685,22 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
           const before = theirs
           if (pages !== undefined) theirs = (abs) => before(abs) || pages(abs)
         }
+        const all = { ...walkArgs, ...cleanArgs }
+        const wsAll = { ...walkArgs, ...wsCleanArgs }
+        const untold = await mayBeUntold(args, async () => [
+          ...(outputs.length === 0 ? [] : (walked?.proj ?? (await resolveOutputTree(all))).files),
+          ...(wsOutputs.length === 0
+            ? []
+            : (walked?.ws ?? (await resolveWorkspaceOutputTree(wsAll))).files),
+        ])
+        if (untold !== undefined) {
+          const before = theirs
+          theirs = (abs) => before(abs) || (short?.has(abs) !== true && untold(abs))
+        }
         sweepRestoreTemps(node.projectDir, outputs, cleanArgs.committed)
         sweepRestoreTemps(args.run.workspaceRoot, wsOutputs, wsCleanArgs.committed)
         if (outputs.length > 0) {
-          const tree = walked?.proj ?? (await resolveOutputTree({ ...walkArgs, ...cleanArgs }))
+          const tree = walked?.proj ?? (await resolveOutputTree(all))
           absent = tree.absent
           // A FIFO, socket or device is found too: one the entry does not hold
           // is a stray like any file, and one in a held path's way goes first.
@@ -715,8 +727,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
           }
         }
         if (wsOutputs.length > 0) {
-          const tree =
-            walked?.ws ?? (await resolveWorkspaceOutputTree({ ...walkArgs, ...wsCleanArgs }))
+          const tree = walked?.ws ?? (await resolveWorkspaceOutputTree(wsAll))
           foundWsRels = [...tree.files, ...(tree.findSpecial?.() ?? [])].map((f) =>
             relPosix(args.run.workspaceRoot, f),
           )
@@ -1489,6 +1500,39 @@ export function keptBeside(args: ExecuteArgs): ((abs: string) => boolean) | unde
     given(abs) ||
     (unnoted.some((names) => names(abs)) &&
       !(named ??= inEntries(args, cachedBeside(args).filter(before))).has(abs))
+}
+
+/**
+ * Which pages an uncached step behind this one may make by now, where nothing is noted of it any
+ * more (`.vx/cache` deleted, a clone given an old folder) and one of `found` no entry names is
+ * there: perhaps its tool's record, which calls also those done that an entry of this one names.
+ * Not one of this task's whose source, by its name, is gone.
+ */
+export async function mayBeUntold(
+  args: ExecuteArgs,
+  found: () => Promise<readonly string[]>,
+): Promise<((abs: string) => boolean) | undefined> {
+  if (args.node.config.cache !== true) return undefined
+  const root = args.run.workspaceRoot
+  const steps = uncachedAdders(args)
+    .filter((a) => lastMade(root, a.id) === undefined && lastAdded(root, a.id).size === 0)
+    .map((a) => ({ a, names: globsHold(a.projectDir, root, a.config.outputs) }))
+  if (steps.length === 0) return undefined
+  const under = (await found()).filter((f) => steps.some(({ names }) => names(f)))
+  if (under.length === 0) return undefined
+  const named = inEntries(args, cachedBeside(args))
+  if (under.every((f) => named.has(f))) return undefined
+  const its = await Promise.all(
+    steps.map(async ({ a, names }) => ({ names, sources: await sourcesOf(args, a) })),
+  )
+  // Its last run tells what is its own.
+  const own = lastOwnFiles(args)
+  return (abs) =>
+    own?.has(abs) !== true &&
+    its.some(
+      ({ names, sources }) =>
+        names(abs) && (!named.has(abs) || sources?.has(stemOf(abs)) !== false),
+    )
 }
 
 const cachedBeside = ({ node, run }: ExecuteArgs): TaskNode[] =>

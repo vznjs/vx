@@ -11,4 +11,12 @@ it.each([
   ['finds records', '1333 1233 1213'],
   ['records copies', '1223 >132 1213 >312 -'],
   ['records !records +records', '1113 1133 - 3133 b= 3123'],
+  ['copies records', '1133 3133 forget -'],
+  ['records copies', '1223 1233 forget'],
+  ['copies copies', '1212 3212 - rm forget c='],
 ])('no page is lost as its making moves twice: %s, %s', days, TIMEOUT)
+
+it.each([
+  ['copies copies lists', '1123 3123 - b= - -saved'],
+  ['copies copies lists', '1123 3123 - b= - 3323 - b= -saved'],
+])('all is saved again after a page moved: %s, %s', days, TIMEOUT)
