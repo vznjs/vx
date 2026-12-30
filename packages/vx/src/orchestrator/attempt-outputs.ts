@@ -3257,7 +3257,7 @@ export class OutputGuard {
           : [steps.map((a) => gaveAway(run, a, up, true))]
       })).some((to) => to.length > 0 && to.every((gave) => gave(f)))
     // One a step above may make by now, whose tool found it up to date, would be lost.
-    const moved = added === undefined ? (): boolean => false : mayBeMovedUp(args)
+    const moved = added === undefined ? (): boolean => false : await mayBeMovedUp(args)
     const later =
       added &&
       ((f: string): boolean =>
@@ -3583,7 +3583,7 @@ export class OutputGuard {
     const beside = keepOutputs ? keptBeside(args) : undefined
     const away = keepOutputs ? this.awayStays() : undefined
     // One a step above may make by now, whose tool found it up to date, would be lost.
-    const moved = mayBeMovedUp(args)
+    const moved = await mayBeMovedUp(args)
     const stays = (f: string): boolean =>
       ((beside?.(f) === true || away?.(f) === true) && !named(f) && !noted.has(f)) || moved(f)
     // One a later step makes since: its record tells of it, and nobody would write it again.
@@ -3720,7 +3720,7 @@ export class OutputGuard {
         return at !== undefined && at === heldStat(f)?.ctimeMs
       }
       const pre = preRunOf(this.args, this.args.node.id)
-      const whose = madeBy(this.args)
+      const whose = madeBy(this.args, () => this.writesAll())
       // One it left as it lay and a later step makes since, though an entry of its names it still.
       const gave = this.given()
       const given = (f: string): boolean =>
@@ -3728,7 +3728,7 @@ export class OutputGuard {
       const added = (f: string): boolean =>
         whose(f) !== 'own' && (given(f) || (!ours(f) && (theirs(f) || found(f) || beside(f))))
       const moved = [...files, ...wsFiles].find(
-        (f) => added(f) && liesAs(f, pre?.get(f)) && whose(f) === 'none' && !given(f),
+        (f) => added(f) && liesAs(f, pre?.get(f)) && whose(f) === 'none',
       )
       if (moved !== undefined) return this.unsaved(this.foundUnsure(moved))
       // A later step whose record no entry holds makes it perhaps, and that one's next run would
@@ -3757,7 +3757,7 @@ export class OutputGuard {
     }
     // Nor is a page its clean spared for a dependant its own.
     if (this.spared.size > 0) {
-      const whose = madeBy(this.args)
+      const whose = madeBy(this.args, () => this.writesAll())
       // Nor one a later step makes, that lay here before this command and does still.
       const given = this.given()
       const lay = (f: string): number | undefined =>
@@ -4246,6 +4246,18 @@ export class OutputGuard {
     return before
   }
 
+  /** Whether its command wrote again each page its entries name: one it found is none of its own. */
+  private writesAll(): boolean {
+    if (this.wroteAll !== undefined) return this.wroteAll
+    const named = entriesHold(this.args, this.args.node, false)
+    const start = new Map([...(this.stampedBefore ?? []), ...(this.wsStampedBefore ?? [])])
+    const found = preRunOf(this.args, this.args.node.id) ?? start
+    const its = [...found].filter(([f]) => named(f))
+    const same = ([f, st]: (typeof its)[number]): boolean => this.look(f)?.size === st.size
+    return (this.wroteAll = its.some(same) && !its.some(([f, st]) => liesAs(f, st, this.look)))
+  }
+  private wroteAll: boolean | undefined
+
   private foundUnsure(page: string): string {
     return `it found ${relPosix(this.args.run.workspaceRoot, page)} under its outputs and left it alone, and no entry tells whose it is (its own, an upstream's that ran here and left it too, or a dependant's): delete the outputs of these tasks, with any record their tools keep of them, to save`
   }
@@ -4364,7 +4376,7 @@ export class OutputGuard {
       (this.putBack.has(abs) ||
         (this.policy.keepOutputs && notUpstreams(args, asIs)?.(abs) === true)) &&
       !inDoubt(abs)
-    const [whose, given] = [madeBy(args), this.given()]
+    const [whose, given] = [madeBy(args, () => this.writesAll()), this.given()]
     return {
       left: (abs) =>
         (rowsAt(abs).some(([root, row]) => args.run.cache.memo.isOutputsCurrent(root, [row])) ||
@@ -4378,7 +4390,7 @@ export class OutputGuard {
           (whose(abs) === 'none' && ((this.unsure ??= abs), false))) &&
         // One a later step makes since, though an entry of this one names it still. Asked last: the
         // doubts of the others count.
-        !given(abs),
+        !(given(abs) && (whose(abs) !== 'none' || ((this.unsure ??= abs), true))),
       wasLeft: (abs, was) =>
         // A hit takes no committed file away, whoever wrote it. Run on another
         // machine, the task has no `starts` to say so.

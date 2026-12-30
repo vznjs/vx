@@ -118,6 +118,7 @@ import {
   ranElsewhere,
   rightsOf,
   mayHaveMoved,
+  NO_PAGE,
   wroteLast,
   ranAlone,
   gaveAway,
@@ -2382,26 +2383,36 @@ export function foundIsOwn(args: ExecuteArgs): boolean {
   return own === true || !rest.includes(true)
 }
 
-/** Whether a page there may be made by a task before this one now, whose tool found it. */
-export function mayBeMovedUp(args: ExecuteArgs): (abs: string) => boolean {
-  let moved: ((abs: string) => boolean)[] | undefined
-  return (abs) => {
-    moved ??= sharers(args)
-      .filter((t) => args.node.addsToOutputsOf?.includes(t.id))
-      .flatMap((t) =>
-        [args.node, ...sharers(args)]
-          .filter((maker) => maker !== t)
-          .map((maker) => mayHaveMoved(args.run, maker, t)),
-      )
-    return moved.some((m) => m(abs))
-  }
+/**
+ * Whether a page there may be made by a task before this one now, whose tool found it. Of a cached
+ * task's, where no command tells of a change: only one whose source, by its name, is there.
+ */
+export async function mayBeMovedUp(args: ExecuteArgs): Promise<(abs: string) => boolean> {
+  const { node, run } = args
+  const steps = [node, ...sharers(args)]
+  const moved = await Promise.all(
+    steps
+      .filter((t) => node.addsToOutputsOf?.includes(t.id))
+      .flatMap((t) => steps.filter((maker) => maker !== t).map((maker) => ({ maker, t })))
+      .map(async ({ maker, t }) => {
+        const may = mayHaveMoved(run, maker, t)
+        if (may === NO_PAGE || maker.config.cache !== true) return may
+        const [told, sources] = [mayHaveMoved(run, maker, t, true), await sourcesOf(args, t)]
+        return (abs: string) => may(abs) && (told(abs) || sources?.has(stemOf(abs)) !== false)
+      }),
+  )
+  return (abs) => moved.some((m) => m(abs))
 }
 
 /**
  * Whose a page is that this task found and left, by the notes of the tasks that fill the folder:
  * another's, its own, or none says. Undefined where one has no note yet.
  */
-export function madeBy(args: ExecuteArgs): (abs: string) => 'other' | 'own' | 'none' | undefined {
+export function madeBy(
+  args: ExecuteArgs,
+  /** Whether this task's command wrote every page of its own anew. */
+  anew: () => boolean = () => false,
+): (abs: string) => 'other' | 'own' | 'none' | undefined {
   const { run, node } = args
   const read = () => ({
     own: wroteLast(run, node),
@@ -2409,6 +2420,7 @@ export function madeBy(args: ExecuteArgs): (abs: string) => 'other' | 'own' | 'n
       laid: laidBy(args, t),
       wrote: wroteLast(run, t),
       moved: mayHaveMoved(run, t, node),
+      told: mayHaveMoved(run, t, node, true),
     })),
   })
   let older: boolean | undefined
@@ -2419,7 +2431,8 @@ export function madeBy(args: ExecuteArgs): (abs: string) => 'other' | 'own' | 'n
     const { own, others } = (notes ??= read())
     if (others.some((t) => t.laid.has(abs))) return 'other'
     const makers = others.filter((t) => t.wrote(abs) === true)
-    if (makers.length > 0) return makers.some((t) => t.moved(abs)) ? 'none' : 'other'
+    if (makers.length > 0)
+      return makers.some((t) => t.moved(abs) && (t.told(abs) || !anew())) ? 'none' : 'other'
     if (own(abs) === true) return 'own'
     if (!others.some((t) => t.wrote(abs) === undefined)) return 'none'
     // One a vx without notes left, perhaps: which step made it, only its next writing tells. Its

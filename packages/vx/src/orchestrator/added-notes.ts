@@ -11,9 +11,18 @@ import {
   writeFileSync,
 } from 'node:fs'
 import path from 'node:path'
+import type { GitFilesCache } from '../cache/index.js'
 import type { TaskNode } from '../graph/index.js'
-import { lstatOrAbsent, outputMatcher, relPosix, xxh3hex } from '../util/index.js'
+import {
+  expandEnvNames,
+  lstatOrAbsent,
+  outputMatcher,
+  relPosix,
+  taskEnvSource,
+  xxh3hex,
+} from '../util/index.js'
 import { stampGrainMs } from '../memo/index.js'
+import { PROJECT_CONFIG_FILENAMES } from '../workspace/index.js'
 import { digestOf, identityOf } from './committed-notes.js'
 
 const notesIn = (root: string): string => path.join(root, '.vx', 'cache', 'kept')
@@ -949,6 +958,14 @@ function namesIn(dir: string): ReadonlySet<string> | undefined {
   }
 }
 
+function namesOf(dir: string): string[] {
+  try {
+    return readdirSync(dir).toSorted()
+  } catch {
+    return []
+  }
+}
+
 const scripts = new WeakMap<object, Map<string, ReadonlyMap<string, string>>>()
 
 /** The files a step's command names but its outputs, by a hash of each: read once a run, and again as its command ended. */
@@ -987,14 +1004,73 @@ function filesNamed(
   return files
 }
 
-/** A step's command, and each file it names (a script) but `sources`. */
-const doneBy = (run: object, node: TaskNode, sources: ReadonlySet<string>): string =>
-  xxh3hex(
-    [
-      node.config.exec?.command,
-      ...[...filesNamed(run, node)].flatMap(([f, hash]) => (sources.has(f) ? [] : [hash])),
-    ].join('\0'),
+const configs = new WeakMap<object, Map<string, ReadonlyMap<string, string>>>()
+
+/**
+ * What else tells a step its work, by a hash of each file: `make js` and `bun run js` name no
+ * Makefile or package.json. The inputs its config names one by one, and the committed ones in the
+ * project's own folder. The project's config is none: what it gives is compared itself.
+ */
+function filesBeside(
+  run: Noted,
+  { id, config, projectDir }: TaskNode,
+): ReadonlyMap<string, string> {
+  let byTask = configs.get(run)
+  if (byTask === undefined) configs.set(run, (byTask = new Map()))
+  let files = byTask.get(id)
+  if (files !== undefined) return files
+  const found = new Map<string, string>()
+  const { files: globs = [], workspaceFiles = [] } = config.inputs ?? {}
+  const [input, output] = [outputMatcher(globs), outputMatcher(config.outputs?.files ?? [])]
+  const committed = run.gitFilesCache?.committedIn(projectDir)
+  const alone = (glob: string): boolean => !/[*?[{!]/.test(glob)
+  const asked = [
+    ...namesOf(projectDir)
+      .filter((n) => input(n))
+      .map((n) => path.join(projectDir, n))
+      .filter((f) => committed?.(f) === true),
+    ...globs.filter(alone).map((f) => path.join(projectDir, f)),
+    ...workspaceFiles.filter(alone).map((f) => path.join(run.workspaceRoot, f)),
+  ]
+  for (const file of new Set(asked)) {
+    if (PROJECT_CONFIG_FILENAMES.includes(path.basename(file))) continue
+    try {
+      if (lstatOrAbsent(file)?.isFile() === true && !output(relPosix(projectDir, file)))
+        found.set(file, xxh3hex(readFileSync(file)))
+    } catch {
+      // As in `filesNamed`.
+    }
+  }
+  byTask.set(id, (files = found))
+  return files
+}
+
+/** The values the config gives a step's command, and those of the variables among its inputs. */
+function valuesOf({ config }: TaskNode): string {
+  const source = taskEnvSource()
+  const read = expandEnvNames(config.inputs?.env ?? []).toSorted()
+  const given = Object.entries(config.exec?.env?.define ?? {}).toSorted(([a], [b]) =>
+    a < b ? -1 : 1,
   )
+  return JSON.stringify([given, read.map((n) => [n, source[n]])])
+}
+
+const hashOf = (files: ReadonlyMap<string, string>, sources: ReadonlySet<string>): string[] =>
+  [...files].flatMap(([f, hash]) => (sources.has(f) ? [] : [hash]))
+
+/** A step's command, and each file it names (a script) but `sources`; behind a dot, `filesBeside` and `valuesOf`. */
+const doneBy = (run: Noted, node: TaskNode, sources: ReadonlySet<string>): string =>
+  [
+    [node.config.exec?.command, ...hashOf(filesNamed(run, node), sources)],
+    [valuesOf(node), ...hashOf(filesBeside(run, node), sources)],
+  ]
+    .map((parts) => xxh3hex(parts.join('\0')))
+    .join('.')
+
+/** `doneBy` as far as the command tells. */
+const told = (work: string | undefined): string | undefined => work?.split('.', 1)[0]
+
+type Noted = { readonly workspaceRoot: string; readonly gitFilesCache?: GitFilesCache }
 
 const stem = (file: string): string => path.basename(file).split('.')[0]!
 
@@ -1004,7 +1080,7 @@ const stem = (file: string): string => path.basename(file).split('.')[0]!
  * of its work before that it left alone and an uncached step may make by now.
  */
 export function noteWork(
-  run: { readonly workspaceRoot: string },
+  run: Noted,
   node: TaskNode,
   others: readonly TaskNode[],
   pages: readonly string[],
@@ -1015,10 +1091,13 @@ export function noteWork(
   const root = run.workspaceRoot
   // A task before it may have written its script since a step above asked.
   scripts.get(run)?.delete(node.id)
+  configs.get(run)?.delete(node.id)
   const [was, text] = readWorks(root, node.id) ?? []
   const steps = [node, ...others]
   const before = new Set(was?.sources)
-  const named = steps.flatMap((t) => [...filesNamed(run, t).keys()]).filter((f) => !before.has(f))
+  const named = steps
+    .flatMap((t) => [...filesNamed(run, t).keys(), ...filesBeside(run, t).keys()])
+    .filter((f) => !before.has(f))
   const stems = named.length === 0 ? undefined : new Set(pages.map(stem))
   const sources = [...before, ...named.filter((f) => stems?.has(stem(f)))]
   const but = new Set(sources)
@@ -1060,30 +1139,38 @@ export function noteWork(
     .filter((row) => row.work[node.id] !== now[node.id])
     .flatMap((row) => row.files.map((rel) => path.join(root, rel)))
   if (old.length === 0) return old
-  const told = others.every((to) => {
+  const known = others.every((to) => {
     if (to.config.cache === true) return true
     const its = readWorks(root, to.id)?.[0]
     return its?.beside?.[node.id] === doneBy(run, node, new Set(its?.sources))
   })
-  return told ? [] : old
+  return known ? [] : old
 }
+
+export const NO_PAGE = (): boolean => false
 
 /**
  * Which pages `maker` last wrote while both it and `node` did other work than now: the making may
  * have moved from one to the other, and a tool that finds its page up to date does not tell.
+ * `anew`: not where only what no command tells changed, as `node` leaves no page of its own alone.
  */
 export function mayHaveMoved(
-  run: { readonly workspaceRoot: string },
+  run: Noted,
   maker: TaskNode,
   node: TaskNode,
+  anew = false,
 ): (abs: string) => boolean {
   const root = run.workspaceRoot
   const was = readWorks(root, maker.id)?.[0]
-  if (was === undefined) return () => false
+  if (was === undefined) return NO_PAGE
   const sources = new Set(was.sources)
   const [by, here] = [doneBy(run, maker, sources), doneBy(run, node, sources)]
-  const old = was.made.filter(({ work }) => work[maker.id] !== by && work[node.id] !== here)
-  if (old.length === 0) return () => false
+  const old = was.made.filter(({ work }) => {
+    const [then, there] = [work[maker.id], work[node.id]]
+    if (then === by || there === here) return false
+    return !anew || told(then) !== told(by) || told(there) !== told(here)
+  })
+  if (old.length === 0) return NO_PAGE
   const files = new Set(old.flatMap((o) => o.files.map((r) => path.join(root, r))))
   return (abs) => files.has(abs) && writtenIn(run, abs) === undefined
 }
@@ -1093,7 +1180,7 @@ export function mayHaveMoved(
  * to that one, though an entry of `node` names them still.
  */
 export function gaveAway(
-  run: { readonly workspaceRoot: string },
+  run: Noted,
   node: TaskNode,
   to: TaskNode,
   /** Only asked whether it may stay: also one that one wrote while `node` did other work. */
@@ -1121,7 +1208,7 @@ export function gaveAway(
 
 /** Whether `maker`'s note says it wrote a page itself: undefined where it cannot tell. */
 export function wroteLast(
-  run: { readonly workspaceRoot: string },
+  run: Noted,
   maker: TaskNode,
   /** Not one that writes into the pages of others (a banner). */
   alone = false,
