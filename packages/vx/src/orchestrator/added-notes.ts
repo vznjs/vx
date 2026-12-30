@@ -1280,15 +1280,19 @@ export function gaveAway(
   run: Noted,
   node: TaskNode,
   to: TaskNode,
-  /** Only asked whether it may stay: also one that one wrote while `node` did other work. */
-  stays = false,
+  /**
+   * Only asked whether it may stay: also one that one wrote while `node` did other work. `both`:
+   * one that both wrote in one run too, as either may make it by now.
+   */
+  stays: boolean | 'both' = false,
 ): (abs: string) => boolean {
   const root = run.workspaceRoot
   const mine = readWorks(root, node.id)?.[0]
   const theirs = readWorks(root, to.id)?.[0]
   if (mine === undefined || theirs === undefined) return () => false
   // One that writes into the pages of others (a banner) makes none of them.
-  if (!stays && theirs.over === doneBy(run, to, new Set(theirs.sources))) return () => false
+  if (stays === false && theirs.over === doneBy(run, to, new Set(theirs.sources)))
+    return () => false
   const now = doneBy(run, node, new Set(mine.sources))
   const under = (was: Works): Map<string, string | undefined> =>
     new Map(was.made.flatMap((row) => row.files.map((r) => [r, row.work[node.id]] as const)))
@@ -1299,8 +1303,9 @@ export function gaveAway(
   return (abs) => {
     const rel = path.relative(root, abs)
     if (!since.has(rel)) return false
-    if (!then.has(rel)) return stays || (ran && since.get(rel) === now)
-    if (then.get(rel) === now || then.get(rel) === since.get(rel)) return false
+    if (!then.has(rel)) return stays !== false || (ran && since.get(rel) === now)
+    if (then.get(rel) === now) return false
+    if (then.get(rel) === since.get(rel)) return stays === 'both'
     if (since.get(rel) === now) return true
     // Not one it wrote after that one did, which was while it did other work before.
     if (then.get(rel) === mine.beside?.[node.id]) return false

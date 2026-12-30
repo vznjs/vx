@@ -288,3 +288,12 @@ it(
   },
   TIMEOUT,
 )
+
+it.each([
+  ['two change steps and one goes back', 'finds lists# records#', '2213 1212 2212 -'],
+  [
+    'a build runs between the script and the lock',
+    'copies+~ copies~ lists#',
+    '1212 unlocked1213+b 1213 -',
+  ],
+])('no file is gone where %s', (_name, kinds, acts) => buildsAfterMoves(kinds, acts), TIMEOUT)

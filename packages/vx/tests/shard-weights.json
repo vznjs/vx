@@ -398,7 +398,7 @@
   "kept-shared-moved.test.ts": 46000,
   "kept-shared-away.test.ts": 46000,
   "kept-shared-copied.test.ts": 51000,
-  "kept-shared-folder.test.ts": 38000,
+  "kept-shared-folder.test.ts": 42000,
   "kept-shared-given.test.ts": 42000,
   "kept-shared-between.test.ts": 30000,
   "moved-page-hit.test.ts": 60,
