@@ -153,6 +153,7 @@ import {
   onlyMadeBy,
   gaveAway,
   isBanner,
+  everBanner,
   olderTill,
   writtenIn,
   lastMade,
@@ -1119,6 +1120,15 @@ export class OutputGuard {
     return (f) => gave.some((to) => to(f))
   }
 
+  /** As `given`, of any later step but a banner, whose note names pages it only marked. */
+  private givenSince(): (abs: string) => boolean {
+    const { node, run } = this.args
+    const gave = (run.overlapping?.get(node.id) ?? [])
+      .filter((a) => !everBanner(run.workspaceRoot, a))
+      .map((a) => gaveAway(run, node, a))
+    return (f) => gave.some((to) => to(f))
+  }
+
   /**
    * The pages a dependant that keeps its outputs made here, where its tool's
    * record is one no clean takes (`strayRecord`): it names them still.
@@ -1228,10 +1238,9 @@ export class OutputGuard {
     }
     // One a later step makes since is not this one's, though its entry names it still: but for one
     // of `either`, which this one made for a while, that one not in the config.
-    const later = adders.map((a) => gaveAway(run, node, a))
     const mayGo = new Set(either)
-    const given = this.given()
-    const gave = (f: string): boolean => given(f) || (!mayGo.has(f) && later.some((to) => to(f)))
+    const [given, since] = [this.given(), this.givenSince()]
+    const gave = (f: string): boolean => given(f) || (!mayGo.has(f) && since(f))
     for (const f of doubted.size === 0 ? [] : all) {
       const st = doubted.has(f) && !gave(f) ? heldStat(f) : undefined
       if (st !== undefined) this.lain.set(f, identityOf(st))
@@ -3898,10 +3907,8 @@ export class OutputGuard {
       const pre = preRunOf(this.args, this.args.node.id)
       const whose = this.madeBy()
       // One it left as it lay and a later step makes since, though an entry of its names it still.
-      const gives = (this.args.run.overlapping?.get(this.args.node.id) ?? []).map((a) =>
-        gaveAway(this.args.run, this.args.node, a),
-      )
-      const gave = (f: string): boolean => gives.some((to) => to(f))
+      const [byUncached, since] = [this.given(), this.givenSince()]
+      const gave = (f: string): boolean => byUncached(f) || since(f)
       const lay = (f: string): boolean =>
         (this.foundAt?.get(f) ?? this.spared.get(f)) === heldStat(f)?.ctimeMs
       const given = (f: string): boolean => gave(f) && lay(f)

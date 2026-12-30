@@ -1285,6 +1285,7 @@ export function gaveAway(
   const under = (was: Works): Map<string, string | undefined> =>
     new Map(was.made.flatMap((row) => row.files.map((r) => [r, row.work[node.id]] as const)))
   const [then, since] = [under(mine), under(theirs)]
+  const works = mine.made.map((row) => row.work[node.id])
   // One its run of this work left out, and that one wrote beside the same work.
   const ran = mine.made.some((row) => row.found !== true && row.work[node.id] === now)
   return (abs) => {
@@ -1292,8 +1293,12 @@ export function gaveAway(
     if (!since.has(rel)) return false
     if (!then.has(rel)) return stays || (ran && since.get(rel) === now)
     if (then.get(rel) === now || then.get(rel) === since.get(rel)) return false
-    // Not one its last run wrote, and that one only while it did other work before.
-    return since.get(rel) === now || then.get(rel) !== mine.beside?.[node.id]
+    if (since.get(rel) === now) return true
+    // Not one it wrote after that one did, which was while it did other work before: its last run,
+    // or by the order of its rows, the newest first.
+    if (then.get(rel) === mine.beside?.[node.id]) return false
+    const before = works.indexOf(since.get(rel))
+    return before === -1 || before < works.indexOf(then.get(rel))
   }
 }
 
@@ -1303,6 +1308,10 @@ const lastAsBanner = (was: Works | undefined, node: TaskNode): boolean =>
 
 export const isBanner = (root: string, node: TaskNode): boolean =>
   lastAsBanner(readWorks(root, node.id)?.[0], node)
+
+/** Whether any run of it wrote into the pages of others: its note names more than it makes. */
+export const everBanner = (root: string, node: TaskNode): boolean =>
+  readWorks(root, node.id)?.[0].over !== undefined
 
 /** Which pages a step makes by the work it does now: one a banner step marked since too. */
 export function madeUnder(run: Noted, node: TaskNode): (abs: string) => boolean {

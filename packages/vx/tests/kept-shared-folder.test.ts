@@ -131,9 +131,17 @@ it(
   TIMEOUT,
 )
 
-it(
-  'a page of a step that names its files stays when the first step makes less',
-  () => buildsAfterMoves('records+ finds=+# records~', '1133 1223 - - - - 3223 - rm'),
+it.each([
+  ['of a step that names its files', 'records+ finds=+# records~', '1133 1223 - - - - 3223 - rm'],
+  // The last step wrote d too, but before the first one did.
+  [
+    'made in a run alone',
+    'records+ records+ records+ records+~',
+    '1424 1414 - 1411+one+1441 - - rm',
+  ],
+])(
+  'a page stays when the first step makes less: %s',
+  (_, kinds, acts) => buildsAfterMoves(kinds, acts),
   TIMEOUT,
 )
 
