@@ -23,7 +23,7 @@ import { serverSpec } from './task-process.js'
 import { describeTaskInputs, heldBlobs } from './task-hash.js'
 import { hashArgsOf } from './execute-args.js'
 import { movedUpstreamOutput, upstreamMade } from './input-recheck.js'
-import { upstreamFolders, upstreamRows } from './hit-restore.js'
+import { namedBeside, upstreamFolders, upstreamRows } from './hit-restore.js'
 
 export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteRequest> {
   const { args, policy, stream, secrets } = m
@@ -70,6 +70,7 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
     (m.inputs.inputs?.folded !== undefined &&
       (await args.run.closure?.moved(args, m.inputs.inputs.folded, false)) !== undefined)
   const lookAgain = local ? m.guard.lookAgain : undefined
+  const beside = local || !policy.additive ? undefined : namedBeside(args)
   const base: ExecuteRequest = {
     taskId: node.id,
     ...(m.attempt > 1 ? { attempt: m.attempt } : {}),
@@ -114,7 +115,9 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
     ...(policy.additive && !local
       ? {
           upstreamHolds: (abs) =>
-            upstreamRows(args)?.(abs) === true || upstreamFolders(args).has(abs),
+            upstreamRows(args)?.(abs) === true ||
+            upstreamFolders(args).has(abs) ||
+            beside?.(abs) === true,
         }
       : {}),
     ...(policy.stability.strategy === 'immutable' ? {} : { rewrites: policy.stability.strategy }),
