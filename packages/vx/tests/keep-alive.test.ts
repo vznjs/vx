@@ -896,9 +896,9 @@ describe('a persistent server that dies before the run stops it', () => {
         srv: { exec: { command: 'echo $$ > srv.pid; echo READY; until [ -f go ]; do sleep 0.02; done; touch gone; exit 3', persistent: { readyWhen: 'READY' } } },
         srv2: {
           dependsOn: ['srv'],
-          exec: { command: 'echo $$ > srv2.pid; touch go; echo READY; until [ -f go2 ]; do sleep 0.02; done; while [ ! -f gone ]; do sleep 0.02; done; sleep 0.05; touch gone2; exit 4', persistent: { readyWhen: 'READY' } },
+          exec: { command: 'echo $$ > srv2.pid; echo READY; until [ -f go2 ]; do sleep 0.02; done; while [ ! -f gone ]; do sleep 0.02; done; sleep 0.05; touch gone2; exit 4', persistent: { readyWhen: 'READY' } },
         },
-        e2e: { dependsOn: ['srv2'], exec: { command: 'touch go2; while [ ! -f gone2 ]; do sleep 0.02; done; while kill -0 $(cat srv.pid) 2>/dev/null || kill -0 $(cat srv2.pid) 2>/dev/null; do sleep 0.02; done; sleep 0.2' } },
+        e2e: { dependsOn: ['srv2'], exec: { command: 'touch go go2; while [ ! -f gone2 ]; do sleep 0.02; done; while kill -0 $(cat srv.pid) 2>/dev/null || kill -0 $(cat srv2.pid) 2>/dev/null; do sleep 0.02; done; sleep 0.2' } },
       } }`,
     )
     expect((await run(root, ['srv', 'srv2', 'e2e'])).said).toEqual([
