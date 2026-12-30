@@ -3398,7 +3398,7 @@ export class OutputGuard {
     const line = new Set(this.andAbove().map((t) => t.id))
     const spared = (f: string): boolean => {
       if (renamed(f) && !left.has(f)) left.set(f, node.id)
-      return left.has(f) && line.has(left.get(f)!)
+      return renamed(f) || (left.has(f) && line.has(left.get(f)!))
     }
     const goes = (root: string, files: readonly string[], git: (f: string) => boolean): string[] =>
       files
