@@ -55,6 +55,7 @@ it.each([
   ['copies+ dates+~', '2111 2221 - b - rm'],
   // On workers, but for the last ones.
   ['finds records~ copies~', '1313+far 1311 here - -'],
+  ['finds copies finds~', '3311+far 3331 3311+here'],
 ])(
   'no page is lost or old in the builds after a move: %s, %s',
   async (kinds, acts) => {
