@@ -398,6 +398,7 @@
   "kept-shared-moved.test.ts": 46000,
   "kept-shared-away.test.ts": 38400,
   "kept-shared-copied.test.ts": 51000,
+  "kept-shared-given.test.ts": 42000,
   "kept-shared-renamed.test.ts": 51000,
   "kept-shared-notes.test.ts": 47000,
   "kept-shared-joined.test.ts": 54000,
