@@ -168,6 +168,7 @@ import {
   noteUnknown,
   stillUnknown,
   type Unknown,
+  wroteLast,
 } from './added-notes.js'
 import { FoundOutputs, renamed } from './found-outputs.js'
 import {
@@ -1250,9 +1251,30 @@ export class OutputGuard {
     }
     const unknown = (committed: (f: string) => boolean) => (f: string) =>
       !own(f) && !theirs.some((holds) => holds(f)) && !committed(f) && !kept(f) && !ended(f)
-    const files = (await this.outputsNow()).filter(unknown(cleanArgs.committed))
-    const wsFiles = (await this.wsOutputsNow()).filter(unknown(wsCleanArgs.committed))
-    if (files.length + wsFiles.length === 0) return false
+    let files = (await this.outputsNow()).filter(unknown(cleanArgs.committed))
+    let wsFiles = (await this.wsOutputsNow()).filter(unknown(wsCleanArgs.committed))
+    // A later step's pages go all or none: a record among those that stay calls the others done.
+    // Not all where it is uncached: that record may lie elsewhere.
+    const go = new Set([...files, ...wsFiles])
+    const wrote = go.size === 0 ? [] : adders.map((a) => ({ a, last: wroteLast(run, a) }))
+    const free = (f: string): boolean =>
+      !own(f) && !cleanArgs.committed(f) && !wsCleanArgs.committed(f)
+    for (const { a, last } of wrote) {
+      if (a.config.cache !== true || ![...go].some((f) => last(f) === true)) continue
+      const rest = all.filter((f) => !go.has(f) && last(f) === true)
+      const its = (f: string): boolean => wrote.every((w) => w.a === a || w.last(f) === false)
+      if (rest.every((f) => free(f) && its(f))) for (const f of rest) go.add(f)
+    }
+    // One that stays for a step keeps the pages of each other that wrote it too.
+    for (let was = -1; was !== go.size;) {
+      was = go.size
+      for (const { last } of wrote)
+        if (all.some((f) => !go.has(f) && last(f) === true))
+          for (const f of go) if (last(f) === true) go.delete(f)
+    }
+    files = (await this.outputsNow()).filter((f) => go.has(f))
+    wsFiles = (await this.wsOutputsNow()).filter((f) => go.has(f))
+    if (go.size === 0) return false
     // A cached one too: under `--no-cache` it ran and saved nothing.
     const adds = adders.map((a) => globsHold(a.projectDir, run.workspaceRoot, a.config.outputs))
     // Named by an entry, or left by a run that saved none (`--no-cache`).
@@ -1505,13 +1527,18 @@ export class OutputGuard {
       ? new Set(now.filter((f) => this.lain.has(f) && kept(f) && !wrote(f)))
       : stillDoubted(args, (f) => foundAt.has(f) && !wrote(f))
     if (this.unknown) noteDoubted(args, [...doubted])
+    // Nor one a later step makes since: with this one renamed, it went as that of a step no longer there.
+    const given = this.given()
     noteOwnFiles(
       args,
       now.filter(
         (f) =>
           wrote(f) ||
-          kept(f) ||
-          (was.has(f) ? doubted.has(f) && before?.has(f) === true : before?.has(f) || inEntry(f)),
+          (!given(f) &&
+            (kept(f) ||
+              (was.has(f)
+                ? doubted.has(f) && before?.has(f) === true
+                : before?.has(f) || inEntry(f)))),
       ),
     )
   }

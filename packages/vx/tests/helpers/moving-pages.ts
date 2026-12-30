@@ -11,6 +11,7 @@ import { vx } from './vx.js'
  * Each word but an edit (`c=`), a plain build (`-`), `rm` or an order of the steps (`>132`) tells
  * which step makes a, b, c and d from there on; `+` does two at once. `!records`: the second is
  * uncached too. A word with `!` fails in `one` first, one with `.` runs `one` alone first.
+ * `--force` builds all, `mid` names the second step so from there on.
  * `+records`: the third is cached. `finds`: a tool that leaves a page that is up to date.
  */
 export async function days(kinds: string, acts: string): Promise<void> {
@@ -43,21 +44,26 @@ grep -v '^${n} ' ${rec} > .t 2>/dev/null; echo "${n} $(cat lib/${n})" >> .t; cat
   for (const f of ['x', 'y']) await rm(path.join(app, 'lib', f), { force: true })
   const text: Record<string, string> = {}
   for (const f of pages) await lib(f, (text[f] = `${f}0`))
-  const order = (steps: readonly string[]): Promise<void> =>
-    change(
+  let second = 'two'
+  const called = (name: string): string => (name === 'two' ? second : name)
+  let steps: readonly string[] = names
+  const order = (now: readonly string[]): Promise<void> => {
+    steps = now
+    return change(
       [
         ...steps.map((name, i) =>
           step(
-            name,
+            called(name),
             `sh ${name}.sh`,
             `'lib/**', '${name}.sh'`,
-            `${i === 0 ? '' : `dependsOn: ['${steps[i - 1]}'], `}cache: ${name === 'one' || (name === 'two' ? !kinds.includes('!') : kinds.includes('+'))}`,
+            `${i === 0 ? '' : `dependsOn: ['${called(steps[i - 1]!)}'], `}cache: ${name === 'one' || (name === 'two' ? !kinds.includes('!') : kinds.includes('+'))}`,
           ),
         ),
         `use: { exec: { command: 'mkdir -p out; cat ${pages.map((p) => `dist/${p}`).join(' ')} > out/all' }, inputs: { files: [] },
-           outputs: { files: ['out/**'] }, cache: true, dependsOn: ['${steps.at(-1)}'] }`,
+           outputs: { files: ['out/**'] }, cache: true, dependsOn: ['${called(steps.at(-1)!)}'] }`,
       ].join(', '),
     )
+  }
   await order(names)
   for (const [n, words] of acts.split(' ').entries()) {
     for (const act of words.replace(/[!.]$/, '').split('+')) {
@@ -65,7 +71,10 @@ grep -v '^${n} ' ${rec} > .t 2>/dev/null; echo "${n} $(cat lib/${n})" >> .t; cat
       else if (act.endsWith('=')) await lib(act[0]!, (text[act[0]!] = `${act[0]}${n}`))
       else if (act.startsWith('>'))
         await order(['1', '2', '3'].map((_n, i) => names[Number(act[i + 1]) - 1]!))
-      else if (act !== '-') await scripts(act)
+      else if (act === 'mid') {
+        second = act
+        await order(steps)
+      } else if (!act.startsWith('-')) await scripts(act)
     }
     // Its first run after the change fails once it has written, or it runs by itself.
     if (words.endsWith('!')) {
@@ -74,7 +83,8 @@ grep -v '^${n} ' ${rec} > .t 2>/dev/null; echo "${n} $(cat lib/${n})" >> .t; cat
       await rm(path.join(app, 'stopone'))
     }
     if (words.endsWith('.')) await vx(root, ['run', 'packages/app#one'])
-    const r = await vx(root, ['run', 'use', '--all'])
+    const flags = words.startsWith('--') ? [words] : []
+    const r = await vx(root, ['run', 'use', '--all', ...flags])
     expect(r.code, r.text).toBe(0)
     expect(
       pages.map((p) => holds(p)),
