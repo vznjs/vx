@@ -10,8 +10,10 @@ import { vx } from './helpers/vx.js'
 removeEach()
 
 // Each word but an edit (`c=`), a plain build (`-`), `rm` or an order of the steps (`>132`) tells
-// which step makes a, b, c and d from there on; `+` does two at once.
+// which step makes a, b, c and d from there on; `+` does two at once. `!`: the second is uncached too.
 it.each([
+  ['copies !records', '1123 1121+b= a= 1221+b= -'],
+  ['copies !records', '1123 >213 >231 1133+c= >213 rm -'],
   ['records copies', '1223 1213+b= 1233 c= -'],
   ['records copies', '122 121+b= 123 c= -'],
   ['records copies', '1223 1233+d= 1333+a= 1323+a= - c= rm -'],
@@ -26,7 +28,7 @@ it.each([
   async (kinds, acts) => {
     const pages = ['a', 'b', 'c', 'd'].slice(0, acts.indexOf(' '))
     const names = ['one', 'two', 'three']
-    const tools = [...kinds.split(' '), 'records']
+    const tools = [...kinds.replace('!', '').split(' '), 'records']
     const scripts = async (who: string): Promise<void> => {
       for (const [i, name] of names.entries()) {
         const its = pages.filter((_p, n) => who[n] === String(i + 1))
@@ -34,13 +36,13 @@ it.each([
         const make = (n: string): string =>
           tools[i] === 'copies'
             ? `cp lib/${n} dist/${n}`
-            : `grep -qx "${n} $(cat lib/${n})" ${rec} || { cp lib/${n} dist/${n}
-grep -v '^${n} ' ${rec} > .t; echo "${n} $(cat lib/${n})" >> .t; cat .t > ${rec}; rm .t; }`
+            : `grep -qx "${n} $(cat lib/${n})" ${rec} 2>/dev/null || { cp lib/${n} dist/${n}
+grep -v '^${n} ' ${rec} > .t 2>/dev/null; echo "${n} $(cat lib/${n})" >> .t; cat .t > ${rec}; rm .t; }`
         // What it no longer makes leaves the record.
         const own =
           tools[i] === 'copies'
             ? ''
-            : `touch ${rec}; grep '^[${its.join('') || '-'}] ' ${rec} > .t; cmp -s .t ${rec} || cat .t > ${rec}; rm .t`
+            : `[ ! -e ${rec} ] || { grep '^[${its.join('') || '-'}] ' ${rec} > .t; cmp -s .t ${rec} || cat .t > ${rec}; rm .t; }`
         await writeFile(
           path.join(app, `${name}.sh`),
           `mkdir -p dist\necho ${name} > dist/z${name}\n${own}\n${its.map(make).join('\n')}\ntrue\n`,
@@ -59,7 +61,7 @@ grep -v '^${n} ' ${rec} > .t; echo "${n} $(cat lib/${n})" >> .t; cat .t > ${rec}
               name,
               `sh ${name}.sh`,
               `'lib/**', '${name}.sh'`,
-              `${i === 0 ? '' : `dependsOn: ['${steps[i - 1]}'], `}cache: ${name !== 'three'}`,
+              `${i === 0 ? '' : `dependsOn: ['${steps[i - 1]}'], `}cache: ${name === 'one' || (name === 'two' && !kinds.includes('!'))}`,
             ),
           ),
           `use: { exec: { command: 'mkdir -p out; cat ${pages.map((p) => `dist/${p}`).join(' ')} > out/all' }, inputs: { files: [] },

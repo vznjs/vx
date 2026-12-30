@@ -1005,7 +1005,7 @@ export function noteWork(
   pages: readonly string[],
   wrote: (f: string) => boolean,
   mayBeOwn: (f: string) => boolean = () => false,
-): void {
+): readonly string[] {
   const root = run.workspaceRoot
   // A task before it may have written its script since a step above asked.
   scripts.get(run)?.delete(node.id)
@@ -1046,6 +1046,11 @@ export function noteWork(
   const rows = made.filter((row) => row.files.length > 0)
   const note = JSON.stringify({ sources, made: rows })
   if (note !== text) writeNote(workOf(root, node.id), [note])
+  // The first run of this work left them alone: another step may make them by now.
+  const other = (row: { work: Work }): boolean => row.work[node.id] !== now[node.id]
+  return was?.made.every(other) === true
+    ? rows.filter(other).flatMap((row) => row.files.map((rel) => path.join(root, rel)))
+    : []
 }
 
 /**

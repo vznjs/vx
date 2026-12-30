@@ -1413,6 +1413,8 @@ export class OutputGuard {
   }
   private olderTill: number | undefined
 
+  private ofOtherWork: readonly string[] = []
+
   private async noteWork(wrote: (f: string) => boolean): Promise<void> {
     const { run, node } = this.args
     const others = sharers(this.args)
@@ -1422,7 +1424,14 @@ export class OutputGuard {
       const pre = preRunOf(this.args, node.id)
       const its = (f: string): boolean =>
         pre === undefined ? wrote(f) : !liesAs(f, pre.get(f), this.look)
-      noteWork(run, node, others, now, its, (f) => this.foundIsOwn || this.older(this.look(f)))
+      this.ofOtherWork = noteWork(
+        run,
+        node,
+        others,
+        now,
+        its,
+        (f) => this.foundIsOwn || this.older(this.look(f)),
+      )
     } catch {
       // As in `noteOwn`.
     }
@@ -3675,6 +3684,14 @@ export class OutputGuard {
         (f) => added(f) && liesAs(f, pre?.get(f)) && whose(f) === 'none' && !given(f),
       )
       if (moved !== undefined) return this.unsaved(this.foundUnsure(moved))
+      // A later step whose record no entry holds makes it perhaps, and that one's next run would
+      // not write over what a hit of this lays.
+      const old =
+        kept === undefined ? undefined : this.ofOtherWork.find((f) => !added(f) && heldStat(f))
+      if (old !== undefined)
+        return this.unsaved(
+          `${relPosix(this.args.run.workspaceRoot, old)} was there before this build, and a task after it may make it now: the next build tells`,
+        )
       const below = addersFolders(this.args, () => false)
       const named = foldersNamed(this.args)
       const folders = (dirs: readonly string[]): string[] =>
@@ -3694,8 +3711,14 @@ export class OutputGuard {
     // Nor is a page its clean spared for a dependant its own.
     if (this.spared.size > 0) {
       const whose = madeBy(this.args)
+      // Nor one a later step makes, that lay here before this command and does still.
+      const given = this.given()
+      const lay = (f: string): number | undefined =>
+        this.spared.get(f) ??
+        this.foundAt?.get(f) ??
+        (this.stampedBefore?.get(f) ?? this.wsStampedBefore?.get(f))?.ctimeMs
       const spared = (f: string): boolean =>
-        this.spared.has(f) && this.spared.get(f) === heldStat(f)?.ctimeMs && whose(f) !== 'own'
+        (this.spared.has(f) || given(f)) && lay(f) === heldStat(f)?.ctimeMs && whose(f) !== 'own'
       // Set for the side that holds one alone: the save checks the other as a whole.
       const [files, wsFiles] = [await this.outputsNow(), await this.wsOutputsNow()]
       const nobodys = [...files, ...wsFiles].find((f) => spared(f) && whose(f) === 'none')
