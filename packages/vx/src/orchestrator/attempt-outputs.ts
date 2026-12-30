@@ -192,6 +192,7 @@ import {
   ranAbove,
   heldByAdders,
   mayBeMovedUp,
+  mayBeUntold,
   foundIsOwn,
   madeBy,
   heldByAwayAdders,
@@ -1136,11 +1137,16 @@ export class OutputGuard {
       const renamed = await Promise.all(steps.map((a) => renamedBy(this.args, a)))
       // One this task made till now and that step makes since: an entry of this one names it still.
       const given = this.given(true)
+      const untold = await mayBeUntold(this.args, async () => [
+        ...(await this.outputsNow()),
+        ...(await this.wsOutputsNow()),
+      ])
       return {
         named: () => false,
         // One a failed attempt wrote into goes with that attempt's work.
         page: (f) =>
           (given(f) ||
+            untold?.(f) === true ||
             ((beside(f) || renamed.some((is) => is(f))) &&
               !own(f) &&
               made?.has(f) !== true &&
@@ -1522,13 +1528,14 @@ export class OutputGuard {
           .filter((names) => made.length > 0 && !made.some(names))
     const kept = (f: string): boolean => this.unknown && !others.some((names) => names(f))
     // No longer once it went, though a dependant makes it again, or this task wrote it.
+    // Nor in doubt, or its own, once a later step makes it since: with this one renamed, it went
+    // as that of a step no longer there; with this one changed again, it stayed in doubt for good.
+    const given = this.given()
     const was = doubtedOwn(args)
     const doubted = this.unknown
       ? new Set(now.filter((f) => this.lain.has(f) && kept(f) && !wrote(f)))
-      : stillDoubted(args, (f) => foundAt.has(f) && !wrote(f))
+      : stillDoubted(args, (f) => foundAt.has(f) && !wrote(f) && !(passed && given(f)))
     if (this.unknown) noteDoubted(args, [...doubted])
-    // Nor one a later step makes since: with this one renamed, it went as that of a step no longer there.
-    const given = this.given()
     noteOwnFiles(
       args,
       now.filter(
@@ -3579,7 +3586,10 @@ export class OutputGuard {
       ((beside?.(f) === true || away?.(f) === true) && !named(f) && !noted.has(f)) || moved(f)
     // One a later step makes since: its record tells of it, and nobody would write it again.
     const given = this.given(true)
-    const goes = all.filter((f) => !owned(f) && !spared(f) && !stays(f) && !given(f))
+    const untold = keepOutputs ? await mayBeUntold(args, async () => all) : undefined
+    const goes = all.filter(
+      (f) => !owned(f) && !spared(f) && !stays(f) && !given(f) && untold?.(f) !== true,
+    )
     const going = new Set(goes.filter((f) => !renamed(f)))
     // Its own still, though a later step wrote into it and this command leaves it alone.
     if (going.size < goes.length && !this.lastWasAnother())
@@ -4300,11 +4310,19 @@ export class OutputGuard {
         const added = lastAdded(root, id)
         return [(f: string) => added.has(f)]
       })).some((has) => has(abs))
+    let makers: ((abs: string) => boolean)[] | undefined
+    const madeLater = (abs: string): boolean =>
+      whose(abs) === 'other' &&
+      (makers ??= (args.run.overlapping?.get(node.id) ?? []).map((a) => {
+        const wrote = wroteLast(args.run, a, true)
+        return (f: string) => wrote(f) === true
+      })).some((is) => is(abs))
     const noUpstreams = (abs: string): boolean => {
       upstream ??= { has: upstreamHeld(this.args), unsure: upstreamUnsure(this.args) }
       if (upstream.unsure?.(abs) === true) {
         if (madeAbove(abs) && !notedHere(abs) && rowsAt(abs).length === 0) return false
-        if (!onceHere(abs)) this.unsure ??= abs
+        // One a later step makes since, by its note, is in no doubt.
+        if (!onceHere(abs) && !madeLater(abs)) this.unsure ??= abs
       }
       return upstream.has !== undefined && !upstream.has(abs)
     }
