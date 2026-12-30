@@ -148,6 +148,7 @@ import {
   noteLaid,
   noteWork,
   NONE_OLD,
+  madeAsNow,
   mayHaveMoved,
   NO_PAGE,
   onlyMadeBy,
@@ -1590,7 +1591,7 @@ export class OutputGuard {
     const { node, run } = args
     const pre = preRunOf(args, node.id)
     if (pre === undefined || !run.overlapping?.has(node.id)) return
-    if (this.ranWithout.some((f) => this.look(f) !== undefined))
+    if (this.ranWithout.some((f) => !pre.has(f) && this.look(f) !== undefined))
       noteOver(run.workspaceRoot, node.id, undefined)
     else if (this.owesClean) noteOver(run.workspaceRoot, node.id, 'known')
     let now: string[]
@@ -3287,15 +3288,13 @@ export class OutputGuard {
     const moved = added === undefined ? (): boolean => false : await mayBeMovedUp(args)
     // Its own by now, though a later one added it once: gone here, its record would outlive it.
     const by = added === undefined ? undefined : madeBy(args)
-    const later =
+    const wrote = added === undefined ? undefined : madeAsNow(run, node)
+    const ownNow = (f: string): boolean => wrote?.(f) === true && by?.(f) === 'own'
+    const laterMade =
       added &&
       ((f: string): boolean =>
-        added(f) &&
-        once?.(f) !== true &&
-        writtenIn(run, f) === undefined &&
-        !above(f) &&
-        !moved(f) &&
-        by?.(f) !== 'own')
+        added(f) && once?.(f) !== true && writtenIn(run, f) === undefined && !above(f) && !moved(f))
+    const later = laterMade && ((f: string): boolean => laterMade(f) && !ownNow(f))
     if (away === undefined && later === undefined) return
     const own = keptAsOwn(args, node)
     const awayStays = keeper ? this.awayStays() : undefined
@@ -3316,10 +3315,14 @@ export class OutputGuard {
     if (stays !== undefined)
       for (const f of [...(await this.outputsNow()), ...(await this.wsOutputsNow())])
         if (stays(f)) this.spared.set(f, heldStat(f)?.ctimeMs)
+    // Its own too: a clean start may take them yet.
+    if (laterMade !== undefined)
+      this.ranWithout = [...(await this.outputsNow()), ...(await this.wsOutputsNow())].filter(
+        laterMade,
+      )
     if (files.length + wsFiles.length === 0) return
     // First: a run stopped half way has taken some.
     noteTakenFrom(args, [...files, ...wsFiles])
-    if (later !== undefined) this.ranWithout = [...files, ...wsFiles].filter(later)
     const keep = upstreamFolders(args)
     const rels = files.map((f) => relPosix(node.projectDir, f))
     const wsRels = wsFiles.map((f) => relPosix(run.workspaceRoot, f))

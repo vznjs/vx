@@ -1,5 +1,6 @@
 // Pages that move between steps of one `dist` of which some name each file: their outputs overlap nowhere.
-import { rm } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { buildsAfterMoves } from './helpers/filled-dist.js'
@@ -123,6 +124,56 @@ it.each([
     await rm(path.join(app, 'lib/y'))
     await build('s3')
     expect(dist()).toEqual(['i', 's', 'x'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page that comes back to the last step after builds without a change stays',
+  async () => {
+    const pages = ['x.js', 'x.d.ts', 'y/z.js', 'y/z.d.ts']
+    const scripts = ['s1.sh', 's2.sh']
+    /** Who makes each page: one that copies, one that leaves what is up to date and names each, one with a record. */
+    const steps = async (who: string): Promise<string> => {
+      const of = [1, 2, 3].map((n) => pages.filter((_p, i) => who[i] === String(n)))
+      const copy = (f: string): string => `cp lib/${path.basename(f)} dist/${f}`
+      const commands = [
+        ['echo 1 > dist/z1', ...of[0]!.map(copy)],
+        [
+          'test -f dist/z2 || echo 2 > dist/z2',
+          ...of[1]!.map((f) => `cmp -s lib/${path.basename(f)} dist/${f} || ${copy(f)}`),
+        ],
+        [
+          'mkdir -p dist/.r',
+          ...pages
+            .filter((f) => !of[2]!.includes(f))
+            .map((f) => `rm -f dist/.r/${path.basename(f)}`),
+          ...of[2]!.map((f) => {
+            const [from, noted] = [`lib/${path.basename(f)}`, `dist/.r/${path.basename(f)}`]
+            return `cmp -s ${from} ${noted} || { ${copy(f)}; cp ${from} ${noted}; }`
+          }),
+        ],
+      ].map((its) => ['mkdir -p dist/y', ...its].join('; '))
+      for (const [i, name] of scripts.entries()) await writeFile(path.join(app, name), commands[i]!)
+      return commands
+        .map((command, i) => {
+          const files = i === 1 ? ['z2', ...of[1]!].map((f) => `dist/${f}`) : ['dist/**']
+          return `s${i + 1}: { exec: { command: '${scripts[i] ? `sh ${scripts[i]}` : command}' },
+            inputs: { files: ['lib/**'${scripts[i] ? `, '${scripts[i]}'` : ''}] },
+            outputs: { files: ${JSON.stringify(files)}, clean: ${i === 2} },
+            ${i === 0 ? '' : `dependsOn: ['s${i}'],`} cache: true }`
+        })
+        .join(', ')
+    }
+    await start(await steps('2133'))
+    for (const f of pages) await lib(path.basename(f), f)
+    const there: boolean[] = []
+    for (const who of ['2133', '1133', '', '', '1233', '', '', '', '', '3233', '', '']) {
+      if (who !== '') await change(await steps(who))
+      await build('s3')
+      there.push(pages.every((f) => existsSync(path.join(app, 'dist', f))))
+    }
+    expect(there).toEqual(there.map(() => true))
   },
   TIMEOUT,
 )

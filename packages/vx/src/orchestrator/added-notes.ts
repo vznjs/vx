@@ -1294,6 +1294,22 @@ export function gaveAway(
   }
 }
 
+/** Which pages a step wrote itself while it did the work it does now. Not a banner's: it makes none. */
+export function madeAsNow(run: Noted, node: TaskNode): (abs: string) => boolean {
+  const was = readWorks(run.workspaceRoot, node.id)?.[0]
+  if (was === undefined) return NO_PAGE
+  const now = doneBy(run, node, new Set(was.sources))
+  if (was.over === now) return NO_PAGE
+  const files = new Set(
+    was.made.flatMap((row) =>
+      row.found === true || row.work[node.id] !== now
+        ? []
+        : row.files.map((r) => path.join(run.workspaceRoot, r)),
+    ),
+  )
+  return (abs) => files.has(abs)
+}
+
 /** Whether `maker`'s note says it wrote a page itself: undefined where it cannot tell. */
 export function wroteLast(
   run: Noted,
