@@ -2529,7 +2529,7 @@ export function madeBy(
     own: wroteLast(run, node),
     makes: madeUnder(run, node),
     others: sharers(args).map((t) => ({
-      banner: isBanner(run.workspaceRoot, t),
+      banner: isBanner(run.workspaceRoot, t) && node.addsToOutputsOf?.includes(t.id) !== true,
       laid: laidBy(args, t),
       wrote: wroteLast(run, t),
       moved: mayHaveMoved(run, t, node),
@@ -2543,7 +2543,7 @@ export function madeBy(
     if (by !== undefined && by !== node.id) return 'other'
     const { own, makes, others } = (notes ??= read())
     if (others.some((t) => t.laid.has(abs))) return 'other'
-    // A banner only marked one this task makes.
+    // A banner after it only marked one this task makes.
     const makers = others.filter((t) => t.wrote(abs) === true && !(t.banner && makes(abs)))
     if (makers.length > 0)
       return makers.some((t) => t.moved(abs) && (t.told(abs) || !anew())) ? 'none' : 'other'

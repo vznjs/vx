@@ -1226,9 +1226,12 @@ export class OutputGuard {
       doubted = new Set([...doubted, ...either])
       noteDoubted(args, [...doubted])
     }
-    // One a later step makes since is not this one's, though its entry names it still.
+    // One a later step makes since is not this one's, though its entry names it still: but for one
+    // of `either`, which this one made for a while, that one not in the config.
     const later = adders.map((a) => gaveAway(run, node, a))
-    const gave = (f: string): boolean => later.some((to) => to(f))
+    const mayGo = new Set(either)
+    const given = this.given()
+    const gave = (f: string): boolean => given(f) || (!mayGo.has(f) && later.some((to) => to(f)))
     for (const f of doubted.size === 0 ? [] : all) {
       const st = doubted.has(f) && !gave(f) ? heldStat(f) : undefined
       if (st !== undefined) this.lain.set(f, identityOf(st))
