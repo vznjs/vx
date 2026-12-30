@@ -1189,11 +1189,13 @@ export function onlyMadeBy(
 ): string[] {
   const root = run.workspaceRoot
   const was = readWorks(root, maker.id)?.[0]
-  // One that writes into the pages of others (a banner) makes none of them.
-  if (was === undefined || was.over !== undefined) return []
+  if (was === undefined) return []
   const sources = new Set(was.sources)
   const now = [maker, node].map((t) => [t.id, doneBy(run, t, sources)] as const)
-  const old = was.made.filter(({ work }) => now.some(([id, by]) => work[id] !== by))
+  // Work that writes into the pages of others (a banner) makes none of them.
+  const old = was.made.filter(
+    ({ work }) => work[maker.id] !== was.over && now.some(([id, by]) => work[id] !== by),
+  )
   if (old.length === 0) return []
   const others = new Set(
     steps
