@@ -3320,12 +3320,33 @@ export class OutputGuard {
             ...(await this.wsOutputsNow()).filter((f) => !wsCleanArgs.committed(f)),
           ]
     const whole = lie.some((f) => added!(f) && ownNow(f) && mayGo(f))
-    // And none, where one of them is made of a page that is gone, and its record may be another.
-    const part = whole && lie.some((f) => ownNow(f) && once!(f))
-    const later =
-      added &&
-      ((f: string): boolean =>
-        (part ? added(f) && !ownNow(f) : added(f) || (whole && ownNow(f))) && mayGo(f))
+    // And none, where one of them stays (made of a page that is gone, or perhaps by a step above
+    // now): it may be the record. Not one it only marked.
+    const wrote = whole ? wroteLast(run, node, true) : undefined
+    const part =
+      whole && lie.some((f) => ownNow(f) && (once!(f) || (wrote!(f) === true && !mayGo(f))))
+    const goes = new Set(
+      added === undefined
+        ? []
+        : lie.filter(
+            (f) => (part ? added(f) && !ownNow(f) : added(f) || (whole && ownNow(f))) && mayGo(f),
+          ),
+    )
+    // The same for a later step whose files a banner added since: that one's record would stay.
+    const alone = steps.filter((w) => goes.size > 0 && !everBanner(run.workspaceRoot, w))
+    const groups = alone.map((w) => {
+      const last = wroteLast(run, w, true)
+      return lie.filter((f) => last(f) === true && !ownNow(f))
+    })
+    for (const its of groups)
+      if (its.some((f) => goes.has(f)) && its.every(mayGo)) for (const f of its) goes.add(f)
+    // Two may have noted one file: what stays for one stays for both.
+    for (let kept = -1; kept !== goes.size;) {
+      kept = goes.size
+      for (const its of groups)
+        if (!its.every((f) => goes.has(f))) for (const f of its) goes.delete(f)
+    }
+    const later = added && ((f: string): boolean => goes.has(f))
     if (away === undefined && later === undefined) return
     const own = keptAsOwn(args, node)
     const awayStays = keeper ? this.awayStays() : undefined
@@ -3544,12 +3565,12 @@ export class OutputGuard {
         .map((a) =>
           a.config.cache === true ? keptAsOwn(this.args, a) : madeByNote(run.workspaceRoot, a),
         )
+      const known = (abs: string): boolean =>
+        fromAbove(abs) || namedAbove(w, abs) || marked.some((made) => made(abs))
       const stays = (abs: string): boolean =>
-        fromAbove(abs) ||
-        namedAbove(w, abs) ||
+        known(abs) ||
         moved(abs) ||
         renamed(abs) ||
-        marked.some((made) => made(abs)) ||
         (theirs.some((names) => names(abs)) && !inLine.some((names) => names(abs))) ||
         between.some((holds) => holds(abs)) ||
         (outside.includes(w) && nextCommit!(w.projectDir, abs))
@@ -3586,8 +3607,15 @@ export class OutputGuard {
         if (inProject(abs)) mine.add(relPosix(w.projectDir, abs))
         else wsMine.add(relPosix(run.workspaceRoot, abs))
       }
-      const rels = [...mine].filter((r) => !stays(path.join(w.projectDir, r)))
-      const wsRels = [...wsMine].filter((r) => !stays(path.join(run.workspaceRoot, r)))
+      // One that may be a step's above by now may be its record as well: then what it still makes stays.
+      const doubt = [
+        ...[...mine].map((r) => path.join(w.projectDir, r)),
+        ...[...wsMine].map((r) => path.join(run.workspaceRoot, r)),
+      ].some((abs) => !known(abs) && moved(abs))
+      const makes = doubt ? await makesStill(this.args, w) : NO_PAGE
+      const goes = (abs: string): boolean => !stays(abs) && !makes(abs)
+      const rels = [...mine].filter((r) => goes(path.join(w.projectDir, r)))
+      const wsRels = [...wsMine].filter((r) => goes(path.join(run.workspaceRoot, r)))
       if (rels.length + wsRels.length > 0) noteTaken(run.workspaceRoot, w.id)
       if (rels.length > 0) {
         await cleanOutputPaths({
@@ -3788,10 +3816,16 @@ export class OutputGuard {
       (f) => !owned(f) && !spared(f) && !stays(f) && !given(f) && untold?.(f) !== true,
     )
     // Its own go all or none: a record that stays would call those that went done.
-    if (goes.some(ownLast) && all.some((f) => !owned(f) && moved(f) && ownLast(f))) {
+    const stay = goes.some(ownLast) ? all.filter((f) => !owned(f) && ownLast(f)) : []
+    if (stay.some(moved)) {
       // One a banner marked since is its own by the note of its work alone.
       const wrote = wroteLast(run, node, true)
       goes = goes.filter((f) => !ownLast(f) && wrote(f) !== true)
+    } else if (stay.some(renamed)) {
+      // Made of pages that are gone, and named after one perhaps: those of a deleted source go.
+      const [makes, above] = [await makesStill(args, node), await sourcesAbove(args, node)]
+      const gone = (f: string): boolean => !makes(f) || above?.has(stemOf(f)) === false
+      goes = goes.filter((f) => !ownLast(f) || gone(f))
     }
     // Those of a cached one go all together: with its record left, it makes none again.
     const takers = this.gave(true, 'both').map((to) => all.filter(to))
@@ -3950,9 +3984,10 @@ export class OutputGuard {
       )
       if (moved !== undefined) return this.unsaved(this.foundUnsure(moved))
       const { beside: uncached, later } = this.ofOtherWork
-      const old = [...(kept === undefined ? [] : uncached), ...later].find(
-        (f) => !added(f) && heldStat(f),
-      )
+      const lies = (f: string): boolean => !added(f) && heldStat(f) !== undefined
+      const old =
+        [...(kept === undefined ? [] : uncached), ...later].find(lies) ??
+        (await olderThanSource(this.args, uncached.filter(lies)))
       if (old !== undefined) return this.unsaved(this.madeLaterPerhaps(old))
       const below = addersFolders(this.args, () => false)
       const named = foldersNamed(this.args)
@@ -3985,6 +4020,12 @@ export class OutputGuard {
       const [files, wsFiles] = [await this.outputsNow(), await this.wsOutputsNow()]
       const nobodys = [...files, ...wsFiles].find((f) => spared(f) && whose(f) === 'none')
       if (nobodys !== undefined) return this.unsaved(this.foundUnsure(nobodys))
+      const { beside } = this.ofOtherWork
+      const old = await olderThanSource(
+        this.args,
+        beside.filter((f) => !spared(f)),
+      )
+      if (old !== undefined) return this.unsaved(this.madeLaterPerhaps(old))
       if (files.some(spared)) {
         mine.ownOutputFiles = files.filter((f) => !spared(f))
         mine.ownOutputDirs = (await resolveOutputTree(this.cleanArgs)).emptyDirs
@@ -4065,20 +4106,45 @@ export class OutputGuard {
       )
     if (this.unsure !== undefined) return this.unsaved(this.foundUnsure(this.unsure))
     const its = new Set([...(mine.ownOutputFiles ?? []), ...(mine.ownWsOutputFiles ?? [])])
-    const { later, marked } = this.ofOtherWork
+    const { beside, later, marked } = this.ofOtherWork
     const old =
       later.find((f) => its.has(f)) ??
       (await olderThanSource(
         this.args,
-        marked.filter((f) => its.has(f)),
+        [...marked, ...beside].filter((f) => its.has(f)),
       ))
     if (old !== undefined) return this.unsaved(this.madeLaterPerhaps(old))
+    // One it made in a run that was not saved, by its note alone: this entry would lack it.
+    const lacks = await this.madeUnsaved(mine)
+    if (lacks !== undefined) return this.unsaved(this.foundUnsure(lacks))
     // One a step above left alone and is not saved: with this one saved, no entry would hold it.
     const either = [...(inDoubtNow.get(this.args.run) ?? [])].find(
       (f) => !its.has(f) && (this.stampedBefore?.has(f) || this.wsStampedBefore?.has(f)),
     )
     if (either !== undefined) return this.unsaved(this.foundUnsure(either))
     return mine
+  }
+
+  /** A page beside those of `mine` that this task made last, a banner's marks aside. */
+  private async madeUnsaved(mine: OwnOutputs): Promise<string | undefined> {
+    const { run, node } = this.args
+    if (sharers(this.args).length === 0 || everBanner(run.workspaceRoot, node)) return undefined
+    // With no list of its own files, all that lie there are saved.
+    const { ownOutputFiles: files, ownWsOutputFiles: wsFiles } = mine
+    if (files === undefined && wsFiles === undefined) return undefined
+    const its = new Set([...(files ?? []), ...(wsFiles ?? [])])
+    const last = wroteLast(run, node, true)
+    const old = [
+      ...(files === undefined ? [] : await this.outputsNow()),
+      ...(wsFiles === undefined ? [] : await this.wsOutputsNow()),
+    ].filter(
+      (f) =>
+        !its.has(f) && last(f) === true && writtenIn(run, f) === undefined && !this.committed(f),
+    )
+    if (old.length === 0) return undefined
+    const makes = await makesStill(this.args, node)
+    const others = sharers(this.args).map((t) => wroteLast(run, t, true))
+    return old.find((f) => makes(f) && !others.some((made) => made(f) === true))
   }
 
   /** The next run of a later step would not write over what a hit of this one lays. */
