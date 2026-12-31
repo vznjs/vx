@@ -736,14 +736,17 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
             else others.push({ id: a.id, its })
           }
           // Nor what a step made of a page of one with files left here: its record may be among them.
-          if (others.length > 0) {
+          let rest = others
+          for (let before = -1; rest.length > 0 && before !== rest.length;) {
+            before = rest.length
             const lie = absOf(foundRels, foundWsRels).filter((f) => !goes.has(f) || kept.has(f))
             const left = all.filter((made) => lie.some((f) => made(f) === true))
-            for (const { id, its } of others)
-              if (
-                [...tookAs(args.run.workspaceRoot, id).keys()].some((f) => left.some((of) => of(f)))
-              )
-                for (const f of its) kept.add(f)
+            rest = rest.filter(({ id, its }) => {
+              const took = [...tookAs(args.run.workspaceRoot, id).keys()]
+              if (!took.some((f) => left.some((of) => of(f)))) return true
+              for (const f of its) kept.add(f)
+              return false
+            })
           }
           if (kept.size === 0) return
           staleRels = staleRels.filter((r) => !kept.has(path.join(node.projectDir, r)))
