@@ -708,10 +708,16 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
             return rels
           const last = wroteLast(args.run, node)
           if (!rels.some((r) => last(path.join(root, r)) === false)) return rels
-          const theirs = await Promise.all(overlapping.map((a) => makesStill(args, a)))
+          // With one all that step made: it may be its record.
+          const kept = new Set<string>()
+          for (const a of overlapping) {
+            const [made, makes] = [wroteLast(args.run, a, true), await makesStill(args, a)]
+            const its = rels.map((r) => path.join(root, r)).filter((f) => made(f) === true)
+            if (its.some(makes)) for (const f of its) kept.add(f)
+          }
           return rels.filter((r) => {
             const abs = path.join(root, r)
-            return last(abs) !== false || !theirs.some((makes) => makes(abs))
+            return last(abs) !== false || !kept.has(abs)
           })
         }
         sweepRestoreTemps(node.projectDir, outputs, cleanArgs.committed)
@@ -3649,6 +3655,7 @@ export function tookOfUncached(
   args: ExecuteArgs,
   { id, addsToOutputsOf = [] }: TaskNode,
   ran = false,
+  runs?: string,
 ): ReadonlyMap<string, Took> {
   const { run } = args
   const took = tookAs(run.workspaceRoot, id)
@@ -3656,7 +3663,10 @@ export function tookOfUncached(
   const above = addsToOutputsOf.flatMap((up) => run.laterWriters?.node(up) ?? [])
   const keepers = above.filter((up) => keepsOutputs(up, run.cleanOutputs))
   if (keepers.every((up) => up.config.cache === true)) {
-    return ran && keepers.some((up) => preRunOf(args, up.id) !== undefined)
+    // Before the only one that keeps its files runs, those of one that starts clean are made again.
+    const here = (id: string): boolean =>
+      id === runs ? keepers.length > 1 : preRunOf(args, id) !== undefined
+    return ran && keepers.some((up) => here(up.id))
       ? new Map([...took].filter(([f]) => heldStat(f) === undefined))
       : new Map()
   }
@@ -3665,8 +3675,11 @@ export function tookOfUncached(
   const cached = keepers
     .filter((up) => up.config.cache === true)
     .filter((up) => !uncached.some((u) => up.addsToOutputsOf?.includes(u)))
-    .map((up) => entriesHold(args, up, false))
-  return new Map([...took].filter(([f]) => !cached.some((holds) => holds(f))))
+    // Not one its note names no more: an old entry holds that, and one after it makes it now.
+    .map((up) => ({ holds: entriesHold(args, up, false), wrote: wroteLast(run, up) }))
+  return new Map(
+    [...took].filter(([f]) => !cached.some(({ holds, wrote }) => holds(f) && wrote(f) !== false)),
+  )
 }
 
 /** The names, up to the first dot, of what the tasks above `w` read. Undefined: one names no inputs. */
@@ -3693,7 +3706,19 @@ export async function makesStill(
 ): Promise<(abs: string) => boolean> {
   const made = wroteLast(args.run, node, true)
   const sources = await sourcesOf(args, node)
-  return (abs) => made(abs) === true && sources?.has(stemOf(abs)) !== false
+  if (sources === undefined) return (abs) => made(abs) === true
+  // What it made of a page it took goes by that page's source.
+  const above = await sourcesAbove(args, node)
+  const names = new Map(
+    [...tookAs(args.run.workspaceRoot, node.id)].flatMap(([f, { to }]) =>
+      to.map((m) => [m, stemOf(f)]),
+    ),
+  )
+  return (abs) => {
+    if (made(abs) !== true) return false
+    const of = names.get(abs)
+    return sources.has(stemOf(abs)) || (of !== undefined && above?.has(of) !== false)
+  }
 }
 
 /** One of `pages` whose source was saved after it was made: this step's tool would have made it anew. */
@@ -3783,8 +3808,9 @@ export async function renamedBy(
   args: ExecuteArgs,
   w: TaskNode,
   exact = false,
+  runs?: string,
 ): Promise<(abs: string) => boolean> {
-  const taken = await takenBy(args, w)
+  const taken = await takenBy(args, w, runs)
   if (taken.size === 0) return () => false
   const kept = [...taken].filter(([, { stays }]) => stays)
   const stems = new Set(exact ? [] : kept.map(([f]) => stemOf(f)))
@@ -3812,8 +3838,9 @@ export async function madeOfTaken(
   args: ExecuteArgs,
   w: TaskNode,
   exact = false,
+  runs?: string,
 ): Promise<(abs: string) => boolean> {
-  const renamed = await renamedBy(args, w, exact)
+  const renamed = await renamedBy(args, w, exact, runs)
   /** By name without ends, the last ends of the pages; none for one of a deleted source. */
   const pages = new Map<string, Set<string>>()
   /** What that task made of them, whatever its name: this one may have written into it since. */
@@ -3824,7 +3851,7 @@ export async function madeOfTaken(
   // Also one out of the config since: nobody makes again what it took.
   const away = awayAdders(args, w.id).map((a) => ({ ...w, id: a.id, projectDir: a.projectDir }))
   for (const a of [...(args.run.overlapping?.get(w.id) ?? []), ...away])
-    for (const [f, { stays, to }] of await takenBy(args, a)) {
+    for (const [f, { stays, to }] of await takenBy(args, a, runs)) {
       if (stays) for (const made of to) theirs.add(made)
       if (stays && !own.has(f)) ofOthers = true
       const ends = pages.get(stemOf(f)) ?? new Set()
@@ -3854,14 +3881,26 @@ function piecesOf(stem: string): string[] {
 async function takenBy(
   args: ExecuteArgs,
   w: TaskNode,
+  runs?: string,
 ): Promise<ReadonlyMap<string, Took & { stays: boolean }>> {
-  const took = tookOfUncached(args, w, true)
+  const took = tookOfUncached(args, w, true, runs)
   if (took.size === 0) return new Map()
+  // One a cached step behind an uncached one makes of its sources, it makes again.
+  const above = (w.addsToOutputsOf ?? []).flatMap((id) => args.run.laterWriters?.node(id) ?? [])
+  const again = above.some(
+    (up) => up.config.cache !== true && keepsOutputs(up, args.run.cleanOutputs),
+  )
+    ? await Promise.all(
+        above.filter((up) => up.config.cache === true).map((up) => makesStill(args, up)),
+      )
+    : []
   const sources = await sourcesAbove(args, w)
   return new Map(
-    [...took].map(([f, was]) => {
-      const stays = !was.sourced || sources?.has(stemOf(f)) !== false
-      return [f, { ...was, stays }]
-    }),
+    [...took]
+      .filter(([f]) => !again.some((makes) => makes(f)))
+      .map(([f, was]) => {
+        const stays = !was.sourced || sources?.has(stemOf(f)) !== false
+        return [f, { ...was, stays }]
+      }),
   )
 }

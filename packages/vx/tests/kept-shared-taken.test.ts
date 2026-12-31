@@ -5,10 +5,41 @@ import { removeEach, TIMEOUT } from './helpers/kept-shared-dist.js'
 
 removeEach()
 
-it(
-  'renamed files stay as another goes to the first step, and back, and there again',
-  async () => {
-    await buildsAfterMoves('copies copies~ lists^~>>', '3333 3133 3333 3133 - -')
+it.each([
+  [
+    'goes to the first step, and back, and there again',
+    'copies copies~ lists^~>>',
+    '3333 3133 3333 3133 - -',
+  ],
+  ['goes to the first step, all cached', 'finds+ lists^+ lists^+~>>', '2222 2122 - - rm'],
+  [
+    'goes to the second step, and one more to the last',
+    'lists+~ copies~# lists lists+~>>',
+    '2344 2342 4342 - - rm',
+  ],
+  ['moves, and one more goes back', 'records+# lists^+ finds~>>', '2211 2221 1111 2211 - - rm'],
+  ['is edited, behind a step that copies', 'copies+ records+ records~>>', '2221 2221+c - rm -'],
+  [
+    'goes to the first step, all cached, with a record',
+    'copies+ records+ records~>>',
+    '2221 2121 - - rm',
+  ],
+  ['leaves a step that starts clean', 'copies+ records+~ copies~>>', '2221 2121 - -'],
+  ['goes to that last step', 'copies+~ records+ copies+~>>', '2232 2332 - -'],
+  ['goes to a step with a record', 'finds+ records lists+~>>', '1121 2121 - - rm -'],
+  ['goes to the first step, not cached', 'copies records+~ records+~>>', '2222 2122 - - - rm'],
+  ['goes to that last step, two not cached', 'copies records+ copies~>>', '2222 2322 - - rm'],
+  ['goes to that last step, all cached', 'records+ records+ records+~>>', '2222 2322 - -'],
+  ['and one more change places', 'copies+ records+ records~>>', '2323 3223 - - rm'],
+  [
+    'goes to the first step after an edit',
+    'copies+= records+~ finds+>>',
+    '2223 2223+b - 1223 - - rm',
+  ],
+])(
+  'renamed files stay as another %s',
+  async (_name, kinds, acts) => {
+    await buildsAfterMoves(kinds, acts)
   },
   TIMEOUT,
 )
@@ -59,6 +90,11 @@ it.each([
     'goes back and forth, and one has the name of its script',
     'copies+%# lists^ copies',
     '1322 1312 1322+c 1312 1322 - - rm',
+  ],
+  [
+    'goes to that last step, not cached, with two edits',
+    'records+ copies+ records~!',
+    '2221 2231+a 2231+d - - rm',
   ],
   [
     'moves twice, and every step is saved again',

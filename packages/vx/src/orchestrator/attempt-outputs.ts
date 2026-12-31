@@ -134,6 +134,7 @@ import {
   lastAdded,
   addedMayGo,
   lastUnknown,
+  markedBy,
   noteAddedFiles,
   lastLaid,
   lastTheirs,
@@ -174,6 +175,7 @@ import {
   noteUnknown,
   stillUnknown,
   type Unknown,
+  tookAs,
   wroteLast,
 } from './added-notes.js'
 import { FoundOutputs, renamed } from './found-outputs.js'
@@ -1261,7 +1263,7 @@ export class OutputGuard {
     const left = lastOwnFiles(args)
     const beside = keptBeside(args)
     const stays = this.awayStays()
-    const renamed = await Promise.all(adders.map((a) => renamedBy(args, a)))
+    const renamed = await Promise.all(adders.map((a) => renamedBy(args, a, false, node.id)))
     // No entry of this task's names them.
     for (const f of all) {
       const st = renamed.some((is) => is(f)) && !own(f) ? heldStat(f) : undefined
@@ -1471,6 +1473,9 @@ export class OutputGuard {
 
   private foundIsOwn = false
 
+  /** Pages of its own that a later step took: a record left may call them done. */
+  private lacks: readonly string[] = []
+
   /** Whether a page is from a vx that kept no notes: whose it is goes by the config, as it did there. */
   private older(st: Pick<Stats, 'ctimeMs'> | undefined): boolean {
     this.olderTill ??= olderTill(this.args.run.workspaceRoot, this.args.node.id)
@@ -1657,7 +1662,9 @@ export class OutputGuard {
     ],
   ): Promise<(abs: string) => boolean> {
     const { node } = this.args
-    const made = await Promise.all(tasks.map((a) => madeOfTaken(this.args, a, a.id !== node.id)))
+    const made = await Promise.all(
+      tasks.map((a) => madeOfTaken(this.args, a, a.id !== node.id, node.id)),
+    )
     return (abs) => made.some((of) => of(abs))
   }
 
@@ -3616,7 +3623,7 @@ export class OutputGuard {
         ...[...mine].map((r) => path.join(w.projectDir, r)),
         ...[...wsMine].map((r) => path.join(run.workspaceRoot, r)),
       ].filter((abs) => !known(abs))
-      const makes = lie.some(moved) ? wroteLast(run, w, true) : NO_PAGE
+      const makes = lie.some((f) => moved(f) || renamed(f)) ? wroteLast(run, w, true) : NO_PAGE
       const goes = (abs: string): boolean => !stays(abs) && makes(abs) !== true
       const rels = [...mine].filter((r) => goes(path.join(w.projectDir, r)))
       const wsRels = [...wsMine].filter((r) => goes(path.join(run.workspaceRoot, r)))
@@ -3663,6 +3670,13 @@ export class OutputGuard {
       // Until its command ended and noted them anew.
       noteUnknown(run.workspaceRoot, node.id, { ...was, running: true })
     }
+    if (node.config.cache === true) {
+      const gone = (run.overlapping?.get(node.id) ?? [])
+        .flatMap((w) => [...tookAs(run.workspaceRoot, w.id).keys()])
+        .filter((f) => heldStat(f) === undefined)
+      const makes = gone.length > 0 ? await makesStill(args, node) : NO_PAGE
+      this.lacks = gone.filter(makes)
+    }
     if (
       keepOutputs &&
       // Git's versions went back (`prepare`).
@@ -3674,7 +3688,14 @@ export class OutputGuard {
       !(await this.cutShort())
     )
       return
-    const renamed = await this.madeOnce()
+    const taken = await this.madeOnce()
+    // Its own go where it is cached and makes them of its sources: its entry lacks each a later step
+    // took, so it makes all again. Not what it made of pages it took itself.
+    const own = node.config.cache === true ? await renamedBy(args, node, true) : undefined
+    const makes = own === undefined ? NO_PAGE : await makesStill(args, node)
+    let compiles = false
+    const renamed = (f: string): boolean =>
+      taken(f) && !(compiles && own?.(f) !== true && ownLast(f))
     const asked = upstreamOwns(args)
     if (asked === undefined) return
     // Asked of each page several times, and nothing is written till they are cleared.
@@ -3778,8 +3799,15 @@ export class OutputGuard {
     const tree = outputs.length > 0 ? await resolveOutputTree(cleanArgs) : undefined
     const wsTree = wsOutputs.length > 0 ? await resolveWorkspaceOutputTree(wsCleanArgs) : undefined
     const all = [...(tree?.files ?? []), ...(wsTree?.files ?? [])]
+    compiles = all.some((f) => makes(f) && own?.(f) !== true && ownLast(f))
     const whole = !this.owesClean && !additionsTaken(args)
-    if (keepOutputs && whole && all.some((f) => unsure?.(f) === true && !mine(f))) return
+    // One it or a later step makes, by the note of that one, is in no doubt.
+    const makers = [node, ...(run.overlapping?.get(node.id) ?? [])].map((w) =>
+      wroteLast(run, w, true),
+    )
+    const told = (f: string): boolean => makers.some((wrote) => wrote(f) === true)
+    if (keepOutputs && whole && all.some((f) => unsure?.(f) === true && !mine(f) && !told(f)))
+      return
     this.lookedBeside = true
     // An empty folder is an earlier run's too, but for one a task above made.
     const keep = upstreamFolders(args)
@@ -3982,11 +4010,12 @@ export class OutputGuard {
         (this.foundAt?.get(f) ?? this.spared.get(f)) === heldStat(f)?.ctimeMs
       const given = (f: string): boolean => gave(f) && lay(f)
       // One that a later step wrote by its note, uncached and with a clean start perhaps.
-      const makers = (this.args.run.overlapping?.get(this.args.node.id) ?? []).map((a) =>
-        wroteLast(this.args.run, a, true),
-      )
+      const makers = (this.args.run.overlapping?.get(this.args.node.id) ?? []).map((a) => {
+        const [wrote, marked] = [wroteLast(this.args.run, a), markedBy(this.args.run, a)]
+        return (f: string): boolean => wrote(f) === true && !marked(f)
+      })
       const byLater = (f: string): boolean =>
-        lay(f) && whose(f) === 'other' && makers.some((wrote) => wrote(f) === true)
+        lay(f) && whose(f) === 'other' && makers.some((made) => made(f))
       const added = (f: string): boolean =>
         whose(f) !== 'own' &&
         (given(f) || (!ours(f) && (theirs(f) || found(f) || beside(f) || byLater(f))))
@@ -4046,6 +4075,13 @@ export class OutputGuard {
         mine.ownWsOutputDirs = (await resolveWorkspaceOutputTree(this.wsCleanArgs)).emptyDirs
       }
       return mine
+    }
+    const lost = this.lacks.find((f) => heldStat(f) === undefined)
+    if (lost !== undefined) {
+      noteStartsClean(this.args, this.args.node, true, 'took')
+      return this.unsaved(
+        `a task after it took ${relPosix(this.args.run.workspaceRoot, lost)}, and it did not make that again: the next run starts clean`,
+      )
     }
     const above = this.andAbove().slice(1)
     const once = await Promise.all(above.map((a) => renamedBy(this.args, a, true)))
