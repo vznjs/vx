@@ -136,7 +136,7 @@ import {
   withSaveFacts,
 } from './miss-save.js'
 import { type PreparedKey, prepareKey } from './cached-task.js'
-import { followRenames, listNotes, settleAlone } from './added-notes.js'
+import { followNames, followRenames, listNotes, settleAlone } from './added-notes.js'
 import { adderOf } from './hit-restore.js'
 import { admitTasks, taintTracker } from './admission.js'
 import {
@@ -3581,14 +3581,20 @@ function overlappingOf(
     for (const outside of n.outsideAdders ?? []) add(n.id, outside)
   }
   if (adders.size === 0) return {}
-  followRenames(root, new Map([...adders].filter(([id]) => nodes.has(id))), adderOf)
-  const shared = [...adders].flatMap(([id, of]) =>
-    [nodes.get(id) ?? keyOnly.get(id) ?? [], of].flat(),
+  const shared = new Map(
+    [...adders].flatMap(([id, of]) =>
+      [nodes.get(id) ?? keyOnly.get(id) ?? [], of].flat().map((n) => [n.id, n] as const),
+    ),
   )
-  settleAlone({ workspaceRoot: root, gitFilesCache }, new Set(shared))
+  const run = { workspaceRoot: root, gitFilesCache }
+  followNames(run, shared, (id) => nodes.has(id) || keyOnly.has(id))
+  followRenames(root, new Map([...adders].filter(([id]) => nodes.has(id))), adderOf)
+  settleAlone(run, shared.values())
   // Only a miss asks.
   let later: ReadonlyMap<string, readonly TaskNode[]> | undefined
   let outside: typeof later
+  let beside: ReadonlyMap<string, TaskNode> | undefined
+  const writers = (): ReadonlyMap<string, TaskNode> => (beside ??= outsideWriters?.() ?? new Map())
   return {
     overlapping: adders,
     laterWriters: {
@@ -3596,12 +3602,10 @@ function overlappingOf(
       outside: (id) =>
         outsideWriters === undefined
           ? []
-          : ((outside ??= laterWritersOf(outsideWriters())).get(id) ?? []).filter(
-              (w) => !nodes.has(w.id),
-            ),
+          : ((outside ??= laterWritersOf(writers())).get(id) ?? []).filter((w) => !nodes.has(w.id)),
       under: (id) => tasksUnder(nodes, id),
       node: (id) => nodes.get(id) ?? keyOnly.get(id),
-      anywhere: (id) => nodes.get(id) ?? keyOnly.get(id) ?? outsideWriters?.().get(id),
+      anywhere: (id) => nodes.get(id) ?? keyOnly.get(id) ?? writers().get(id),
     },
   }
 }

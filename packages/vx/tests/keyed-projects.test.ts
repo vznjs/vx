@@ -12,7 +12,11 @@ import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import type { TaskConfig } from '../src/config.js'
 import type { TaskNode } from '../src/graph/index.js'
-import { keyedProjects, unkeyedIgnoredOf } from '../src/orchestrator/keyed-projects.js'
+import {
+  keyedProjects,
+  nestedDirsOf,
+  unkeyedIgnoredOf,
+} from '../src/orchestrator/keyed-projects.js'
 import { prepareRun } from './helpers/orchestrator.js'
 import { run } from './helpers/orchestrator.js'
 import {
@@ -670,4 +674,16 @@ describe('unkeyedIgnoredOf beside a narrower output glob', () => {
     expect(await unkeyed(['dist'])).toEqual([])
     expect(await unkeyed(['dist/'])).toEqual([])
   })
+})
+
+it('knows the projects nested in one with no task in the run, by its name', () => {
+  const ui = { projectName: 'ui', projectDir: '/w/ui' } as TaskNode
+  const nested = new Map([
+    ['ui', ['/w/ui/icons']],
+    ['root', ['/w/ui', '/w/app']],
+  ])
+  const of = nestedDirsOf(new Map([['ui#build', ui]]), new Map(), nested)
+  expect(of('/w/ui')).toEqual(['/w/ui/icons'])
+  expect(of('/w', 'root')).toEqual(['/w/ui', '/w/app'])
+  expect(of('/w')).toEqual([])
 })

@@ -4205,7 +4205,11 @@ export class OutputGuard {
       const lies = (f: string): boolean => !added(f) && heldStat(f) !== undefined
       const old =
         [...(kept === undefined ? [] : uncached), ...later].find(lies) ??
-        (await olderThanSource(this.args, uncached.filter(lies)))
+        // An entry of its own may name a page that a later step makes since, too.
+        (await olderThanSource(
+          this.args,
+          [...uncached, ...files.filter(byLater), ...wsFiles.filter(byLater)].filter(lies),
+        ))
       if (old !== undefined) return this.unsaved(this.madeLaterPerhaps(old))
       const below = addersFolders(this.args, () => false)
       const named = foldersNamed(this.args)
@@ -4222,6 +4226,13 @@ export class OutputGuard {
         )
       }
       return mine
+    }
+    const lost = this.lacks.find((f) => heldStat(f) === undefined)
+    if (lost !== undefined) {
+      noteStartsClean(this.args, this.args.node, true, 'took')
+      return this.unsaved(
+        `a task after it took ${relPosix(this.args.run.workspaceRoot, lost)}, and it did not make that again: the next run starts clean`,
+      )
     }
     // Nor is a page its clean spared for a dependant its own.
     if (this.spared.size > 0) {
@@ -4255,13 +4266,6 @@ export class OutputGuard {
         mine.ownWsOutputDirs = (await resolveWorkspaceOutputTree(this.wsCleanArgs)).emptyDirs
       }
       return mine
-    }
-    const lost = this.lacks.find((f) => heldStat(f) === undefined)
-    if (lost !== undefined) {
-      noteStartsClean(this.args, this.args.node, true, 'took')
-      return this.unsaved(
-        `a task after it took ${relPosix(this.args.run.workspaceRoot, lost)}, and it did not make that again: the next run starts clean`,
-      )
     }
     const above = this.andAbove().slice(1)
     const once = await Promise.all(above.map((a) => renamedBy(this.args, a, true)))

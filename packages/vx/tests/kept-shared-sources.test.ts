@@ -1,5 +1,5 @@
-// Steps of one `dist` whose page or note a later build takes for another's: with no change at all, or
-// after a file went there and back.
+// Steps of one `dist` whose page or note a later build takes for another's: with no change at all,
+// after a file went there and back, or after a step was run alone.
 import { it } from 'bun:test'
 import { buildsAfterMoves } from './helpers/filled-dist.js'
 import { removeEach, TIMEOUT } from './helpers/kept-shared-dist.js'
@@ -37,6 +37,21 @@ it.each([
     'the last step starts clean from now on after two files moved',
     'copies+ lists lists>> / copies+ lists lists~>>',
     '3333 3332 3132 set - - rm - -',
+  ],
+  [
+    'the first step is run alone after a file moved to it',
+    'copies+ records copies+>>',
+    '2222 2122 one - rm -',
+  ],
+  [
+    'a file moves and only its new step is run',
+    'copies+ records+ copies+~>>',
+    '2222 2122+one - rm -',
+  ],
+  [
+    'a file moves to the second step and the first is run alone after an edit',
+    'records+ lists records+~>>',
+    '3311 3211 d+one - rm -',
   ],
 ])(
   'no file is gone or old as %s',

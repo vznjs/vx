@@ -3724,14 +3724,16 @@ export interface RunsNext {
  */
 export function tookOfUncached(
   args: ExecuteArgs,
-  { id, addsToOutputsOf = [] }: TaskNode,
+  { id, addsToOutputsOf }: TaskNode,
   ran = false,
   runs?: RunsNext,
 ): ReadonlyMap<string, Took> {
   const { run } = args
   const took = tookAs(run.workspaceRoot, id)
   if (took.size === 0) return took
-  const above = addsToOutputsOf.flatMap((up) => run.laterWriters?.node(up) ?? [])
+  // One outside the run is told here only of those above it that run.
+  const adds = run.laterWriters?.anywhere(id)?.addsToOutputsOf ?? addsToOutputsOf ?? []
+  const above = adds.flatMap((up) => run.laterWriters?.anywhere(up) ?? [])
   const keepers = above.filter((up) => keepsOutputs(up, run.cleanOutputs))
   // One that starts clean makes its own again, once they go before a task above it runs.
   // One that keeps its files too, where all are cached and that task clears them (`clearEarlierRun`).
@@ -3767,7 +3769,15 @@ export function tookOfUncached(
     // Nor the one that runs, or one behind it: that goes by its record, and no entry lays them.
     .filter(({ id: at, addsToOutputsOf: of }) => at !== runs?.id && !of?.includes(runs?.id ?? ''))
     // Not one its note names no more: an old entry holds that, and one after it makes it now.
-    .map((up) => ({ holds: entriesHold(args, up, false), wrote: wroteLast(run, up) }))
+    // Nor the one asked for, of a page it made by other work: it may make that no more.
+    .map((up) => {
+      const wrote = wroteLast(run, up)
+      const now = up.id === args.node.id && !isBanner(run.workspaceRoot, up) && madeUnder(run, up)
+      return {
+        holds: entriesHold(args, up, false),
+        wrote: (f: string) => (now !== false && wrote(f) === true ? now(f) : wrote(f)),
+      }
+    })
   return new Map(
     [...took]
       .filter(([f]) => !cached.some(({ holds, wrote }) => holds(f) && wrote(f) !== false))
@@ -3782,8 +3792,8 @@ export async function sourcesAbove(
 ): Promise<ReadonlySet<string> | undefined> {
   const { run } = args
   const sources = new Set<string>()
-  for (const id of w.addsToOutputsOf ?? []) {
-    const up = run.laterWriters?.node(id)
+  for (const id of run.laterWriters?.anywhere(w.id)?.addsToOutputsOf ?? w.addsToOutputsOf ?? []) {
+    const up = run.laterWriters?.anywhere(id)
     if (up === undefined || !keepsOutputs(up, run.cleanOutputs)) continue
     const its = await sourcesOf(args, up)
     if (its === undefined) return undefined
@@ -3841,7 +3851,7 @@ async function inputsOf(
   node: TaskNode,
 ): Promise<readonly string[] | undefined> {
   if (node.config.inputs === undefined) return undefined
-  const nestedProjectDirs = [...(run.nestedDirsOf?.(node.projectDir) ?? [])]
+  const nestedProjectDirs = [...(run.nestedDirsOf?.(node.projectDir, node.projectName) ?? [])]
   return await inputFilesOf({ ...run, node, upstream: [], nestedProjectDirs })
 }
 

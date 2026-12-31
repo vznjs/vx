@@ -19,6 +19,7 @@ import {
   lstatOrAbsent,
   outputMatcher,
   relPosix,
+  splitTaskId,
   taskEnvSource,
   xxh3hex,
 } from '../util/index.js'
@@ -1335,6 +1336,46 @@ export function settleAlone(run: Noted, steps: Iterable<TaskNode>): void {
     const counts = !back || sameWork(run, node, its[0])
     writeNote((counts ? workOf : betweenOf)(root, node.id), [its[1]])
     dropNote(file)
+  }
+}
+
+/**
+ * Before a run of steps that fill a folder together: one that never ran takes over the notes of the
+ * one step out of the config that did the very same beside them (a task with a new name), and theirs
+ * tell of it by that name. Its tool, up to date, writes nothing, so no run would tell whose the pages are.
+ */
+export function followNames(
+  run: Noted,
+  steps: ReadonlyMap<string, TaskNode>,
+  inConfig: (id: string) => boolean,
+): void {
+  const root = run.workspaceRoot
+  if (!anyNote(run, root, '.work')) return
+  const fresh = [...steps.values()].filter(({ id }) => !hasNote(workOf(root, id)))
+  if (fresh.length === 0) return
+  const beside = [...steps.keys()].flatMap((id) =>
+    Object.keys(readWorks(root, id)?.[0].beside ?? {}),
+  )
+  const away = [...new Set(beside)].flatMap((id) => {
+    const was = steps.has(id) || inConfig(id) ? undefined : readWorks(root, id)?.[0]
+    return was?.beside?.[id] === undefined ? [] : [{ id, was, did: was.beside[id] }]
+  })
+  const fits = away.map(({ id, was, did }) =>
+    fresh.filter(
+      (n) => splitTaskId(id)[0] === n.projectName && doneBy(run, n, new Set(was.sources)) === did,
+    ),
+  )
+  for (const [i, { id }] of away.entries()) {
+    const [now, ...others] = fits[i]!
+    if (now === undefined || others.length > 0 || fits.filter((of) => of.includes(now)).length > 1)
+      continue
+    moveNotes(root, id, now.id)
+    for (const step of steps.keys())
+      for (const of of [workOf, aloneWorkOf, betweenOf, besideOf, addersOf]) {
+        const text = readAlone(of(root, step))
+        const [from, to] = [JSON.stringify(id), JSON.stringify(now.id)]
+        if (text?.includes(from) === true) writeNote(of(root, step), [text.replaceAll(from, to)])
+      }
   }
 }
 

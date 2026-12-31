@@ -7,10 +7,11 @@ import { app, holds, root } from './kept-shared-dist.js'
 import { lib, step } from './recorded-steps.js'
 import { runsOnWorker } from './runs-elsewhere.js'
 
-/** Steps that fill `dist`, and which makes a, b, c and d: `+` cached, `~` starts clean, `=` names each file, `#` has its command in a script, `*` reads that script but runs its command, `-` alone is out of the config, `!` marks every page after, `>` takes b away, `>>` a too, `<` gives a and b another name for a later `>>`, `@` gives c one for good, `^` its record is no dotfile, `%` its own page has the name of its script, `213:` in front of the first is the order they run in, `dates` goes by the date, `lists` by one record of all its files. */
+/** Steps that fill `dist`, and which makes a, b, c and d: `+` cached, `~` starts clean, `=` names each file, `#` has its command in a script, `*` reads that script but runs its command, `-` alone is out of the config, `!` marks every page after, `>` takes b away, `>>` a too, `<` gives a and b another name for a later `>>`, `@` gives c one for good, `^` its record is no dotfile, `%` its own page has the name of its script, `&` has a new name, `213:` in front of the first is the order they run in, `dates` goes by the date, `lists` by one record of all its files. */
 function filled(kinds: string, who: string, scripts = new Map<string, string>()): string {
   const pages = ['a', 'b', 'c', 'd']
   const [steps, order] = [kinds.replace(/^\d+:/, '').split(' '), /^(\d+):/.exec(kinds)?.[1] ?? '']
+  const name = (n: number): string => (steps[n - 1]!.includes('&') ? `s${n}new` : `s${n}`)
   return steps
     .map((kind, i) => {
       if (kind === '-') return ''
@@ -65,13 +66,13 @@ function filled(kinds: string, who: string, scripts = new Map<string, string>())
       ].join('; ')
       const line = steps.map((_k, n) => Number(order[n] ?? n + 1))
       const above = line.slice(0, line.indexOf(i + 1)).findLast((n) => steps[n - 1] !== '-')
-      const after = above === undefined ? '' : `dependsOn: ['s${above}'], `
+      const after = above === undefined ? '' : `dependsOn: ['${name(above)}'], `
       const script = `s${i + 1}.sh`
       if (/[#*]/.test(kind)) scripts.set(script, command)
       const [runs, reads] = scripts.has(script)
         ? [kind.includes('*') ? command : `sh ${script}`, `'lib/**', '${script}'`]
         : [command, "'lib/**'"]
-      const task = step(`s${i + 1}`, runs, reads, `${after}cache: ${kind.includes('+')}`)
+      const task = step(name(i + 1), runs, reads, `${after}cache: ${kind.includes('+')}`)
       const names = [z, is('lists') ? all : `${rec}/**`, ...its.map((f) => `dist/${f}`)].map(
         (f) => `'${f}'`,
       )
@@ -116,7 +117,8 @@ export async function buildsAfterMoves(steps: string, acts: string): Promise<voi
       else if (act !== '-' && act !== 'saved') await change(filled(now, (whose = act), scripts))
     }
     for (const [name, its] of scripts) await writeFile(path.join(app, name), its)
-    const said = await build(`s${kinds.split(' ').length}`)
+    const last = now.replace(/^\d+:/, '').split(' ')
+    const said = await build(`s${last.length}${last.at(-1)!.includes('&') ? 'new' : ''}`)
     if (words.endsWith('saved')) expect(said).not.toContain('not saved')
     expect(
       pages.map((f) => holds(taken.includes(f) ? `took${f}` : f)?.split('\n')[0]),
