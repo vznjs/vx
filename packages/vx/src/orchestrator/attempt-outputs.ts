@@ -150,6 +150,7 @@ import {
   noteWork,
   NONE_OLD,
   lastSources,
+  sourcesThere,
   mayMakeSince,
   mayHaveMoved,
   NO_PAGE,
@@ -238,6 +239,7 @@ import {
   renamedBy,
   sourcesAbove,
   tookOfUncached,
+  sourcesWithAbove,
 } from './hit-restore.js'
 import {
   additionsTaken,
@@ -2251,11 +2253,11 @@ export class OutputGuard {
       const keeps = keepsOutputs(up, run.cleanOutputs)
       // Of a cached one heeded only once it is cached no longer (`tookOfUncached`).
       const held = up.config.cache === true ? entriesHold(this.args, up, false) : undefined
-      if (keeps && held !== undefined) return [its, held]
+      // No entry of a cached one holds what a run made that was not saved, whatever its name.
+      const made = wroteLast(run, up)
+      if (keeps && held !== undefined) return [its, held, (f: string): boolean => made(f) === true]
       if (!keeps) {
         const added = held === undefined ? lastAdded(root, id) : undefined
-        // No entry of a cached one holds what a run made that was not saved, whatever its name.
-        const made = wroteLast(run, up)
         return [
           its,
           (f: string): boolean =>
@@ -3666,6 +3668,7 @@ export class OutputGuard {
           : [node, ...[...under].flatMap((id) => run.laterWriters!.node(id) ?? [])].map((a) =>
               globsHold(a.projectDir, run.workspaceRoot, a.config.outputs),
             )
+      const last = wroteLast(run, w)
       const between = [...adders, ...beside]
         .filter(
           (a) =>
@@ -3673,9 +3676,14 @@ export class OutputGuard {
             keepsOutputs(a, run.cleanOutputs) &&
             w.addsToOutputsOf?.includes(a.id) === true,
         )
-        .map((a) =>
-          a.config.cache === true ? keptAsOwn(this.args, a) : madeByNote(run.workspaceRoot, a),
-        )
+        .flatMap((a) => {
+          const [holds, wrote] =
+            a.config.cache === true
+              ? [keptAsOwn(this.args, a), NO_PAGE]
+              : [madeByNote(run.workspaceRoot, a), wroteLast(run, a, true)]
+          // One it made over this one's, that this one's note names no more, is its own since.
+          return [holds, (abs: string): boolean => wrote(abs) === true && last(abs) === false]
+        })
       const known = (abs: string): boolean =>
         fromAbove(abs) || namedAbove(w, abs) || marked.some((made) => made(abs))
       const stays = (abs: string): boolean =>
@@ -3972,9 +3980,14 @@ export class OutputGuard {
         goes = goes.filter((f) => !ownLast(f) && wrote(f) !== true)
       } else if (stay.some(renamed)) {
         // Made of pages that are gone, and named after one perhaps: those of a deleted source go.
+        const read = keepOutputs ? undefined : await sourcesWithAbove(args)
+        const there = read !== undefined && sourcesThere(run.workspaceRoot, node.id, read)
+        // One of a page that a step above wrote again is made anew all the same.
+        const back = new Set([...tookBack(run.workspaceRoot, node.id)].map(stemOf))
         const [makes, above] = [await makesStill(args, node), await sourcesAbove(args, node)]
         const names = lastSources(run.workspaceRoot, node.id)
         const gone = (f: string): boolean =>
+          (!there || renamed(f) || back.has(stemOf(f))) &&
           (names.size === 0 || names.has(stemOf(f))) &&
           (!makes(f) || above?.has(stemOf(f)) === false)
         goes = goes.filter((f) => !ownLast(f) || gone(f))

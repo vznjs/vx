@@ -893,23 +893,40 @@ export function lastSources(root: string, taskId: string): ReadonlySet<string> {
   return new Set(readSources(root, taskId)?.names)
 }
 
+/** Whether each file it read in its last run, by its note, is there still: no page is of a source that is gone. */
+export function sourcesThere(root: string, taskId: string, files: readonly string[]): boolean {
+  const was = readSources(root, taskId)?.files
+  if (was === undefined) return false
+  const now = new Set(files.map(nameHash))
+  return was.every((f) => now.has(f))
+}
+
+export const dropSources = (root: string, taskId: string): void => dropNote(sourcesOf(root, taskId))
+
+const nameHash = (file: string): string => Bun.hash(file).toString(36)
+
 /** After a run of one over `files`; `rested`: the pages its command left as they lay. */
 export function noteSources(
   root: string,
   taskId: string,
   files: readonly string[],
   rested: () => readonly string[],
+  /** Not one that starts clean: a page not named after a source may be of one that is gone. */
+  named = true,
 ): void {
   const was = readSources(root, taskId)
-  const now = new Set(files.map((f) => Bun.hash(f).toString(36)))
+  const now = new Set(files.map(nameHash))
   const gone = was?.files.some((f) => !now.has(f)) === true
   const lie = gone || (was !== undefined && was.old.length > 0) ? rested() : []
   const rels = lie.map((f) => path.relative(root, f))
   const before = new Set(was?.old)
   const old = gone ? rels : rels.filter((r) => before.has(r))
-  const known = was?.names !== undefined && was.files.length === now.size
+  const names = named ? [...new Set(files.map((f) => path.basename(f).split('.')[0]!))] : []
+  const known =
+    was?.names !== undefined &&
+    was.files.length === now.size &&
+    was.names.length > 0 === names.length > 0
   if (!gone && known && old.length === was.old.length) return
-  const names = [...new Set(files.map((f) => path.basename(f).split('.')[0]!))]
   writeNote(sourcesOf(root, taskId), [JSON.stringify({ files: [...now], names, old })])
 }
 
@@ -1212,8 +1229,11 @@ export function noteWork(
         if (begins) began = over
       }
       written.set(f, node.id)
-      // One it marked by this work before is no more its own.
-      const marks = into ? began !== over : under.get(rel) === marked
+      // One it marked by this work before is no more its own, whatever the others do now.
+      const row = under.get(rel)
+      const marks = into
+        ? began !== over
+        : row?.marks === true && row.work[node.id] === now[node.id]
       ;(marks ? marked : own).files.push(rel)
     } else if (written.has(f)) continue
     // One no run of it noted, that its outputs name one by one: it found that up to date.
@@ -1374,15 +1394,15 @@ export function gaveAway(
   const mine = readWorks(root, node.id)?.[0]
   const theirs = readWorks(root, to.id)?.[0]
   if (mine === undefined || theirs === undefined) return () => false
-  // One that writes into the pages of others (a banner) makes none of them.
-  if (stays === false && theirs.over === doneBy(run, to, new Set(theirs.sources)))
-    return () => false
+  // One that writes into the pages of others (a banner) makes none of those it marked.
+  const marks = stays === false && theirs.over === doneBy(run, to, new Set(theirs.sources))
+  if (marks && theirs.began === theirs.over) return () => false
   // Whichever work it did then: a script may change again before the lock follows.
   const both = stays === 'both' && theirs.began !== undefined
   const now = doneBy(run, node, new Set(mine.sources))
-  const under = (was: Works): Map<string, string | undefined> =>
-    new Map(was.made.flatMap((row) => row.files.map((r) => [r, row.work[node.id]] as const)))
-  const [then, since] = [under(mine), under(theirs)]
+  const under = (made: Works['made']): Map<string, string | undefined> =>
+    new Map(made.flatMap((row) => row.files.map((r) => [r, row.work[node.id]] as const)))
+  const [then, since] = [under(mine.made), under(theirs.made.filter((r) => !marks || !r.marks))]
   const did = mine.did ?? []
   // That one last ran with `node` out of the config: what it wrote then it wrote since.
   const meanwhile = new Set(

@@ -392,6 +392,7 @@
   "kept-shared-left.test.ts": 26000,
   "kept-shared-twice.test.ts": 10000,
   "kept-shared-set.test.ts": 20000,
+  "kept-shared-sources.test.ts": 25000,
   "kept-shared-middle.test.ts": 29000,
   "kept-shared-behind.test.ts": 30000,
   "kept-shared-beside.test.ts": 38000,

@@ -7,7 +7,7 @@ import { app, holds, root } from './kept-shared-dist.js'
 import { lib, step } from './recorded-steps.js'
 import { runsOnWorker } from './runs-elsewhere.js'
 
-/** Steps that fill `dist`, and which makes a, b, c and d: `+` cached, `~` starts clean, `=` names each file, `#` has its command in a script, `*` reads that script but runs its command, `-` alone is out of the config, `!` marks every page after, `>` takes b away, `>>` a too, `<` gives a and b another name for a later `>>`, `^` its record is no dotfile, `%` its own page has the name of its script, `dates` goes by the date, `lists` by one record of all its files. */
+/** Steps that fill `dist`, and which makes a, b, c and d: `+` cached, `~` starts clean, `=` names each file, `#` has its command in a script, `*` reads that script but runs its command, `-` alone is out of the config, `!` marks every page after, `>` takes b away, `>>` a too, `<` gives a and b another name for a later `>>`, `@` gives c one for good, `^` its record is no dotfile, `%` its own page has the name of its script, `dates` goes by the date, `lists` by one record of all its files. */
 function filled(kinds: string, who: string, scripts = new Map<string, string>()): string {
   const pages = ['a', 'b', 'c', 'd']
   const steps = kinds.split(' ')
@@ -48,6 +48,9 @@ function filled(kinds: string, who: string, scripts = new Map<string, string>())
         ...(kind.includes('<')
           ? ['for f in a b; do [ ! -e dist/$f ] || { cat dist/$f > dist/mid$f; rm dist/$f; }; done']
           : []),
+        ...(kind.includes('@')
+          ? ['[ ! -e dist/c ] || { cat dist/c > dist/tookc; rm dist/c; }']
+          : []),
         ...(kind.includes('>>') && kinds.includes('<')
           ? [
               'for f in a b; do [ ! -e dist/mid$f ] || { cat dist/mid$f > dist/took$f; rm dist/mid$f; }; done',
@@ -87,7 +90,11 @@ export async function buildsAfterMoves(steps: string, acts: string): Promise<voi
     .split(' ')[0]!
     .split('')
     .map((who) => who !== '0')
-  const taken = [kinds.includes('>>') ? 'a' : '', kinds.includes('>') ? 'b' : '']
+  const taken = [
+    kinds.includes('>>') ? 'a' : '',
+    kinds.includes('>') ? 'b' : '',
+    kinds.includes('@') ? 'c' : '',
+  ]
   const pages = ['a', 'b', 'c', 'd'].filter((_f, n) => made[n])
   const text = Object.fromEntries(pages.map((p) => [p, p]))
   const scripts = new Map<string, string>()
