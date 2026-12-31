@@ -704,21 +704,30 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         }
         // One a later step made since, whose record stays here: an old entry of this one names it.
         const lessTheirs = async (root: string, rels: string[]): Promise<string[]> => {
-          if (rels.length === 0 || overlapping.length === 0 || !taskPolicy(args).keepOutputs)
-            return rels
+          if (rels.length === 0 || overlapping.length === 0) return rels
+          const keeps = taskPolicy(args).keepOutputs
           const last = wroteLast(args.run, node)
-          if (!rels.some((r) => last(path.join(root, r)) === false)) return rels
-          // With one all that step made: it may be its record.
+          const goes = new Set(rels)
           const kept = new Set<string>()
           for (const a of overlapping) {
-            const [made, makes] = [wroteLast(args.run, a, true), await makesStill(args, a)]
-            const its = rels.map((r) => path.join(root, r)).filter((f) => made(f) === true)
+            // One this one made till then, its note may name still.
+            const gave = gaveAway(args.run, node, a)
+            const made = wroteLast(args.run, a, true)
+            const its = rels
+              .map((r) => path.join(root, r))
+              .filter((f) => made(f) === true && (last(f) === false || gave(f)))
+            if (its.length === 0) continue
+            // With one all that step made: it may be its record. Else it makes them all again.
+            const makes = keeps
+              ? await makesStill(args, a)
+              : [...foundRels, ...foundWsRels].some(
+                    (r) => !goes.has(r) && made(path.join(root, r)) === true,
+                  )
+                ? () => true
+                : NO_PAGE
             if (its.some(makes)) for (const f of its) kept.add(f)
           }
-          return rels.filter((r) => {
-            const abs = path.join(root, r)
-            return last(abs) !== false || !kept.has(abs)
-          })
+          return rels.filter((r) => !kept.has(path.join(root, r)))
         }
         sweepRestoreTemps(node.projectDir, outputs, cleanArgs.committed)
         sweepRestoreTemps(args.run.workspaceRoot, wsOutputs, wsCleanArgs.committed)
@@ -2461,9 +2470,11 @@ export async function mayBeMovedUp(
         if (could === NO_PAGE) return could
         // A hit ran no tool: what it makes now, its entry names.
         const hit = isHit(args, t) ? laidBy(args, t) : undefined
-        const names = far.includes(t)
-          ? globsHold(t.projectDir, run.workspaceRoot, t.config.outputs)
-          : undefined
+        // One that keeps its files may have made one its script names and the lock not yet.
+        const names =
+          far.includes(t) || !keepsOutputs(t, run.cleanOutputs)
+            ? globsHold(t.projectDir, run.workspaceRoot, t.config.outputs)
+            : undefined
         const may = (abs: string): boolean =>
           could(abs) && hit?.has(abs) !== false && names?.(abs) !== false
         if (maker.config.cache !== true) return may
@@ -3677,8 +3688,15 @@ export function tookOfUncached(
     .filter((up) => !uncached.some((u) => up.addsToOutputsOf?.includes(u)))
     // Not one its note names no more: an old entry holds that, and one after it makes it now.
     .map((up) => ({ holds: entriesHold(args, up, false), wrote: wroteLast(run, up) }))
+  // One that starts clean makes its own again, once they go before a task above it runs.
+  const again = above
+    .filter((up) => up.config.cache === true && !keepsOutputs(up, run.cleanOutputs))
+    .filter((up) => runs !== undefined && up.addsToOutputsOf?.includes(runs) === true)
+    .map((up) => wroteLast(run, up))
   return new Map(
-    [...took].filter(([f]) => !cached.some(({ holds, wrote }) => holds(f) && wrote(f) !== false)),
+    [...took]
+      .filter(([f]) => !cached.some(({ holds, wrote }) => holds(f) && wrote(f) !== false))
+      .filter(([f]) => !again.some((wrote) => wrote(f) === true)),
   )
 }
 

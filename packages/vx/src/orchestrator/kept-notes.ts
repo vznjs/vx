@@ -659,6 +659,12 @@ export function noteStartsClean(
   writeNote(file, [onSourceDisk(Date.now()), ''])
 }
 
+/** Whether an earlier run left word that this task's next one starts clean (`noteStartsClean`). */
+export function toStartClean(args: ExecuteArgs): boolean {
+  const [since, key] = readNote(fileOf(args))
+  return Number.isFinite(since) && key === ''
+}
+
 function rmNote(file: string): void {
   try {
     rmSync(file, { recursive: true, force: true })

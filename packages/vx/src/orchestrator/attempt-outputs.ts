@@ -247,6 +247,7 @@ import {
   noteWrote,
   noteGlobs,
   noteMixed,
+  toStartClean,
   noteStartsClean,
   noteOwnFiles,
   lastRan,
@@ -1167,18 +1168,21 @@ export class OutputGuard {
       const doubted = doubtedOwn(this.args)
       const pre = attempt > 1 ? preRunOf(this.args, node.id) : undefined
       const steps = run.overlapping?.get(node.id) ?? []
+      const lie = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
       const renamed = await Promise.all(steps.map((a) => renamedBy(this.args, a)))
+      // With one of a step's files left, all it made stay: its record may be among them.
+      const theirs = steps.flatMap((a, i) =>
+        lie.some(renamed[i]!) ? [wroteLast(run, a, true)] : [],
+      )
       // One this task made till now and that step makes since: an entry of this one names it still.
       const given = this.given(true)
-      const untold = await mayBeUntold(this.args, async () => [
-        ...(await this.outputsNow()),
-        ...(await this.wsOutputsNow()),
-      ])
+      const untold = await mayBeUntold(this.args, async () => lie)
       return {
         named: () => false,
         // One a failed attempt wrote into goes with that attempt's work.
         page: (f) =>
           (given(f) ||
+            theirs.some((made) => made(f) === true) ||
             untold?.(f) === true ||
             ((beside(f) || renamed.some((is) => is(f))) &&
               !own(f) &&
@@ -1308,7 +1312,9 @@ export class OutputGuard {
       if (a.config.cache !== true || ![...go].some((f) => last(f) === true)) continue
       const rest = all.filter((f) => !go.has(f) && last(f) === true)
       const its = (f: string): boolean => wrote.every((w) => w.a === a || w.last(f) === false)
-      if (rest.every((f) => free(f) && its(f))) for (const f of rest) go.add(f)
+      // One it made of pages it took nobody makes again.
+      const again = (f: string): boolean => !renamed.some((is) => is(f))
+      if (rest.every((f) => free(f) && its(f) && again(f))) for (const f of rest) go.add(f)
     }
     // One that stays for a step keeps the pages of each other that wrote it too.
     for (let was = -1; was !== go.size;) {
@@ -3415,11 +3421,22 @@ export class OutputGuard {
       (w) =>
         !keepsOutputs(w, run.cleanOutputs) && !node.outsideAdders?.some(({ id }) => id === w.id),
     )
-    if (later.length === 0) return
-    const steps = [node, ...sharers(args)]
-    const moved = new Map(
-      later.flatMap((w) => onlyMadeBy(run, w, node, steps).map((f) => [f, w.id] as const)),
+    // One that starts clean next lacks pages a later step took: it makes them all again, and this
+    // one those that are its own by now.
+    const owing = (run.overlapping?.get(node.id) ?? []).filter(
+      (w) =>
+        w.config.cache === true &&
+        toStartClean({ ...args, node: w }) &&
+        tookAs(run.workspaceRoot, w.id).size === 0 &&
+        !node.outsideAdders?.some(({ id }) => id === w.id),
     )
+    if (later.length + owing.length === 0) return
+    const steps = [node, ...sharers(args)]
+    const moved = new Map([
+      ...later.flatMap((w) => onlyMadeBy(run, w, node, steps).map((f) => [f, w.id] as const)),
+      ...owing.flatMap((w) => onlyMadeBy(run, w, node, steps, true).map((f) => [f, w.id] as const)),
+    ])
+    const owes = new Set(owing.map(({ id }) => id))
     if (moved.size === 0) return
     // Nor one a keeper above has by its notes: found up to date there, it is made no more.
     const kept = this.andAbove()
@@ -3452,7 +3469,7 @@ export class OutputGuard {
     // All of a step or none: its record may be among them.
     const part = new Set(
       [...moved].flatMap(([f, by]) =>
-        heldStat(f) !== undefined && !own(f) && spared(f) ? [by] : [],
+        !owes.has(by) && heldStat(f) !== undefined && !own(f) && spared(f) ? [by] : [],
       ),
     )
     const goes = (root: string, files: readonly string[], git: (f: string) => boolean): string[] =>
@@ -3733,10 +3750,13 @@ export class OutputGuard {
     // While one lies there that nothing names, so do its own beside the folder that nothing
     // names, a record that tells of all: then all of them stay.
     let unclear = false
+    // Its note names one that a run left alone since.
+    const last = wroteLast(run, node, true)
+    const byNote = (f: string): boolean => last(f) === true
     const look = (f: string): void => {
       if (mine(f)) this.namedBeside.add(f)
       if (unsure?.(f) !== true && !doubted.some((d) => d.has(f))) return
-      if (!mine(f) && !named(f) && !added(f)) unclear = true
+      if (!mine(f) && !named(f) && !added(f) && !byNote(f)) unclear = true
       if (noted.has(f)) this.notedBeside.add(f)
       else if (was === undefined && !mine(f) && !named(f)) this.unknownBeside.add(f)
     }
@@ -3822,7 +3842,8 @@ export class OutputGuard {
       const asNoted = [...noted.keys()].every((f) => exact(f) || heldStat(f) === undefined)
       if (asNoted && allNamed(run.workspaceRoot, node.id)) added = exact
     }
-    const nameless = (f: string): boolean => !upstreams(f) && !mine(f) && !named(f) && !added(f)
+    const nameless = (f: string): boolean =>
+      !upstreams(f) && !mine(f) && !named(f) && !added(f) && !byNote(f)
     const left = unclear && !additionsTaken(args) ? all.find(nameless) : undefined
     if (left !== undefined) {
       // Of an earlier build perhaps: no entry is made of it.
