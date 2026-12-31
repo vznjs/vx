@@ -3611,7 +3611,7 @@ export class OutputGuard {
         if (inProject(abs)) mine.add(relPosix(w.projectDir, abs))
         else wsMine.add(relPosix(run.workspaceRoot, abs))
       }
-      // One that may be a step's above by now may be its record as well: then what it still makes stays.
+      // One that may be a step's above by now may be its record as well: then all it made stays.
       const lie = [
         ...[...mine].map((r) => path.join(w.projectDir, r)),
         ...[...wsMine].map((r) => path.join(run.workspaceRoot, r)),
