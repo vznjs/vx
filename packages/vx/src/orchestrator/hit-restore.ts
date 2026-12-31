@@ -3657,7 +3657,10 @@ export function tookOfUncached(
   const above = addsToOutputsOf.flatMap((up) => run.laterWriters?.node(up) ?? [])
   const keepers = above.filter((up) => keepsOutputs(up, run.cleanOutputs))
   if (keepers.every((up) => up.config.cache === true)) {
-    return ran && keepers.some((up) => up.id === runs || preRunOf(args, up.id) !== undefined)
+    // Before the only one that keeps its files runs, those of one that starts clean are made again.
+    const here = (id: string): boolean =>
+      id === runs ? keepers.length > 1 : preRunOf(args, id) !== undefined
+    return ran && keepers.some((up) => here(up.id))
       ? new Map([...took].filter(([f]) => heldStat(f) === undefined))
       : new Map()
   }
@@ -3666,8 +3669,11 @@ export function tookOfUncached(
   const cached = keepers
     .filter((up) => up.config.cache === true)
     .filter((up) => !uncached.some((u) => up.addsToOutputsOf?.includes(u)))
-    .map((up) => entriesHold(args, up, false))
-  return new Map([...took].filter(([f]) => !cached.some((holds) => holds(f))))
+    // Not one its note names no more: an old entry holds that, and one after it makes it now.
+    .map((up) => ({ holds: entriesHold(args, up, false), wrote: wroteLast(run, up) }))
+  return new Map(
+    [...took].filter(([f]) => !cached.some(({ holds, wrote }) => holds(f) && wrote(f) !== false)),
+  )
 }
 
 /** The names, up to the first dot, of what the tasks above `w` read. Undefined: one names no inputs. */

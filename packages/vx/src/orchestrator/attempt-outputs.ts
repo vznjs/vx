@@ -174,6 +174,7 @@ import {
   noteUnknown,
   stillUnknown,
   type Unknown,
+  tookAs,
   wroteLast,
 } from './added-notes.js'
 import { FoundOutputs, renamed } from './found-outputs.js'
@@ -1470,6 +1471,9 @@ export class OutputGuard {
   }
 
   private foundIsOwn = false
+
+  /** Pages of its own a later step took, where its record had to stay. */
+  private lacks: readonly string[] = []
 
   /** Whether a page is from a vx that kept no notes: whose it is goes by the config, as it did there. */
   private older(st: Pick<Stats, 'ctimeMs'> | undefined): boolean {
@@ -3679,7 +3683,11 @@ export class OutputGuard {
       !(await this.cutShort())
     )
       return
-    const renamed = await this.madeOnce()
+    const taken = await this.madeOnce()
+    // Its own go where it is cached, but for what it made of pages it took itself: its entry lacks
+    // each a later step took, so it makes all again.
+    const own = node.config.cache === true ? await renamedBy(args, node, true) : undefined
+    const renamed = (f: string): boolean => taken(f) && (own === undefined || own(f) || !ownLast(f))
     const asked = upstreamOwns(args)
     if (asked === undefined) return
     // Asked of each page several times, and nothing is written till they are cleared.
@@ -3837,7 +3845,8 @@ export class OutputGuard {
       goes = goes.filter((f) => !ownLast(f) || gone(f))
     }
     // Those of a later step stay together where one of them does: it may be its record.
-    for (const w of goes.length === 0 ? [] : (run.overlapping?.get(node.id) ?? [])) {
+    const later = run.overlapping?.get(node.id) ?? []
+    for (const w of goes.length === 0 ? [] : later) {
       const wrote = wroteLast(run, w)
       const its = (f: string): boolean => wrote(f) === true && !ownLast(f)
       if (all.some((f) => its(f) && moved(f) && !owned(f))) goes = goes.filter((f) => !its(f))
@@ -3851,6 +3860,15 @@ export class OutputGuard {
       if (stay.size > 0) goes = goes.filter((f) => !stay.has(f))
     }
     const going = new Set(goes.filter((f) => !renamed(f)))
+    // Where one of its own stays, its record perhaps, that calls one done that a later step took.
+    const lost = later
+      .flatMap((w) => [...tookAs(run.workspaceRoot, w.id).keys()])
+      .filter((f) => heldStat(f) === undefined)
+    if (node.config.cache === true && lost.length > 0) {
+      const wrote = wroteLast(run, node, true)
+      if (all.some((f) => wrote(f) === true && !going.has(f)))
+        this.lacks = lost.filter((f) => wrote(f) === true)
+    }
     // Its own still, though a later step wrote into it and this command leaves it alone.
     if (going.size < goes.length && !this.lastWasAnother())
       for (const f of goes) if (!going.has(f) && named(f)) this.putBack.add(f)
@@ -4120,6 +4138,11 @@ export class OutputGuard {
         `it wrote into ${relPosix(this.args.run.workspaceRoot, this.anyones)}, and nothing tells whether a task before it made that file: delete the outputs of both, with any record their tools keep of them, to save`,
       )
     if (this.unsure !== undefined) return this.unsaved(this.foundUnsure(this.unsure))
+    const lost = this.lacks.find((f) => heldStat(f) === undefined)
+    if (lost !== undefined)
+      return this.unsaved(
+        `a task after it took ${relPosix(this.args.run.workspaceRoot, lost)}, and it made that no more: the next build tells`,
+      )
     const its = new Set([...(mine.ownOutputFiles ?? []), ...(mine.ownWsOutputFiles ?? [])])
     const { beside, later, marked } = this.ofOtherWork
     const old =

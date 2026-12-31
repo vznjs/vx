@@ -18,6 +18,15 @@ it.each([
     '2344 2342 4342 - - rm',
   ],
   ['moves, and one more goes back', 'records+# lists^+ finds~>>', '2211 2221 1111 2211 - - rm'],
+  ['is edited, behind a step that copies', 'copies+ records+ records~>>', '2221 2221+c - rm -'],
+  [
+    'goes to the first step, all cached, with a record',
+    'copies+ records+ records~>>',
+    '2221 2121 - - rm',
+  ],
+  ['leaves a step that starts clean', 'copies+ records+~ copies~>>', '2221 2121 - -'],
+  ['goes to that last step', 'copies+~ records+ copies+~>>', '2232 2332 - -'],
+  ['goes to a step with a record', 'finds+ records lists+~>>', '1121 2121 - - rm -'],
 ])(
   'renamed files stay as another %s',
   async (_name, kinds, acts) => {
