@@ -718,10 +718,12 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
           const keeps = taskPolicy(args).keepOutputs
           const last = wroteLast(args.run, node)
           const kept = new Set<string>()
-          for (const a of overlapping) {
+          const others: { readonly id: string; readonly its: readonly string[] }[] = []
+          const all = overlapping.map((a) => wroteLast(args.run, a, true))
+          for (const [i, a] of overlapping.entries()) {
             // One this one made till then, its note may name still.
             const gave = gaveAway(args.run, node, a)
-            const made = wroteLast(args.run, a, true)
+            const made = all[i]!
             const its = [...goes].filter((f) => made(f) === true && (last(f) === false || gave(f)))
             if (its.length === 0) continue
             // With one all that step made: it may be its record. Else it makes them all again.
@@ -731,6 +733,20 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
                 ? () => true
                 : NO_PAGE
             if (its.some(makes)) for (const f of its) kept.add(f)
+            else others.push({ id: a.id, its })
+          }
+          // Nor what a step made of a page of one with files left here: its record may be among them.
+          let rest = others
+          for (let before = -1; rest.length > 0 && before !== rest.length;) {
+            before = rest.length
+            const lie = absOf(foundRels, foundWsRels).filter((f) => !goes.has(f) || kept.has(f))
+            const left = all.filter((made) => lie.some((f) => made(f) === true))
+            rest = rest.filter(({ id, its }) => {
+              const took = [...tookAs(args.run.workspaceRoot, id).keys()]
+              if (!took.some((f) => left.some((of) => of(f)))) return true
+              for (const f of its) kept.add(f)
+              return false
+            })
           }
           if (kept.size === 0) return
           staleRels = staleRels.filter((r) => !kept.has(path.join(node.projectDir, r)))
@@ -3667,10 +3683,10 @@ function notHeld(found: readonly string[], held: readonly string[]): string[] {
   return found.filter((f) => !keep.has(fold(f)))
 }
 
-/** The step that runs next. `again: false`: what steps after it made is not cleared first. */
+/** The step that runs next, and whether what a step after it made is cleared first. */
 export interface RunsNext {
   readonly id: string
-  readonly again: boolean
+  readonly again: (id: string) => boolean
 }
 
 /**
@@ -3695,7 +3711,7 @@ export function tookOfUncached(
     keepers.some((up) => up.id === runs?.id && (up.addsToOutputsOf?.length ?? 0) > 0)
   const again = above
     .filter((up) => !keepsOutputs(up, run.cleanOutputs) || (all && up.config.cache === true))
-    .filter((up) => runs?.again === true && up.addsToOutputsOf?.includes(runs.id) === true)
+    .filter((up) => runs?.again(up.id) === true && up.addsToOutputsOf?.includes(runs.id) === true)
     .map((up) => wroteLast(run, up))
   const lost = (f: string): boolean => !again.some((wrote) => wrote(f) === true)
   if (keepers.every((up) => up.config.cache === true)) {

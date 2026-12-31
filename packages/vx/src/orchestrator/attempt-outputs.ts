@@ -1279,7 +1279,7 @@ export class OutputGuard {
     const beside = keptBeside(args)
     const stays = this.awayStays()
     const renamed = await Promise.all(
-      adders.map((a) => renamedBy(args, a, false, { id: node.id, again: true })),
+      adders.map((a) => renamedBy(args, a, false, { id: node.id, again: () => true })),
     )
     // No entry of this task's names them.
     for (const f of all) {
@@ -1517,13 +1517,18 @@ export class OutputGuard {
     try {
       const now = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
       const pre = preRunOf(this.args, node.id)
+      // One a later step took is this one's work still: an entry that lacks it is not whole.
+      // One that keeps its files clears all of them for that (`clearEarlierRun`).
+      const lost = this.policy.keepOutputs
+        ? []
+        : this.lacks.filter((f) => heldStat(f) === undefined)
       const its = (f: string): boolean =>
-        pre === undefined ? wrote(f) : !liesAs(f, pre.get(f), this.look)
+        !lost.includes(f) && (pre === undefined ? wrote(f) : !liesAs(f, pre.get(f), this.look))
       this.ofOtherWork = noteWork(
         run,
         node,
         others,
-        now,
+        [...now, ...lost],
         its,
         (f) => this.foundIsOwn || this.older(this.look(f)),
         passed,
@@ -1680,7 +1685,7 @@ export class OutputGuard {
       ...(this.args.run.overlapping?.get(this.args.node.id) ?? []),
     ],
     /** Not where a step after this one made it, and makes it again once all it made goes. */
-    again = true,
+    again: (id: string) => boolean = () => true,
   ): Promise<(abs: string) => boolean> {
     const { node } = this.args
     const runs = { id: node.id, again }
@@ -2243,10 +2248,13 @@ export class OutputGuard {
       if (keeps && held !== undefined) return [its, held]
       if (!keeps) {
         const added = held === undefined ? lastAdded(root, id) : undefined
+        // Of a cached one no entry holds what a run made that was not saved.
+        const made = held === undefined ? undefined : wroteLast(run, up)
         return [
           its,
           (f: string): boolean =>
-            sources?.has(stemOf(f)) !== false && (held?.(f) ?? added?.has(f)) === true,
+            sources?.has(stemOf(f)) !== false &&
+            (held?.(f) === true || added?.has(f) === true || made?.(f) === true),
         ]
       }
       const [laid, last] = [lastLaid(root, id), lastMade(root, id)?.made]
@@ -3476,7 +3484,8 @@ export class OutputGuard {
       kept.some((has) => has(f)) ||
       above.some(({ names, over, may }) => names(f) && (!over.has(moved.get(f)!) || may(f)))
     // One made of a page it took: that page is gone, and with it what it would be made of.
-    const renamed = await this.madeOnce(later)
+    const goers = new Set(moved.values())
+    const renamed = await this.madeOnce(later, (id) => goers.has(id))
     // Nor one a step above was left for that reason: its tool found it up to date, and makes it no more.
     const left = leftFirst.get(run) ?? new Map<string, string>()
     leftFirst.set(run, left)
@@ -3874,7 +3883,10 @@ export class OutputGuard {
     const tree = outputs.length > 0 ? await resolveOutputTree(cleanArgs) : undefined
     const wsTree = wsOutputs.length > 0 ? await resolveWorkspaceOutputTree(wsCleanArgs) : undefined
     const all = [...(tree?.files ?? []), ...(wsTree?.files ?? [])]
-    compiles = all.some((f) => makes(f) && own?.(f) !== true && ownLast(f))
+    // Or one that starts clean lacks one a later step took: with its record left, it stays unsaved.
+    compiles =
+      (!keepOutputs && this.lacks.length > 0) ||
+      all.some((f) => makes(f) && own?.(f) !== true && ownLast(f))
     const whole = !this.owesClean && !additionsTaken(args)
     if (keepOutputs && whole && all.some((f) => unsure?.(f) === true && !mine(f) && !told(f)))
       return
@@ -3955,7 +3967,7 @@ export class OutputGuard {
     // One of them keeps its own: nobody makes again what it made, nor what was made of that.
     const go = new Set(goes)
     if (makers.some((wrote) => all.some((f) => wrote(f) === true && !go.has(f)))) {
-      taken = await this.madeOnce(undefined, false)
+      taken = await this.madeOnce(undefined, () => false)
       await ownTogether()
       together()
     }
