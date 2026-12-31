@@ -68,6 +68,11 @@ it.each([
     'lists~ copies+ copies~>> / 213:lists~ copies+ copies~>>',
     '1111 set 1311 - - rm - -',
   ],
+  [
+    'one step takes the place of another and a page with it, and both go back',
+    '- finds finds+~ / copies~ - finds+~',
+    '3333 set+3313 set+3323 - rm -',
+  ],
 ])(
   'no file is gone or old as %s',
   async (_name, kinds, acts) => {

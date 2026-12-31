@@ -153,6 +153,7 @@ import {
   sourcesThere,
   sharedOnce,
   madeAsNow,
+  madeByGone,
   ranBeside,
   mayMakeSince,
   mayHaveMoved,
@@ -3530,9 +3531,15 @@ export class OutputGuard {
     )
     if (later.length + owing.length === 0) return
     const steps = [node, ...sharers(args)]
+    const away = later.flatMap((w) =>
+      madeByGone(run, w, steps, entriesHold(args, w, false), run.laterWriters!.configured),
+    )
     const moved = new Map([
       ...later.flatMap((w) => onlyMadeBy(run, w, node, steps).map((f) => [f, w.id] as const)),
       ...owing.flatMap((w) => onlyMadeBy(run, w, node, steps, true).map((f) => [f, w.id] as const)),
+      // One of a step that is gone, which `w` made before it: cleared as `w` starts, after this
+      // one found it up to date, nobody would make it.
+      ...away,
     ])
     const owes = new Set(owing.map(({ id }) => id))
     if (moved.size === 0) return
@@ -3573,7 +3580,10 @@ export class OutputGuard {
       ),
     )
     // An uncached one's record may lie beside the folder: told, it starts clean.
-    const told = new Set(owing.filter((w) => w.config.cache !== true).map(({ id }) => id))
+    const told = new Set([
+      ...owing.filter((w) => w.config.cache !== true).map(({ id }) => id),
+      ...away.map(([, id]) => id),
+    ])
     const goes = (root: string, files: readonly string[], git: (f: string) => boolean): string[] =>
       files
         .filter((f) => moved.has(f) && !part.has(moved.get(f)!) && !own(f) && !git(f))

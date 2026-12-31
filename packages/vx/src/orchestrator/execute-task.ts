@@ -252,6 +252,8 @@ export interface RunContext {
     node: (id: string) => TaskNode | undefined
     /** `node`, or one this run leaves out that writes where a task of it does. */
     anywhere: (id: string) => TaskNode | undefined
+    /** Whether the run or a config of the workspace has it. */
+    configured: (id: string) => boolean
   }
   /** `vx watch` alone: each task's last result an unchanged key keeps (watch-kept.ts). */
   kept?: ReadonlyMap<string, TaskOutcome>

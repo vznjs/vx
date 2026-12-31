@@ -3589,7 +3589,9 @@ function overlappingOf(
     ),
   )
   const run = { workspaceRoot: root, gitFilesCache }
-  followNames(run, shared, (id) => nodes.has(id) || keyOnly.has(id) || configured?.(id) === true)
+  const inConfig = (id: string): boolean =>
+    nodes.has(id) || keyOnly.has(id) || configured?.(id) === true
+  followNames(run, shared, inConfig)
   followRenames(root, new Map([...adders].filter(([id]) => nodes.has(id))), adderOf)
   settleAlone(run, shared.values())
   // Only a miss asks.
@@ -3608,6 +3610,7 @@ function overlappingOf(
       under: (id) => tasksUnder(nodes, id),
       node: (id) => nodes.get(id) ?? keyOnly.get(id),
       anywhere: (id) => nodes.get(id) ?? keyOnly.get(id) ?? writers().get(id),
+      configured: inConfig,
     },
   }
 }

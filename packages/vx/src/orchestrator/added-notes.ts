@@ -1506,6 +1506,36 @@ export function onlyMadeBy(
 }
 
 /**
+ * The pages of a step out of the config that `node` last ran beside: all of them, where `node` once
+ * made one of them (`held`), and no step of the folder names any.
+ */
+export function madeByGone(
+  run: Noted,
+  node: TaskNode,
+  steps: readonly TaskNode[],
+  held: (abs: string) => boolean,
+  inConfig: (id: string) => boolean,
+): [file: string, id: string][] {
+  const root = run.workspaceRoot
+  const beside = Object.keys(readWorks(root, node.id)?.[0].beside ?? {})
+  const away = beside.filter((id) => !steps.some((t) => t.id === id) && !inConfig(id))
+  if (away.length === 0) return []
+  const theirs = new Set(
+    steps.flatMap((t) => [
+      ...(readWorks(root, t.id)?.[0].made.flatMap((row) => row.files) ?? []),
+      ...[...tookAs(root, t.id).keys()].map((f) => path.relative(root, f)),
+    ]),
+  )
+  return away.flatMap((id) => {
+    const its = readWorks(root, id)?.[0].made.flatMap((row) => row.files) ?? []
+    const files = its.map((r) => path.join(root, r))
+    return files.some(held) && !its.some((r) => theirs.has(r))
+      ? files.map((f): [string, string] => [f, id])
+      : []
+  })
+}
+
+/**
  * Which pages `node` wrote only while it did other work than now, and `to` since: the making moved
  * to that one, though an entry of `node` names them still.
  */
