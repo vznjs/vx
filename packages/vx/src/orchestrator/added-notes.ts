@@ -1087,15 +1087,21 @@ const told = (work: string | undefined): string | undefined => work?.split('.', 
 type Noted = { readonly workspaceRoot: string; readonly gitFilesCache?: GitFilesCache }
 
 /**
- * Whether one of `pages` is called after a file: made of it. Not of a script that names the
- * folder of that page: an edit there may be other work.
+ * Whether one of `pages` is called after a file: made of it. Not of a script that names that page
+ * or its folder, from its project or the workspace: an edit there may be other work.
  */
-function sourceOf(pages: readonly string[], projectDir: string): (file: string) => boolean {
+function sourceOf(
+  pages: readonly string[],
+  root: string,
+  projectDir: string,
+): (file: string) => boolean {
   const folders = new Map<string, Set<string>>()
   for (const page of pages) {
     const name = stem(page)
     const of = folders.get(name) ?? new Set()
-    folders.set(name, of.add(`${path.relative(projectDir, path.dirname(page))}/`))
+    const rel = path.relative(page.startsWith(projectDir + path.sep) ? projectDir : root, page)
+    const folder = path.dirname(rel)
+    folders.set(name, of.add(folder === '.' ? rel : `${folder}/`))
   }
   return (file) => {
     const of = folders.get(stem(file))
@@ -1158,7 +1164,7 @@ export function noteWork(
     .filter((f) => !before.has(f))
   const sources = [
     ...before,
-    ...(named.length === 0 ? [] : named.filter(sourceOf(pages, node.projectDir))),
+    ...(named.length === 0 ? [] : named.filter(sourceOf(pages, root, node.projectDir))),
   ]
   const but = new Set(sources)
   const now: Work = Object.fromEntries(steps.map((t) => [t.id, doneBy(run, t, but)]))
