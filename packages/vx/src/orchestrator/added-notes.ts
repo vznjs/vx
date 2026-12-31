@@ -1507,6 +1507,21 @@ export function madeUnder(run: Noted, node: TaskNode): (abs: string) => boolean 
   return (abs) => files.has(abs)
 }
 
+/** Which pages a step made while it and each other one that fills the folder did what they do now. */
+export function madeAsNow(
+  run: Noted,
+  node: TaskNode,
+  others: readonly TaskNode[],
+): (abs: string) => boolean {
+  const was = readWorks(run.workspaceRoot, node.id)?.[0]
+  if (was === undefined) return NO_PAGE
+  const but = new Set(was.sources)
+  const now: Work = Object.fromEntries([node, ...others].map((t) => [t.id, doneBy(run, t, but)]))
+  const rows = was.made.filter((row) => !row.found && !row.marks && Bun.deepEquals(row.work, now))
+  const files = new Set(rows.flatMap((row) => row.files))
+  return (abs) => files.has(path.relative(run.workspaceRoot, abs))
+}
+
 /**
  * Whether a banner step ran under a new work of its own before `node`'s work changed: of a page it
  * marked then it may be the maker by now (a script saved before the lock), its record tells.

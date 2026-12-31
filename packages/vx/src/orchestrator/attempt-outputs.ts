@@ -152,6 +152,7 @@ import {
   lastSources,
   sourcesThere,
   sharedOnce,
+  madeAsNow,
   mayMakeSince,
   mayHaveMoved,
   NO_PAGE,
@@ -1772,6 +1773,17 @@ export class OutputGuard {
     const { run, node } = this.args
     if (run.overlapping?.has(node.id) !== true) return undefined
     return (this.wroteOverBefore ??= { is: writesOver(run.workspaceRoot, node.id) }).is
+  }
+
+  /** What a later step wrote by its note, uncached and with a clean start perhaps, but as a banner. */
+  private madeByLater(): (abs: string) => boolean {
+    const { run, node } = this.args
+    const whose = this.madeBy()
+    const makers = (run.overlapping?.get(node.id) ?? []).map((a) => {
+      const [wrote, marked] = [wroteLast(run, a), markedBy(run, a)]
+      return (f: string): boolean => wrote(f) === true && !marked(f)
+    })
+    return (f) => makers.some((made) => made(f)) && whose(f) === 'other'
   }
 
   /** Files of another machine that came after the command: the note is taken once they are here. */
@@ -3820,8 +3832,9 @@ export class OutputGuard {
     let taken = await this.madeOnce()
     // Its own go where it is cached and makes them of its sources: its entry lacks each a later step
     // took, so it makes all again. Not what it made of pages it took itself.
-    const own = node.config.cache === true ? await renamedBy(args, node, true) : undefined
-    const makes = own === undefined ? NO_PAGE : await makesStill(args, node)
+    const own =
+      node.config.cache === true || !keepOutputs ? await renamedBy(args, node, true) : undefined
+    const makes = node.config.cache === true ? await makesStill(args, node) : NO_PAGE
     let compiles = false
     const renamed = (f: string): boolean =>
       taken(f) && !(compiles && own?.(f) !== true && ownLast(f))
@@ -3850,9 +3863,11 @@ export class OutputGuard {
     const made = this.owesClean ? lastMade(run.workspaceRoot, node.id)?.made : undefined
     // One that was the first step of the folder till now noted them by its work alone.
     const whose = this.owesClean ? madeBy(args) : undefined
+    // With only the order of the steps changed, its note tells.
+    const asNow = once(madeAsNow(run, node, sharers(args)))
     let added = mayGo
       ? addedLast(args)
-      : (f: string) => made?.has(f) === true || whose?.(f) === 'own'
+      : (f: string) => made?.has(f) === true || whose?.(f) === 'own' || asNow(f)
     // A task above that kept it without writing it cannot tell either.
     const doubted = (node.addsToOutputsOf ?? []).flatMap((id) => {
       const up = run.laterWriters?.node(id)
@@ -3907,6 +3922,7 @@ export class OutputGuard {
     // Nobody knows who made it: gone, it may be lost, and with it kept no entry is made.
     const anyones = (f: string): boolean =>
       whose?.(f) !== 'own' &&
+      !asNow(f) &&
       // One a step behind wrote again as well is as unsure.
       (unsure?.(f) === true || below.some((left) => left(f))) &&
       (mine(f) || named(f) || noted.has(f)) &&
@@ -3937,6 +3953,8 @@ export class OutputGuard {
     compiles =
       fresh ||
       (!keepOutputs && this.lacks.length > 0) ||
+      // The first step till now, with only the order changed: all it made goes.
+      (!keepOutputs && all.some((f) => asNow(f) && !noted.has(f) && ownLast(f))) ||
       all.some((f) => makes(f) && own?.(f) !== true && ownLast(f))
     const whole = !this.owesClean && !additionsTaken(args)
     if (keepOutputs && whole && all.some((f) => unsure?.(f) === true && !mine(f) && !told(f)))
@@ -3953,7 +3971,7 @@ export class OutputGuard {
     if (!mayGo && additionsTaken(args) && was === undefined) {
       const exact = addedLast(args)
       const asNoted = [...noted.keys()].every((f) => exact(f) || heldStat(f) === undefined)
-      if (asNoted && allNamed(run.workspaceRoot, node.id)) added = exact
+      if (asNoted && allNamed(run.workspaceRoot, node.id)) added = (f) => exact(f) || asNow(f)
     }
     const nameless = (f: string): boolean =>
       !upstreams(f) && !mine(f) && !named(f) && !added(f) && !told(f)
@@ -4167,13 +4185,8 @@ export class OutputGuard {
       const lay = (f: string): boolean =>
         (this.foundAt?.get(f) ?? this.spared.get(f)) === heldStat(f)?.ctimeMs
       const given = (f: string): boolean => gave(f) && lay(f)
-      // One that a later step wrote by its note, uncached and with a clean start perhaps.
-      const makers = (this.args.run.overlapping?.get(this.args.node.id) ?? []).map((a) => {
-        const [wrote, marked] = [wroteLast(this.args.run, a), markedBy(this.args.run, a)]
-        return (f: string): boolean => wrote(f) === true && !marked(f)
-      })
-      const byLater = (f: string): boolean =>
-        lay(f) && whose(f) === 'other' && makers.some((made) => made(f))
+      const made = this.madeByLater()
+      const byLater = (f: string): boolean => lay(f) && made(f)
       const added = (f: string): boolean =>
         whose(f) !== 'own' &&
         (given(f) || (!ours(f) && (theirs(f) || found(f) || beside(f) || byLater(f))))
@@ -4207,13 +4220,15 @@ export class OutputGuard {
     if (this.spared.size > 0) {
       const whose = this.madeBy()
       // Nor one a later step makes, that lay here before this command and does still.
-      const given = this.given()
+      const [given, byLater] = [this.given(), this.madeByLater()]
       const lay = (f: string): number | undefined =>
         this.spared.get(f) ??
         this.foundAt?.get(f) ??
         (this.stampedBefore?.get(f) ?? this.wsStampedBefore?.get(f))?.ctimeMs
       const spared = (f: string): boolean =>
-        (this.spared.has(f) || given(f)) && lay(f) === heldStat(f)?.ctimeMs && whose(f) !== 'own'
+        (this.spared.has(f) || given(f) || byLater(f)) &&
+        lay(f) === heldStat(f)?.ctimeMs &&
+        whose(f) !== 'own'
       // Set for the side that holds one alone: the save checks the other as a whole.
       const [files, wsFiles] = [await this.outputsNow(), await this.wsOutputsNow()]
       const nobodys = [...files, ...wsFiles].find((f) => spared(f) && whose(f) === 'none')

@@ -61,6 +61,16 @@ it.each([
     'lists+~ copies copies / 213:lists+~ copies copies',
     '3333 3133 set - rm - -',
   ],
+  [
+    'the first two change places before one that gives pages another name',
+    'records~ copies+ copies+~>> / 213:records~ copies+ copies+~>>',
+    '1111 set - rm - -',
+  ],
+  [
+    'they do so with an edit, the first cached',
+    'finds+ lists copies+~>> / 213:finds+ lists copies+~>>',
+    '2222 b+set - - rm - -',
+  ],
 ])(
   'no file is gone as %s',
   async (_name, kinds, acts) => {
