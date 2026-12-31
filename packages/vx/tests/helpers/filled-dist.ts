@@ -7,12 +7,13 @@ import { app, holds, root } from './kept-shared-dist.js'
 import { lib, step } from './recorded-steps.js'
 import { runsOnWorker } from './runs-elsewhere.js'
 
-/** Steps that fill `dist`, and which makes a, b, c and d: `+` cached, `~` starts clean, `=` names each file, `#` has its command in a script, `*` reads that script but runs its command, `!` marks every page after, `>` takes b away, `>>` a too, `<` gives a and b another name for a later `>>`, `^` its record is no dotfile, `%` its own page has the name of its script, `dates` goes by the date, `lists` by one record of all its files. */
+/** Steps that fill `dist`, and which makes a, b, c and d: `+` cached, `~` starts clean, `=` names each file, `#` has its command in a script, `*` reads that script but runs its command, `-` alone is out of the config, `!` marks every page after, `>` takes b away, `>>` a too, `<` gives a and b another name for a later `>>`, `^` its record is no dotfile, `%` its own page has the name of its script, `dates` goes by the date, `lists` by one record of all its files. */
 function filled(kinds: string, who: string, scripts = new Map<string, string>()): string {
   const pages = ['a', 'b', 'c', 'd']
-  return kinds
-    .split(' ')
+  const steps = kinds.split(' ')
+  return steps
     .map((kind, i) => {
+      if (kind === '-') return ''
       const [is, z, rec] = [
         (k: string) => kind.startsWith(k),
         `dist/${kind.includes('%') ? `s${i + 1}.txt` : `z${i}`}`,
@@ -59,7 +60,8 @@ function filled(kinds: string, who: string, scripts = new Map<string, string>())
           ? ['[ ! -e dist/a ] || { cat dist/a > dist/tooka; rm dist/a; }']
           : []),
       ].join('; ')
-      const after = i === 0 ? '' : `dependsOn: ['s${i}'], `
+      const above = steps.findLastIndex((k, n) => n < i && k !== '-')
+      const after = above === -1 ? '' : `dependsOn: ['s${above + 1}'], `
       const script = `s${i + 1}.sh`
       if (/[#*]/.test(kind)) scripts.set(script, command)
       const [runs, reads] = scripts.has(script)
@@ -72,13 +74,15 @@ function filled(kinds: string, who: string, scripts = new Map<string, string>())
       const named = kind.includes('=') ? task.replace("'dist/**'", names.join(', ')) : task
       return kind.includes('~') ? named.replace(', clean: false', '') : named
     })
+    .filter((task) => task !== '')
     .join(', ')
 }
 
-/** Builds after each word of `acts`: a move (who makes each page, 0 for none), the same `unlocked` (saved in scripts alone), an edit of a page, `rm`, `wait` (a build at once lays a hit again), `set` (the steps are those after ` / ` from here on). Each page is as its source. */
+/** Builds after each word of `acts`: a move (who makes each page, 0 for none), the same `unlocked` (saved in scripts alone), an edit of a page, `rm`, `wait` (a build at once lays a hit again), `set` (the steps are those after the next ` / ` from here on, the first ones after the last). Each page is as its source, and with ` / ` each step's own page lies there too. */
 export async function buildsAfterMoves(steps: string, acts: string): Promise<void> {
-  const [kinds = '', then = kinds] = steps.split(' / ')
-  let [now, whose] = [kinds, '']
+  const all = steps.split(' / ')
+  const kinds = all[0]!
+  let [now, whose, sets] = [kinds, '', 0]
   const made = acts
     .split(' ')[0]!
     .split('')
@@ -99,7 +103,8 @@ export async function buildsAfterMoves(steps: string, acts: string): Promise<voi
       else if (n === 0) {
         await start(filled(now, (whose = act), scripts))
         for (const f of ['a', 'b', 'c', 'd']) await lib(f, f)
-      } else if (act === 'set') await change(filled((now = then), whose, scripts))
+      } else if (act === 'set')
+        await change(filled((now = all[++sets % all.length]!), whose, scripts))
       else if (act !== '-' && act !== 'saved') await change(filled(now, (whose = act), scripts))
     }
     for (const [name, its] of scripts) await writeFile(path.join(app, name), its)
@@ -109,5 +114,8 @@ export async function buildsAfterMoves(steps: string, acts: string): Promise<voi
       pages.map((f) => holds(taken.includes(f) ? `took${f}` : f)?.split('\n')[0]),
       `${n} ${words}`,
     ).toEqual(pages.map((f) => text[f]!))
+    if (all.length > 1)
+      for (const [i, kind] of now.split(' ').entries())
+        if (kind !== '-') expect(holds(`z${i}`), `${n} ${words}: z${i}`).toBeDefined()
   }
 }

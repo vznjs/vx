@@ -179,6 +179,7 @@ import {
   type Unknown,
   tookAs,
   wroteLast,
+  wasAway,
 } from './added-notes.js'
 import { FoundOutputs, renamed } from './found-outputs.js'
 import {
@@ -605,7 +606,9 @@ export class OutputGuard {
         !leftHalfWay(args) &&
         !this.owesClean &&
         !(
-          (this.fileGone() || this.lacksTaken()) &&
+          (this.fileGone() ||
+            this.lacksTaken() ||
+            wasAway(args.run, node, args.run.overlapping?.get(node.id) ?? [])) &&
           !((await this.strayRecord(held)) && (await this.recordStays()))
         ) &&
         // All there is since `rm -rf dist` a failed build made: its record may name pages it never wrote.
@@ -3359,10 +3362,21 @@ export class OutputGuard {
           ? []
           : [steps.map((a) => gaveAway(run, a, up, true))]
       })).some((to) => to.length > 0 && to.every((gave) => gave(f)))
+    // One that an uncached step above made, a banner's mark or not: that one's record stays.
+    const ownAbove = (added === undefined ? [] : (node.addsToOutputsOf ?? [])).flatMap((id) => {
+      const up = run.laterWriters?.node(id)
+      return up === undefined || up.config.cache === true || !keepsOutputs(up, run.cleanOutputs)
+        ? []
+        : [wroteLast(run, up, true)]
+    })
     // One a step above may make by now, whose tool found it up to date, would be lost.
     const moved = added === undefined ? (): boolean => false : await mayBeMovedUp(args)
     const mayGo = (f: string): boolean =>
-      once?.(f) !== true && writtenIn(run, f) === undefined && !above(f) && !moved(f)
+      once?.(f) !== true &&
+      writtenIn(run, f) === undefined &&
+      !above(f) &&
+      !moved(f) &&
+      !(ownAbove.some((made) => made(f) === true) && !ownNow(f))
     // With one it wrote itself go all it wrote: a record left would call that one done.
     const by = added === undefined ? undefined : madeBy(args)
     // One a banner marked since is its own by its note.
