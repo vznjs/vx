@@ -47,6 +47,11 @@ it.each([
     '1322 1312 1322+c 1312 1322 - - rm',
   ],
   [
+    'goes there and back twice before an uncached step (its text)',
+    'copies+# lists^ copies',
+    '1322 1312 1322+c 1312 1322 - - rm',
+  ],
+  [
     'goes there and back twice, edited in between, and one more',
     'lists^+# lists^# finds+#',
     '1322 1312 1322+c 1321 1322 - - rm',

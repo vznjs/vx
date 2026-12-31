@@ -4020,6 +4020,12 @@ export class OutputGuard {
       const [files, wsFiles] = [await this.outputsNow(), await this.wsOutputsNow()]
       const nobodys = [...files, ...wsFiles].find((f) => spared(f) && whose(f) === 'none')
       if (nobodys !== undefined) return this.unsaved(this.foundUnsure(nobodys))
+      const { beside } = this.ofOtherWork
+      const old = await olderThanSource(
+        this.args,
+        beside.filter((f) => !spared(f)),
+      )
+      if (old !== undefined) return this.unsaved(this.madeLaterPerhaps(old))
       if (files.some(spared)) {
         mine.ownOutputFiles = files.filter((f) => !spared(f))
         mine.ownOutputDirs = (await resolveOutputTree(this.cleanArgs)).emptyDirs
