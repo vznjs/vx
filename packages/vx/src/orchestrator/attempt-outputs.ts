@@ -1518,7 +1518,10 @@ export class OutputGuard {
       const now = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
       const pre = preRunOf(this.args, node.id)
       // One a later step took is this one's work still: an entry that lacks it is not whole.
-      const lost = this.lacks.filter((f) => heldStat(f) === undefined)
+      // One that keeps its files clears all of them for that (`clearEarlierRun`).
+      const lost = this.policy.keepOutputs
+        ? []
+        : this.lacks.filter((f) => heldStat(f) === undefined)
       const its = (f: string): boolean =>
         !lost.includes(f) && (pre === undefined ? wrote(f) : !liesAs(f, pre.get(f), this.look))
       this.ofOtherWork = noteWork(
