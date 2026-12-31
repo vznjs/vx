@@ -2,6 +2,7 @@
 // before it: a run that saved no entry has no other list of them.
 
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -685,14 +686,15 @@ export function followRenames<T extends Adder>(
   }
 }
 
-function moveNotes(root: string, from: string, to: string): void {
+/** `keep`: that one's stay too. */
+function moveNotes(root: string, from: string, to: string, keep = false): void {
   const [was, now] = [noteOf(root, from), noteOf(root, to)]
   try {
     for (const f of readdirSync(path.dirname(was)))
       if (path.parse(f).name === path.basename(was)) {
         const to = `${now}${path.extname(f)}`
         listNote(to)
-        renameSync(path.join(path.dirname(was), f), to)
+        ;(keep ? copyFileSync : renameSync)(path.join(path.dirname(was), f), to)
       }
   } catch {
     // A tree vx cannot write: as `writeNote`.
@@ -1398,7 +1400,8 @@ export function followNames(
     const alone = gone.filter((a) => splitTaskId(a.id)[0] === splitTaskId(id)[0]).length === 1
     const now = its[i] ?? (alone && more.length === 0 && mixed(id, was) ? only : undefined)
     if (now === undefined) continue
-    moveNotes(root, id, now.id)
+    // One that did other work may be another step: the one gone keeps its notes, and may come back.
+    moveNotes(root, id, now.id, now !== its[i])
     for (const step of steps.keys())
       for (const of of [workOf, aloneWorkOf, betweenOf, besideOf, addersOf]) {
         const text = readAlone(of(root, step))

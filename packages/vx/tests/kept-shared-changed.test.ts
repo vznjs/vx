@@ -44,6 +44,11 @@ it.each([
     '1332 - 2332+set set - - rm - -',
   ],
   [
+    'another step takes the place of the first, which comes back',
+    'copies+ - copies+>> / - lists copies+>> / copies+ lists copies+>>',
+    '1113 2223+set set - - rm - -',
+  ],
+  [
     'the last step gets a new name as a file goes to it, and one goes away then',
     'copies+ lists copies>> / copies+ lists copies>>&',
     '2222 2232+set - 2132 - - rm - -',
