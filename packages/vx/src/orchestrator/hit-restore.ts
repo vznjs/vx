@@ -104,8 +104,10 @@ import {
   movedBy,
   notePages,
   lastSources,
+  sharedOnce,
   lastThere,
   noteCompiles,
+  dropSources,
   noteSources,
   noteStampedKey,
   noteThere,
@@ -1108,11 +1110,22 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
   if (!skipRestore && anyOutputs) dropMade(args)
   if (addedGlobs.length > 0) noteShort(args, [])
   if (!skipRestore && anyOutputs) noteRan(args, hash, false)
+  if (!skipRestore && additive && !taskPolicy(args).keepOutputs)
+    await noteSourcesOf(args, undefined, true)
   const laidFiles = (): string[] => filesOf(args, node, hit.outputRows ?? [])
-  if (!skipRestore && anyOutputs && sharers(args).length > 0) {
+  if (!skipRestore && anyOutputs && (sharers(args).length > 0 || sharedOnce(args.run, node.id))) {
     // A page of its entry that a later step makes since is no work of this one's.
     const gave = (args.run.overlapping?.get(node.id) ?? []).map((a) => gaveAway(args.run, node, a))
-    noteWork(args.run, node, sharers(args), laidFiles(), (f) => !gave.some((to) => to(f)))
+    noteWork(
+      args.run,
+      node,
+      sharers(args),
+      laidFiles(),
+      (f) => !gave.some((to) => to(f)),
+      undefined,
+      true,
+      args.run.overlapping?.get(node.id),
+    )
   }
   if (!skipRestore && anyOutputs && taskPolicy(args).keepOutputs) {
     const laid = laidFiles()
@@ -2262,13 +2275,26 @@ export function wroteInto(
 }
 
 /** After a keeper's command over `files`, where later steps add to its outputs (`takesFromAbove`). */
-export function noteSourcesOf(args: ExecuteArgs, files: readonly string[]): void {
+export async function noteSourcesOf(
+  args: ExecuteArgs,
+  files: readonly string[] | undefined,
+  /** Here, and with success. */
+  passed: boolean,
+): Promise<void> {
   const { node, run } = args
   // A cached last one may rename pages: its sources tell those of a deleted one (`clearEarlierRun`).
   const beside = [...(run.overlapping?.get(node.id) ?? []), ...(node.addsToOutputsOf ?? [])]
   if (node.config.cache === true ? beside.length === 0 : !run.overlapping?.get(node.id)?.length)
     return
-  if (!keepsOutputs(node, run.cleanOutputs)) return
+  if (!keepsOutputs(node, run.cleanOutputs)) {
+    if (!node.addsToOutputsOf?.length) return
+    // What a failed one left may be half made: none of it is known to be right.
+    const all = passed ? await sourcesWithAbove(args) : undefined
+    if (all === undefined) dropSources(run.workspaceRoot, node.id)
+    else noteSources(run.workspaceRoot, node.id, all, () => [], false)
+    return
+  }
+  if (files === undefined) return
   noteSources(run.workspaceRoot, node.id, files, () => {
     const pre = preRunOf(args, node.id)
     return [...(lastMade(run.workspaceRoot, node.id)?.made ?? [])].filter((f) => {
@@ -2609,6 +2635,8 @@ export function madeBy(
       before: wroteAfter(run, node, t),
       moved: mayHaveMoved(run, t, node),
       told: mayHaveMoved(run, t, node, 'one'),
+      only: markedBy(run, t),
+      since: mayHaveMoved(run, node, t),
     })),
   })
   let older: boolean | undefined
@@ -2631,7 +2659,8 @@ export function madeBy(
     const marked = alone.length === 0 && !wrote.some((t) => t.above)
     const from = marked && others.some((t) => !t.marks(abs) && mayMove(t))
     // Nor of theirs is one this task made under other work, while they did the same as now.
-    const its = marked && own(abs) === true && !others.some(mayMove)
+    const made = wrote.some((t) => !t.only(abs) && t.since(abs))
+    const its = marked && own(abs) === true && !made && !others.some(mayMove)
     if (makers.length > 0 && !from && !its) return makers.some(mayMove) ? 'none' : 'other'
     if (own(abs) === true) return 'own'
     if (!others.some((t) => t.wrote(abs) === undefined)) return 'none'
@@ -3784,6 +3813,19 @@ export async function olderThanSource(
     const made = heldStat(page)?.mtimeMs ?? Infinity
     return files?.some((f) => stemOf(f) === stemOf(page) && (heldStat(f)?.mtimeMs ?? 0) > made)
   })
+}
+
+/** The files a task and those above it read, workspace-relative. Undefined: one names no inputs. */
+export async function sourcesWithAbove(args: ExecuteArgs): Promise<string[] | undefined> {
+  const { node, run } = args
+  const files = new Set<string>()
+  for (const id of [node.id, ...(node.addsToOutputsOf ?? [])]) {
+    const t = id === node.id ? node : run.laterWriters?.node(id)
+    const its = t && (await inputsOf(args, t))
+    if (its === undefined) return undefined
+    for (const f of its) files.add(relPosix(run.workspaceRoot, f))
+  }
+  return [...files]
 }
 
 async function sourcesOf(

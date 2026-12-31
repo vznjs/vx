@@ -893,23 +893,40 @@ export function lastSources(root: string, taskId: string): ReadonlySet<string> {
   return new Set(readSources(root, taskId)?.names)
 }
 
+/** Whether each file it read in its last run, by its note, is there still: no page is of a source that is gone. */
+export function sourcesThere(root: string, taskId: string, files: readonly string[]): boolean {
+  const was = readSources(root, taskId)?.files
+  if (was === undefined) return false
+  const now = new Set(files.map(nameHash))
+  return was.every((f) => now.has(f))
+}
+
+export const dropSources = (root: string, taskId: string): void => dropNote(sourcesOf(root, taskId))
+
+const nameHash = (file: string): string => Bun.hash(file).toString(36)
+
 /** After a run of one over `files`; `rested`: the pages its command left as they lay. */
 export function noteSources(
   root: string,
   taskId: string,
   files: readonly string[],
   rested: () => readonly string[],
+  /** Not one that starts clean: a page not named after a source may be of one that is gone. */
+  named = true,
 ): void {
   const was = readSources(root, taskId)
-  const now = new Set(files.map((f) => Bun.hash(f).toString(36)))
+  const now = new Set(files.map(nameHash))
   const gone = was?.files.some((f) => !now.has(f)) === true
   const lie = gone || (was !== undefined && was.old.length > 0) ? rested() : []
   const rels = lie.map((f) => path.relative(root, f))
   const before = new Set(was?.old)
   const old = gone ? rels : rels.filter((r) => before.has(r))
-  const known = was?.names !== undefined && was.files.length === now.size
+  const names = named ? [...new Set(files.map((f) => path.basename(f).split('.')[0]!))] : []
+  const known =
+    was?.names !== undefined &&
+    was.files.length === now.size &&
+    was.names.length > 0 === names.length > 0
   if (!gone && known && old.length === was.old.length) return
-  const names = [...new Set(files.map((f) => path.basename(f).split('.')[0]!))]
   writeNote(sourcesOf(root, taskId), [JSON.stringify({ files: [...now], names, old })])
 }
 
@@ -940,14 +957,26 @@ interface Works {
   readonly beside?: Work | undefined
   /** Each work of its own it ran, the first one first. */
   readonly did?: readonly string[] | undefined
+  /** It last ran as the first step of the folder. */
+  readonly first?: true
 }
 
 /** So many works a note keeps in `did`: a page left alone for more changes is rare. */
 const WORKS_KEPT = 50
 
-function readWorks(root: string, taskId: string): readonly [Works, string] | undefined {
+/** What it wrote as the only one of its folder in the config (`settleAlone`). */
+const aloneWorkOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.lone`
+
+/** As that, where it is back to what it did beside others: whose those pages are is in doubt. */
+const betweenOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.between`
+
+function readWorks(
+  root: string,
+  taskId: string,
+  file = workOf(root, taskId),
+): readonly [Works, string] | undefined {
   try {
-    const text = noteText(workOf(root, taskId))
+    const text = noteText(file)
     return [JSON.parse(text) as Works, text]
   } catch {
     return undefined
@@ -1084,7 +1113,7 @@ const doneBy = (run: Noted, node: TaskNode, sources: ReadonlySet<string>): strin
 /** `doneBy` as far as the command tells. */
 const told = (work: string | undefined): string | undefined => work?.split('.', 1)[0]
 
-type Noted = { readonly workspaceRoot: string; readonly gitFilesCache?: GitFilesCache }
+type Noted = { readonly workspaceRoot: string; readonly gitFilesCache?: GitFilesCache | undefined }
 
 /**
  * Whether one of `pages` is called after a file: made of it. Not of a script that names that page
@@ -1156,7 +1185,9 @@ export function noteWork(
   // A task before it may have written its script since a step above asked.
   scripts.get(run)?.delete(node.id)
   configs.get(run)?.delete(node.id)
-  const [was, text] = readWorks(root, node.id) ?? []
+  const file = others.length === 0 ? aloneWorkOf(root, node.id) : workOf(root, node.id)
+  const lone = others.length === 0 ? readWorks(root, node.id, file) : undefined
+  const [was, text] = lone ?? readWorks(root, node.id) ?? []
   const steps = [node, ...others]
   const before = new Set(was?.sources)
   const named = steps
@@ -1212,8 +1243,11 @@ export function noteWork(
         if (begins) began = over
       }
       written.set(f, node.id)
-      // One it marked by this work before is no more its own.
-      const marks = into ? began !== over : under.get(rel) === marked
+      // One it marked by this work before is no more its own, whatever the others do now.
+      const row = under.get(rel)
+      const marks = into
+        ? began !== over
+        : row?.marks === true && row.work[node.id] === now[node.id]
       ;(marks ? marked : own).files.push(rel)
     } else if (written.has(f)) continue
     // One no run of it noted, that its outputs name one by one: it found that up to date.
@@ -1248,8 +1282,9 @@ export function noteWork(
     began,
     beside,
     did: did.slice(-WORKS_KEPT),
+    ...(later.length > 0 && later.length === others.length && { first: true }),
   })
-  if (note !== text) writeNote(workOf(root, node.id), [note])
+  if (note !== text) writeNote(file, [note])
   // Till another step has run beside this work, it may be to make those this one left alone.
   const old = rows.filter((row) => row.work[node.id] !== now[node.id])
   if (old.length === 0) return NONE_OLD
@@ -1269,6 +1304,37 @@ export function noteWork(
     beside: others.some((to) => to.config.cache !== true && untold(to)) ? pagesOf(old) : [],
     later: since(cached.filter((to) => !marks(to))),
     marked: since(cached.filter(marks)),
+  }
+}
+
+/** Whether it filled a folder with others till now: alone there, it may make what they did. */
+export const sharedOnce = (run: Noted, taskId: string): boolean =>
+  anyNote(run, run.workspaceRoot, '.work') && hasNote(workOf(run.workspaceRoot, taskId))
+
+const sameWork = (run: Noted, node: TaskNode, was: Works): boolean =>
+  was.beside?.[node.id] === doneBy(run, node, new Set(was.sources))
+
+/**
+ * Before a run of steps that fill a folder together: what one of them wrote while alone there
+ * counts. Not where it is back to what it did beside them: whose the pages are is in doubt then.
+ */
+export function settleAlone(run: Noted, steps: Iterable<TaskNode>): void {
+  const root = run.workspaceRoot
+  const [lone, between] = [anyNote(run, root, '.lone'), anyNote(run, root, '.between')]
+  if (!lone && !between) return
+  for (const node of steps) {
+    const doubt = between ? readWorks(root, node.id, betweenOf(root, node.id))?.[0] : undefined
+    // Till all of them are gone.
+    if (doubt?.made.some((row) => row.files.some((f) => existsSync(path.join(root, f)))) === false)
+      dropNote(betweenOf(root, node.id))
+    const file = aloneWorkOf(root, node.id)
+    const its = lone ? readWorks(root, node.id, file) : undefined
+    if (its === undefined) continue
+    const before = readWorks(root, node.id)?.[0]
+    const back = before?.did?.includes(doneBy(run, node, new Set(before.sources))) === true
+    const counts = !back || sameWork(run, node, its[0])
+    writeNote((counts ? workOf : betweenOf)(root, node.id), [its[1]])
+    dropNote(file)
   }
 }
 
@@ -1374,15 +1440,15 @@ export function gaveAway(
   const mine = readWorks(root, node.id)?.[0]
   const theirs = readWorks(root, to.id)?.[0]
   if (mine === undefined || theirs === undefined) return () => false
-  // One that writes into the pages of others (a banner) makes none of them.
-  if (stays === false && theirs.over === doneBy(run, to, new Set(theirs.sources)))
-    return () => false
+  // One that writes into the pages of others (a banner) makes none of those it marked.
+  const marks = stays === false && theirs.over === doneBy(run, to, new Set(theirs.sources))
+  if (marks && theirs.began === theirs.over) return () => false
   // Whichever work it did then: a script may change again before the lock follows.
   const both = stays === 'both' && theirs.began !== undefined
   const now = doneBy(run, node, new Set(mine.sources))
-  const under = (was: Works): Map<string, string | undefined> =>
-    new Map(was.made.flatMap((row) => row.files.map((r) => [r, row.work[node.id]] as const)))
-  const [then, since] = [under(mine), under(theirs)]
+  const under = (made: Works['made']): Map<string, string | undefined> =>
+    new Map(made.flatMap((row) => row.files.map((r) => [r, row.work[node.id]] as const)))
+  const [then, since] = [under(mine.made), under(theirs.made.filter((r) => !marks || !r.marks))]
   const did = mine.did ?? []
   // That one last ran with `node` out of the config: what it wrote then it wrote since.
   const meanwhile = new Set(
@@ -1450,6 +1516,31 @@ export function madeUnder(run: Noted, node: TaskNode): (abs: string) => boolean 
       .flatMap((row) => row.files.map((r) => path.join(run.workspaceRoot, r))),
   )
   return (abs) => files.has(abs)
+}
+
+/**
+ * Which pages a step made as the first one of its folder, while it and each other one there did
+ * what they do now: only their order changed.
+ */
+export function madeAsNow(
+  run: Noted,
+  node: TaskNode,
+  others: readonly TaskNode[],
+): (abs: string) => boolean {
+  const root = run.workspaceRoot
+  const was = readWorks(root, node.id)?.[0]
+  // No page there may be another's than the notes say.
+  const inDoubt = [node, ...others].some(
+    (t) =>
+      hasNote(betweenOf(root, t.id)) ||
+      readWorks(root, t.id)?.[0].made.some((row) => row.found) === true,
+  )
+  if (was?.first !== true || inDoubt) return NO_PAGE
+  const but = new Set(was.sources)
+  const now: Work = Object.fromEntries([node, ...others].map((t) => [t.id, doneBy(run, t, but)]))
+  const rows = was.made.filter((row) => !row.marks && Bun.deepEquals(row.work, now))
+  const files = new Set(rows.flatMap((row) => row.files))
+  return (abs) => files.has(path.relative(root, abs))
 }
 
 /**
