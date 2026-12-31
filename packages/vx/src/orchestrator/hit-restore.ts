@@ -87,6 +87,7 @@ import {
   lastMade,
   lastTheirs,
   noteAdder,
+  ranBeside,
   laidBeside,
   type Made,
   laidLast,
@@ -2976,7 +2977,11 @@ export function splitOff(
 ): ((abs: string) => boolean) | undefined {
   const { node, run } = args
   const known = new Set(lastAdders(run, run.workspaceRoot, node.id).map((a) => a.id))
-  const added = adders.filter((a) => !known.has(a.id) && !hasAdded(run.workspaceRoot, a.id))
+  let added = adders.filter((a) => !known.has(a.id) && !hasAdded(run.workspaceRoot, a.id))
+  if (added.length === 0) return undefined
+  // One that ran before this one till now is new here by the order alone.
+  const before = ranBeside(run, node)
+  added = added.filter((a) => !before.has(a.id))
   if (added.length === 0 || !otherCommand()) return undefined
   const names = added.map((a) => globsHold(a.projectDir, run.workspaceRoot, a.config.outputs))
   return (abs) => names.some((holds) => holds(abs))

@@ -42,6 +42,16 @@ it.each([
     'copies+ lists copies+>> / - lists copies+>>',
     '1332 - 2332+set set - - rm - -',
   ],
+  [
+    'the last step gets a new name as a file goes to it, and one goes away then',
+    'copies+ lists copies>> / copies+ lists copies>>&',
+    '2222 2232+set - 2132 - - rm - -',
+  ],
+  [
+    'the first two change places after a file went there and back',
+    'lists+~ copies+ copies+~>> / 213:lists+~ copies+ copies+~>>',
+    '1111 1211 1111 set - - - rm - -',
+  ],
 ])(
   'no file is gone or old as %s',
   async (_name, kinds, acts) => {
@@ -50,15 +60,18 @@ it.each([
   TIMEOUT,
 )
 
-it(
-  'a step gets a new name in two projects that build alike',
-  async () => {
-    const tasks = (middle: string): string =>
+it.each([
+  ['', ''],
+  [', and another command', 'true; '],
+])(
+  'a step gets a new name%s in two projects that build alike',
+  async (_name, more) => {
+    const tasks = (middle: string, also = ''): string =>
       `{ ${[
         step('s1', 'mkdir -p dist; echo > dist/one', "'src/**'", 'cache: true'),
         step(
           middle,
-          'grep -qx "$(cat src/one)" dist/rec || cp src/one dist/a; cat src/one > dist/rec',
+          `${also}grep -qx "$(cat src/one)" dist/rec || cp src/one dist/a; cat src/one > dist/rec`,
           "'src/**'",
           "dependsOn: ['s1'], cache: true",
         ),
@@ -84,7 +97,7 @@ it(
     for (const dir of [app, second])
       await writeFile(
         path.join(dir, 'vx.config.mjs'),
-        `export default { tasks: ${tasks('compile')} }`,
+        `export default { tasks: ${tasks('compile', more)} }`,
       )
     await build()
     await build()

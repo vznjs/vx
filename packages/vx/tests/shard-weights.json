@@ -396,7 +396,7 @@
   "kept-shared-middle.test.ts": 29000,
   "kept-shared-behind.test.ts": 30000,
   "kept-shared-beside.test.ts": 38000,
-  "kept-shared-changed.test.ts": 22000,
+  "kept-shared-changed.test.ts": 27000,
   "kept-shared-config.test.ts": 53000,
   "kept-shared-dist.test.ts": 52000,
   "kept-shared-back.test.ts": 52000,
