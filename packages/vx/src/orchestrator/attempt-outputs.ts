@@ -151,6 +151,7 @@ import {
   NONE_OLD,
   lastSources,
   sourcesThere,
+  sharedOnce,
   mayMakeSince,
   mayHaveMoved,
   NO_PAGE,
@@ -1515,7 +1516,8 @@ export class OutputGuard {
   private async noteWork(wrote: (f: string) => boolean, passed: boolean): Promise<void> {
     const { run, node } = this.args
     const others = sharers(this.args)
-    if (others.length === 0) return
+    const alone = others.length === 0
+    if (alone && !sharedOnce(run, node.id)) return
     if (!isLocalExecutor(this.args.executor)) {
       // What came from its worker is its work, as a hit's is.
       const laid = filesOf(this.args, node, laidRows(run.cache, node.id) ?? [])
@@ -1530,9 +1532,12 @@ export class OutputGuard {
       const lost = this.policy.keepOutputs
         ? []
         : this.lacks.filter((f) => heldStat(f) === undefined)
+      // Of one alone in the folder no stamps were taken.
+      const since = onSourceDisk(run.runStartedAtMs)
+      const did = alone ? (f: string): boolean => (this.look(f)?.ctimeMs ?? 0) >= since : wrote
       const its = (f: string): boolean =>
-        !lost.includes(f) && (pre === undefined ? wrote(f) : !liesAs(f, pre.get(f), this.look))
-      this.ofOtherWork = noteWork(
+        !lost.includes(f) && (pre === undefined ? did(f) : !liesAs(f, pre.get(f), this.look))
+      const old = noteWork(
         run,
         node,
         others,
@@ -1542,6 +1547,7 @@ export class OutputGuard {
         passed,
         run.overlapping?.get(node.id),
       )
+      if (!alone) this.ofOtherWork = old
     } catch {
       // As in `noteOwn`.
     }

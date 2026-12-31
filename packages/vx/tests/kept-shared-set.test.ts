@@ -41,6 +41,21 @@ it.each([
     'lists~ finds lists+~! / lists finds lists+~! / lists finds+ lists+~!',
     '1132 set 1232 1132 set - - rm - -',
   ],
+  [
+    'two steps leave, a file goes to the last, and one comes back',
+    'copies+ copies+ lists / - - lists / - copies+ lists',
+    '1333 3333+set set - rm - -',
+  ],
+  [
+    'two steps leave, a file goes to the last, and the first comes back',
+    'copies+ copies+ lists / - - lists / copies+ - lists',
+    '3332 3333+set set - rm - -',
+  ],
+  [
+    'two steps leave, two files go to the last, which starts clean, and one comes back',
+    'lists~ finds+ records / - - records / - finds+ records',
+    '2211 3333+set set - rm - -',
+  ],
 ])(
   'no file is gone as %s',
   async (_name, kinds, acts) => {

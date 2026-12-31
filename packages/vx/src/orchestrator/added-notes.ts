@@ -1292,6 +1292,10 @@ export function noteWork(
   }
 }
 
+/** Whether it filled a folder with others till now: alone there, it may make what they did. */
+export const sharedOnce = (run: Noted, taskId: string): boolean =>
+  anyNote(run, run.workspaceRoot, '.work') && hasNote(workOf(run.workspaceRoot, taskId))
+
 /** Notes a page that a later step gave up as one of `maker`, which found it in this run. */
 export function noteMovedUp(run: Noted, maker: TaskNode, abs: string): void {
   const root = run.workspaceRoot
