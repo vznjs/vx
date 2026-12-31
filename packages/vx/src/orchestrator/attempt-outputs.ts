@@ -3864,7 +3864,8 @@ export class OutputGuard {
     for (const w of goes.length === 0 ? [] : later) {
       const wrote = wroteLast(run, w)
       const its = (f: string): boolean => wrote(f) === true && !ownLast(f)
-      if (all.some((f) => its(f) && moved(f) && !owned(f))) goes = goes.filter((f) => !its(f))
+      const going = new Set(goes.filter((f) => !renamed(f)))
+      if (all.some((f) => its(f) && !going.has(f))) goes = goes.filter((f) => !its(f))
     }
     // Those of a cached one go all together: with its record left, it makes none again.
     const takers = this.gave(true, 'both').map((to) => all.filter(to))

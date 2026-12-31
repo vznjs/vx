@@ -3706,19 +3706,7 @@ export async function makesStill(
 ): Promise<(abs: string) => boolean> {
   const made = wroteLast(args.run, node, true)
   const sources = await sourcesOf(args, node)
-  if (sources === undefined) return (abs) => made(abs) === true
-  // What it made of a page it took goes by that page's source.
-  const above = await sourcesAbove(args, node)
-  const names = new Map(
-    [...tookAs(args.run.workspaceRoot, node.id)].flatMap(([f, { to }]) =>
-      to.map((m) => [m, stemOf(f)]),
-    ),
-  )
-  return (abs) => {
-    if (made(abs) !== true) return false
-    const of = names.get(abs)
-    return sources.has(stemOf(abs)) || (of !== undefined && above?.has(of) !== false)
-  }
+  return (abs) => made(abs) === true && sources?.has(stemOf(abs)) !== false
 }
 
 /** One of `pages` whose source was saved after it was made: this step's tool would have made it anew. */
@@ -3885,22 +3873,11 @@ async function takenBy(
 ): Promise<ReadonlyMap<string, Took & { stays: boolean }>> {
   const took = tookOfUncached(args, w, true, runs)
   if (took.size === 0) return new Map()
-  // One a cached step behind an uncached one makes of its sources, it makes again.
-  const above = (w.addsToOutputsOf ?? []).flatMap((id) => args.run.laterWriters?.node(id) ?? [])
-  const again = above.some(
-    (up) => up.config.cache !== true && keepsOutputs(up, args.run.cleanOutputs),
-  )
-    ? await Promise.all(
-        above.filter((up) => up.config.cache === true).map((up) => makesStill(args, up)),
-      )
-    : []
   const sources = await sourcesAbove(args, w)
   return new Map(
-    [...took]
-      .filter(([f]) => !again.some((makes) => makes(f)))
-      .map(([f, was]) => {
-        const stays = !was.sourced || sources?.has(stemOf(f)) !== false
-        return [f, { ...was, stays }]
-      }),
+    [...took].map(([f, was]) => {
+      const stays = !was.sourced || sources?.has(stemOf(f)) !== false
+      return [f, { ...was, stays }]
+    }),
   )
 }
