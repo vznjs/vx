@@ -1534,7 +1534,11 @@ export class OutputGuard {
         : this.lacks.filter((f) => heldStat(f) === undefined)
       // Of one alone in the folder no stamps were taken.
       const since = onSourceDisk(run.runStartedAtMs)
-      const did = alone ? (f: string): boolean => (this.look(f)?.ctimeMs ?? 0) >= since : wrote
+      const wroteNow = (f: string): boolean => {
+        const at = this.look(f)?.ctimeMs
+        return at !== undefined && at + stampGrainMs(at) >= since
+      }
+      const did = alone ? wroteNow : wrote
       const its = (f: string): boolean =>
         !lost.includes(f) && (pre === undefined ? did(f) : !liesAs(f, pre.get(f), this.look))
       const old = noteWork(
