@@ -1109,6 +1109,8 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
   if (!skipRestore && anyOutputs) dropMade(args)
   if (addedGlobs.length > 0) noteShort(args, [])
   if (!skipRestore && anyOutputs) noteRan(args, hash, false)
+  if (!skipRestore && additive && !taskPolicy(args).keepOutputs)
+    await noteSourcesOf(args, undefined, true)
   const laidFiles = (): string[] => filesOf(args, node, hit.outputRows ?? [])
   if (!skipRestore && anyOutputs && sharers(args).length > 0) {
     // A page of its entry that a later step makes since is no work of this one's.
@@ -2266,6 +2268,7 @@ export function wroteInto(
 export async function noteSourcesOf(
   args: ExecuteArgs,
   files: readonly string[] | undefined,
+  /** Here, and with success. */
   passed: boolean,
 ): Promise<void> {
   const { node, run } = args
@@ -2275,8 +2278,8 @@ export async function noteSourcesOf(
     return
   if (!keepsOutputs(node, run.cleanOutputs)) {
     if (!node.addsToOutputsOf?.length) return
-    const all = passed ? await sourcesWithAbove(args) : undefined
     // What a failed one left may be half made: none of it is known to be right.
+    const all = passed ? await sourcesWithAbove(args) : undefined
     if (all === undefined) dropSources(run.workspaceRoot, node.id)
     else noteSources(run.workspaceRoot, node.id, all, () => [], false)
     return

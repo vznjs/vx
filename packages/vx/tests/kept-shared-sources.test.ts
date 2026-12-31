@@ -19,6 +19,11 @@ it.each([
     '3333 3133 - - rm -',
   ],
   [
+    'two steps give pages another name, the first cached in some builds',
+    'copies records+~@ copies>> / copies records~@ copies>>',
+    '3223 set - set - rm set -',
+  ],
+  [
     'a file is edited that went there and back under a banner',
     'copies+ lists!',
     '2112 2111 2112+b - d - - rm - -',

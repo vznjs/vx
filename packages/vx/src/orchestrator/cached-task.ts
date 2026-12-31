@@ -500,12 +500,11 @@ async function runMiss(
   if (policy.additive && node.config.cache === true && passed && !farAway)
     notePagesThere(args, hash)
   const facts = inputs.described ?? unsavedFacts?.described
-  if (!farAway && (facts !== undefined || !passed))
-    await noteSourcesOf(
-      args,
-      facts?.inputs.files.map((f) => f.path),
-      passed,
-    )
+  await noteSourcesOf(
+    args,
+    farAway ? undefined : facts?.inputs.files.map((f) => f.path),
+    passed && !farAway,
+  )
   noteEnded(args)
   // A failure saves no entry: its key's rows are kept as an uncached task's,
   // so `vx why` names what moved its key, on it and on the run after it.
