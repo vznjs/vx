@@ -15,6 +15,7 @@ import {
   restorableOutput,
   setNestedWorktrees,
   setProjectRels,
+  splitTaskId,
   rootedGlob,
   type SecretBroker,
   thrownMessage,
@@ -181,6 +182,8 @@ export interface PreparedRun {
    * all they depend on. Absent when there are none.
    */
   outsideWriters?: () => ReadonlyMap<string, TaskNode>
+  /** Whether a config of the workspace has a task, in the run or not, where outputs may overlap. */
+  configured?: (id: string) => boolean
   /** Of those, the ones some key of the run folds, each with its own key. */
   excluded: ReadonlyMap<string, TaskOutcome>
   /**
@@ -401,7 +404,7 @@ export async function prepareRunLocked(
       workspaceMembers,
     )
     if (kept.length > 0) setProjectRels(workspaceRoot, [...projectRels, ...kept])
-    const { keyOnly, excluded, outsideWriters } = await applyKeyStages(
+    const { keyOnly, excluded, outsideWriters, configured } = await applyKeyStages(
       options,
       log,
       ws,
@@ -425,6 +428,7 @@ export async function prepareRunLocked(
       nodes,
       keyOnly,
       ...(outsideWriters !== undefined ? { outsideWriters } : {}),
+      ...(configured !== undefined ? { configured } : {}),
       excluded,
       gitFilesCache: git.gitFilesCache,
       ...(git.dependents !== undefined ? { dependents: git.dependents } : {}),
@@ -1200,7 +1204,7 @@ async function applyKeyStages(
   enumerated: Enumerated,
   hashCache: HashCache,
   cache: CacheLayer,
-): Promise<Pick<PreparedRun, 'keyOnly' | 'excluded' | 'outsideWriters'>> {
+): Promise<Pick<PreparedRun, 'keyOnly' | 'excluded' | 'outsideWriters' | 'configured'>> {
   const { workspaceRoot, cacheDir, plugins, projectMetas } = ws
   const { nodes, hasGraphHook, hooksFirst } = graph
   const { gitFilesCache } = enumerated
@@ -1216,9 +1220,14 @@ async function applyKeyStages(
   // ignores their additions (`markOutsideAdditions`): over every project, in a
   // workspace that allows it.
   let outsideWriters: PreparedRun['outsideWriters']
+  let configured: PreparedRun['configured']
   if (graph.graphRules.exclusiveOutputs === false) {
     const every = asked.partialLoad ? (await load.everyProject()).projects : load.projects
     markOutsideAdditions(nodes, every, workspaceRoot)
+    configured = (id) => {
+      const [project, task] = splitTaskId(id)
+      return Object.hasOwn(every.get(project)?.config.tasks ?? {}, task)
+    }
     const adders = new Set([...nodes.values()].flatMap((n) => n.outsideAdders ?? []))
     if (adders.size > 0)
       outsideWriters = () =>
@@ -1327,7 +1336,12 @@ async function applyKeyStages(
     }
   }
   orderDefaultBuilds(nodes, workspaceRoot, gitFilesCache.ignoredOutputs)
-  return { keyOnly, excluded, ...(outsideWriters !== undefined ? { outsideWriters } : {}) }
+  return {
+    keyOnly,
+    excluded,
+    ...(outsideWriters !== undefined ? { outsideWriters } : {}),
+    ...(configured !== undefined ? { configured } : {}),
+  }
 }
 
 /** Each plugin's `ctx.cache`, and the `schedule` stage's priorities, asked once. */

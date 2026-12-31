@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
+import { noteOf } from '../src/orchestrator/added-notes.js'
 import { buildsAfterMoves } from './helpers/filled-dist.js'
 import { app, removeEach, root, setUp, TIMEOUT } from './helpers/kept-shared-dist.js'
 import { step } from './helpers/recorded-steps.js'
@@ -101,6 +102,32 @@ it.each([
       )
     await build()
     await build()
+  },
+  TIMEOUT,
+)
+
+it(
+  'a new step does not take the notes of one that fills another folder since',
+  async () => {
+    const fills = (name: string, more: string): string =>
+      step(name, `mkdir -p dist other; echo > dist/${name}`, "'src/**'", more)
+    const [first, last] = [fills('s1', 'cache: true'), "dependsOn: ['s1'], cache: true"]
+    await setUp(`{ ${first}, ${fills('s2', last)} }`)
+    const build = async (name: string): Promise<void> => {
+      expect((await vx(root, ['lock'])).code).toBe(0)
+      const r = await vx(root, ['run', `packages/app#${name}`])
+      expect(r.code, r.text).toBe(0)
+    }
+    await build('s2')
+    const its = `${noteOf(root, 'packages/app#s2')}.work`
+    expect(existsSync(its)).toBe(true)
+    const moved = fills('s2', last).replace("'dist/**'", "'other/**'")
+    await writeFile(
+      path.join(app, 'vx.config.mjs'),
+      `export default { tasks: { ${first}, ${moved}, ${fills('s3', last)} } }`,
+    )
+    await build('s3')
+    expect(existsSync(its)).toBe(true)
   },
   TIMEOUT,
 )
