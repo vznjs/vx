@@ -701,6 +701,18 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
           const before = theirs
           theirs = (abs) => before(abs) || (short?.has(abs) !== true && untold(abs))
         }
+        // One a later step made since, whose record stays here: an old entry of this one names it.
+        const lessTheirs = async (root: string, rels: string[]): Promise<string[]> => {
+          if (rels.length === 0 || overlapping.length === 0 || !taskPolicy(args).keepOutputs)
+            return rels
+          const last = wroteLast(args.run, node)
+          if (!rels.some((r) => last(path.join(root, r)) === false)) return rels
+          const theirs = await Promise.all(overlapping.map((a) => makesStill(args, a)))
+          return rels.filter((r) => {
+            const abs = path.join(root, r)
+            return last(abs) !== false || !theirs.some((makes) => makes(abs))
+          })
+        }
         sweepRestoreTemps(node.projectDir, outputs, cleanArgs.committed)
         sweepRestoreTemps(args.run.workspaceRoot, wsOutputs, wsCleanArgs.committed)
         if (outputs.length > 0) {
@@ -718,6 +730,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
           staleRels = notHeld(foundRels, heldRels).filter(
             (f) => !blocking.has(f) && !theirs(path.join(node.projectDir, f)),
           )
+          staleRels = await lessTheirs(node.projectDir, staleRels)
           const dirs = splitDirs(node.projectDir, tree.emptyDirs, heldRels)
           staleDirs = dirs.stale
           if (blocking.size > 0 || dirs.blocking.length > 0) {
@@ -742,6 +755,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
           staleWsRels = notHeld(foundWsRels, heldWsRels).filter(
             (f) => !blocking.has(f) && !theirs(path.join(args.run.workspaceRoot, f)),
           )
+          staleWsRels = await lessTheirs(args.run.workspaceRoot, staleWsRels)
           const dirs = splitDirs(args.run.workspaceRoot, tree.emptyDirs, heldWsRels)
           staleWsDirs = dirs.stale
           if (blocking.size > 0 || dirs.blocking.length > 0) {
@@ -2432,7 +2446,9 @@ export async function mayBeMovedUp(
     .flatMap((id) => run.laterWriters?.node(id) ?? [])
   const moved = await Promise.all(
     [...steps.filter((t) => node.addsToOutputsOf?.includes(t.id)), ...far]
-      .flatMap((t) => steps.filter((maker) => maker !== t).map((maker) => ({ maker, t })))
+      .flatMap((t) =>
+        [...steps, ...far].filter((maker) => maker !== t).map((maker) => ({ maker, t })),
+      )
       .map(async ({ maker, t }) => {
         const could = mayHaveMoved(run, maker, t)
         if (could === NO_PAGE) return could

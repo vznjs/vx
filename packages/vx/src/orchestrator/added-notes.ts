@@ -1094,6 +1094,16 @@ interface OldPages {
 }
 export const NONE_OLD: OldPages = { all: [], beside: [], later: [], marked: [] }
 
+/** Whether its outputs name a file by its whole path, no glob. */
+function namesOneByOne(run: Noted, node: TaskNode): (abs: string) => boolean {
+  const { files = [], workspaceFiles = [] } = node.config.outputs ?? {}
+  const named = new Set([
+    ...files.filter(isLiteralPattern).map((g) => path.join(node.projectDir, g)),
+    ...workspaceFiles.filter(isLiteralPattern).map((g) => path.join(run.workspaceRoot, g)),
+  ])
+  return (abs) => named.has(abs)
+}
+
 /**
  * After a command that fills a folder with others: under which work of it and of each of `others`
  * it last wrote a page there. `wrote`: whether this run wrote it. A hit writes all. Gives the pages
@@ -1146,6 +1156,7 @@ export function noteWork(
   const last = was?.beside?.[node.id]
   const begins =
     last !== undefined && last !== now[node.id] && (!lastAsBanner(was, node) || began === last)
+  const exact = namesOneByOne(run, node)
   for (const f of pages) {
     const rel = path.relative(root, f)
     const its = wrote(f)
@@ -1156,7 +1167,9 @@ export function noteWork(
     if (its) written.set(f, node.id)
     if (its) made[0]!.files.push(rel)
     else if (written.has(f)) continue
-    else if (first === undefined) under.get(rel)?.files.push(rel)
+    // One no run of it noted, that its outputs name one by one: it found that up to date.
+    else if (first === undefined)
+      (under.get(rel) ?? (exact(f) ? made[0] : undefined))?.files.push(rel)
     else if (mayBeOwn(f)) first.files.push(rel)
   }
   // One its outputs name no more, that lies there still: a step above may have found it.

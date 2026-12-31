@@ -7,7 +7,7 @@ import { app, holds, root } from './kept-shared-dist.js'
 import { lib, step } from './recorded-steps.js'
 import { runsOnWorker } from './runs-elsewhere.js'
 
-/** Steps that fill `dist`, and which makes a, b, c and d: `+` cached, `~` starts clean, `=` names each file, `#` has its command in a script, `*` reads that script but runs its command, `!` marks every page after, `>` takes b away, `dates` goes by the date, `lists` by one record of all its files. */
+/** Steps that fill `dist`, and which makes a, b, c and d: `+` cached, `~` starts clean, `=` names each file, `#` has its command in a script, `*` reads that script but runs its command, `!` marks every page after, `>` takes b away, `>>` a too, `dates` goes by the date, `lists` by one record of all its files. */
 function filled(kinds: string, who: string, scripts = new Map<string, string>()): string {
   const pages = ['a', 'b', 'c', 'd']
   return kinds
@@ -41,6 +41,7 @@ function filled(kinds: string, who: string, scripts = new Map<string, string>())
           ? ['for f in dist/?; do grep -q made $f || echo made >> $f; done']
           : []),
         ...(kind.includes('>') ? ['[ ! -e dist/b ] || mv dist/b dist/taken'] : []),
+        ...(kind.includes('>>') ? ['[ ! -e dist/a ] || mv dist/a dist/taken-a'] : []),
       ].join('; ')
       const after = i === 0 ? '' : `dependsOn: ['s${i}'], `
       const script = `s${i + 1}.sh`
@@ -65,7 +66,8 @@ export async function buildsAfterMoves(kinds: string, acts: string): Promise<voi
     .split('')
     .map((who) => who !== '0')
   const pages = ['a', 'b', 'c', 'd'].filter(
-    (f, n) => made[n] && !(f === 'b' && kinds.includes('>')),
+    (f, n) =>
+      made[n] && !(f === 'b' && kinds.includes('>')) && !(f === 'a' && kinds.includes('>>')),
   )
   const text = Object.fromEntries(pages.map((p) => [p, p]))
   const scripts = new Map<string, string>()
