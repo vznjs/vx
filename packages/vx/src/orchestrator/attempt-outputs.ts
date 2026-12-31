@@ -149,6 +149,7 @@ import {
   noteLaid,
   noteWork,
   NONE_OLD,
+  lastSources,
   mayMakeSince,
   mayHaveMoved,
   NO_PAGE,
@@ -1155,10 +1156,10 @@ export class OutputGuard {
       const beside = keeps ? keptBeside(this.args) : undefined
       if (beside === undefined) return undefined
       const root = run.workspaceRoot
-      const last = node.config.cache === true ? undefined : lastMade(root, node.id)
+      const uncached = node.config.cache === true ? undefined : lastMade(root, node.id)
       // Nobody knows what a killed one wrote: it goes, whole or not.
-      if (node.config.cache !== true && last?.running !== false) return undefined
-      const made = last?.made
+      if (node.config.cache !== true && uncached?.running !== false) return undefined
+      const made = uncached?.made
       // A later step that writes into these (a banner) may keep its record there: made anew, they
       // need it gone.
       const into = (a: TaskNode): boolean =>
@@ -1178,18 +1179,27 @@ export class OutputGuard {
       // One this task made till now and that step makes since: an entry of this one names it still.
       const given = this.given(true)
       const untold = await mayBeUntold(this.args, async () => lie)
+      const stays = (f: string): boolean =>
+        given(f) ||
+        theirs.some((made) => made(f) === true) ||
+        untold?.(f) === true ||
+        ((beside(f) || renamed.some((is) => is(f))) &&
+          !own(f) &&
+          made?.has(f) !== true &&
+          (left?.has(f) !== true || doubted.has(f)))
+      // Nor go some of a cached one's, that an old entry or note of this task names, beside its record.
+      const whole = new Set(
+        steps
+          .filter((a) => a.config.cache === true || !keepsOutputs(a, run.cleanOutputs))
+          .map((a) => wroteLast(run, a, true))
+          .map((by) => lie.filter((f) => by(f) === true))
+          .filter((its) => its.some(stays))
+          .flat(),
+      )
       return {
         named: () => false,
         // One a failed attempt wrote into goes with that attempt's work.
-        page: (f) =>
-          (given(f) ||
-            theirs.some((made) => made(f) === true) ||
-            untold?.(f) === true ||
-            ((beside(f) || renamed.some((is) => is(f))) &&
-              !own(f) &&
-              made?.has(f) !== true &&
-              (left?.has(f) !== true || doubted.has(f)))) &&
-          (pre === undefined || liesAs(f, pre.get(f))),
+        page: (f) => (stays(f) || whole.has(f)) && (pre === undefined || liesAs(f, pre.get(f))),
         uncached: true,
       }
     }
@@ -3526,6 +3536,25 @@ export class OutputGuard {
         })
       run.gitFilesCache?.markWorkspaceOutputsChanged(run.workspaceRoot, rels)
     }
+    // All of one that starts clean next: this one may name each of its files, and so none of those.
+    const names = globsHold(node.projectDir, run.workspaceRoot, node.config.outputs)
+    for (const w of owing) {
+      const { files = [], workspaceFiles = [] } = w.config.outputs ?? {}
+      for (const [projectDir, globs, git] of [
+        [w.projectDir, files, committedFiles(run.gitFilesCache, w.projectDir)],
+        [run.workspaceRoot, workspaceFiles, wsCleanArgs.committed],
+      ] as const) {
+        const its = globsHold(projectDir, projectDir, { files: globs })
+        const lie = [...moved].flatMap(([f, by]) =>
+          by === w.id && its(f) && !names(f) && heldStat(f) !== undefined ? [f] : [],
+        )
+        const rels = goes(projectDir, lie, git)
+        if (rels.length === 0) continue
+        await cleanOutputPaths({ projectDir, rels, outputs: globs, committed: git })
+        if (globs === files) run.gitFilesCache?.markOutputsChanged(projectDir, rels)
+        else run.gitFilesCache?.markWorkspaceOutputsChanged(projectDir, rels)
+      }
+    }
   }
 
   /**
@@ -3899,7 +3928,10 @@ export class OutputGuard {
       } else if (stay.some(renamed)) {
         // Made of pages that are gone, and named after one perhaps: those of a deleted source go.
         const [makes, above] = [await makesStill(args, node), await sourcesAbove(args, node)]
-        const gone = (f: string): boolean => !makes(f) || above?.has(stemOf(f)) === false
+        const names = lastSources(run.workspaceRoot, node.id)
+        const gone = (f: string): boolean =>
+          (names.size === 0 || names.has(stemOf(f))) &&
+          (!makes(f) || above?.has(stemOf(f)) === false)
         goes = goes.filter((f) => !ownLast(f) || gone(f))
       }
     }
