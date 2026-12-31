@@ -1187,13 +1187,12 @@ export class OutputGuard {
           !own(f) &&
           made?.has(f) !== true &&
           (left?.has(f) !== true || doubted.has(f)))
-      // Nor go some of a cached one's, that an old entry of this task names, beside its record.
-      const last = wroteLast(run, node)
+      // Nor go some of a cached one's, that an old entry or note of this task names, beside its record.
       const whole = new Set(
-        adders
-          .filter((a) => a.config.cache === true)
-          .map((a) => ({ by: wroteLast(run, a, true), gave: gaveAway(run, node, a, true) }))
-          .map(({ by, gave }) => lie.filter((f) => by(f) === true && (last(f) !== true || gave(f))))
+        steps
+          .filter((a) => a.config.cache === true || !keepsOutputs(a, run.cleanOutputs))
+          .map((a) => wroteLast(run, a, true))
+          .map((by) => lie.filter((f) => by(f) === true))
           .filter((its) => its.some(stays))
           .flat(),
       )

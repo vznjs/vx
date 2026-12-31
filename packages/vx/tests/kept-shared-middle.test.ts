@@ -37,6 +37,16 @@ it.each([
     '1111 1131 1331 - - rm -',
   ],
   [
+    'two go one after the other to a step that starts clean behind such a one',
+    'copies+ copies records+~ copies+>>',
+    '1111 1131 3131 - - rm -',
+  ],
+  [
+    'one is edited there and back, then two go and one of them comes back',
+    'copies+ copies records+',
+    '3333 3133+b 3333 1313 1333 - - rm -',
+  ],
+  [
     'two go there and back around a step never cached, none renamed',
     'copies+ copies records+ copies+',
     '3313 3133 3333+a 3313 - rm -',
