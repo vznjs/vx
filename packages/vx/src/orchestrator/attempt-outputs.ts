@@ -3333,7 +3333,8 @@ export class OutputGuard {
           ),
     )
     // The same for a later step whose files a banner added since: that one's record would stay.
-    const groups = (goes.size === 0 ? [] : steps).map((w) => {
+    const alone = steps.filter((w) => goes.size > 0 && !everBanner(run.workspaceRoot, w))
+    const groups = alone.map((w) => {
       const last = wroteLast(run, w, true)
       return lie.filter((f) => last(f) === true && !ownNow(f))
     })

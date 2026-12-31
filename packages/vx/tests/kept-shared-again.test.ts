@@ -39,6 +39,8 @@ it.each([
     'finds+ records+~ records lists+>>',
     '1331 1332 1232 -',
   ],
+  ['goes one step up from the last and back', 'lists^ copies copies!', '3131 2131 3131 - -'],
+  ['goes there and back, and one more goes', 'lists^ copies~!', '2211 2111 2211 2221 - -'],
 ])(
   'no file is gone as another %s',
   async (_name, kinds, acts) => {

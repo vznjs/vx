@@ -7,14 +7,14 @@ import { app, holds, root } from './kept-shared-dist.js'
 import { lib, step } from './recorded-steps.js'
 import { runsOnWorker } from './runs-elsewhere.js'
 
-/** Steps that fill `dist`, and which makes a, b, c and d: `+` cached, `~` starts clean, `=` names each file, `#` has its command in a script, `*` reads that script but runs its command, `!` marks every page after, `>` takes b away, `>>` a too, `dates` goes by the date, `lists` by one record of all its files. */
+/** Steps that fill `dist`, and which makes a, b, c and d: `+` cached, `~` starts clean, `=` names each file, `#` has its command in a script, `*` reads that script but runs its command, `!` marks every page after, `>` takes b away, `>>` a too, `^` its record is no dotfile, `dates` goes by the date, `lists` by one record of all its files. */
 function filled(kinds: string, who: string, scripts = new Map<string, string>()): string {
   const pages = ['a', 'b', 'c', 'd']
   return kinds
     .split(' ')
     .map((kind, i) => {
       const [is, z, rec] = [(k: string) => kind.startsWith(k), `dist/z${i}`, `dist/.r${i}`]
-      const all = `dist/.all${i}`
+      const all = `dist/${kind.includes('^') ? '' : '.'}all${i}`
       const make = (f: string): string => {
         const copy = `cp lib/${f} dist/${f}`
         if (is('copies')) return copy
