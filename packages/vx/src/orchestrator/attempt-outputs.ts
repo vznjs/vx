@@ -3476,10 +3476,15 @@ export class OutputGuard {
         !owes.has(by) && heldStat(f) !== undefined && !own(f) && spared(f) ? [by] : [],
       ),
     )
+    // An uncached one's record may lie beside the folder: told, it starts clean.
+    const told = new Set(owing.filter((w) => w.config.cache !== true).map(({ id }) => id))
     const goes = (root: string, files: readonly string[], git: (f: string) => boolean): string[] =>
       files
         .filter((f) => moved.has(f) && !part.has(moved.get(f)!) && !own(f) && !git(f))
-        .map((f) => relPosix(root, f))
+        .map((f) => {
+          if (told.delete(moved.get(f)!)) noteTaken(run.workspaceRoot, moved.get(f)!)
+          return relPosix(root, f)
+        })
     // Its empty folders too: a copy finds what lies there.
     const mine = foldersNamed(args)
     const theirs = new Set(later.flatMap((w) => [...foldersNamed(args, w)]))

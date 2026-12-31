@@ -1436,7 +1436,7 @@ export function mayMakeSince(run: Noted, banner: TaskNode, node: TaskNode): bool
   if (its?.beside === undefined || mine === undefined || !lastAsBanner(its, banner)) return false
   const [by, then] = [its.beside[banner.id], its.beside[node.id]]
   if (by !== doneBy(run, banner, new Set(its.sources))) return false
-  if (then === undefined || then === doneBy(run, node, new Set(mine.sources))) return false
+  if (then === undefined || then === doneBy(run, node, new Set(its.sources))) return false
   if (!its.made.some((row) => row.marks !== true && row.work[banner.id] !== by)) return false
   const own = new Set(mine.made.flatMap((row) => row.files))
   return its.made.some(
