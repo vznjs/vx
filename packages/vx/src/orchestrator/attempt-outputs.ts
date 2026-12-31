@@ -3333,15 +3333,17 @@ export class OutputGuard {
           ),
     )
     // The same for a later step whose files a banner added since: that one's record would stay.
-    for (const w of goes.size === 0 ? [] : steps) {
+    const groups = (goes.size === 0 ? [] : steps).map((w) => {
       const last = wroteLast(run, w, true)
-      const its = lie.filter((f) => last(f) === true && !ownNow(f))
-      if (!its.some((f) => goes.has(f))) continue
-      const all = its.every(mayGo)
-      for (const f of its) {
-        if (all) goes.add(f)
-        else goes.delete(f)
-      }
+      return lie.filter((f) => last(f) === true && !ownNow(f))
+    })
+    for (const its of groups)
+      if (its.some((f) => goes.has(f)) && its.every(mayGo)) for (const f of its) goes.add(f)
+    // Two may have noted one file: what stays for one stays for both.
+    for (let kept = -1; kept !== goes.size;) {
+      kept = goes.size
+      for (const its of groups)
+        if (!its.every((f) => goes.has(f))) for (const f of its) goes.delete(f)
     }
     const later = added && ((f: string): boolean => goes.has(f))
     if (away === undefined && later === undefined) return
