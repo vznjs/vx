@@ -1384,6 +1384,14 @@ export function gaveAway(
     new Map(was.made.flatMap((row) => row.files.map((r) => [r, row.work[node.id]] as const)))
   const [then, since] = [under(mine), under(theirs)]
   const did = mine.did ?? []
+  // That one last ran with `node` out of the config: what it wrote then it wrote since.
+  const meanwhile = new Set(
+    theirs.beside === undefined || Object.hasOwn(theirs.beside, node.id)
+      ? []
+      : theirs.made.flatMap((row) =>
+          row.found === true || row.work[node.id] !== undefined ? [] : row.files,
+        ),
+  )
   // One its run of this work left out, and that one wrote beside the same work.
   const ran = mine.made.some((row) => row.found !== true && row.work[node.id] === now)
   return (abs) => {
@@ -1392,7 +1400,7 @@ export function gaveAway(
     if (!then.has(rel)) return stays !== false || (ran && since.get(rel) === now)
     if (then.get(rel) === now) return false
     if (then.get(rel) === since.get(rel)) return both
-    if (since.get(rel) === now) return true
+    if (since.get(rel) === now || meanwhile.has(rel)) return true
     // Not one it wrote after that one did, which was while it did other work before.
     if (then.get(rel) === mine.beside?.[node.id]) return false
     // Wrote beside its last run, which left it alone.
@@ -1400,6 +1408,24 @@ export function gaveAway(
     const [its, other] = [did.indexOf(then.get(rel)!), did.indexOf(since.get(rel)!)]
     return other === -1 || other > its
   }
+}
+
+/**
+ * Whether one of `later` last ran with `node` out of the config, and names a page as its own that
+ * `node` made before: that one found it there.
+ */
+export function wasAway(run: Noted, node: TaskNode, later: readonly TaskNode[]): boolean {
+  const root = run.workspaceRoot
+  const wrote = (was: Works | undefined): string[] =>
+    was?.made.flatMap((row) => (row.found === true ? [] : row.files)) ?? []
+  const mine = wrote(readWorks(root, node.id)?.[0])
+  if (mine.length === 0) return false
+  return later.some((to) => {
+    const its = readWorks(root, to.id)?.[0]
+    if (its?.beside === undefined || Object.hasOwn(its.beside, node.id)) return false
+    const names = new Set(wrote(its))
+    return mine.some((rel) => names.has(rel))
+  })
 }
 
 /** Whether it wrote into the pages of others as it last ran (a banner): it makes none of them. */
