@@ -1279,7 +1279,7 @@ export class OutputGuard {
     const beside = keptBeside(args)
     const stays = this.awayStays()
     const renamed = await Promise.all(
-      adders.map((a) => renamedBy(args, a, false, { id: node.id, again: true })),
+      adders.map((a) => renamedBy(args, a, false, { id: node.id, again: () => true })),
     )
     // No entry of this task's names them.
     for (const f of all) {
@@ -1517,13 +1517,15 @@ export class OutputGuard {
     try {
       const now = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
       const pre = preRunOf(this.args, node.id)
+      // One a later step took is this one's work still: an entry that lacks it is not whole.
+      const lost = this.lacks.filter((f) => heldStat(f) === undefined)
       const its = (f: string): boolean =>
-        pre === undefined ? wrote(f) : !liesAs(f, pre.get(f), this.look)
+        !lost.includes(f) && (pre === undefined ? wrote(f) : !liesAs(f, pre.get(f), this.look))
       this.ofOtherWork = noteWork(
         run,
         node,
         others,
-        now,
+        [...now, ...lost],
         its,
         (f) => this.foundIsOwn || this.older(this.look(f)),
         passed,
@@ -1680,7 +1682,7 @@ export class OutputGuard {
       ...(this.args.run.overlapping?.get(this.args.node.id) ?? []),
     ],
     /** Not where a step after this one made it, and makes it again once all it made goes. */
-    again = true,
+    again: (id: string) => boolean = () => true,
   ): Promise<(abs: string) => boolean> {
     const { node } = this.args
     const runs = { id: node.id, again }
@@ -3476,7 +3478,8 @@ export class OutputGuard {
       kept.some((has) => has(f)) ||
       above.some(({ names, over, may }) => names(f) && (!over.has(moved.get(f)!) || may(f)))
     // One made of a page it took: that page is gone, and with it what it would be made of.
-    const renamed = await this.madeOnce(later)
+    const goers = new Set(moved.values())
+    const renamed = await this.madeOnce(later, (id) => goers.has(id))
     // Nor one a step above was left for that reason: its tool found it up to date, and makes it no more.
     const left = leftFirst.get(run) ?? new Map<string, string>()
     leftFirst.set(run, left)
@@ -3955,7 +3958,7 @@ export class OutputGuard {
     // One of them keeps its own: nobody makes again what it made, nor what was made of that.
     const go = new Set(goes)
     if (makers.some((wrote) => all.some((f) => wrote(f) === true && !go.has(f)))) {
-      taken = await this.madeOnce(undefined, false)
+      taken = await this.madeOnce(undefined, () => false)
       await ownTogether()
       together()
     }
