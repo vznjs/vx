@@ -23,12 +23,22 @@ it.each([
     '3334 2334+d 3234 - - rm',
   ],
   [
+    'goes to the third step, which keeps its files',
+    'lists+ lists+ records+ records+>>',
+    '3331 wait+3333 - - rm',
+  ],
+  [
+    'goes to the second of five steps',
+    'lists+ copies+ records~ records~ records+~>>',
+    '4444 wait+4244 - - - rm',
+  ],
+  [
     'goes to the third step, and one more to the last',
     'lists+ records+~ copies~ finds+~>>',
     '2321 2323 2343 - - - rm',
   ],
 ])(
-  'renamed files stay behind three steps as another %s',
+  'renamed files stay behind several steps as another %s',
   async (_name, kinds, acts) => {
     await buildsAfterMoves(kinds, acts)
   },

@@ -1268,7 +1268,9 @@ export class OutputGuard {
     const left = lastOwnFiles(args)
     const beside = keptBeside(args)
     const stays = this.awayStays()
-    const renamed = await Promise.all(adders.map((a) => renamedBy(args, a, false, node.id)))
+    const renamed = await Promise.all(
+      adders.map((a) => renamedBy(args, a, false, { id: node.id, again: true })),
+    )
     // No entry of this task's names them.
     for (const f of all) {
       const st = renamed.some((is) => is(f)) && !own(f) ? heldStat(f) : undefined
@@ -1667,10 +1669,13 @@ export class OutputGuard {
       ...this.andAbove(),
       ...(this.args.run.overlapping?.get(this.args.node.id) ?? []),
     ],
+    /** Not where a step after this one made it, and makes it again once all it made goes. */
+    again = true,
   ): Promise<(abs: string) => boolean> {
     const { node } = this.args
+    const runs = { id: node.id, again }
     const made = await Promise.all(
-      tasks.map((a) => madeOfTaken(this.args, a, a.id !== node.id, node.id)),
+      tasks.map((a) => madeOfTaken(this.args, a, a.id !== node.id, runs)),
     )
     return (abs) => made.some((of) => of(abs))
   }
@@ -3696,20 +3701,21 @@ export class OutputGuard {
       // Until its command ended and noted them anew.
       noteUnknown(run.workspaceRoot, node.id, { ...was, running: true })
     }
+    const gone = (run.overlapping?.get(node.id) ?? [])
+      .flatMap((w) => [...tookAs(run.workspaceRoot, w.id).keys()])
+      .filter((f) => heldStat(f) === undefined)
+    // Steps after this one that made some of those: one makes them again once all it made goes here.
+    const makers =
+      gone.length === 0
+        ? []
+        : (run.overlapping?.get(node.id) ?? [])
+            .map((w) => wroteLast(run, w))
+            .filter((wrote) => gone.some((f) => wrote(f) === true))
     let lost = false
     if (node.config.cache === true) {
-      const gone = (run.overlapping?.get(node.id) ?? [])
-        .flatMap((w) => [...tookAs(run.workspaceRoot, w.id).keys()])
-        .filter((f) => heldStat(f) === undefined)
       const makes = gone.length > 0 ? await makesStill(args, node) : NO_PAGE
       this.lacks = gone.filter(makes)
-      // One a step after this one made: that one makes it again once all it made goes here.
-      if (gone.length > 0 && (node.addsToOutputsOf?.length ?? 0) > 0) {
-        const again = (run.overlapping?.get(node.id) ?? [])
-          .filter((w) => w.config.cache === true)
-          .map((w) => wroteLast(run, w))
-        lost = gone.some((f) => again.some((wrote) => wrote(f) === true))
-      }
+      lost = makers.length > 0 && (node.addsToOutputsOf?.length ?? 0) > 0
     }
     if (
       keepOutputs &&
@@ -3723,7 +3729,7 @@ export class OutputGuard {
       !(await this.cutShort())
     )
       return
-    const taken = await this.madeOnce()
+    let taken = await this.madeOnce()
     // Its own go where it is cached and makes them of its sources: its entry lacks each a later step
     // took, so it makes all again. Not what it made of pages it took itself.
     const own = node.config.cache === true ? await renamedBy(args, node, true) : undefined
@@ -3769,10 +3775,10 @@ export class OutputGuard {
     // names, a record that tells of all: then all of them stay.
     let unclear = false
     // One its note or a later step's names is in no doubt, though a run left it alone since.
-    const makers = [node, ...(run.overlapping?.get(node.id) ?? [])].map((w) =>
+    const notes = [node, ...(run.overlapping?.get(node.id) ?? [])].map((w) =>
       wroteLast(run, w, true),
     )
-    const told = (f: string): boolean => makers.some((wrote) => wrote(f) === true)
+    const told = (f: string): boolean => notes.some((wrote) => wrote(f) === true)
     const look = (f: string): void => {
       if (mine(f)) this.namedBeside.add(f)
       if (unsure?.(f) !== true && !doubted.some((d) => d.has(f))) return
@@ -3902,11 +3908,20 @@ export class OutputGuard {
       ...wrote.map((by) => all.filter((f) => by(f) === true && !ownLast(f))),
       ...this.gave(true, 'both').map((to) => all.filter(to)),
     ]
-    for (let kept = -1; kept !== goes.length;) {
-      kept = goes.length
-      const go = new Set(goes.filter((f) => !renamed(f)))
-      const stay = new Set(takers.filter((lie) => !lie.every((f) => go.has(f))).flat())
-      if (stay.size > 0) goes = goes.filter((f) => !stay.has(f))
+    const together = (): void => {
+      for (let kept = -1; kept !== goes.length;) {
+        kept = goes.length
+        const go = new Set(goes.filter((f) => !renamed(f)))
+        const stay = new Set(takers.filter((lie) => !lie.every((f) => go.has(f))).flat())
+        if (stay.size > 0) goes = goes.filter((f) => !stay.has(f))
+      }
+    }
+    together()
+    // One of them keeps its own: nobody makes again what it made, nor what was made of that.
+    const go = new Set(goes)
+    if (makers.some((wrote) => all.some((f) => wrote(f) === true && !go.has(f)))) {
+      taken = await this.madeOnce(undefined, false)
+      together()
     }
     const going = new Set(goes.filter((f) => !renamed(f)))
     // Its own still, though a later step wrote into it and this command leaves it alone.
