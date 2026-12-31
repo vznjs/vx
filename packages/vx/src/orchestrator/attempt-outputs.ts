@@ -3674,7 +3674,7 @@ export class OutputGuard {
       !(await this.cutShort())
     )
       return
-    const renamed = await this.madeOnce(this.andAbove())
+    const renamed = await this.madeOnce()
     const asked = upstreamOwns(args)
     if (asked === undefined) return
     // Asked of each page several times, and nothing is written till they are cleared.
