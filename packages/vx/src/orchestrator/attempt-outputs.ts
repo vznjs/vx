@@ -2238,7 +2238,7 @@ export class OutputGuard {
       const up = run.laterWriters?.node(id)
       if (up === undefined) return []
       // What that one made of pages it took itself: moved up by it, then renamed here.
-      const taken = [...tookOfUncached(this.args, up).values()]
+      const taken = [...tookAs(root, id).values()]
       const joined = taken.length > 0 ? lastJoined(root, id) : []
       const moved = new Set([...taken.flatMap(({ to }) => to), ...joined])
       const its = (f: string): boolean => moved.has(f)
@@ -2248,13 +2248,14 @@ export class OutputGuard {
       if (keeps && held !== undefined) return [its, held]
       if (!keeps) {
         const added = held === undefined ? lastAdded(root, id) : undefined
-        // Of a cached one no entry holds what a run made that was not saved.
-        const made = held === undefined ? undefined : wroteLast(run, up)
+        // No entry of a cached one holds what a run made that was not saved, whatever its name.
+        const made = wroteLast(run, up)
         return [
           its,
           (f: string): boolean =>
-            sources?.has(stemOf(f)) !== false &&
-            (held?.(f) === true || added?.has(f) === true || made?.(f) === true),
+            made(f) === true ||
+            (sources?.has(stemOf(f)) !== false && held?.(f) === true) ||
+            added?.has(f) === true,
         ]
       }
       const [laid, last] = [lastLaid(root, id), lastMade(root, id)?.made]
