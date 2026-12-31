@@ -3863,8 +3863,10 @@ export class OutputGuard {
     const made = this.owesClean ? lastMade(run.workspaceRoot, node.id)?.made : undefined
     // One that was the first step of the folder till now noted them by its work alone.
     const whose = this.owesClean ? madeBy(args) : undefined
-    // With only the order of the steps changed, its note tells.
-    const asNow = once(madeAsNow(run, node, sharers(args)))
+    const noted = lastAdded(run.workspaceRoot, node.id)
+    // One that never added to others was the first: with only the order changed, its note tells.
+    const wasFirst = !keepOutputs && noted.size === 0
+    const asNow = wasFirst ? once(madeAsNow(run, node, sharers(args))) : NO_PAGE
     let added = mayGo
       ? addedLast(args)
       : (f: string) => made?.has(f) === true || whose?.(f) === 'own' || asNow(f)
@@ -3873,7 +3875,6 @@ export class OutputGuard {
       const up = run.laterWriters?.node(id)
       return up === undefined ? [] : [doubtedOwn({ ...args, node: up })]
     })
-    const noted = lastAdded(run.workspaceRoot, node.id)
     // While one lies there that nothing names, so do its own beside the folder that nothing
     // names, a record that tells of all: then all of them stay.
     let unclear = false
@@ -3954,7 +3955,7 @@ export class OutputGuard {
       fresh ||
       (!keepOutputs && this.lacks.length > 0) ||
       // The first step till now, with only the order changed: all it made goes.
-      (!keepOutputs && all.some((f) => asNow(f) && !noted.has(f) && ownLast(f))) ||
+      all.some((f) => asNow(f) && ownLast(f)) ||
       all.some((f) => makes(f) && own?.(f) !== true && ownLast(f))
     const whole = !this.owesClean && !additionsTaken(args)
     if (keepOutputs && whole && all.some((f) => unsure?.(f) === true && !mine(f) && !told(f)))
@@ -4001,11 +4002,8 @@ export class OutputGuard {
     )
     // Its own go all or none: a record that stays would call those that went done.
     const ownTogether = async (): Promise<void> => {
-      const its = goes.some(ownLast) ? all.filter(ownLast) : []
-      const stay = its.filter((f) => !owned(f))
-      // With one of them in doubt, all are.
-      if (its.some(anyones)) goes = goes.filter((f) => !ownLast(f))
-      else if (stay.some(moved)) {
+      const stay = goes.some(ownLast) ? all.filter((f) => !owned(f) && ownLast(f)) : []
+      if (stay.some(moved)) {
         // One a banner marked since is its own by the note of its work alone.
         const wrote = wroteLast(run, node, true)
         goes = goes.filter((f) => !ownLast(f) && wrote(f) !== true)

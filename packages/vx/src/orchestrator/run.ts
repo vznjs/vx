@@ -3582,7 +3582,9 @@ function overlappingOf(
   }
   if (adders.size === 0) return {}
   followRenames(root, new Map([...adders].filter(([id]) => nodes.has(id))), adderOf)
-  const shared = [...adders].flatMap(([id, of]) => [nodes.get(id) ?? [], of].flat())
+  const shared = [...adders].flatMap(([id, of]) =>
+    [nodes.get(id) ?? keyOnly.get(id) ?? [], of].flat(),
+  )
   settleAlone({ workspaceRoot: root, gitFilesCache }, new Set(shared))
   // Only a miss asks.
   let later: ReadonlyMap<string, readonly TaskNode[]> | undefined

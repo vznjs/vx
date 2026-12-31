@@ -965,6 +965,9 @@ const WORKS_KEPT = 50
 /** What it wrote as the only one of its folder in the config (`settleAlone`). */
 const aloneWorkOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.lone`
 
+/** As that, where it is back to what it did beside others: whose those pages are is in doubt. */
+const betweenOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.between`
+
 function readWorks(
   root: string,
   taskId: string,
@@ -1182,8 +1185,7 @@ export function noteWork(
   configs.get(run)?.delete(node.id)
   const file = others.length === 0 ? aloneWorkOf(root, node.id) : workOf(root, node.id)
   const lone = others.length === 0 ? readWorks(root, node.id, file) : undefined
-  const goesOn = lone !== undefined && sameWork(run, node, lone[0])
-  const [was, text] = (goesOn ? lone : readWorks(root, node.id)) ?? []
+  const [was, text] = lone ?? readWorks(root, node.id) ?? []
   const steps = [node, ...others]
   const before = new Set(was?.sources)
   const named = steps
@@ -1315,14 +1317,20 @@ const sameWork = (run: Noted, node: TaskNode, was: Works): boolean =>
  */
 export function settleAlone(run: Noted, steps: Iterable<TaskNode>): void {
   const root = run.workspaceRoot
-  if (!anyNote(run, root, '.lone')) return
+  const [lone, between] = [anyNote(run, root, '.lone'), anyNote(run, root, '.between')]
+  if (!lone && !between) return
   for (const node of steps) {
+    const doubt = between ? readWorks(root, node.id, betweenOf(root, node.id))?.[0] : undefined
+    // Till all of them are gone.
+    if (doubt?.made.some((row) => row.files.some((f) => existsSync(path.join(root, f)))) === false)
+      dropNote(betweenOf(root, node.id))
     const file = aloneWorkOf(root, node.id)
-    const lone = readWorks(root, node.id, file)
-    if (lone === undefined) continue
+    const its = lone ? readWorks(root, node.id, file) : undefined
+    if (its === undefined) continue
     const before = readWorks(root, node.id)?.[0]
     const back = before?.did?.includes(doneBy(run, node, new Set(before.sources))) === true
-    if (!back || sameWork(run, node, lone[0])) writeNote(workOf(root, node.id), [lone[1]])
+    const counts = !back || sameWork(run, node, its[0])
+    writeNote((counts ? workOf : betweenOf)(root, node.id), [its[1]])
     dropNote(file)
   }
 }
@@ -1513,13 +1521,20 @@ export function madeAsNow(
   node: TaskNode,
   others: readonly TaskNode[],
 ): (abs: string) => boolean {
-  const was = readWorks(run.workspaceRoot, node.id)?.[0]
-  if (was === undefined) return NO_PAGE
+  const root = run.workspaceRoot
+  const was = readWorks(root, node.id)?.[0]
+  // No page there may be another's than the notes say.
+  const inDoubt = [node, ...others].some(
+    (t) =>
+      hasNote(betweenOf(root, t.id)) ||
+      readWorks(root, t.id)?.[0].made.some((row) => row.found) === true,
+  )
+  if (was === undefined || inDoubt) return NO_PAGE
   const but = new Set(was.sources)
   const now: Work = Object.fromEntries([node, ...others].map((t) => [t.id, doneBy(run, t, but)]))
-  const rows = was.made.filter((row) => !row.found && !row.marks && Bun.deepEquals(row.work, now))
+  const rows = was.made.filter((row) => !row.marks && Bun.deepEquals(row.work, now))
   const files = new Set(rows.flatMap((row) => row.files))
-  return (abs) => files.has(path.relative(run.workspaceRoot, abs))
+  return (abs) => files.has(path.relative(root, abs))
 }
 
 /**
