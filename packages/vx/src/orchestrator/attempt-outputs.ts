@@ -3890,17 +3890,20 @@ export class OutputGuard {
       (f) => !owned(f) && !spared(f) && !stays(f) && !given(f) && untold?.(f) !== true,
     )
     // Its own go all or none: a record that stays would call those that went done.
-    const stay = goes.some(ownLast) ? all.filter((f) => !owned(f) && ownLast(f)) : []
-    if (stay.some(moved)) {
-      // One a banner marked since is its own by the note of its work alone.
-      const wrote = wroteLast(run, node, true)
-      goes = goes.filter((f) => !ownLast(f) && wrote(f) !== true)
-    } else if (stay.some(renamed)) {
-      // Made of pages that are gone, and named after one perhaps: those of a deleted source go.
-      const [makes, above] = [await makesStill(args, node), await sourcesAbove(args, node)]
-      const gone = (f: string): boolean => !makes(f) || above?.has(stemOf(f)) === false
-      goes = goes.filter((f) => !ownLast(f) || gone(f))
+    const ownTogether = async (): Promise<void> => {
+      const stay = goes.some(ownLast) ? all.filter((f) => !owned(f) && ownLast(f)) : []
+      if (stay.some(moved)) {
+        // One a banner marked since is its own by the note of its work alone.
+        const wrote = wroteLast(run, node, true)
+        goes = goes.filter((f) => !ownLast(f) && wrote(f) !== true)
+      } else if (stay.some(renamed)) {
+        // Made of pages that are gone, and named after one perhaps: those of a deleted source go.
+        const [makes, above] = [await makesStill(args, node), await sourcesAbove(args, node)]
+        const gone = (f: string): boolean => !makes(f) || above?.has(stemOf(f)) === false
+        goes = goes.filter((f) => !ownLast(f) || gone(f))
+      }
     }
+    await ownTogether()
     // Those of a later step go all together: with its record left, it makes none again.
     const later = goes.length === 0 ? [] : (run.overlapping?.get(node.id) ?? [])
     const wrote = later.map((w) => wroteLast(run, w))
@@ -3921,6 +3924,7 @@ export class OutputGuard {
     const go = new Set(goes)
     if (makers.some((wrote) => all.some((f) => wrote(f) === true && !go.has(f)))) {
       taken = await this.madeOnce(undefined, false)
+      await ownTogether()
       together()
     }
     const going = new Set(goes.filter((f) => !renamed(f)))
