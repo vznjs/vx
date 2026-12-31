@@ -3859,16 +3859,13 @@ export class OutputGuard {
       const gone = (f: string): boolean => !makes(f) || above?.has(stemOf(f)) === false
       goes = goes.filter((f) => !ownLast(f) || gone(f))
     }
-    // Those of a later step stay together where one of them does: it may be its record.
-    const later = run.overlapping?.get(node.id) ?? []
-    for (const w of goes.length === 0 ? [] : later) {
-      const wrote = wroteLast(run, w)
-      const its = (f: string): boolean => wrote(f) === true && !ownLast(f)
-      const going = new Set(goes.filter((f) => !renamed(f)))
-      if (all.some((f) => its(f) && !going.has(f))) goes = goes.filter((f) => !its(f))
-    }
-    // Those of a cached one go all together: with its record left, it makes none again.
-    const takers = this.gave(true, 'both').map((to) => all.filter(to))
+    // Those of a later step go all together: with its record left, it makes none again.
+    const later = goes.length === 0 ? [] : (run.overlapping?.get(node.id) ?? [])
+    const wrote = later.map((w) => wroteLast(run, w))
+    const takers = [
+      ...wrote.map((by) => all.filter((f) => by(f) === true && !ownLast(f))),
+      ...this.gave(true, 'both').map((to) => all.filter(to)),
+    ]
     for (let kept = -1; kept !== goes.length;) {
       kept = goes.length
       const go = new Set(goes.filter((f) => !renamed(f)))
