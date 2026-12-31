@@ -3724,14 +3724,16 @@ export interface RunsNext {
  */
 export function tookOfUncached(
   args: ExecuteArgs,
-  { id, addsToOutputsOf = [] }: TaskNode,
+  { id, addsToOutputsOf }: TaskNode,
   ran = false,
   runs?: RunsNext,
 ): ReadonlyMap<string, Took> {
   const { run } = args
   const took = tookAs(run.workspaceRoot, id)
   if (took.size === 0) return took
-  const above = addsToOutputsOf.flatMap((up) => run.laterWriters?.node(up) ?? [])
+  // One outside the run is told here only of those above it that run.
+  const adds = run.laterWriters?.anywhere(id)?.addsToOutputsOf ?? addsToOutputsOf ?? []
+  const above = adds.flatMap((up) => run.laterWriters?.anywhere(up) ?? [])
   const keepers = above.filter((up) => keepsOutputs(up, run.cleanOutputs))
   // One that starts clean makes its own again, once they go before a task above it runs.
   // One that keeps its files too, where all are cached and that task clears them (`clearEarlierRun`).
@@ -3782,8 +3784,8 @@ export async function sourcesAbove(
 ): Promise<ReadonlySet<string> | undefined> {
   const { run } = args
   const sources = new Set<string>()
-  for (const id of w.addsToOutputsOf ?? []) {
-    const up = run.laterWriters?.node(id)
+  for (const id of run.laterWriters?.anywhere(w.id)?.addsToOutputsOf ?? w.addsToOutputsOf ?? []) {
+    const up = run.laterWriters?.anywhere(id)
     if (up === undefined || !keepsOutputs(up, run.cleanOutputs)) continue
     const its = await sourcesOf(args, up)
     if (its === undefined) return undefined

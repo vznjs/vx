@@ -3589,6 +3589,8 @@ function overlappingOf(
   // Only a miss asks.
   let later: ReadonlyMap<string, readonly TaskNode[]> | undefined
   let outside: typeof later
+  let beside: ReadonlyMap<string, TaskNode> | undefined
+  const writers = (): ReadonlyMap<string, TaskNode> => (beside ??= outsideWriters?.() ?? new Map())
   return {
     overlapping: adders,
     laterWriters: {
@@ -3596,12 +3598,10 @@ function overlappingOf(
       outside: (id) =>
         outsideWriters === undefined
           ? []
-          : ((outside ??= laterWritersOf(outsideWriters())).get(id) ?? []).filter(
-              (w) => !nodes.has(w.id),
-            ),
+          : ((outside ??= laterWritersOf(writers())).get(id) ?? []).filter((w) => !nodes.has(w.id)),
       under: (id) => tasksUnder(nodes, id),
       node: (id) => nodes.get(id) ?? keyOnly.get(id),
-      anywhere: (id) => nodes.get(id) ?? keyOnly.get(id) ?? outsideWriters?.().get(id),
+      anywhere: (id) => nodes.get(id) ?? keyOnly.get(id) ?? writers().get(id),
     },
   }
 }
