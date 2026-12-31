@@ -703,31 +703,33 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
           theirs = (abs) => before(abs) || (short?.has(abs) !== true && untold(abs))
         }
         // One a later step made since, whose record stays here: an old entry of this one names it.
-        const lessTheirs = async (root: string, rels: string[]): Promise<string[]> => {
-          if (rels.length === 0 || overlapping.length === 0) return rels
+        const lessTheirs = async (): Promise<void> => {
+          const absOf = (rels: readonly string[], wsRels: readonly string[]): string[] => [
+            ...rels.map((r) => path.join(node.projectDir, r)),
+            ...wsRels.map((r) => path.join(args.run.workspaceRoot, r)),
+          ]
+          const goes = new Set(absOf(staleRels, staleWsRels))
+          if (goes.size === 0 || overlapping.length === 0) return
           const keeps = taskPolicy(args).keepOutputs
           const last = wroteLast(args.run, node)
-          const goes = new Set(rels)
           const kept = new Set<string>()
           for (const a of overlapping) {
             // One this one made till then, its note may name still.
             const gave = gaveAway(args.run, node, a)
             const made = wroteLast(args.run, a, true)
-            const its = rels
-              .map((r) => path.join(root, r))
-              .filter((f) => made(f) === true && (last(f) === false || gave(f)))
+            const its = [...goes].filter((f) => made(f) === true && (last(f) === false || gave(f)))
             if (its.length === 0) continue
             // With one all that step made: it may be its record. Else it makes them all again.
             const makes = keeps
               ? await makesStill(args, a)
-              : [...foundRels, ...foundWsRels].some(
-                    (r) => !goes.has(r) && made(path.join(root, r)) === true,
-                  )
+              : absOf(foundRels, foundWsRels).some((f) => !goes.has(f) && made(f) === true)
                 ? () => true
                 : NO_PAGE
             if (its.some(makes)) for (const f of its) kept.add(f)
           }
-          return rels.filter((r) => !kept.has(path.join(root, r)))
+          if (kept.size === 0) return
+          staleRels = staleRels.filter((r) => !kept.has(path.join(node.projectDir, r)))
+          staleWsRels = staleWsRels.filter((r) => !kept.has(path.join(args.run.workspaceRoot, r)))
         }
         sweepRestoreTemps(node.projectDir, outputs, cleanArgs.committed)
         sweepRestoreTemps(args.run.workspaceRoot, wsOutputs, wsCleanArgs.committed)
@@ -746,7 +748,6 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
           staleRels = notHeld(foundRels, heldRels).filter(
             (f) => !blocking.has(f) && !theirs(path.join(node.projectDir, f)),
           )
-          staleRels = await lessTheirs(node.projectDir, staleRels)
           const dirs = splitDirs(node.projectDir, tree.emptyDirs, heldRels)
           staleDirs = dirs.stale
           if (blocking.size > 0 || dirs.blocking.length > 0) {
@@ -771,7 +772,6 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
           staleWsRels = notHeld(foundWsRels, heldWsRels).filter(
             (f) => !blocking.has(f) && !theirs(path.join(args.run.workspaceRoot, f)),
           )
-          staleWsRels = await lessTheirs(args.run.workspaceRoot, staleWsRels)
           const dirs = splitDirs(args.run.workspaceRoot, tree.emptyDirs, heldWsRels)
           staleWsDirs = dirs.stale
           if (blocking.size > 0 || dirs.blocking.length > 0) {
@@ -784,6 +784,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
             })
           }
         }
+        await lessTheirs()
       } else {
         leftovers = found ?? ownLeftovers(placeOf(args), hash, heldRels, heldWsRels)
         const rowsAbove = upstreamRows(args)

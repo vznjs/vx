@@ -3451,7 +3451,8 @@ export class OutputGuard {
         over: new Set(run.overlapping?.get(t.id)?.map(({ id }) => id)),
         may: keepsOutputs(t, run.cleanOutputs)
           ? NO_PAGE
-          : (f: string) => later.some((w) => w.id === moved.get(f) && mayHaveMoved(run, w, t)(f)),
+          : (f: string) =>
+              [...later, ...owing].some((w) => w.id === moved.get(f) && mayHaveMoved(run, w, t)(f)),
       }))
     const own = (f: string): boolean =>
       kept.some((has) => has(f)) ||
