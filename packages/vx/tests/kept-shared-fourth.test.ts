@@ -13,6 +13,16 @@ it.each([
     '3333 3233 - - - rm',
   ],
   [
+    'goes to the second step, before one never cached',
+    'records+ copies+ records+ copies~>>',
+    '3333 wait+3233 - - - rm',
+  ],
+  [
+    'goes to the second step, which gives one back',
+    'lists+ records+ records+ lists+~>>',
+    '3334 2334+d 3234 - - rm',
+  ],
+  [
     'goes to the third step, and one more to the last',
     'lists+ records+~ copies~ finds+~>>',
     '2321 2323 2343 - - - rm',
@@ -21,6 +31,17 @@ it.each([
   'renamed files stay behind three steps as another %s',
   async (_name, kinds, acts) => {
     await buildsAfterMoves(kinds, acts)
+  },
+  TIMEOUT,
+)
+
+it.each([
+  ['cached steps', 'copies+~ records+~ records+#!'],
+  ['the last never cached', 'copies+~ records+~ records#!'],
+])(
+  'a file goes to a banner step whose script is built before the lock, %s',
+  async (_name, kinds) => {
+    await buildsAfterMoves(kinds, '2133 unlocked3133 3133 - - rm')
   },
   TIMEOUT,
 )

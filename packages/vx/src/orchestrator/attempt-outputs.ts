@@ -149,6 +149,7 @@ import {
   noteLaid,
   noteWork,
   NONE_OLD,
+  mayMakeSince,
   mayHaveMoved,
   NO_PAGE,
   onlyMadeBy,
@@ -692,7 +693,7 @@ export class OutputGuard {
     if (attempt === 1 && cleans) await this.clearLaterWriters()
     if (attempt === 1 && cleans && (keepOutputs || additive) && !this.unknown)
       await this.clearAway()
-    if (attempt === 1 && cleans && keepOutputs) await this.clearMoved()
+    if (attempt === 1 && cleans && (keepOutputs || additive)) await this.clearMoved(keepOutputs)
     if (stamps && attempt === 1) await this.clearEarlierRun(held, spared?.page)
     if (stamps && outputs.length > 0) {
       const endStamp = span('miss: stamp outputs')
@@ -3413,20 +3414,22 @@ export class OutputGuard {
    * the work of either changed. This one's tool, which leaves a page that is up to date, makes it
    * again if its making moved here, and else that step does, or its entry holds it.
    */
-  private async clearMoved(): Promise<void> {
+  private async clearMoved(keeps: boolean): Promise<void> {
     const { args, cleanArgs, wsCleanArgs } = this
     const { node, run } = args
     // One out of this run would not make them again.
     const later = (run.overlapping?.get(node.id) ?? []).filter(
       (w) =>
-        !keepsOutputs(w, run.cleanOutputs) && !node.outsideAdders?.some(({ id }) => id === w.id),
+        keeps &&
+        !keepsOutputs(w, run.cleanOutputs) &&
+        !node.outsideAdders?.some(({ id }) => id === w.id),
     )
     // One that starts clean next lacks pages a later step took: it makes them all again, and this
     // one those that are its own by now.
     const owing = (run.overlapping?.get(node.id) ?? []).filter(
       (w) =>
-        w.config.cache === true &&
-        toStartClean({ ...args, node: w }) &&
+        ((keeps && w.config.cache === true && toStartClean({ ...args, node: w })) ||
+          mayMakeSince(run, w, node)) &&
         tookAs(run.workspaceRoot, w.id).size === 0 &&
         !node.outsideAdders?.some(({ id }) => id === w.id),
     )
@@ -3688,12 +3691,20 @@ export class OutputGuard {
       // Until its command ended and noted them anew.
       noteUnknown(run.workspaceRoot, node.id, { ...was, running: true })
     }
+    let lost = false
     if (node.config.cache === true) {
       const gone = (run.overlapping?.get(node.id) ?? [])
         .flatMap((w) => [...tookAs(run.workspaceRoot, w.id).keys()])
         .filter((f) => heldStat(f) === undefined)
       const makes = gone.length > 0 ? await makesStill(args, node) : NO_PAGE
       this.lacks = gone.filter(makes)
+      // One a step after this one made: that one makes it again once all it made goes here.
+      if (gone.length > 0 && (node.addsToOutputsOf?.length ?? 0) > 0) {
+        const again = (run.overlapping?.get(node.id) ?? [])
+          .filter((w) => w.config.cache === true)
+          .map((w) => wroteLast(run, w))
+        lost = gone.some((f) => again.some((wrote) => wrote(f) === true))
+      }
     }
     if (
       keepOutputs &&
@@ -3702,6 +3713,7 @@ export class OutputGuard {
       !leftHalfWay(args) &&
       !this.owesClean &&
       !additionsTaken(args) &&
+      !lost &&
       !(node.config.cache === true ? this.partGone() : await this.halfGone()) &&
       !(await this.cutShort())
     )
@@ -3813,7 +3825,7 @@ export class OutputGuard {
       return (
         upstreams(f) &&
         !(unsure?.(f) === true && mine(f)) &&
-        !((named(f) || added(f) || stamped(f)) && above?.(f) === true) &&
+        !((named(f) || added(f) || stamped(f) || (lost && told(f))) && above?.(f) === true) &&
         !(added(f) && ownLast(f))
       )
     }

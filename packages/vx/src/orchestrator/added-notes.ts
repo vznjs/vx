@@ -1335,9 +1335,11 @@ export function onlyMadeBy(
   const sources = new Set(was.sources)
   const now = [maker, node].map((t) => [t.id, doneBy(run, t, sources)] as const)
   // Work that writes into the pages of others (a banner) makes none of them.
-  const old = was.made.filter(
-    ({ work }) => work[maker.id] !== was.over && (any || now.some(([id, by]) => work[id] !== by)),
-  )
+  const old = any
+    ? was.made.filter((row) => row.marks !== true)
+    : was.made.filter(
+        ({ work }) => work[maker.id] !== was.over && now.some(([id, by]) => work[id] !== by),
+      )
   if (old.length === 0) return []
   const others = new Set(
     steps
@@ -1351,7 +1353,7 @@ export function onlyMadeBy(
       .map((r) => path.join(root, r))
       .filter((f) => writtenIn(run, f) === undefined)
   // All or none: a record it wrote as a banner would call those that went done.
-  return only(old).length === 0 ? [] : only(was.made)
+  return only(old).length === 0 ? [] : only(any ? old : was.made)
 }
 
 /**
@@ -1422,6 +1424,24 @@ export function madeUnder(run: Noted, node: TaskNode): (abs: string) => boolean 
       .flatMap((row) => row.files.map((r) => path.join(run.workspaceRoot, r))),
   )
   return (abs) => files.has(abs)
+}
+
+/**
+ * Whether a banner step ran under a new work of its own before `node`'s work changed: of a page it
+ * marked then it may be the maker by now (a script saved before the lock), its record tells.
+ */
+export function mayMakeSince(run: Noted, banner: TaskNode, node: TaskNode): boolean {
+  const its = readWorks(run.workspaceRoot, banner.id)?.[0]
+  const mine = readWorks(run.workspaceRoot, node.id)?.[0]
+  if (its?.beside === undefined || mine === undefined || !lastAsBanner(its, banner)) return false
+  const [by, then] = [its.beside[banner.id], its.beside[node.id]]
+  if (by !== doneBy(run, banner, new Set(its.sources))) return false
+  if (then === undefined || then === doneBy(run, node, new Set(mine.sources))) return false
+  if (!its.made.some((row) => row.marks !== true && row.work[banner.id] !== by)) return false
+  const own = new Set(mine.made.flatMap((row) => row.files))
+  return its.made.some(
+    (row) => row.marks === true && row.work[banner.id] === by && row.files.some((f) => own.has(f)),
+  )
 }
 
 /** Which pages a step last wrote into as a banner: it made none of them, though it does other work now. */

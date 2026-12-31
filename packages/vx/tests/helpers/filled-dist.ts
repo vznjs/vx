@@ -67,7 +67,7 @@ function filled(kinds: string, who: string, scripts = new Map<string, string>())
     .join(', ')
 }
 
-/** Builds after each word of `acts`: a move (who makes each page, 0 for none), the same `unlocked` (saved in scripts alone), an edit of a page, `rm`. Each page is as its source. */
+/** Builds after each word of `acts`: a move (who makes each page, 0 for none), the same `unlocked` (saved in scripts alone), an edit of a page, `rm`, `wait` (a build at once lays a hit again). Each page is as its source. */
 export async function buildsAfterMoves(kinds: string, acts: string): Promise<void> {
   const made = acts
     .split(' ')[0]!
@@ -82,6 +82,7 @@ export async function buildsAfterMoves(kinds: string, acts: string): Promise<voi
       if (act === 'far') await runsOnWorker()
       else if (act === 'one') await build('s1')
       else if (act === 'here') await writeFile(path.join(root, '.vx/here'), '')
+      else if (act === 'wait') await Bun.sleep(150)
       else if (act === 'rm') await rm(path.join(app, 'dist'), { recursive: true })
       else if (act.startsWith('unlocked')) filled(kinds, act.slice(8), scripts)
       else if (act.length === 1 && act !== '-') await lib(act, (text[act] = `${act}${n}`))
