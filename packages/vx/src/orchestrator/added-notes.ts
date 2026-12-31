@@ -1385,7 +1385,13 @@ export function gaveAway(
   const [then, since] = [under(mine), under(theirs)]
   const did = mine.did ?? []
   // That one last ran with `node` out of the config: what it wrote then it wrote since.
-  const away = theirs.beside !== undefined && !Object.hasOwn(theirs.beside, node.id)
+  const meanwhile = new Set(
+    theirs.beside === undefined || Object.hasOwn(theirs.beside, node.id)
+      ? []
+      : theirs.made.flatMap((row) =>
+          row.found === true || row.work[node.id] !== undefined ? [] : row.files,
+        ),
+  )
   // One its run of this work left out, and that one wrote beside the same work.
   const ran = mine.made.some((row) => row.found !== true && row.work[node.id] === now)
   return (abs) => {
@@ -1394,7 +1400,7 @@ export function gaveAway(
     if (!then.has(rel)) return stays !== false || (ran && since.get(rel) === now)
     if (then.get(rel) === now) return false
     if (then.get(rel) === since.get(rel)) return both
-    if (since.get(rel) === now || (away && since.get(rel) === undefined)) return true
+    if (since.get(rel) === now || meanwhile.has(rel)) return true
     // Not one it wrote after that one did, which was while it did other work before.
     if (then.get(rel) === mine.beside?.[node.id]) return false
     // Wrote beside its last run, which left it alone.
@@ -1410,12 +1416,14 @@ export function gaveAway(
  */
 export function wasAway(run: Noted, node: TaskNode, later: readonly TaskNode[]): boolean {
   const root = run.workspaceRoot
-  const mine = readWorks(root, node.id)?.[0].made.flatMap((row) => row.files)
-  if (mine === undefined) return false
+  const wrote = (was: Works | undefined): string[] =>
+    was?.made.flatMap((row) => (row.found === true ? [] : row.files)) ?? []
+  const mine = wrote(readWorks(root, node.id)?.[0])
+  if (mine.length === 0) return false
   return later.some((to) => {
     const its = readWorks(root, to.id)?.[0]
     if (its?.beside === undefined || Object.hasOwn(its.beside, node.id)) return false
-    const names = new Set(its.made.flatMap((row) => (row.found ? [] : row.files)))
+    const names = new Set(wrote(its))
     return mine.some((rel) => names.has(rel))
   })
 }
