@@ -1583,6 +1583,7 @@ async function runOnBus(
         nodes,
         prepared.keyOnly,
         prepared.outsideWriters,
+        prepared.configured,
       ),
       fingerprintWatch,
       keyedProjects: keyed,
@@ -3569,6 +3570,7 @@ function overlappingOf(
   nodes: ReadonlyMap<string, TaskNode>,
   keyOnly: ReadonlyMap<string, TaskNode>,
   outsideWriters: (() => ReadonlyMap<string, TaskNode>) | undefined,
+  configured: ((id: string) => boolean) | undefined,
 ): Pick<RunContext, 'overlapping' | 'laterWriters'> {
   const adders = new Map<string, TaskNode[]>()
   const add = (up: string, n: TaskNode): void => {
@@ -3587,7 +3589,7 @@ function overlappingOf(
     ),
   )
   const run = { workspaceRoot: root, gitFilesCache }
-  followNames(run, shared, (id) => nodes.has(id) || keyOnly.has(id))
+  followNames(run, shared, (id) => nodes.has(id) || keyOnly.has(id) || configured?.(id) === true)
   followRenames(root, new Map([...adders].filter(([id]) => nodes.has(id))), adderOf)
   settleAlone(run, shared.values())
   // Only a miss asks.

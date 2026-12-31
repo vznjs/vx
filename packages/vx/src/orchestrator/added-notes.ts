@@ -2,6 +2,7 @@
 // before it: a run that saved no entry has no other list of them.
 
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -685,14 +686,15 @@ export function followRenames<T extends Adder>(
   }
 }
 
-function moveNotes(root: string, from: string, to: string): void {
+/** `keep`: that one's stay too. */
+function moveNotes(root: string, from: string, to: string, keep = false): void {
   const [was, now] = [noteOf(root, from), noteOf(root, to)]
   try {
     for (const f of readdirSync(path.dirname(was)))
       if (path.parse(f).name === path.basename(was)) {
         const to = `${now}${path.extname(f)}`
         listNote(to)
-        renameSync(path.join(path.dirname(was), f), to)
+        ;(keep ? copyFileSync : renameSync)(path.join(path.dirname(was), f), to)
       }
   } catch {
     // A tree vx cannot write: as `writeNote`.
@@ -960,10 +962,15 @@ interface Works {
   readonly did?: readonly string[] | undefined
   /** It last ran as the first step of the folder. */
   readonly first?: true
+  /** Its outputs and whether it was cached: another task's differ, a renamed one's do not. */
+  readonly kind?: string
 }
 
 /** So many works a note keeps in `did`: a page left alone for more changes is rare. */
 const WORKS_KEPT = 50
+
+const kindOf = ({ config }: TaskNode): string =>
+  xxh3hex(JSON.stringify([config.outputs, config.cache === true]))
 
 /** What it wrote as the only one of its folder in the config (`settleAlone`). */
 const aloneWorkOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.lone`
@@ -1284,6 +1291,7 @@ export function noteWork(
     beside,
     did: did.slice(-WORKS_KEPT),
     ...(later.length > 0 && later.length === others.length && { first: true }),
+    kind: kindOf(node),
   })
   if (note !== text) writeNote(file, [note])
   // Till another step has run beside this work, it may be to make those this one left alone.
@@ -1315,6 +1323,14 @@ export const sharedOnce = (run: Noted, taskId: string): boolean =>
 const sameWork = (run: Noted, node: TaskNode, was: Works): boolean =>
   was.beside?.[node.id] === doneBy(run, node, new Set(was.sources))
 
+/** The steps beside which it last passed, while it does what it did then. */
+export function ranBeside(run: Noted, node: TaskNode): ReadonlySet<string> {
+  const was = readWorks(run.workspaceRoot, node.id)?.[0]
+  return new Set(
+    was === undefined || !sameWork(run, node, was) ? [] : Object.keys(was.beside ?? {}),
+  )
+}
+
 /**
  * Before a run of steps that fill a folder together: what one of them wrote while alone there
  * counts. Not where it is back to what it did beside them: whose the pages are is in doubt then.
@@ -1341,8 +1357,10 @@ export function settleAlone(run: Noted, steps: Iterable<TaskNode>): void {
 
 /**
  * Before a run of steps that fill a folder together: one that never ran takes over the notes of the
- * one step out of the config that did the very same beside them (a task with a new name), and theirs
- * tell of it by that name. Its tool, up to date, writes nothing, so no run would tell whose the pages are.
+ * one step out of the config that did the very same beside them (a task with a new name), or, as the
+ * only new one, of the only one that is gone, where that one's pages are mixed with those of others
+ * (its command changed too). Theirs tell of it by that name. Its tool, up to date, writes nothing,
+ * so no run would tell whose the pages are.
  */
 export function followNames(
   run: Noted,
@@ -1360,16 +1378,40 @@ export function followNames(
     const was = steps.has(id) || inConfig(id) ? undefined : readWorks(root, id)?.[0]
     return was?.beside?.[id] === undefined ? [] : [{ id, was, did: was.beside[id] }]
   })
-  const fits = away.map(({ id, was, did }) =>
-    fresh.filter(
-      (n) => splitTaskId(id)[0] === n.projectName && doneBy(run, n, new Set(was.sources)) === did,
-    ),
+  const inProject = (id: string, of: readonly TaskNode[]): TaskNode[] =>
+    of.filter((n) => n.projectName === splitTaskId(id)[0])
+  const same = away.map(({ id, was, did }) =>
+    inProject(id, fresh).filter((n) => doneBy(run, n, new Set(was.sources)) === did),
   )
-  for (const [i, { id }] of away.entries()) {
-    const [now, ...others] = fits[i]!
-    if (now === undefined || others.length > 0 || fits.filter((of) => of.includes(now)).length > 1)
-      continue
-    moveNotes(root, id, now.id)
+  const its = same.map((of) =>
+    of.length === 1 && same.filter((o) => o.includes(of[0]!)).length === 1 ? of[0] : undefined,
+  )
+  const left = fresh.filter((n) => !its.includes(n))
+  const gone = away.filter((_a, i) => its[i] === undefined)
+  // With another command its own pages just go. Not those a banner wrote into, nor where one step
+  // made its pages of another's, which it took: nobody would make them again.
+  const mixed = (id: string, was: Works): boolean => {
+    const beside = [id, ...inProject(id, [...steps.values()]).map((n) => n.id)]
+    const own = new Set(was.made.flatMap((row) => row.files))
+    return beside.some(
+      (step) =>
+        tookAs(root, step).size > 0 ||
+        readWorks(root, step)?.[0].made.some(
+          (row) => row.marks === true && row.files.some((f) => own.has(f)),
+        ) === true,
+    )
+  }
+  const mayBe = (n: TaskNode | undefined, was: Works): boolean =>
+    n !== undefined && was.kind === kindOf(n)
+  for (const [i, { id, was }] of away.entries()) {
+    const [only, ...more] = inProject(id, left)
+    const alone = gone.filter((a) => splitTaskId(a.id)[0] === splitTaskId(id)[0]).length === 1
+    const now =
+      its[i] ??
+      (alone && more.length === 0 && mayBe(only, was) && mixed(id, was) ? only : undefined)
+    if (now === undefined) continue
+    // One that did other work may be another step: the one gone keeps its notes, and may come back.
+    moveNotes(root, id, now.id, now !== its[i])
     for (const step of steps.keys())
       for (const of of [workOf, aloneWorkOf, betweenOf, besideOf, addersOf]) {
         const text = readAlone(of(root, step))

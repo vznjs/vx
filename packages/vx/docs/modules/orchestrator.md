@@ -3188,6 +3188,7 @@ export interface PreparedRun {
   nodes: Map<string, TaskNode> // empty if `empty !== null`
   keyOnly: ReadonlyMap<string, TaskNode> // what --exclude-dependencies keyed but did not schedule
   outsideWriters?: () => ReadonlyMap<string, TaskNode> // the graph of the tasks outside the run that add to its outputs; absent when none
+  configured?: (id: string) => boolean // whether a config of the workspace has a task, in the run or not; absent where outputs may not overlap
   excluded: ReadonlyMap<string, TaskOutcome> // those tasks as a dependant reads them: skipped, with the key they would have
   /**
    * Requested specs that matched NO project — a typo, or a stray

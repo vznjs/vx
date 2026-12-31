@@ -2511,6 +2511,7 @@ export interface PreparedRun {
   nodes: Map<string, TaskNode>
   keyOnly: ReadonlyMap<string, TaskNode>
   outsideWriters?: () => ReadonlyMap<string, TaskNode>
+  configured?: (id: string) => boolean
   excluded: ReadonlyMap<string, TaskOutcome>
   unresolvedTasks: readonly string[]
   declaredElsewhere: readonly string[]
