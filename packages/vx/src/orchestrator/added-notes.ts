@@ -962,9 +962,16 @@ interface Works {
 /** So many works a note keeps in `did`: a page left alone for more changes is rare. */
 const WORKS_KEPT = 50
 
-function readWorks(root: string, taskId: string): readonly [Works, string] | undefined {
+/** What it wrote as the only one of its folder in the config (`settleAlone`). */
+const aloneWorkOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.lone`
+
+function readWorks(
+  root: string,
+  taskId: string,
+  file = workOf(root, taskId),
+): readonly [Works, string] | undefined {
   try {
-    const text = noteText(workOf(root, taskId))
+    const text = noteText(file)
     return [JSON.parse(text) as Works, text]
   } catch {
     return undefined
@@ -1101,7 +1108,7 @@ const doneBy = (run: Noted, node: TaskNode, sources: ReadonlySet<string>): strin
 /** `doneBy` as far as the command tells. */
 const told = (work: string | undefined): string | undefined => work?.split('.', 1)[0]
 
-type Noted = { readonly workspaceRoot: string; readonly gitFilesCache?: GitFilesCache }
+type Noted = { readonly workspaceRoot: string; readonly gitFilesCache?: GitFilesCache | undefined }
 
 /**
  * Whether one of `pages` is called after a file: made of it. Not of a script that names that page
@@ -1173,7 +1180,10 @@ export function noteWork(
   // A task before it may have written its script since a step above asked.
   scripts.get(run)?.delete(node.id)
   configs.get(run)?.delete(node.id)
-  const [was, text] = readWorks(root, node.id) ?? []
+  const file = others.length === 0 ? aloneWorkOf(root, node.id) : workOf(root, node.id)
+  const lone = others.length === 0 ? readWorks(root, node.id, file) : undefined
+  const goesOn = lone !== undefined && sameWork(run, node, lone[0])
+  const [was, text] = (goesOn ? lone : readWorks(root, node.id)) ?? []
   const steps = [node, ...others]
   const before = new Set(was?.sources)
   const named = steps
@@ -1269,7 +1279,7 @@ export function noteWork(
     beside,
     did: did.slice(-WORKS_KEPT),
   })
-  if (note !== text) writeNote(workOf(root, node.id), [note])
+  if (note !== text) writeNote(file, [note])
   // Till another step has run beside this work, it may be to make those this one left alone.
   const old = rows.filter((row) => row.work[node.id] !== now[node.id])
   if (old.length === 0) return NONE_OLD
@@ -1295,6 +1305,27 @@ export function noteWork(
 /** Whether it filled a folder with others till now: alone there, it may make what they did. */
 export const sharedOnce = (run: Noted, taskId: string): boolean =>
   anyNote(run, run.workspaceRoot, '.work') && hasNote(workOf(run.workspaceRoot, taskId))
+
+const sameWork = (run: Noted, node: TaskNode, was: Works): boolean =>
+  was.beside?.[node.id] === doneBy(run, node, new Set(was.sources))
+
+/**
+ * Before a run of steps that fill a folder together: what one of them wrote while alone there
+ * counts. Not where it is back to what it did beside them: whose the pages are is in doubt then.
+ */
+export function settleAlone(run: Noted, steps: Iterable<TaskNode>): void {
+  const root = run.workspaceRoot
+  if (!anyNote(run, root, '.lone')) return
+  for (const node of steps) {
+    const file = aloneWorkOf(root, node.id)
+    const lone = readWorks(root, node.id, file)
+    if (lone === undefined) continue
+    const before = readWorks(root, node.id)?.[0]
+    const back = before?.did?.includes(doneBy(run, node, new Set(before.sources))) === true
+    if (!back || sameWork(run, node, lone[0])) writeNote(workOf(root, node.id), [lone[1]])
+    dropNote(file)
+  }
+}
 
 /** Notes a page that a later step gave up as one of `maker`, which found it in this run. */
 export function noteMovedUp(run: Noted, maker: TaskNode, abs: string): void {

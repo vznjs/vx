@@ -1,4 +1,4 @@
-// A setting of one step of a `dist` changes, or one leaves the config and comes back.
+// A setting of one step of a `dist` changes, one leaves the config and comes back, or two change places.
 import { it } from 'bun:test'
 import { buildsAfterMoves } from './helpers/filled-dist.js'
 import { removeEach, TIMEOUT } from './helpers/kept-shared-dist.js'
@@ -55,6 +55,11 @@ it.each([
     'two steps leave, two files go to the last, which starts clean, and one comes back',
     'lists~ finds+ records / - - records / - finds+ records',
     '2211 3333+set set - rm - -',
+  ],
+  [
+    'a file goes to the first step, which starts clean, then the second comes before it',
+    'lists+~ copies copies / 213:lists+~ copies copies',
+    '3333 3133 set - rm - -',
   ],
 ])(
   'no file is gone as %s',

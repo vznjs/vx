@@ -136,7 +136,7 @@ import {
   withSaveFacts,
 } from './miss-save.js'
 import { type PreparedKey, prepareKey } from './cached-task.js'
-import { followRenames, listNotes } from './added-notes.js'
+import { followRenames, listNotes, settleAlone } from './added-notes.js'
 import { adderOf } from './hit-restore.js'
 import { admitTasks, taintTracker } from './admission.js'
 import {
@@ -1577,7 +1577,13 @@ async function runOnBus(
       processSecrets: () => (ownSecrets ??= new ProcessSecrets()),
       steps: () => [...nodes.values(), ...prepared.keyOnly.values()],
       othersWriteInto: (folder, id) => othersWriteInto(workspaceRoot, nodes, folder, id),
-      ...overlappingOf(workspaceRoot, nodes, prepared.keyOnly, prepared.outsideWriters),
+      ...overlappingOf(
+        workspaceRoot,
+        gitFilesCache,
+        nodes,
+        prepared.keyOnly,
+        prepared.outsideWriters,
+      ),
       fingerprintWatch,
       keyedProjects: keyed,
       closure,
@@ -3559,6 +3565,7 @@ function othersWriteInto(
 /** By task id, the dependants that add into its outputs, in the run or not; nothing when no pair overlaps. */
 function overlappingOf(
   root: string,
+  gitFilesCache: RunContext['gitFilesCache'],
   nodes: ReadonlyMap<string, TaskNode>,
   keyOnly: ReadonlyMap<string, TaskNode>,
   outsideWriters: (() => ReadonlyMap<string, TaskNode>) | undefined,
@@ -3575,6 +3582,8 @@ function overlappingOf(
   }
   if (adders.size === 0) return {}
   followRenames(root, new Map([...adders].filter(([id]) => nodes.has(id))), adderOf)
+  const shared = [...adders].flatMap(([id, of]) => [nodes.get(id) ?? [], of].flat())
+  settleAlone({ workspaceRoot: root, gitFilesCache }, new Set(shared))
   // Only a miss asks.
   let later: ReadonlyMap<string, readonly TaskNode[]> | undefined
   let outside: typeof later

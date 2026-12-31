@@ -3983,8 +3983,11 @@ export class OutputGuard {
     )
     // Its own go all or none: a record that stays would call those that went done.
     const ownTogether = async (): Promise<void> => {
-      const stay = goes.some(ownLast) ? all.filter((f) => !owned(f) && ownLast(f)) : []
-      if (stay.some(moved)) {
+      const its = goes.some(ownLast) ? all.filter(ownLast) : []
+      const stay = its.filter((f) => !owned(f))
+      // With one of them in doubt, all are.
+      if (its.some(anyones)) goes = goes.filter((f) => !ownLast(f))
+      else if (stay.some(moved)) {
         // One a banner marked since is its own by the note of its work alone.
         const wrote = wroteLast(run, node, true)
         goes = goes.filter((f) => !ownLast(f) && wrote(f) !== true)

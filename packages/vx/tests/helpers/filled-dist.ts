@@ -7,10 +7,10 @@ import { app, holds, root } from './kept-shared-dist.js'
 import { lib, step } from './recorded-steps.js'
 import { runsOnWorker } from './runs-elsewhere.js'
 
-/** Steps that fill `dist`, and which makes a, b, c and d: `+` cached, `~` starts clean, `=` names each file, `#` has its command in a script, `*` reads that script but runs its command, `-` alone is out of the config, `!` marks every page after, `>` takes b away, `>>` a too, `<` gives a and b another name for a later `>>`, `@` gives c one for good, `^` its record is no dotfile, `%` its own page has the name of its script, `dates` goes by the date, `lists` by one record of all its files. */
+/** Steps that fill `dist`, and which makes a, b, c and d: `+` cached, `~` starts clean, `=` names each file, `#` has its command in a script, `*` reads that script but runs its command, `-` alone is out of the config, `!` marks every page after, `>` takes b away, `>>` a too, `<` gives a and b another name for a later `>>`, `@` gives c one for good, `^` its record is no dotfile, `%` its own page has the name of its script, `213:` in front of the first is the order they run in, `dates` goes by the date, `lists` by one record of all its files. */
 function filled(kinds: string, who: string, scripts = new Map<string, string>()): string {
   const pages = ['a', 'b', 'c', 'd']
-  const steps = kinds.split(' ')
+  const [steps, order] = [kinds.replace(/^\d+:/, '').split(' '), /^(\d+):/.exec(kinds)?.[1] ?? '']
   return steps
     .map((kind, i) => {
       if (kind === '-') return ''
@@ -63,8 +63,9 @@ function filled(kinds: string, who: string, scripts = new Map<string, string>())
           ? ['[ ! -e dist/a ] || { cat dist/a > dist/tooka; rm dist/a; }']
           : []),
       ].join('; ')
-      const above = steps.findLastIndex((k, n) => n < i && k !== '-')
-      const after = above === -1 ? '' : `dependsOn: ['s${above + 1}'], `
+      const line = steps.map((_k, n) => Number(order[n] ?? n + 1))
+      const above = line.slice(0, line.indexOf(i + 1)).findLast((n) => steps[n - 1] !== '-')
+      const after = above === undefined ? '' : `dependsOn: ['s${above}'], `
       const script = `s${i + 1}.sh`
       if (/[#*]/.test(kind)) scripts.set(script, command)
       const [runs, reads] = scripts.has(script)
@@ -122,7 +123,7 @@ export async function buildsAfterMoves(steps: string, acts: string): Promise<voi
       `${n} ${words}`,
     ).toEqual(pages.map((f) => text[f]!))
     if (all.length > 1)
-      for (const [i, kind] of now.split(' ').entries())
+      for (const [i, kind] of now.replace(/^\d+:/, '').split(' ').entries())
         if (kind !== '-') expect(holds(`z${i}`), `${n} ${words}: z${i}`).toBeDefined()
   }
 }
