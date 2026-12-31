@@ -7,7 +7,7 @@ import { app, holds, root } from './kept-shared-dist.js'
 import { lib, step } from './recorded-steps.js'
 import { runsOnWorker } from './runs-elsewhere.js'
 
-/** Steps that fill `dist`, and which makes a, b, c and d: `+` cached, `~` starts clean, `=` names each file, `#` has its command in a script, `*` reads that script but runs its command, `!` marks every page after, `>` takes b away, `>>` a too, `^` its record is no dotfile, `%` its own page has the name of its script, `dates` goes by the date, `lists` by one record of all its files. */
+/** Steps that fill `dist`, and which makes a, b, c and d: `+` cached, `~` starts clean, `=` names each file, `#` has its command in a script, `*` reads that script but runs its command, `!` marks every page after, `>` takes b away, `>>` a too, `<` gives a and b another name for a later `>>`, `^` its record is no dotfile, `%` its own page has the name of its script, `dates` goes by the date, `lists` by one record of all its files. */
 function filled(kinds: string, who: string, scripts = new Map<string, string>()): string {
   const pages = ['a', 'b', 'c', 'd']
   return kinds
@@ -44,6 +44,14 @@ function filled(kinds: string, who: string, scripts = new Map<string, string>())
         ...(kind.includes('!')
           ? ['for f in dist/?; do grep -q made $f || echo made >> $f; done']
           : []),
+        ...(kind.includes('<')
+          ? ['for f in a b; do [ ! -e dist/$f ] || { cat dist/$f > dist/mid$f; rm dist/$f; }; done']
+          : []),
+        ...(kind.includes('>>') && kinds.includes('<')
+          ? [
+              'for f in a b; do [ ! -e dist/mid$f ] || { cat dist/mid$f > dist/took$f; rm dist/mid$f; }; done',
+            ]
+          : []),
         ...(kind.includes('>')
           ? ['[ ! -e dist/b ] || { cat dist/b > dist/tookb; rm dist/b; }']
           : []),
@@ -67,8 +75,10 @@ function filled(kinds: string, who: string, scripts = new Map<string, string>())
     .join(', ')
 }
 
-/** Builds after each word of `acts`: a move (who makes each page, 0 for none), the same `unlocked` (saved in scripts alone), an edit of a page, `rm`, `wait` (a build at once lays a hit again). Each page is as its source. */
-export async function buildsAfterMoves(kinds: string, acts: string): Promise<void> {
+/** Builds after each word of `acts`: a move (who makes each page, 0 for none), the same `unlocked` (saved in scripts alone), an edit of a page, `rm`, `wait` (a build at once lays a hit again), `set` (the steps are those after ` / ` from here on). Each page is as its source. */
+export async function buildsAfterMoves(steps: string, acts: string): Promise<void> {
+  const [kinds = '', then = kinds] = steps.split(' / ')
+  let [now, whose] = [kinds, '']
   const made = acts
     .split(' ')[0]!
     .split('')
@@ -84,12 +94,13 @@ export async function buildsAfterMoves(kinds: string, acts: string): Promise<voi
       else if (act === 'here') await writeFile(path.join(root, '.vx/here'), '')
       else if (act === 'wait') await Bun.sleep(150)
       else if (act === 'rm') await rm(path.join(app, 'dist'), { recursive: true })
-      else if (act.startsWith('unlocked')) filled(kinds, act.slice(8), scripts)
+      else if (act.startsWith('unlocked')) filled(now, act.slice(8), scripts)
       else if (act.length === 1 && act !== '-') await lib(act, (text[act] = `${act}${n}`))
       else if (n === 0) {
-        await start(filled(kinds, act, scripts))
+        await start(filled(now, (whose = act), scripts))
         for (const f of ['a', 'b', 'c', 'd']) await lib(f, f)
-      } else if (act !== '-' && act !== 'saved') await change(filled(kinds, act, scripts))
+      } else if (act === 'set') await change(filled((now = then), whose, scripts))
+      else if (act !== '-' && act !== 'saved') await change(filled(now, (whose = act), scripts))
     }
     for (const [name, its] of scripts) await writeFile(path.join(app, name), its)
     const said = await build(`s${kinds.split(' ').length}`)

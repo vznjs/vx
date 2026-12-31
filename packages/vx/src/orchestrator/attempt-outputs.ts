@@ -604,7 +604,10 @@ export class OutputGuard {
         (held?.size ?? 0) === 0 &&
         !leftHalfWay(args) &&
         !this.owesClean &&
-        !(this.fileGone() && !((await this.strayRecord(held)) && (await this.recordStays()))) &&
+        !(
+          (this.fileGone() || this.lacksTaken()) &&
+          !((await this.strayRecord(held)) && (await this.recordStays()))
+        ) &&
         // All there is since `rm -rf dist` a failed build made: its record may name pages it never wrote.
         !(alone && wipedSince(args.run.workspaceRoot, node.id)) &&
         !(await this.halfGone()) &&
@@ -2238,7 +2241,7 @@ export class OutputGuard {
       const up = run.laterWriters?.node(id)
       if (up === undefined) return []
       // What that one made of pages it took itself: moved up by it, then renamed here.
-      const taken = [...tookOfUncached(this.args, up).values()]
+      const taken = [...tookAs(root, id).values()]
       const joined = taken.length > 0 ? lastJoined(root, id) : []
       const moved = new Set([...taken.flatMap(({ to }) => to), ...joined])
       const its = (f: string): boolean => moved.has(f)
@@ -2248,13 +2251,13 @@ export class OutputGuard {
       if (keeps && held !== undefined) return [its, held]
       if (!keeps) {
         const added = held === undefined ? lastAdded(root, id) : undefined
-        // Of a cached one no entry holds what a run made that was not saved.
-        const made = held === undefined ? undefined : wroteLast(run, up)
+        // No entry of a cached one holds what a run made that was not saved, whatever its name.
+        const made = wroteLast(run, up)
         return [
           its,
           (f: string): boolean =>
-            sources?.has(stemOf(f)) !== false &&
-            (held?.(f) === true || added?.has(f) === true || made?.(f) === true),
+            made(f) === true ||
+            (sources?.has(stemOf(f)) !== false && (held?.(f) === true || added?.has(f) === true)),
         ]
       }
       const [laid, last] = [lastLaid(root, id), lastMade(root, id)?.made]
@@ -2318,6 +2321,20 @@ export class OutputGuard {
           rows.filter(isWs).map((r) => ({ ...r, path: inWs(r) })),
         )
       )
+    })
+  }
+
+  /**
+   * Whether a step cached since may lack a file a later one took in a build before: with its own
+   * record left, it would not make that again, and every clone would lack it.
+   */
+  private lacksTaken(): boolean {
+    const { node, run } = this.args
+    if (node.config.cache !== true || taskEntryHashes(run.cache, node.id).length > 0) return false
+    const later = run.overlapping?.get(node.id) ?? []
+    return later.some((w) => {
+      for (const { sourced } of tookAs(run.workspaceRoot, w.id).values()) if (sourced) return true
+      return false
     })
   }
 
@@ -3750,10 +3767,11 @@ export class OutputGuard {
             .map((w) => wroteLast(run, w))
             .filter((wrote) => gone.some((f) => wrote(f) === true))
     let lost = false
+    const fresh = keepOutputs && this.lacksTaken()
     if (node.config.cache === true) {
       const makes = gone.length > 0 ? await makesStill(args, node) : NO_PAGE
       this.lacks = gone.filter(makes)
-      lost = makers.length > 0 && (node.addsToOutputsOf?.length ?? 0) > 0
+      lost = fresh || (makers.length > 0 && (node.addsToOutputsOf?.length ?? 0) > 0)
     }
     if (
       keepOutputs &&
@@ -3885,6 +3903,7 @@ export class OutputGuard {
     const all = [...(tree?.files ?? []), ...(wsTree?.files ?? [])]
     // Or one that starts clean lacks one a later step took: with its record left, it stays unsaved.
     compiles =
+      fresh ||
       (!keepOutputs && this.lacks.length > 0) ||
       all.some((f) => makes(f) && own?.(f) !== true && ownLast(f))
     const whole = !this.owesClean && !additionsTaken(args)

@@ -3712,7 +3712,15 @@ export function tookOfUncached(
   const again = above
     .filter((up) => !keepsOutputs(up, run.cleanOutputs) || (all && up.config.cache === true))
     .filter((up) => runs?.again(up.id) === true && up.addsToOutputsOf?.includes(runs.id) === true)
-    .map((up) => wroteLast(run, up))
+    .map((up) => {
+      const wrote = wroteLast(run, up)
+      // Not what it made of a page it took itself, where nobody makes that one again.
+      const took = tookOfUncached(args, up, ran, runs)
+      if (took.size === 0) return wrote
+      const of = new Set([...took.values()].flatMap(({ to }) => to))
+      for (const f of lastJoined(run.workspaceRoot, up.id)) of.add(f)
+      return (f: string) => (of.has(f) ? false : wrote(f))
+    })
   const lost = (f: string): boolean => !again.some((wrote) => wrote(f) === true)
   if (keepers.every((up) => up.config.cache === true)) {
     // Before the only one that keeps its files runs, those of one that starts clean are made again.
