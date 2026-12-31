@@ -153,6 +153,7 @@ import {
   sourcesThere,
   sharedOnce,
   madeAsNow,
+  ranBeside,
   mayMakeSince,
   mayHaveMoved,
   NO_PAGE,
@@ -1253,7 +1254,13 @@ export class OutputGuard {
     this.foundAt = new Map(all.map((f) => [f, lstatOrAbsent(f)?.ctimeMs]))
     // Nor does a later run know them for its own: while they lie there it saves nothing.
     let doubted = doubtedOwn(args)
-    const off = splitOff(args, () => this.lastWasAnother())
+    // One that ran before this one till now is new here by the order alone: in no doubt for good.
+    const steps = ranBeside(run, node)
+    const off = splitOff(
+      args,
+      () => this.lastWasAnother(),
+      adders.filter((a) => !steps.has(a.id)),
+    )
     const split = off ?? this.eithers(adders)
     // One git holds stays there whatever the user deletes.
     const either = all.filter(
