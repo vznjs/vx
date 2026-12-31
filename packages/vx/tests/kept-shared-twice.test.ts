@@ -36,11 +36,6 @@ it.each([
     'lists+= records+~< records~>>',
     '2222 2122 - - rm -',
   ],
-  [
-    'one goes from the third step, which renames one it made, to the first',
-    'copies copies records~<< copies+~>>',
-    '3333 3133 - - rm -',
-  ],
 ])(
   'no file is gone as %s',
   async (_name, kinds, acts) => {

@@ -1315,6 +1315,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'kept-shared-fourth',
     'kept-shared-left',
     'kept-shared-twice',
+    'kept-shared-set',
     'kept-shared-middle',
     'kept-shared-given',
     'kept-shared-handed',

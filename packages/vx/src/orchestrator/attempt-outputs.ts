@@ -604,7 +604,10 @@ export class OutputGuard {
         (held?.size ?? 0) === 0 &&
         !leftHalfWay(args) &&
         !this.owesClean &&
-        !(this.fileGone() && !((await this.strayRecord(held)) && (await this.recordStays()))) &&
+        !(
+          (this.fileGone() || this.lacksTaken()) &&
+          !((await this.strayRecord(held)) && (await this.recordStays()))
+        ) &&
         // All there is since `rm -rf dist` a failed build made: its record may name pages it never wrote.
         !(alone && wipedSince(args.run.workspaceRoot, node.id)) &&
         !(await this.halfGone()) &&
@@ -2322,6 +2325,20 @@ export class OutputGuard {
   }
 
   /**
+   * Whether a step cached since may lack a file a later one took in a build before: with its own
+   * record left, it would not make that again, and every clone would lack it.
+   */
+  private lacksTaken(): boolean {
+    const { node, run } = this.args
+    if (node.config.cache !== true || taskEntryHashes(run.cache, node.id).length > 0) return false
+    const later = run.overlapping?.get(node.id) ?? []
+    return later.some((w) => {
+      for (const { sourced } of tookAs(run.workspaceRoot, w.id).values()) if (sourced) return true
+      return false
+    })
+  }
+
+  /**
    * Whether a clean start of a step no longer cached brings back what is gone of the files it `left`:
    * a later step may have taken it, and where no file of its own beside the shared folder goes too,
    * its tool takes all pages for built.
@@ -3750,10 +3767,11 @@ export class OutputGuard {
             .map((w) => wroteLast(run, w))
             .filter((wrote) => gone.some((f) => wrote(f) === true))
     let lost = false
+    const fresh = keepOutputs && this.lacksTaken()
     if (node.config.cache === true) {
       const makes = gone.length > 0 ? await makesStill(args, node) : NO_PAGE
       this.lacks = gone.filter(makes)
-      lost = makers.length > 0 && (node.addsToOutputsOf?.length ?? 0) > 0
+      lost = fresh || (makers.length > 0 && (node.addsToOutputsOf?.length ?? 0) > 0)
     }
     if (
       keepOutputs &&
@@ -3885,6 +3903,7 @@ export class OutputGuard {
     const all = [...(tree?.files ?? []), ...(wsTree?.files ?? [])]
     // Or one that starts clean lacks one a later step took: with its record left, it stays unsaved.
     compiles =
+      fresh ||
       (!keepOutputs && this.lacks.length > 0) ||
       all.some((f) => makes(f) && own?.(f) !== true && ownLast(f))
     const whole = !this.owesClean && !additionsTaken(args)

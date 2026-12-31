@@ -2261,13 +2261,14 @@ export function wroteInto(
   )
 }
 
-/** After a command over `files`, where other steps fill its folder too (`takesFromAbove`). */
+/** After a keeper's command over `files`, where later steps add to its outputs (`takesFromAbove`). */
 export function noteSourcesOf(args: ExecuteArgs, files: readonly string[]): void {
   const { node, run } = args
   // A cached last one may rename pages: its sources tell those of a deleted one (`clearEarlierRun`).
   const beside = [...(run.overlapping?.get(node.id) ?? []), ...(node.addsToOutputsOf ?? [])]
   if (node.config.cache === true ? beside.length === 0 : !run.overlapping?.get(node.id)?.length)
     return
+  if (!keepsOutputs(node, run.cleanOutputs)) return
   noteSources(run.workspaceRoot, node.id, files, () => {
     const pre = preRunOf(args, node.id)
     return [...(lastMade(run.workspaceRoot, node.id)?.made ?? [])].filter((f) => {
