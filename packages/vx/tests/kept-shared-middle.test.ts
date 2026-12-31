@@ -36,6 +36,11 @@ it.each([
     'copies+ copies records+ copies+>>',
     '1111 1131 1331 - - rm -',
   ],
+  [
+    'two go there and back around a step never cached, none renamed',
+    'copies+ copies records+ copies+',
+    '3313 3133 3333+a 3313 - rm -',
+  ],
 ])(
   'no file is gone as %s',
   async (_name, kinds, acts) => {

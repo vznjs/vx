@@ -1192,8 +1192,8 @@ export class OutputGuard {
       const whole = new Set(
         adders
           .filter((a) => a.config.cache === true)
-          .map((a) => wroteLast(run, a, true))
-          .map((by) => lie.filter((f) => by(f) === true && last(f) !== true))
+          .map((a) => ({ by: wroteLast(run, a, true), gave: gaveAway(run, node, a, true) }))
+          .map(({ by, gave }) => lie.filter((f) => by(f) === true && (last(f) !== true || gave(f))))
           .filter((its) => its.some(stays))
           .flat(),
       )
