@@ -1326,6 +1326,8 @@ export function onlyMadeBy(
   maker: TaskNode,
   node: TaskNode,
   steps: readonly TaskNode[],
+  /** Whatever the work of either. */
+  any = false,
 ): string[] {
   const root = run.workspaceRoot
   const was = readWorks(root, maker.id)?.[0]
@@ -1334,7 +1336,7 @@ export function onlyMadeBy(
   const now = [maker, node].map((t) => [t.id, doneBy(run, t, sources)] as const)
   // Work that writes into the pages of others (a banner) makes none of them.
   const old = was.made.filter(
-    ({ work }) => work[maker.id] !== was.over && now.some(([id, by]) => work[id] !== by),
+    ({ work }) => work[maker.id] !== was.over && (any || now.some(([id, by]) => work[id] !== by)),
   )
   if (old.length === 0) return []
   const others = new Set(
