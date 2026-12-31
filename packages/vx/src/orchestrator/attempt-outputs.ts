@@ -1522,7 +1522,17 @@ export class OutputGuard {
     if (!isLocalExecutor(this.args.executor)) {
       // What came from its worker is its work, as a hit's is.
       const laid = filesOf(this.args, node, laidRows(run.cache, node.id) ?? [])
-      if (passed && laid.length > 0) noteWork(run, node, others, laid, () => true)
+      if (passed && laid.length > 0)
+        noteWork(
+          run,
+          node,
+          others,
+          laid,
+          () => true,
+          undefined,
+          true,
+          run.overlapping?.get(node.id),
+        )
       return
     }
     try {
@@ -3864,9 +3874,8 @@ export class OutputGuard {
     // One that was the first step of the folder till now noted them by its work alone.
     const whose = this.owesClean ? madeBy(args) : undefined
     const noted = lastAdded(run.workspaceRoot, node.id)
-    // One that never added to others was the first: with only the order changed, its note tells.
-    const wasFirst = !keepOutputs && noted.size === 0
-    const asNow = wasFirst ? once(madeAsNow(run, node, sharers(args))) : NO_PAGE
+    // Of one that was the first, with only the order changed, its note tells.
+    const asNow = !keepOutputs ? once(madeAsNow(run, node, sharers(args))) : NO_PAGE
     let added = mayGo
       ? addedLast(args)
       : (f: string) => made?.has(f) === true || whose?.(f) === 'own' || asNow(f)

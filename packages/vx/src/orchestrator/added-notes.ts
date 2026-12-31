@@ -957,6 +957,8 @@ interface Works {
   readonly beside?: Work | undefined
   /** Each work of its own it ran, the first one first. */
   readonly did?: readonly string[] | undefined
+  /** It last ran as the first step of the folder. */
+  readonly first?: true
 }
 
 /** So many works a note keeps in `did`: a page left alone for more changes is rare. */
@@ -1280,6 +1282,7 @@ export function noteWork(
     began,
     beside,
     did: did.slice(-WORKS_KEPT),
+    ...(later.length > 0 && later.length === others.length && { first: true }),
   })
   if (note !== text) writeNote(file, [note])
   // Till another step has run beside this work, it may be to make those this one left alone.
@@ -1515,7 +1518,10 @@ export function madeUnder(run: Noted, node: TaskNode): (abs: string) => boolean 
   return (abs) => files.has(abs)
 }
 
-/** Which pages a step made while it and each other one that fills the folder did what they do now. */
+/**
+ * Which pages a step made as the first one of its folder, while it and each other one there did
+ * what they do now: only their order changed.
+ */
 export function madeAsNow(
   run: Noted,
   node: TaskNode,
@@ -1529,7 +1535,7 @@ export function madeAsNow(
       hasNote(betweenOf(root, t.id)) ||
       readWorks(root, t.id)?.[0].made.some((row) => row.found) === true,
   )
-  if (was === undefined || inDoubt) return NO_PAGE
+  if (was?.first !== true || inDoubt) return NO_PAGE
   const but = new Set(was.sources)
   const now: Work = Object.fromEntries([node, ...others].map((t) => [t.id, doneBy(run, t, but)]))
   const rows = was.made.filter((row) => !row.marks && Bun.deepEquals(row.work, now))

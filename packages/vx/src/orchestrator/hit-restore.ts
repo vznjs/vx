@@ -1116,7 +1116,16 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
   if (!skipRestore && anyOutputs && (sharers(args).length > 0 || sharedOnce(args.run, node.id))) {
     // A page of its entry that a later step makes since is no work of this one's.
     const gave = (args.run.overlapping?.get(node.id) ?? []).map((a) => gaveAway(args.run, node, a))
-    noteWork(args.run, node, sharers(args), laidFiles(), (f) => !gave.some((to) => to(f)))
+    noteWork(
+      args.run,
+      node,
+      sharers(args),
+      laidFiles(),
+      (f) => !gave.some((to) => to(f)),
+      undefined,
+      true,
+      args.run.overlapping?.get(node.id),
+    )
   }
   if (!skipRestore && anyOutputs && taskPolicy(args).keepOutputs) {
     const laid = laidFiles()
