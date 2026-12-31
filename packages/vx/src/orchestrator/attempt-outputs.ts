@@ -3931,7 +3931,8 @@ export class OutputGuard {
         const [makes, above] = [await makesStill(args, node), await sourcesAbove(args, node)]
         const names = lastSources(run.workspaceRoot, node.id)
         const gone = (f: string): boolean =>
-          names.has(stemOf(f)) && (!makes(f) || above?.has(stemOf(f)) === false)
+          (names.size === 0 || names.has(stemOf(f))) &&
+          (!makes(f) || above?.has(stemOf(f)) === false)
         goes = goes.filter((f) => !ownLast(f) || gone(f))
       }
     }
