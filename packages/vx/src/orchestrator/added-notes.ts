@@ -1350,8 +1350,9 @@ export function settleAlone(run: Noted, steps: Iterable<TaskNode>): void {
 /**
  * Before a run of steps that fill a folder together: one that never ran takes over the notes of the
  * one step out of the config that did the very same beside them (a task with a new name), or, as the
- * only new one, of the only one that is gone (its command changed too). Theirs tell of it by that
- * name. Its tool, up to date, writes nothing, so no run would tell whose the pages are.
+ * only new one, of the only one that is gone, where that one's pages are mixed with those of others
+ * (its command changed too). Theirs tell of it by that name. Its tool, up to date, writes nothing,
+ * so no run would tell whose the pages are.
  */
 export function followNames(
   run: Noted,
@@ -1379,10 +1380,23 @@ export function followNames(
   )
   const left = fresh.filter((n) => !its.includes(n))
   const gone = away.filter((_a, i) => its[i] === undefined)
-  for (const [i, { id }] of away.entries()) {
+  // With another command its own pages just go. Not those a banner wrote into, nor where one step
+  // made its pages of another's, which it took: nobody would make them again.
+  const mixed = (id: string, was: Works): boolean => {
+    const beside = [id, ...inProject(id, [...steps.values()]).map((n) => n.id)]
+    const own = new Set(was.made.flatMap((row) => row.files))
+    return beside.some(
+      (step) =>
+        tookAs(root, step).size > 0 ||
+        readWorks(root, step)?.[0].made.some(
+          (row) => row.marks === true && row.files.some((f) => own.has(f)),
+        ) === true,
+    )
+  }
+  for (const [i, { id, was }] of away.entries()) {
     const [only, ...more] = inProject(id, left)
     const alone = gone.filter((a) => splitTaskId(a.id)[0] === splitTaskId(id)[0]).length === 1
-    const now = its[i] ?? (alone && more.length === 0 ? only : undefined)
+    const now = its[i] ?? (alone && more.length === 0 && mixed(id, was) ? only : undefined)
     if (now === undefined) continue
     moveNotes(root, id, now.id)
     for (const step of steps.keys())
