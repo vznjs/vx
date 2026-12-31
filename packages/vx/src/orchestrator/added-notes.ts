@@ -1090,12 +1090,12 @@ type Noted = { readonly workspaceRoot: string; readonly gitFilesCache?: GitFiles
  * Whether one of `pages` is called after a file: made of it. Not of a script that names the
  * folder of that page: an edit there may be other work.
  */
-function sourceOf(pages: readonly string[]): (file: string) => boolean {
+function sourceOf(pages: readonly string[], projectDir: string): (file: string) => boolean {
   const folders = new Map<string, Set<string>>()
   for (const page of pages) {
     const name = stem(page)
     const of = folders.get(name) ?? new Set()
-    folders.set(name, of.add(`${path.basename(path.dirname(page))}/`))
+    folders.set(name, of.add(`${path.relative(projectDir, path.dirname(page))}/`))
   }
   return (file) => {
     const of = folders.get(stem(file))
@@ -1156,22 +1156,31 @@ export function noteWork(
   const named = steps
     .flatMap((t) => [...filesNamed(run, t).keys(), ...filesBeside(run, t).keys()])
     .filter((f) => !before.has(f))
-  const sources = [...before, ...(named.length === 0 ? [] : named.filter(sourceOf(pages)))]
+  const sources = [
+    ...before,
+    ...(named.length === 0 ? [] : named.filter(sourceOf(pages, node.projectDir))),
+  ]
   const but = new Set(sources)
   const now: Work = Object.fromEntries(steps.map((t) => [t.id, doneBy(run, t, but)]))
   let written = writtenNow.get(run)
   if (written === undefined) writtenNow.set(run, (written = new Map()))
   type Row = { work: Work; files: string[]; found?: true; marks?: true }
-  const made: Row[] = [{ work: now, files: [] }]
+  // Its own, and those it wrote into after another step did.
+  const [own, marked]: [Row, Row] = [
+    { work: now, files: [] },
+    { work: now, files: [], marks: true },
+  ]
+  const made: Row[] = [own, marked]
   const under = new Map<string, Row>()
   // One named again and found as it was is its own again.
   for (const { work, files, found, marks } of [...(was?.past ?? []), ...(was?.made ?? [])]) {
     const row: Row =
       found === undefined && Bun.deepEquals(work, now)
-        ? made[0]!
-        : { work, files: [], ...(found && { found }) }
-    if (marks) row.marks = marks
-    if (row !== made[0]) made.push(row)
+        ? marks
+          ? marked
+          : own
+        : { work, files: [], ...(found && { found }), ...(marks && { marks }) }
+    if (row.work !== now) made.push(row)
     for (const f of files) under.set(f, row)
   }
   // With no note yet, any page may be its own.
@@ -1190,17 +1199,19 @@ export function noteWork(
   for (const f of pages) {
     const rel = path.relative(root, f)
     const its = wrote(f)
-    if (its && (written.get(f) ?? node.id) !== node.id) {
-      over = now[node.id]
-      if (begins) began = over
-      if (began !== over) made[0]!.marks = true
-    }
-    if (its) written.set(f, node.id)
-    if (its) made[0]!.files.push(rel)
-    else if (written.has(f)) continue
+    if (its) {
+      const into = (written.get(f) ?? node.id) !== node.id
+      if (into) {
+        over = now[node.id]
+        if (begins) began = over
+      }
+      written.set(f, node.id)
+      // One it marked by this work before is no more its own.
+      const marks = into ? began !== over : under.get(rel) === marked
+      ;(marks ? marked : own).files.push(rel)
+    } else if (written.has(f)) continue
     // One no run of it noted, that its outputs name one by one: it found that up to date.
-    else if (first === undefined)
-      (under.get(rel) ?? (exact(f) ? made[0] : undefined))?.files.push(rel)
+    else if (first === undefined) (under.get(rel) ?? (exact(f) ? own : undefined))?.files.push(rel)
     else if (mayBeOwn(f)) first.files.push(rel)
   }
   // One its outputs name no more, that lies there still: a step above may have found it.
@@ -1263,9 +1274,9 @@ export function noteMovedUp(run: Noted, maker: TaskNode, abs: string): void {
   if (was === undefined || work === undefined) return
   const rel = path.relative(root, abs)
   if (was.made.some((row) => row.files.includes(rel))) return
-  const now = was.made.find((row) => row.found === undefined && Bun.deepEquals(row.work, work))
+  const now = was.made.find((row) => !row.found && !row.marks && Bun.deepEquals(row.work, work))
   const made = [
-    { ...now, work, files: [...(now?.files ?? []), rel] },
+    { work, files: [...(now?.files ?? []), rel] },
     ...was.made.filter((row) => row !== now),
   ]
   writeNote(workOf(root, maker.id), [JSON.stringify({ ...was, made })])

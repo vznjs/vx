@@ -2586,9 +2586,10 @@ export function madeBy(
       t.moved(abs) && (t.told(abs) || !anew())
     // One only banners wrote since, and that moved here from a step whose note names it no more, is
     // none of theirs.
-    const from = alone.length === 0 && others.some((t) => !t.marks(abs) && mayMove(t))
+    const marked = alone.length === 0 && !wrote.some((t) => t.above)
+    const from = marked && others.some((t) => !t.marks(abs) && mayMove(t))
     // Nor of theirs is one this task made under other work, while they did the same as now.
-    const its = alone.length === 0 && own(abs) === true && !others.some(mayMove)
+    const its = marked && own(abs) === true && !others.some(mayMove)
     if (makers.length > 0 && !from && !its) return makers.some(mayMove) ? 'none' : 'other'
     if (own(abs) === true) return 'own'
     if (!others.some((t) => t.wrote(abs) === undefined)) return 'none'
