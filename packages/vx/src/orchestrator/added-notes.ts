@@ -1089,8 +1089,10 @@ interface OldPages {
   readonly all: readonly string[]
   readonly beside: readonly string[]
   readonly later: readonly string[]
+  /** As `later`, where that one marks the pages of others (a banner). */
+  readonly marked: readonly string[]
 }
-export const NONE_OLD: OldPages = { all: [], beside: [], later: [] }
+export const NONE_OLD: OldPages = { all: [], beside: [], later: [], marked: [] }
 
 /**
  * After a command that fills a folder with others: under which work of it and of each of `others`
@@ -1141,8 +1143,9 @@ export function noteWork(
   if (first !== undefined) made.push(first)
   let { over, began } = was ?? {}
   // A banner writes into them from its first run on.
+  const last = was?.beside?.[node.id]
   const begins =
-    was?.beside !== undefined && was.beside[node.id] !== now[node.id] && !lastAsBanner(was, node)
+    last !== undefined && last !== now[node.id] && (!lastAsBanner(was, node) || began === last)
   for (const f of pages) {
     const rel = path.relative(root, f)
     const its = wrote(f)
@@ -1188,19 +1191,22 @@ export function noteWork(
   // Till another step has run beside this work, it may be to make those this one left alone.
   const old = rows.filter((row) => row.work[node.id] !== now[node.id])
   if (old.length === 0) return NONE_OLD
+  const marks = (to: TaskNode): boolean => lastAsBanner(readWorks(root, to.id)?.[0], to)
   const untold = (to: TaskNode): boolean => {
     const its = readWorks(root, to.id)?.[0]
-    if (to.config.cache === true && lastAsBanner(its, to)) return false
     return its?.beside?.[node.id] !== doneBy(run, node, new Set(its?.sources))
   }
   const pagesOf = (from: readonly Row[]): string[] =>
     from.flatMap((row) => row.files.map((rel) => path.join(root, rel)))
   // The entries of a cached one tell what it made till now: only where its work changed too.
   const cached = later.filter((to) => to.config.cache === true && untold(to))
+  const since = (steps: readonly TaskNode[]): string[] =>
+    pagesOf(old.filter((row) => steps.some((to) => row.work[to.id] !== now[to.id])))
   return {
     all: pagesOf(old),
     beside: others.some((to) => to.config.cache !== true && untold(to)) ? pagesOf(old) : [],
-    later: pagesOf(old.filter((row) => cached.some((to) => row.work[to.id] !== now[to.id]))),
+    later: since(cached.filter((to) => !marks(to))),
+    marked: since(cached.filter(marks)),
   }
 }
 
@@ -1274,11 +1280,14 @@ export function onlyMadeBy(
       .filter((t) => t.id !== maker.id)
       .flatMap((t) => readWorks(root, t.id)?.[0]?.made.flatMap((row) => row.files) ?? []),
   )
-  return old
-    .flatMap((row) => row.files)
-    .filter((r) => !others.has(r))
-    .map((r) => path.join(root, r))
-    .filter((f) => writtenIn(run, f) === undefined)
+  const only = (rows: readonly { files: readonly string[] }[]): string[] =>
+    rows
+      .flatMap((row) => row.files)
+      .filter((r) => !others.has(r))
+      .map((r) => path.join(root, r))
+      .filter((f) => writtenIn(run, f) === undefined)
+  // All or none: a record it wrote as a banner would call those that went done.
+  return only(old).length === 0 ? [] : only(was.made)
 }
 
 /**
@@ -1302,7 +1311,8 @@ export function gaveAway(
   // One that writes into the pages of others (a banner) makes none of them.
   if (stays === false && theirs.over === doneBy(run, to, new Set(theirs.sources)))
     return () => false
-  const both = stays === 'both' && theirs.began === doneBy(run, to, new Set(theirs.sources))
+  // Whichever work it did then: a script may change again before the lock follows.
+  const both = stays === 'both' && theirs.began !== undefined
   const now = doneBy(run, node, new Set(mine.sources))
   const under = (was: Works): Map<string, string | undefined> =>
     new Map(was.made.flatMap((row) => row.files.map((r) => [r, row.work[node.id]] as const)))
@@ -1348,17 +1358,41 @@ export function madeUnder(run: Noted, node: TaskNode): (abs: string) => boolean 
   return (abs) => files.has(abs)
 }
 
+/**
+ * Which pages a step wrote in its last run that passed, and `other` made none of since: it has not
+ * run beside that work yet, or is a banner, which only marked them.
+ */
+export function wroteAfter(run: Noted, node: TaskNode, other: TaskNode): (abs: string) => boolean {
+  const was = readWorks(run.workspaceRoot, node.id)?.[0]
+  const its = readWorks(run.workspaceRoot, other.id)?.[0]
+  const last = was?.beside?.[node.id]
+  if (last === undefined || its?.beside === undefined) return NO_PAGE
+  const marks = lastAsBanner(its, other) && its.began !== its.over
+  // One it did later, perhaps in a run that failed, or no work of its own by these notes: no.
+  const did = was!.did ?? []
+  const then = did.indexOf(its.beside[node.id] ?? '')
+  const older = then !== -1 && then < did.indexOf(last)
+  if (!older && !(marks && its.beside[node.id] === last)) return NO_PAGE
+  const files = new Set(
+    was!.made
+      .filter((row) => row.found !== true && row.work[node.id] === last)
+      .flatMap((row) => row.files.map((r) => path.join(run.workspaceRoot, r))),
+  )
+  return (abs) => files.has(abs)
+}
+
 /** Whether `maker`'s note says it wrote a page itself: undefined where it cannot tell. */
 export function wroteLast(
   run: Noted,
   maker: TaskNode,
-  /** Not one that writes into the pages of others (a banner). */
+  /** Not one that writes into the pages of others (a banner), from its first run on (`began`). */
   alone = false,
 ): (abs: string) => boolean | undefined {
   const root = run.workspaceRoot
   const was = readWorks(root, maker.id)?.[0]
   if (was === undefined) return () => undefined
-  if (alone && was.over === doneBy(run, maker, new Set(was.sources))) return () => false
+  const marks = was.over !== was.began
+  if (alone && marks && was.over === doneBy(run, maker, new Set(was.sources))) return () => false
   const files = new Map(
     was.made.flatMap((row) =>
       row.files.map((r) => [path.join(root, r), row.found === true ? undefined : true] as const),

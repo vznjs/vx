@@ -152,7 +152,6 @@ import {
   NO_PAGE,
   onlyMadeBy,
   gaveAway,
-  isBanner,
   everBanner,
   olderTill,
   writtenIn,
@@ -201,6 +200,7 @@ import {
   filesOf,
   mayBeMovedUp,
   makesStill,
+  olderThanSource,
   wroteAbove,
   mayBeUntold,
   foundIsOwn,
@@ -3312,13 +3312,20 @@ export class OutputGuard {
     // With one it wrote itself go all it wrote: a record left would call that one done.
     const by = added === undefined ? undefined : madeBy(args)
     const ownNow = (f: string): boolean => by?.(f) === 'own'
-    const whole =
-      added !== undefined &&
-      [
-        ...(await this.outputsNow()).filter((f) => !cleanArgs.committed(f)),
-        ...(await this.wsOutputsNow()).filter((f) => !wsCleanArgs.committed(f)),
-      ].some((f) => added(f) && ownNow(f) && mayGo(f))
-    const later = added && ((f: string): boolean => (added(f) || (whole && ownNow(f))) && mayGo(f))
+    const lie =
+      added === undefined
+        ? []
+        : [
+            ...(await this.outputsNow()).filter((f) => !cleanArgs.committed(f)),
+            ...(await this.wsOutputsNow()).filter((f) => !wsCleanArgs.committed(f)),
+          ]
+    const whole = lie.some((f) => added!(f) && ownNow(f) && mayGo(f))
+    // And none, where one of them is made of a page that is gone, and its record may be another.
+    const part = whole && lie.some((f) => ownNow(f) && once!(f))
+    const later =
+      added &&
+      ((f: string): boolean =>
+        (part ? added(f) && !ownNow(f) : added(f) || (whole && ownNow(f))) && mayGo(f))
     if (away === undefined && later === undefined) return
     const own = keptAsOwn(args, node)
     const awayStays = keeper ? this.awayStays() : undefined
@@ -3412,9 +3419,15 @@ export class OutputGuard {
       if (renamed(f) && !left.has(f)) left.set(f, node.id)
       return renamed(f) || (left.has(f) && line.has(left.get(f)!))
     }
+    // All of a step or none: its record may be among them.
+    const part = new Set(
+      [...moved].flatMap(([f, by]) =>
+        heldStat(f) !== undefined && !own(f) && spared(f) ? [by] : [],
+      ),
+    )
     const goes = (root: string, files: readonly string[], git: (f: string) => boolean): string[] =>
       files
-        .filter((f) => moved.has(f) && !own(f) && !git(f) && !spared(f))
+        .filter((f) => moved.has(f) && !part.has(moved.get(f)!) && !own(f) && !git(f))
         .map((f) => relPosix(root, f))
     // Its empty folders too: a copy finds what lies there.
     const mine = foldersNamed(args)
@@ -3499,8 +3512,13 @@ export class OutputGuard {
       const its = await madeOfTaken(this.args, w)
       const renamed = (f: string): boolean => its(f) || once(f)
       // One a step before it makes by now, that this one only marked since (a banner).
-      const marked = isBanner(run.workspaceRoot, w)
-        ? await Promise.all(this.andAbove().map((t) => makesStill(this.args, t)))
+      const marked = everBanner(run.workspaceRoot, w)
+        ? await Promise.all(
+            // Or one between them, whose record would call it done.
+            [...this.andAbove(), ...later.filter((t) => w.addsToOutputsOf?.includes(t.id))].map(
+              (t) => makesStill(this.args, t),
+            ),
+          )
         : []
       // One a task between them keeps, or one beside this task in a folder of its own, and
       // has no need to write: its tool's record names it still.
@@ -3770,8 +3788,11 @@ export class OutputGuard {
       (f) => !owned(f) && !spared(f) && !stays(f) && !given(f) && untold?.(f) !== true,
     )
     // Its own go all or none: a record that stays would call those that went done.
-    if (keepOutputs && goes.some(ownLast) && all.some((f) => !owned(f) && moved(f) && ownLast(f)))
-      goes = goes.filter((f) => !ownLast(f))
+    if (goes.some(ownLast) && all.some((f) => !owned(f) && moved(f) && ownLast(f))) {
+      // One a banner marked since is its own by the note of its work alone.
+      const wrote = wroteLast(run, node, true)
+      goes = goes.filter((f) => !ownLast(f) && wrote(f) !== true)
+    }
     // Those of a cached one go all together: with its record left, it makes none again.
     const takers = this.gave(true, 'both').map((to) => all.filter(to))
     for (let kept = -1; kept !== goes.length;) {
@@ -4044,7 +4065,13 @@ export class OutputGuard {
       )
     if (this.unsure !== undefined) return this.unsaved(this.foundUnsure(this.unsure))
     const its = new Set([...(mine.ownOutputFiles ?? []), ...(mine.ownWsOutputFiles ?? [])])
-    const old = this.ofOtherWork.later.find((f) => its.has(f))
+    const { later, marked } = this.ofOtherWork
+    const old =
+      later.find((f) => its.has(f)) ??
+      (await olderThanSource(
+        this.args,
+        marked.filter((f) => its.has(f)),
+      ))
     if (old !== undefined) return this.unsaved(this.madeLaterPerhaps(old))
     // One a step above left alone and is not saved: with this one saved, no entry would hold it.
     const either = [...(inDoubtNow.get(this.args.run) ?? [])].find(

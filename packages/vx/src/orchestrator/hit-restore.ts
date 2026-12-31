@@ -120,7 +120,9 @@ import {
   mayHaveMoved,
   NO_PAGE,
   isBanner,
+  everBanner,
   madeUnder,
+  wroteAfter,
   wroteLast,
   noteMovedUp,
   ranAlone,
@@ -2423,16 +2425,24 @@ export async function mayBeMovedUp(
 ): Promise<(abs: string) => boolean> {
   const { node, run } = args
   const steps = [...new Set([node, ...sharers(args), ...later])]
+  // One of those may fill it with a step above that this one shares nothing with.
+  const under = later.length === 0 ? undefined : run.laterWriters?.under(node.id)
+  const far = [...new Set(later.flatMap((w) => w.addsToOutputsOf ?? []))]
+    .filter((id) => under?.has(id) === true && !steps.some((t) => t.id === id))
+    .flatMap((id) => run.laterWriters?.node(id) ?? [])
   const moved = await Promise.all(
-    steps
-      .filter((t) => node.addsToOutputsOf?.includes(t.id))
+    [...steps.filter((t) => node.addsToOutputsOf?.includes(t.id)), ...far]
       .flatMap((t) => steps.filter((maker) => maker !== t).map((maker) => ({ maker, t })))
       .map(async ({ maker, t }) => {
         const could = mayHaveMoved(run, maker, t)
         if (could === NO_PAGE) return could
         // A hit ran no tool: what it makes now, its entry names.
         const hit = isHit(args, t) ? laidBy(args, t) : undefined
-        const may = (abs: string): boolean => could(abs) && hit?.has(abs) !== false
+        const names = far.includes(t)
+          ? globsHold(t.projectDir, run.workspaceRoot, t.config.outputs)
+          : undefined
+        const may = (abs: string): boolean =>
+          could(abs) && hit?.has(abs) !== false && names?.(abs) !== false
         if (maker.config.cache !== true) return may
         const [told, sources] = [mayHaveMoved(run, maker, t, 'both'), await sourcesOf(args, t)]
         // One it made before, it may make again, whatever the page is named.
@@ -2490,7 +2500,7 @@ export async function wroteAbove(
   const own = wroteLast(run, node)
   const theirs = above.map((t) => wroteLast(run, t, true))
   // The note of a banner names what it only marked, too.
-  const makes = isBanner(run.workspaceRoot, node)
+  const makes = everBanner(run.workspaceRoot, node)
     ? await Promise.all(above.map((t) => makesStill(args, t)))
     : []
   return (abs) =>
@@ -2536,6 +2546,7 @@ export function madeBy(
       banner: isBanner(run.workspaceRoot, t) && node.addsToOutputsOf?.includes(t.id) !== true,
       laid: laidBy(args, t),
       wrote: wroteLast(run, t),
+      before: wroteAfter(run, node, t),
       moved: mayHaveMoved(run, t, node),
       told: mayHaveMoved(run, t, node, 'one'),
     })),
@@ -2548,7 +2559,9 @@ export function madeBy(
     const { own, makes, others } = (notes ??= read())
     if (others.some((t) => t.laid.has(abs))) return 'other'
     // A banner after it only marked one this task makes.
-    const makers = others.filter((t) => t.wrote(abs) === true && !(t.banner && makes(abs)))
+    const makers = others.filter(
+      (t) => t.wrote(abs) === true && !(t.banner && makes(abs)) && !t.before(abs),
+    )
     if (makers.length > 0)
       return makers.some((t) => t.moved(abs) && (t.told(abs) || !anew())) ? 'none' : 'other'
     if (own(abs) === true) return 'own'
@@ -3646,26 +3659,44 @@ export async function sourcesAbove(
   return sources
 }
 
-/** Which pages a step makes by the work it does now, but one whose source is gone. */
+/** Which pages a step made here by its note, in whichever of its runs, but one whose source is gone. */
 export async function makesStill(
   args: ExecuteArgs,
   node: TaskNode,
 ): Promise<(abs: string) => boolean> {
-  const made = madeUnder(args.run, node)
-  if (made === NO_PAGE) return NO_PAGE
+  const made = wroteLast(args.run, node, true)
   const sources = await sourcesOf(args, node)
-  return (abs) => made(abs) && sources?.has(stemOf(abs)) !== false
+  return (abs) => made(abs) === true && sources?.has(stemOf(abs)) !== false
+}
+
+/** One of `pages` whose source was saved after it was made: this step's tool would have made it anew. */
+export async function olderThanSource(
+  args: ExecuteArgs,
+  pages: readonly string[],
+): Promise<string | undefined> {
+  if (pages.length === 0) return undefined
+  const files = await inputsOf(args, args.node)
+  return pages.find((page) => {
+    const made = heldStat(page)?.mtimeMs ?? Infinity
+    return files?.some((f) => stemOf(f) === stemOf(page) && (heldStat(f)?.mtimeMs ?? 0) > made)
+  })
 }
 
 async function sourcesOf(
-  { run }: ExecuteArgs,
+  args: ExecuteArgs,
   node: TaskNode,
 ): Promise<ReadonlySet<string> | undefined> {
+  const files = await inputsOf(args, node)
+  return files && new Set(files.map(stemOf))
+}
+
+async function inputsOf(
+  { run }: ExecuteArgs,
+  node: TaskNode,
+): Promise<readonly string[] | undefined> {
   if (node.config.inputs === undefined) return undefined
   const nestedProjectDirs = [...(run.nestedDirsOf?.(node.projectDir) ?? [])]
-  return new Set(
-    (await inputFilesOf({ ...run, node, upstream: [], nestedProjectDirs })).map(stemOf),
-  )
+  return await inputFilesOf({ ...run, node, upstream: [], nestedProjectDirs })
 }
 
 /**

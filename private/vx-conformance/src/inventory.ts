@@ -1309,6 +1309,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'kept-shared-config',
     'kept-shared-copied',
     'kept-shared-folder',
+    'kept-shared-whole',
     'kept-shared-given',
     'kept-shared-handed',
     'kept-shared-between',
