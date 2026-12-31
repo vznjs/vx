@@ -389,6 +389,7 @@
   "kept-shared-again.test.ts": 36000,
   "kept-shared-taken.test.ts": 54000,
   "kept-shared-fourth.test.ts": 24000,
+  "kept-shared-middle.test.ts": 20000,
   "kept-shared-behind.test.ts": 30000,
   "kept-shared-beside.test.ts": 38000,
   "kept-shared-config.test.ts": 53000,

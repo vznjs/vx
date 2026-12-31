@@ -637,6 +637,9 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
           ? await Promise.all([node, ...overlapping].map((a) => madeOfTaken(args, a)))
           : []
       const itsOwn = stayed.length > 0 ? entriesHold(args, node, false) : undefined
+      // Of a run that saved none its note tells: a record of that page, by its name.
+      const wrote = stayed.length > 0 ? wroteLast(args.run, node, true) : undefined
+      const madeOf = stayed.length > 0 ? await renamedBy(args, node, true) : undefined
       // Its entries also name a page a later one made, once it has written into that.
       const theirOwn = await Promise.all(overlapping.map((a) => renamedBy(args, a, true)))
       // The making moved there since: that step's record tells of it, and an entry names it still.
@@ -647,7 +650,9 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
       const renamed = (abs: string): boolean =>
         theirOwn.some((is) => is(abs)) ||
         gave.some((to) => to(abs)) ||
-        (stayed.some((is) => is(abs)) && itsOwn?.(abs) !== true)
+        (stayed.some((is) => is(abs)) &&
+          itsOwn?.(abs) !== true &&
+          (wrote?.(abs) !== true || madeOf?.(abs) === true))
       if (!additive) {
         // A file of a dependant that is not in this run stays: nothing here lays
         // it again, and a committed record that names it stays too.
@@ -3703,6 +3708,8 @@ export function tookOfUncached(
   const cached = keepers
     .filter((up) => up.config.cache === true)
     .filter((up) => !uncached.some((u) => up.addsToOutputsOf?.includes(u)))
+    // Nor the one that runs, or one behind it: that goes by its record, and no entry lays them.
+    .filter(({ id: at, addsToOutputsOf: of }) => at !== runs?.id && !of?.includes(runs?.id ?? ''))
     // Not one its note names no more: an old entry holds that, and one after it makes it now.
     .map((up) => ({ holds: entriesHold(args, up, false), wrote: wroteLast(run, up) }))
   return new Map(
