@@ -3769,7 +3769,15 @@ export function tookOfUncached(
     // Nor the one that runs, or one behind it: that goes by its record, and no entry lays them.
     .filter(({ id: at, addsToOutputsOf: of }) => at !== runs?.id && !of?.includes(runs?.id ?? ''))
     // Not one its note names no more: an old entry holds that, and one after it makes it now.
-    .map((up) => ({ holds: entriesHold(args, up, false), wrote: wroteLast(run, up) }))
+    // Nor the one asked for, of a page it made by other work: it may make that no more.
+    .map((up) => {
+      const wrote = wroteLast(run, up)
+      const now = up.id === args.node.id && !isBanner(run.workspaceRoot, up) && madeUnder(run, up)
+      return {
+        holds: entriesHold(args, up, false),
+        wrote: (f: string) => (now !== false && wrote(f) === true ? now(f) : wrote(f)),
+      }
+    })
   return new Map(
     [...took]
       .filter(([f]) => !cached.some(({ holds, wrote }) => holds(f) && wrote(f) !== false))
