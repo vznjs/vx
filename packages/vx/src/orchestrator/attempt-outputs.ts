@@ -3984,9 +3984,10 @@ export class OutputGuard {
       )
       if (moved !== undefined) return this.unsaved(this.foundUnsure(moved))
       const { beside: uncached, later } = this.ofOtherWork
-      const old = [...(kept === undefined ? [] : uncached), ...later].find(
-        (f) => !added(f) && heldStat(f),
-      )
+      const lies = (f: string): boolean => !added(f) && heldStat(f) !== undefined
+      const old =
+        [...(kept === undefined ? [] : uncached), ...later].find(lies) ??
+        (await olderThanSource(this.args, uncached.filter(lies)))
       if (old !== undefined) return this.unsaved(this.madeLaterPerhaps(old))
       const below = addersFolders(this.args, () => false)
       const named = foldersNamed(this.args)
@@ -4099,21 +4100,16 @@ export class OutputGuard {
       )
     if (this.unsure !== undefined) return this.unsaved(this.foundUnsure(this.unsure))
     const its = new Set([...(mine.ownOutputFiles ?? []), ...(mine.ownWsOutputFiles ?? [])])
-    const { later, marked } = this.ofOtherWork
+    const { beside, later, marked } = this.ofOtherWork
     const old =
       later.find((f) => its.has(f)) ??
       (await olderThanSource(
         this.args,
-        marked.filter((f) => its.has(f)),
+        [...marked, ...beside].filter((f) => its.has(f)),
       ))
     if (old !== undefined) return this.unsaved(this.madeLaterPerhaps(old))
     // One it made in a run that was not saved, by its note alone: this entry would lack it.
-    const saved = new Set([
-      // With no list of its own files, all that lie there are saved.
-      ...(mine.ownOutputFiles ?? (await this.outputsNow())),
-      ...(mine.ownWsOutputFiles ?? (await this.wsOutputsNow())),
-    ])
-    const lacks = await this.madeUnsaved(saved)
+    const lacks = await this.madeUnsaved(mine)
     if (lacks !== undefined) return this.unsaved(this.foundUnsure(lacks))
     // One a step above left alone and is not saved: with this one saved, no entry would hold it.
     const either = [...(inDoubtNow.get(this.args.run) ?? [])].find(
@@ -4123,13 +4119,19 @@ export class OutputGuard {
     return mine
   }
 
-  /** A page beside those of `its` that this task made last, a banner's marks aside. */
-  private async madeUnsaved(its: ReadonlySet<string>): Promise<string | undefined> {
+  /** A page beside those of `mine` that this task made last, a banner's marks aside. */
+  private async madeUnsaved(mine: OwnOutputs): Promise<string | undefined> {
     const { run, node } = this.args
-    if (sharers(this.args).length === 0) return undefined
+    if (sharers(this.args).length === 0 || everBanner(run.workspaceRoot, node)) return undefined
+    // With no list of its own files, all that lie there are saved.
+    const { ownOutputFiles: files, ownWsOutputFiles: wsFiles } = mine
+    if (files === undefined && wsFiles === undefined) return undefined
+    const its = new Set([...(files ?? []), ...(wsFiles ?? [])])
     const last = wroteLast(run, node, true)
-    const all = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
-    const old = all.filter(
+    const old = [
+      ...(files === undefined ? [] : await this.outputsNow()),
+      ...(wsFiles === undefined ? [] : await this.wsOutputsNow()),
+    ].filter(
       (f) =>
         !its.has(f) && last(f) === true && writtenIn(run, f) === undefined && !this.committed(f),
     )

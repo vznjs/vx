@@ -41,6 +41,16 @@ it.each([
   ],
   ['goes one step up from the last and back', 'lists^ copies copies!', '3131 2131 3131 - -'],
   ['goes there and back, and one more goes', 'lists^ copies~!', '2211 2111 2211 2221 - -'],
+  [
+    'goes there and back twice, edited in between (its text)',
+    'lists^+# lists^# copies+#',
+    '1322 1312 1322+c 1312 1322 - - rm',
+  ],
+  [
+    'goes there and back twice, edited in between, and one more',
+    'lists^+# lists^# finds+#',
+    '1322 1312 1322+c 1321 1322 - - rm',
+  ],
 ])(
   'no file is gone as another %s',
   async (_name, kinds, acts) => {
