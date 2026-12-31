@@ -920,11 +920,15 @@ type Work = Readonly<Record<string, string>>
 interface Works {
   /** Files the commands name that a page is called after: a source, an edit of which is no other work. */
   readonly sources: readonly string[]
-  /** The work under which it last wrote each page: workspace-relative. `found`: another may have. */
+  /**
+   * The work under which it last wrote each page: workspace-relative. `found`: another may have.
+   * `marks`: as a banner, into the pages of others.
+   */
   readonly made: readonly {
     readonly work: Work
     readonly files: readonly string[]
     readonly found?: true
+    readonly marks?: true
   }[]
   /** Pages its outputs name no more, that lie there still as it last wrote them under that work. */
   readonly past?: Works['made']
@@ -1082,6 +1086,29 @@ const told = (work: string | undefined): string | undefined => work?.split('.', 
 
 type Noted = { readonly workspaceRoot: string; readonly gitFilesCache?: GitFilesCache }
 
+/**
+ * Whether one of `pages` is called after a file: made of it. Not of a script that names the
+ * folder of that page: an edit there may be other work.
+ */
+function sourceOf(pages: readonly string[]): (file: string) => boolean {
+  const folders = new Map<string, Set<string>>()
+  for (const page of pages) {
+    const name = stem(page)
+    const of = folders.get(name) ?? new Set()
+    folders.set(name, of.add(`${path.basename(path.dirname(page))}/`))
+  }
+  return (file) => {
+    const of = folders.get(stem(file))
+    if (of === undefined) return false
+    try {
+      const text = readFileSync(file, 'utf8')
+      return ![...of].some((folder) => text.includes(folder))
+    } catch {
+      return true
+    }
+  }
+}
+
 const stem = (file: string): string => path.basename(file).split('.')[0]!
 
 /** Pages of a step's earlier work it left alone, that an uncached step, or a cached `later` one, may make by now. */
@@ -1129,21 +1156,21 @@ export function noteWork(
   const named = steps
     .flatMap((t) => [...filesNamed(run, t).keys(), ...filesBeside(run, t).keys()])
     .filter((f) => !before.has(f))
-  const stems = named.length === 0 ? undefined : new Set(pages.map(stem))
-  const sources = [...before, ...named.filter((f) => stems?.has(stem(f)))]
+  const sources = [...before, ...(named.length === 0 ? [] : named.filter(sourceOf(pages)))]
   const but = new Set(sources)
   const now: Work = Object.fromEntries(steps.map((t) => [t.id, doneBy(run, t, but)]))
   let written = writtenNow.get(run)
   if (written === undefined) writtenNow.set(run, (written = new Map()))
-  type Row = { work: Work; files: string[]; found?: true }
+  type Row = { work: Work; files: string[]; found?: true; marks?: true }
   const made: Row[] = [{ work: now, files: [] }]
   const under = new Map<string, Row>()
   // One named again and found as it was is its own again.
-  for (const { work, files, found } of [...(was?.past ?? []), ...(was?.made ?? [])]) {
+  for (const { work, files, found, marks } of [...(was?.past ?? []), ...(was?.made ?? [])]) {
     const row: Row =
       found === undefined && Bun.deepEquals(work, now)
         ? made[0]!
         : { work, files: [], ...(found && { found }) }
+    if (marks) row.marks = marks
     if (row !== made[0]) made.push(row)
     for (const f of files) under.set(f, row)
   }
@@ -1152,10 +1179,13 @@ export function noteWork(
     was === undefined ? { work: now, files: [], found: true } : undefined
   if (first !== undefined) made.push(first)
   let { over, began } = was ?? {}
-  // A banner writes into them from its first run on.
+  // A banner writes into them from its first run on, and again once that work is back.
   const last = was?.beside?.[node.id]
   const begins =
-    last !== undefined && last !== now[node.id] && (!lastAsBanner(was, node) || began === last)
+    last !== undefined &&
+    last !== now[node.id] &&
+    over !== now[node.id] &&
+    (!lastAsBanner(was, node) || began === last)
   const exact = namesOneByOne(run, node)
   for (const f of pages) {
     const rel = path.relative(root, f)
@@ -1163,6 +1193,7 @@ export function noteWork(
     if (its && (written.get(f) ?? node.id) !== node.id) {
       over = now[node.id]
       if (begins) began = over
+      if (began !== over) made[0]!.marks = true
     }
     if (its) written.set(f, node.id)
     if (its) made[0]!.files.push(rel)
@@ -1178,9 +1209,10 @@ export function noteWork(
     ...(was?.past ?? []),
     ...(was?.made ?? []).filter(({ work }) => !Bun.deepEquals(work, now)),
   ]
-    .map(({ work, files, found }) => ({
+    .map(({ work, files, found, marks }) => ({
       work,
       ...(found && { found }),
+      ...(marks && { marks }),
       files: files.filter((rel) => {
         const abs = path.join(root, rel)
         return !names.has(abs) && !written.has(abs) && existsSync(abs)
@@ -1233,7 +1265,7 @@ export function noteMovedUp(run: Noted, maker: TaskNode, abs: string): void {
   if (was.made.some((row) => row.files.includes(rel))) return
   const now = was.made.find((row) => row.found === undefined && Bun.deepEquals(row.work, work))
   const made = [
-    { work, files: [...(now?.files ?? []), rel] },
+    { ...now, work, files: [...(now?.files ?? []), rel] },
     ...was.made.filter((row) => row !== now),
   ]
   writeNote(workOf(root, maker.id), [JSON.stringify({ ...was, made })])
@@ -1342,6 +1374,8 @@ export function gaveAway(
     if (since.get(rel) === now) return true
     // Not one it wrote after that one did, which was while it did other work before.
     if (then.get(rel) === mine.beside?.[node.id]) return false
+    // Wrote beside its last run, which left it alone.
+    if (since.get(rel) === mine.beside?.[node.id]) return true
     const [its, other] = [did.indexOf(then.get(rel)!), did.indexOf(since.get(rel)!)]
     return other === -1 || other > its
   }
@@ -1366,6 +1400,18 @@ export function madeUnder(run: Noted, node: TaskNode): (abs: string) => boolean 
   const files = new Set(
     was.made
       .filter((row) => row.found !== true && row.work[node.id] === now)
+      .flatMap((row) => row.files.map((r) => path.join(run.workspaceRoot, r))),
+  )
+  return (abs) => files.has(abs)
+}
+
+/** Which pages a step last wrote into as a banner: it made none of them, though it does other work now. */
+export function markedBy(run: Noted, node: TaskNode): (abs: string) => boolean {
+  const was = readWorks(run.workspaceRoot, node.id)?.[0]
+  if (was === undefined) return NO_PAGE
+  const files = new Set(
+    was.made
+      .filter((row) => row.marks === true)
       .flatMap((row) => row.files.map((r) => path.join(run.workspaceRoot, r))),
   )
   return (abs) => files.has(abs)
@@ -1405,7 +1451,7 @@ export function wroteLast(
   const was = readWorks(root, maker.id)?.[0]
   if (was === undefined) return () => undefined
   const marks = was.over !== was.began
-  if (alone && marks && was.over === doneBy(run, maker, new Set(was.sources))) return () => false
+  if (alone && marks && was.over === doneBy(run, maker, new Set(was.sources))) return NO_PAGE
   const files = new Map(
     was.made.flatMap((row) =>
       row.files.map((r) => [path.join(root, r), row.found === true ? undefined : true] as const),

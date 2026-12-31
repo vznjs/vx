@@ -1,0 +1,87 @@
+// Files that move between steps of one `dist` whose last step renames or marks what the others made.
+import { it } from 'bun:test'
+import { buildsAfterMoves } from './helpers/filled-dist.js'
+import { removeEach, TIMEOUT } from './helpers/kept-shared-dist.js'
+
+removeEach()
+
+it.each([
+  [
+    'goes to the first step, and back, and there again',
+    'copies copies~ lists^~>>',
+    '3333 3133 3333 3133 - -',
+  ],
+  ['goes to the first step, all cached', 'finds+ lists^+ lists^+~>>', '2222 2122 - - rm'],
+  [
+    'goes to the second step, and one more to the last',
+    'lists+~ copies~# lists lists+~>>',
+    '2344 2342 4342 - - rm',
+  ],
+  ['moves, and one more goes back', 'records+# lists^+ finds~>>', '2211 2221 1111 2211 - - rm'],
+])(
+  'renamed files stay as another %s',
+  async (_name, kinds, acts) => {
+    await buildsAfterMoves(kinds, acts)
+  },
+  TIMEOUT,
+)
+
+it.each([
+  [
+    'goes to the third step and back to the second, all by a list',
+    'lists^+ lists^ lists^!',
+    '1133 1123 1323 1123 - - rm',
+  ],
+  [
+    'goes to the first step by the date, and two builds later',
+    'dates+ copies~= copies!',
+    '1122 1112 - - rm -',
+  ],
+  ['goes to that last step, all by the date', 'dates+ dates+~= copies!', '1112 1312 - - rm'],
+  [
+    'goes to that last step, back, and there again',
+    'dates+ dates+~= copies!',
+    '1112 3112 1112 3112 - - rm',
+  ],
+  [
+    'goes to that last step, and one more later',
+    'dates+ dates+~= copies!',
+    '1112 3112+b 3132 - - rm',
+  ],
+  [
+    'goes to the second step, and one more later',
+    'records~= dates+= records!',
+    '1112 2112 2122 - rm -',
+  ],
+  [
+    'goes to the first step, and two are edited',
+    'finds~= copies+~ lists^~!',
+    '3332 1332 3332+b 3332+c - - rm',
+  ],
+  [
+    'moves twice, each step naming its files',
+    'lists^= lists^+ lists^+!',
+    '3123 2123 2223 3123+d 3133 - - rm',
+  ],
+  [
+    'goes to the first step under steps that go by the date',
+    'dates= dates=# dates= copies+~!',
+    '4312 4112 4111 - - rm',
+  ],
+  [
+    'goes back and forth, and one has the name of its script',
+    'copies+%# lists^ copies',
+    '1322 1312 1322+c 1312 1322 - - rm',
+  ],
+  [
+    'moves twice, and every step is saved again',
+    'copies+~= dates+~ copies+!',
+    '2122 2222 2221+d - -+saved',
+  ],
+])(
+  'files stay under a last step as another %s',
+  async (_name, kinds, acts) => {
+    await buildsAfterMoves(kinds, acts)
+  },
+  TIMEOUT,
+)

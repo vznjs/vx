@@ -387,6 +387,7 @@
   "kept-hits.test.ts": 1384,
   "kept-notes.test.ts": 1119,
   "kept-shared-again.test.ts": 36000,
+  "kept-shared-taken.test.ts": 31000,
   "kept-shared-behind.test.ts": 30000,
   "kept-shared-beside.test.ts": 38000,
   "kept-shared-config.test.ts": 53000,

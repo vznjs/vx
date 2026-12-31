@@ -7,13 +7,17 @@ import { app, holds, root } from './kept-shared-dist.js'
 import { lib, step } from './recorded-steps.js'
 import { runsOnWorker } from './runs-elsewhere.js'
 
-/** Steps that fill `dist`, and which makes a, b, c and d: `+` cached, `~` starts clean, `=` names each file, `#` has its command in a script, `*` reads that script but runs its command, `!` marks every page after, `>` takes b away, `>>` a too, `^` its record is no dotfile, `dates` goes by the date, `lists` by one record of all its files. */
+/** Steps that fill `dist`, and which makes a, b, c and d: `+` cached, `~` starts clean, `=` names each file, `#` has its command in a script, `*` reads that script but runs its command, `!` marks every page after, `>` takes b away, `>>` a too, `^` its record is no dotfile, `%` its own page has the name of its script, `dates` goes by the date, `lists` by one record of all its files. */
 function filled(kinds: string, who: string, scripts = new Map<string, string>()): string {
   const pages = ['a', 'b', 'c', 'd']
   return kinds
     .split(' ')
     .map((kind, i) => {
-      const [is, z, rec] = [(k: string) => kind.startsWith(k), `dist/z${i}`, `dist/.r${i}`]
+      const [is, z, rec] = [
+        (k: string) => kind.startsWith(k),
+        `dist/${kind.includes('%') ? `s${i + 1}.txt` : `z${i}`}`,
+        `dist/${kind.includes('^') ? '' : '.'}r${i}`,
+      ]
       const all = `dist/${kind.includes('^') ? '' : '.'}all${i}`
       const make = (f: string): string => {
         const copy = `cp lib/${f} dist/${f}`
@@ -40,8 +44,12 @@ function filled(kinds: string, who: string, scripts = new Map<string, string>())
         ...(kind.includes('!')
           ? ['for f in dist/?; do grep -q made $f || echo made >> $f; done']
           : []),
-        ...(kind.includes('>') ? ['[ ! -e dist/b ] || mv dist/b dist/taken'] : []),
-        ...(kind.includes('>>') ? ['[ ! -e dist/a ] || mv dist/a dist/taken-a'] : []),
+        ...(kind.includes('>')
+          ? ['[ ! -e dist/b ] || { cat dist/b > dist/tookb; rm dist/b; }']
+          : []),
+        ...(kind.includes('>>')
+          ? ['[ ! -e dist/a ] || { cat dist/a > dist/tooka; rm dist/a; }']
+          : []),
       ].join('; ')
       const after = i === 0 ? '' : `dependsOn: ['s${i}'], `
       const script = `s${i + 1}.sh`
@@ -65,10 +73,8 @@ export async function buildsAfterMoves(kinds: string, acts: string): Promise<voi
     .split(' ')[0]!
     .split('')
     .map((who) => who !== '0')
-  const pages = ['a', 'b', 'c', 'd'].filter(
-    (f, n) =>
-      made[n] && !(f === 'b' && kinds.includes('>')) && !(f === 'a' && kinds.includes('>>')),
-  )
+  const taken = [kinds.includes('>>') ? 'a' : '', kinds.includes('>') ? 'b' : '']
+  const pages = ['a', 'b', 'c', 'd'].filter((_f, n) => made[n])
   const text = Object.fromEntries(pages.map((p) => [p, p]))
   const scripts = new Map<string, string>()
   for (const [n, words] of acts.split(' ').entries()) {
@@ -88,7 +94,7 @@ export async function buildsAfterMoves(kinds: string, acts: string): Promise<voi
     const said = await build(`s${kinds.split(' ').length}`)
     if (words.endsWith('saved')) expect(said).not.toContain('not saved')
     expect(
-      pages.map((f) => holds(f)?.split('\n')[0]),
+      pages.map((f) => holds(taken.includes(f) ? `took${f}` : f)?.split('\n')[0]),
       `${n} ${words}`,
     ).toEqual(pages.map((f) => text[f]!))
   }

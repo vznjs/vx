@@ -122,6 +122,7 @@ import {
   isBanner,
   everBanner,
   madeUnder,
+  markedBy,
   wroteAfter,
   wroteLast,
   noteMovedUp,
@@ -2559,7 +2560,8 @@ export function madeBy(
     own: wroteLast(run, node),
     makes: madeUnder(run, node),
     others: sharers(args).map((t) => ({
-      banner: isBanner(run.workspaceRoot, t) && node.addsToOutputsOf?.includes(t.id) !== true,
+      marks: isBanner(run.workspaceRoot, t) ? () => true : markedBy(run, t),
+      above: node.addsToOutputsOf?.includes(t.id) === true,
       laid: laidBy(args, t),
       wrote: wroteLast(run, t),
       before: wroteAfter(run, node, t),
@@ -2575,11 +2577,19 @@ export function madeBy(
     const { own, makes, others } = (notes ??= read())
     if (others.some((t) => t.laid.has(abs))) return 'other'
     // A banner after it only marked one this task makes.
-    const makers = others.filter(
-      (t) => t.wrote(abs) === true && !(t.banner && makes(abs)) && !t.before(abs),
+    const wrote = others.filter(
+      (t) => t.wrote(abs) === true && !(!t.above && t.marks(abs) && makes(abs)) && !t.before(abs),
     )
-    if (makers.length > 0)
-      return makers.some((t) => t.moved(abs) && (t.told(abs) || !anew())) ? 'none' : 'other'
+    const alone = wrote.filter((t) => !t.marks(abs))
+    const makers = alone.length > 0 ? alone : wrote
+    const mayMove = (t: (typeof others)[number]): boolean =>
+      t.moved(abs) && (t.told(abs) || !anew())
+    // One only banners wrote since, and that moved here from a step whose note names it no more, is
+    // none of theirs.
+    const from = alone.length === 0 && others.some((t) => !t.marks(abs) && mayMove(t))
+    // Nor of theirs is one this task made under other work, while they did the same as now.
+    const its = alone.length === 0 && own(abs) === true && !others.some(mayMove)
+    if (makers.length > 0 && !from && !its) return makers.some(mayMove) ? 'none' : 'other'
     if (own(abs) === true) return 'own'
     if (!others.some((t) => t.wrote(abs) === undefined)) return 'none'
     // One a vx without notes left, perhaps: which step made it, only its next writing tells. Its
@@ -3638,6 +3648,7 @@ export function tookOfUncached(
   args: ExecuteArgs,
   { id, addsToOutputsOf = [] }: TaskNode,
   ran = false,
+  runs?: string,
 ): ReadonlyMap<string, Took> {
   const { run } = args
   const took = tookAs(run.workspaceRoot, id)
@@ -3645,7 +3656,7 @@ export function tookOfUncached(
   const above = addsToOutputsOf.flatMap((up) => run.laterWriters?.node(up) ?? [])
   const keepers = above.filter((up) => keepsOutputs(up, run.cleanOutputs))
   if (keepers.every((up) => up.config.cache === true)) {
-    return ran && keepers.some((up) => preRunOf(args, up.id) !== undefined)
+    return ran && keepers.some((up) => up.id === runs || preRunOf(args, up.id) !== undefined)
       ? new Map([...took].filter(([f]) => heldStat(f) === undefined))
       : new Map()
   }
@@ -3772,8 +3783,9 @@ export async function renamedBy(
   args: ExecuteArgs,
   w: TaskNode,
   exact = false,
+  runs?: string,
 ): Promise<(abs: string) => boolean> {
-  const taken = await takenBy(args, w)
+  const taken = await takenBy(args, w, runs)
   if (taken.size === 0) return () => false
   const kept = [...taken].filter(([, { stays }]) => stays)
   const stems = new Set(exact ? [] : kept.map(([f]) => stemOf(f)))
@@ -3801,8 +3813,9 @@ export async function madeOfTaken(
   args: ExecuteArgs,
   w: TaskNode,
   exact = false,
+  runs?: string,
 ): Promise<(abs: string) => boolean> {
-  const renamed = await renamedBy(args, w, exact)
+  const renamed = await renamedBy(args, w, exact, runs)
   /** By name without ends, the last ends of the pages; none for one of a deleted source. */
   const pages = new Map<string, Set<string>>()
   /** What that task made of them, whatever its name: this one may have written into it since. */
@@ -3813,7 +3826,7 @@ export async function madeOfTaken(
   // Also one out of the config since: nobody makes again what it took.
   const away = awayAdders(args, w.id).map((a) => ({ ...w, id: a.id, projectDir: a.projectDir }))
   for (const a of [...(args.run.overlapping?.get(w.id) ?? []), ...away])
-    for (const [f, { stays, to }] of await takenBy(args, a)) {
+    for (const [f, { stays, to }] of await takenBy(args, a, runs)) {
       if (stays) for (const made of to) theirs.add(made)
       if (stays && !own.has(f)) ofOthers = true
       const ends = pages.get(stemOf(f)) ?? new Set()
@@ -3843,8 +3856,9 @@ function piecesOf(stem: string): string[] {
 async function takenBy(
   args: ExecuteArgs,
   w: TaskNode,
+  runs?: string,
 ): Promise<ReadonlyMap<string, Took & { stays: boolean }>> {
-  const took = tookOfUncached(args, w, true)
+  const took = tookOfUncached(args, w, true, runs)
   if (took.size === 0) return new Map()
   const sources = await sourcesAbove(args, w)
   return new Map(
