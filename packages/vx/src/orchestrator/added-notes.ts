@@ -962,10 +962,15 @@ interface Works {
   readonly did?: readonly string[] | undefined
   /** It last ran as the first step of the folder. */
   readonly first?: true
+  /** Its outputs and whether it was cached: another task's differ, a renamed one's do not. */
+  readonly kind?: string
 }
 
 /** So many works a note keeps in `did`: a page left alone for more changes is rare. */
 const WORKS_KEPT = 50
+
+const kindOf = ({ config }: TaskNode): string =>
+  xxh3hex(JSON.stringify([config.outputs, config.cache === true]))
 
 /** What it wrote as the only one of its folder in the config (`settleAlone`). */
 const aloneWorkOf = (root: string, taskId: string): string => `${noteOf(root, taskId)}.lone`
@@ -1286,6 +1291,7 @@ export function noteWork(
     beside,
     did: did.slice(-WORKS_KEPT),
     ...(later.length > 0 && later.length === others.length && { first: true }),
+    kind: kindOf(node),
   })
   if (note !== text) writeNote(file, [note])
   // Till another step has run beside this work, it may be to make those this one left alone.
@@ -1395,10 +1401,14 @@ export function followNames(
         ) === true,
     )
   }
+  const mayBe = (n: TaskNode | undefined, was: Works): boolean =>
+    n !== undefined && was.kind === kindOf(n)
   for (const [i, { id, was }] of away.entries()) {
     const [only, ...more] = inProject(id, left)
     const alone = gone.filter((a) => splitTaskId(a.id)[0] === splitTaskId(id)[0]).length === 1
-    const now = its[i] ?? (alone && more.length === 0 && mixed(id, was) ? only : undefined)
+    const now =
+      its[i] ??
+      (alone && more.length === 0 && mayBe(only, was) && mixed(id, was) ? only : undefined)
     if (now === undefined) continue
     // One that did other work may be another step: the one gone keeps its notes, and may come back.
     moveNotes(root, id, now.id, now !== its[i])
