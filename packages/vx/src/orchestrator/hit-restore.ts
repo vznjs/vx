@@ -3674,12 +3674,22 @@ export function tookOfUncached(
   if (took.size === 0) return took
   const above = addsToOutputsOf.flatMap((up) => run.laterWriters?.node(up) ?? [])
   const keepers = above.filter((up) => keepsOutputs(up, run.cleanOutputs))
+  // One that starts clean makes its own again, once they go before a task above it runs.
+  // One that keeps its files too, where all are cached and that task clears them (`clearEarlierRun`).
+  const all =
+    keepers.every((up) => up.config.cache === true) &&
+    keepers.some((up) => up.id === runs && (up.addsToOutputsOf?.length ?? 0) > 0)
+  const again = above
+    .filter((up) => up.config.cache === true && (all || !keepsOutputs(up, run.cleanOutputs)))
+    .filter((up) => runs !== undefined && up.addsToOutputsOf?.includes(runs) === true)
+    .map((up) => wroteLast(run, up))
+  const lost = (f: string): boolean => !again.some((wrote) => wrote(f) === true)
   if (keepers.every((up) => up.config.cache === true)) {
     // Before the only one that keeps its files runs, those of one that starts clean are made again.
     const here = (id: string): boolean =>
       id === runs ? keepers.length > 1 : preRunOf(args, id) !== undefined
     return ran && keepers.some((up) => here(up.id))
-      ? new Map([...took].filter(([f]) => heldStat(f) === undefined))
+      ? new Map([...took].filter(([f]) => heldStat(f) === undefined && lost(f)))
       : new Map()
   }
   // One behind an uncached one works on the pages that one wrote now: its next entry lacks others.
@@ -3689,15 +3699,10 @@ export function tookOfUncached(
     .filter((up) => !uncached.some((u) => up.addsToOutputsOf?.includes(u)))
     // Not one its note names no more: an old entry holds that, and one after it makes it now.
     .map((up) => ({ holds: entriesHold(args, up, false), wrote: wroteLast(run, up) }))
-  // One that starts clean makes its own again, once they go before a task above it runs.
-  const again = above
-    .filter((up) => up.config.cache === true && !keepsOutputs(up, run.cleanOutputs))
-    .filter((up) => runs !== undefined && up.addsToOutputsOf?.includes(runs) === true)
-    .map((up) => wroteLast(run, up))
   return new Map(
     [...took]
       .filter(([f]) => !cached.some(({ holds, wrote }) => holds(f) && wrote(f) !== false))
-      .filter(([f]) => !again.some((wrote) => wrote(f) === true)),
+      .filter(([f]) => lost(f)),
   )
 }
 

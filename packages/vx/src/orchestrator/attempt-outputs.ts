@@ -3751,13 +3751,15 @@ export class OutputGuard {
     // While one lies there that nothing names, so do its own beside the folder that nothing
     // names, a record that tells of all: then all of them stay.
     let unclear = false
-    // Its note names one that a run left alone since.
-    const last = wroteLast(run, node, true)
-    const byNote = (f: string): boolean => last(f) === true
+    // One its note or a later step's names is in no doubt, though a run left it alone since.
+    const makers = [node, ...(run.overlapping?.get(node.id) ?? [])].map((w) =>
+      wroteLast(run, w, true),
+    )
+    const told = (f: string): boolean => makers.some((wrote) => wrote(f) === true)
     const look = (f: string): void => {
       if (mine(f)) this.namedBeside.add(f)
       if (unsure?.(f) !== true && !doubted.some((d) => d.has(f))) return
-      if (!mine(f) && !named(f) && !added(f) && !byNote(f)) unclear = true
+      if (!mine(f) && !named(f) && !added(f) && !told(f)) unclear = true
       if (noted.has(f)) this.notedBeside.add(f)
       else if (was === undefined && !mine(f) && !named(f)) this.unknownBeside.add(f)
     }
@@ -3822,11 +3824,6 @@ export class OutputGuard {
     const all = [...(tree?.files ?? []), ...(wsTree?.files ?? [])]
     compiles = all.some((f) => makes(f) && own?.(f) !== true && ownLast(f))
     const whole = !this.owesClean && !additionsTaken(args)
-    // One it or a later step makes, by the note of that one, is in no doubt.
-    const makers = [node, ...(run.overlapping?.get(node.id) ?? [])].map((w) =>
-      wroteLast(run, w, true),
-    )
-    const told = (f: string): boolean => makers.some((wrote) => wrote(f) === true)
     if (keepOutputs && whole && all.some((f) => unsure?.(f) === true && !mine(f) && !told(f)))
       return
     this.lookedBeside = true
@@ -3844,7 +3841,7 @@ export class OutputGuard {
       if (asNoted && allNamed(run.workspaceRoot, node.id)) added = exact
     }
     const nameless = (f: string): boolean =>
-      !upstreams(f) && !mine(f) && !named(f) && !added(f) && !byNote(f)
+      !upstreams(f) && !mine(f) && !named(f) && !added(f) && !told(f)
     const left = unclear && !additionsTaken(args) ? all.find(nameless) : undefined
     if (left !== undefined) {
       // Of an earlier build perhaps: no entry is made of it.
