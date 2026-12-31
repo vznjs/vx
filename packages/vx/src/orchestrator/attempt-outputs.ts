@@ -2254,8 +2254,7 @@ export class OutputGuard {
           its,
           (f: string): boolean =>
             made(f) === true ||
-            (sources?.has(stemOf(f)) !== false && held?.(f) === true) ||
-            added?.has(f) === true,
+            (sources?.has(stemOf(f)) !== false && (held?.(f) === true || added?.has(f) === true)),
         ]
       }
       const [laid, last] = [lastLaid(root, id), lastMade(root, id)?.made]
