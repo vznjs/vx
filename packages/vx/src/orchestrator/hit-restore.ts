@@ -3649,7 +3649,6 @@ export function tookOfUncached(
   args: ExecuteArgs,
   { id, addsToOutputsOf = [] }: TaskNode,
   ran = false,
-  runs?: string,
 ): ReadonlyMap<string, Took> {
   const { run } = args
   const took = tookAs(run.workspaceRoot, id)
@@ -3657,10 +3656,7 @@ export function tookOfUncached(
   const above = addsToOutputsOf.flatMap((up) => run.laterWriters?.node(up) ?? [])
   const keepers = above.filter((up) => keepsOutputs(up, run.cleanOutputs))
   if (keepers.every((up) => up.config.cache === true)) {
-    // Before the only one that keeps its files runs, those of one that starts clean are made again.
-    const here = (id: string): boolean =>
-      id === runs ? keepers.length > 1 : preRunOf(args, id) !== undefined
-    return ran && keepers.some((up) => here(up.id))
+    return ran && keepers.some((up) => preRunOf(args, up.id) !== undefined)
       ? new Map([...took].filter(([f]) => heldStat(f) === undefined))
       : new Map()
   }
@@ -3669,11 +3665,8 @@ export function tookOfUncached(
   const cached = keepers
     .filter((up) => up.config.cache === true)
     .filter((up) => !uncached.some((u) => up.addsToOutputsOf?.includes(u)))
-    // Not one its note names no more: an old entry holds that, and one after it makes it now.
-    .map((up) => ({ holds: entriesHold(args, up, false), wrote: wroteLast(run, up) }))
-  return new Map(
-    [...took].filter(([f]) => !cached.some(({ holds, wrote }) => holds(f) && wrote(f) !== false)),
-  )
+    .map((up) => entriesHold(args, up, false))
+  return new Map([...took].filter(([f]) => !cached.some((holds) => holds(f))))
 }
 
 /** The names, up to the first dot, of what the tasks above `w` read. Undefined: one names no inputs. */
@@ -3790,9 +3783,8 @@ export async function renamedBy(
   args: ExecuteArgs,
   w: TaskNode,
   exact = false,
-  runs?: string,
 ): Promise<(abs: string) => boolean> {
-  const taken = await takenBy(args, w, runs)
+  const taken = await takenBy(args, w)
   if (taken.size === 0) return () => false
   const kept = [...taken].filter(([, { stays }]) => stays)
   const stems = new Set(exact ? [] : kept.map(([f]) => stemOf(f)))
@@ -3820,9 +3812,8 @@ export async function madeOfTaken(
   args: ExecuteArgs,
   w: TaskNode,
   exact = false,
-  runs?: string,
 ): Promise<(abs: string) => boolean> {
-  const renamed = await renamedBy(args, w, exact, runs)
+  const renamed = await renamedBy(args, w, exact)
   /** By name without ends, the last ends of the pages; none for one of a deleted source. */
   const pages = new Map<string, Set<string>>()
   /** What that task made of them, whatever its name: this one may have written into it since. */
@@ -3833,7 +3824,7 @@ export async function madeOfTaken(
   // Also one out of the config since: nobody makes again what it took.
   const away = awayAdders(args, w.id).map((a) => ({ ...w, id: a.id, projectDir: a.projectDir }))
   for (const a of [...(args.run.overlapping?.get(w.id) ?? []), ...away])
-    for (const [f, { stays, to }] of await takenBy(args, a, runs)) {
+    for (const [f, { stays, to }] of await takenBy(args, a)) {
       if (stays) for (const made of to) theirs.add(made)
       if (stays && !own.has(f)) ofOthers = true
       const ends = pages.get(stemOf(f)) ?? new Set()
@@ -3863,9 +3854,8 @@ function piecesOf(stem: string): string[] {
 async function takenBy(
   args: ExecuteArgs,
   w: TaskNode,
-  runs?: string,
 ): Promise<ReadonlyMap<string, Took & { stays: boolean }>> {
-  const took = tookOfUncached(args, w, true, runs)
+  const took = tookOfUncached(args, w, true)
   if (took.size === 0) return new Map()
   const sources = await sourcesAbove(args, w)
   return new Map(
