@@ -36,6 +36,16 @@ it.each([
     'copies+ records+ records~ records+~>>',
     '2233 2333 2323 - - rm -',
   ],
+  [
+    'one goes to a step that is saved again two builds later',
+    'copies+ lists+~ copies lists~>>',
+    '3333 - 2333 - -+saved rm -',
+  ],
+  [
+    'one goes to a step with exact names and then another up',
+    'lists records+~ lists+=~ finds~>>',
+    '1413 3413 3213 - - rm -',
+  ],
 ])(
   'no file is gone as %s',
   async (_name, kinds, acts) => {

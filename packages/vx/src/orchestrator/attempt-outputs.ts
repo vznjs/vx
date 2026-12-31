@@ -2248,10 +2248,13 @@ export class OutputGuard {
       if (keeps && held !== undefined) return [its, held]
       if (!keeps) {
         const added = held === undefined ? lastAdded(root, id) : undefined
+        // Of a cached one no entry holds what a run made that was not saved.
+        const made = held === undefined ? undefined : wroteLast(run, up)
         return [
           its,
           (f: string): boolean =>
-            sources?.has(stemOf(f)) !== false && (held?.(f) ?? added?.has(f)) === true,
+            sources?.has(stemOf(f)) !== false &&
+            (held?.(f) === true || added?.has(f) === true || made?.(f) === true),
         ]
       }
       const [laid, last] = [lastLaid(root, id), lastMade(root, id)?.made]
@@ -3880,7 +3883,10 @@ export class OutputGuard {
     const tree = outputs.length > 0 ? await resolveOutputTree(cleanArgs) : undefined
     const wsTree = wsOutputs.length > 0 ? await resolveWorkspaceOutputTree(wsCleanArgs) : undefined
     const all = [...(tree?.files ?? []), ...(wsTree?.files ?? [])]
-    compiles = all.some((f) => makes(f) && own?.(f) !== true && ownLast(f))
+    // Or one that starts clean lacks one a later step took: with its record left, it stays unsaved.
+    compiles =
+      (!keepOutputs && this.lacks.length > 0) ||
+      all.some((f) => makes(f) && own?.(f) !== true && ownLast(f))
     const whole = !this.owesClean && !additionsTaken(args)
     if (keepOutputs && whole && all.some((f) => unsure?.(f) === true && !mine(f) && !told(f)))
       return
