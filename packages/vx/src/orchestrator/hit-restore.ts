@@ -3843,7 +3843,7 @@ async function inputsOf(
   node: TaskNode,
 ): Promise<readonly string[] | undefined> {
   if (node.config.inputs === undefined) return undefined
-  const nestedProjectDirs = [...(run.nestedDirsOf?.(node.projectDir) ?? [])]
+  const nestedProjectDirs = [...(run.nestedDirsOf?.(node.projectDir, node.projectName) ?? [])]
   return await inputFilesOf({ ...run, node, upstream: [], nestedProjectDirs })
 }
 

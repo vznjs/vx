@@ -178,7 +178,7 @@ export interface RunContext {
    * `nestedDirsOf`): walled from a task granted that linked package.
    * Absent: none.
    */
-  nestedDirsOf?: (projectDir: string) => readonly string[]
+  nestedDirsOf?: (projectDir: string, projectName?: string) => readonly string[]
   /** Where a project's outputs stop, by its dir (prepare.ts `outputWallsOf`). */
   outputDirsWalledIn?: (projectDir: string) => readonly string[]
   /**

@@ -167,9 +167,9 @@ export function nestedDirsOf(
   nodes: ReadonlyMap<string, TaskNode>,
   keyOnly: ReadonlyMap<string, TaskNode>,
   nestedDirsByProject: ReadonlyMap<string, readonly string[]>,
-): (projectDir: string) => readonly string[] {
+): (projectDir: string, projectName?: string) => readonly string[] {
   let byDir: Map<string, readonly string[]> | undefined
-  return (dir) => {
+  return (dir, name) => {
     if (byDir === undefined) {
       byDir = new Map()
       for (const map of [nodes, keyOnly]) {
@@ -178,7 +178,8 @@ export function nestedDirsOf(
         }
       }
     }
-    return byDir.get(dir) ?? []
+    // One with no task in the run is found by its name.
+    return byDir.get(dir) ?? (name === undefined ? undefined : nestedDirsByProject.get(name)) ?? []
   }
 }
 
