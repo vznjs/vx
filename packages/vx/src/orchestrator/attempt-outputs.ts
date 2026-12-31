@@ -3983,7 +3983,9 @@ export class OutputGuard {
         const read = keepOutputs ? undefined : await sourcesWithAbove(args)
         const there = read !== undefined && sourcesThere(run.workspaceRoot, node.id, read)
         // One of a page that a step above wrote again is made anew all the same.
-        const back = new Set([...tookBack(run.workspaceRoot, node.id)].map(stemOf))
+        const others = [node.id, ...(run.overlapping?.get(node.id) ?? []).map((a) => a.id)]
+        const took = others.flatMap((id) => [...tookBack(run.workspaceRoot, id)])
+        const back = new Set(took.map(stemOf))
         const [makes, above] = [await makesStill(args, node), await sourcesAbove(args, node)]
         const names = lastSources(run.workspaceRoot, node.id)
         const gone = (f: string): boolean =>
