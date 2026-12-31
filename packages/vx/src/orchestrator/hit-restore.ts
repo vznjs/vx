@@ -3659,6 +3659,12 @@ function notHeld(found: readonly string[], held: readonly string[]): string[] {
   return found.filter((f) => !keep.has(fold(f)))
 }
 
+/** The step that runs next. `again: false`: what steps after it made is not cleared first. */
+export interface RunsNext {
+  readonly id: string
+  readonly again: boolean
+}
+
 /**
  * `tookAs`, less what a cached task above made: that one's entry, or its next run, lays it again.
  * `ran`: with it, where that run was now and wrote only what changed.
@@ -3667,19 +3673,29 @@ export function tookOfUncached(
   args: ExecuteArgs,
   { id, addsToOutputsOf = [] }: TaskNode,
   ran = false,
-  runs?: string,
+  runs?: RunsNext,
 ): ReadonlyMap<string, Took> {
   const { run } = args
   const took = tookAs(run.workspaceRoot, id)
   if (took.size === 0) return took
   const above = addsToOutputsOf.flatMap((up) => run.laterWriters?.node(up) ?? [])
   const keepers = above.filter((up) => keepsOutputs(up, run.cleanOutputs))
+  // One that starts clean makes its own again, once they go before a task above it runs.
+  // One that keeps its files too, where all are cached and that task clears them (`clearEarlierRun`).
+  const all =
+    keepers.every((up) => up.config.cache === true) &&
+    keepers.some((up) => up.id === runs?.id && (up.addsToOutputsOf?.length ?? 0) > 0)
+  const again = above
+    .filter((up) => !keepsOutputs(up, run.cleanOutputs) || (all && up.config.cache === true))
+    .filter((up) => runs?.again === true && up.addsToOutputsOf?.includes(runs.id) === true)
+    .map((up) => wroteLast(run, up))
+  const lost = (f: string): boolean => !again.some((wrote) => wrote(f) === true)
   if (keepers.every((up) => up.config.cache === true)) {
     // Before the only one that keeps its files runs, those of one that starts clean are made again.
     const here = (id: string): boolean =>
-      id === runs ? keepers.length > 1 : preRunOf(args, id) !== undefined
+      id === runs?.id ? keepers.length > 1 : preRunOf(args, id) !== undefined
     return ran && keepers.some((up) => here(up.id))
-      ? new Map([...took].filter(([f]) => heldStat(f) === undefined))
+      ? new Map([...took].filter(([f]) => heldStat(f) === undefined && lost(f)))
       : new Map()
   }
   // One behind an uncached one works on the pages that one wrote now: its next entry lacks others.
@@ -3689,15 +3705,10 @@ export function tookOfUncached(
     .filter((up) => !uncached.some((u) => up.addsToOutputsOf?.includes(u)))
     // Not one its note names no more: an old entry holds that, and one after it makes it now.
     .map((up) => ({ holds: entriesHold(args, up, false), wrote: wroteLast(run, up) }))
-  // One that starts clean makes its own again, once they go before a task above it runs.
-  const again = above
-    .filter((up) => up.config.cache === true && !keepsOutputs(up, run.cleanOutputs))
-    .filter((up) => runs !== undefined && up.addsToOutputsOf?.includes(runs) === true)
-    .map((up) => wroteLast(run, up))
   return new Map(
     [...took]
       .filter(([f]) => !cached.some(({ holds, wrote }) => holds(f) && wrote(f) !== false))
-      .filter(([f]) => !again.some((wrote) => wrote(f) === true)),
+      .filter(([f]) => lost(f)),
   )
 }
 
@@ -3815,7 +3826,7 @@ export async function renamedBy(
   args: ExecuteArgs,
   w: TaskNode,
   exact = false,
-  runs?: string,
+  runs?: RunsNext,
 ): Promise<(abs: string) => boolean> {
   const taken = await takenBy(args, w, runs)
   if (taken.size === 0) return () => false
@@ -3845,7 +3856,7 @@ export async function madeOfTaken(
   args: ExecuteArgs,
   w: TaskNode,
   exact = false,
-  runs?: string,
+  runs?: RunsNext,
 ): Promise<(abs: string) => boolean> {
   const renamed = await renamedBy(args, w, exact, runs)
   /** By name without ends, the last ends of the pages; none for one of a deleted source. */
@@ -3888,7 +3899,7 @@ function piecesOf(stem: string): string[] {
 async function takenBy(
   args: ExecuteArgs,
   w: TaskNode,
-  runs?: string,
+  runs?: RunsNext,
 ): Promise<ReadonlyMap<string, Took & { stays: boolean }>> {
   const took = tookOfUncached(args, w, true, runs)
   if (took.size === 0) return new Map()

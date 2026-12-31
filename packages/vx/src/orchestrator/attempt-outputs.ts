@@ -149,6 +149,7 @@ import {
   noteLaid,
   noteWork,
   NONE_OLD,
+  mayMakeSince,
   mayHaveMoved,
   NO_PAGE,
   onlyMadeBy,
@@ -692,7 +693,7 @@ export class OutputGuard {
     if (attempt === 1 && cleans) await this.clearLaterWriters()
     if (attempt === 1 && cleans && (keepOutputs || additive) && !this.unknown)
       await this.clearAway()
-    if (attempt === 1 && cleans && keepOutputs) await this.clearMoved()
+    if (attempt === 1 && cleans && (keepOutputs || additive)) await this.clearMoved(keepOutputs)
     if (stamps && attempt === 1) await this.clearEarlierRun(held, spared?.page)
     if (stamps && outputs.length > 0) {
       const endStamp = span('miss: stamp outputs')
@@ -1267,7 +1268,9 @@ export class OutputGuard {
     const left = lastOwnFiles(args)
     const beside = keptBeside(args)
     const stays = this.awayStays()
-    const renamed = await Promise.all(adders.map((a) => renamedBy(args, a, false, node.id)))
+    const renamed = await Promise.all(
+      adders.map((a) => renamedBy(args, a, false, { id: node.id, again: true })),
+    )
     // No entry of this task's names them.
     for (const f of all) {
       const st = renamed.some((is) => is(f)) && !own(f) ? heldStat(f) : undefined
@@ -1666,10 +1669,13 @@ export class OutputGuard {
       ...this.andAbove(),
       ...(this.args.run.overlapping?.get(this.args.node.id) ?? []),
     ],
+    /** Not where a step after this one made it, and makes it again once all it made goes. */
+    again = true,
   ): Promise<(abs: string) => boolean> {
     const { node } = this.args
+    const runs = { id: node.id, again }
     const made = await Promise.all(
-      tasks.map((a) => madeOfTaken(this.args, a, a.id !== node.id, node.id)),
+      tasks.map((a) => madeOfTaken(this.args, a, a.id !== node.id, runs)),
     )
     return (abs) => made.some((of) => of(abs))
   }
@@ -3413,20 +3419,22 @@ export class OutputGuard {
    * the work of either changed. This one's tool, which leaves a page that is up to date, makes it
    * again if its making moved here, and else that step does, or its entry holds it.
    */
-  private async clearMoved(): Promise<void> {
+  private async clearMoved(keeps: boolean): Promise<void> {
     const { args, cleanArgs, wsCleanArgs } = this
     const { node, run } = args
     // One out of this run would not make them again.
     const later = (run.overlapping?.get(node.id) ?? []).filter(
       (w) =>
-        !keepsOutputs(w, run.cleanOutputs) && !node.outsideAdders?.some(({ id }) => id === w.id),
+        keeps &&
+        !keepsOutputs(w, run.cleanOutputs) &&
+        !node.outsideAdders?.some(({ id }) => id === w.id),
     )
     // One that starts clean next lacks pages a later step took: it makes them all again, and this
     // one those that are its own by now.
     const owing = (run.overlapping?.get(node.id) ?? []).filter(
       (w) =>
-        w.config.cache === true &&
-        toStartClean({ ...args, node: w }) &&
+        ((keeps && w.config.cache === true && toStartClean({ ...args, node: w })) ||
+          mayMakeSince(run, w, node)) &&
         tookAs(run.workspaceRoot, w.id).size === 0 &&
         !node.outsideAdders?.some(({ id }) => id === w.id),
     )
@@ -3473,10 +3481,15 @@ export class OutputGuard {
         !owes.has(by) && heldStat(f) !== undefined && !own(f) && spared(f) ? [by] : [],
       ),
     )
+    // An uncached one's record may lie beside the folder: told, it starts clean.
+    const told = new Set(owing.filter((w) => w.config.cache !== true).map(({ id }) => id))
     const goes = (root: string, files: readonly string[], git: (f: string) => boolean): string[] =>
       files
         .filter((f) => moved.has(f) && !part.has(moved.get(f)!) && !own(f) && !git(f))
-        .map((f) => relPosix(root, f))
+        .map((f) => {
+          if (told.delete(moved.get(f)!)) noteTaken(run.workspaceRoot, moved.get(f)!)
+          return relPosix(root, f)
+        })
     // Its empty folders too: a copy finds what lies there.
     const mine = foldersNamed(args)
     const theirs = new Set(later.flatMap((w) => [...foldersNamed(args, w)]))
@@ -3688,12 +3701,21 @@ export class OutputGuard {
       // Until its command ended and noted them anew.
       noteUnknown(run.workspaceRoot, node.id, { ...was, running: true })
     }
+    const gone = (run.overlapping?.get(node.id) ?? [])
+      .flatMap((w) => [...tookAs(run.workspaceRoot, w.id).keys()])
+      .filter((f) => heldStat(f) === undefined)
+    // Steps after this one that made some of those: one makes them again once all it made goes here.
+    const makers =
+      gone.length === 0
+        ? []
+        : (run.overlapping?.get(node.id) ?? [])
+            .map((w) => wroteLast(run, w))
+            .filter((wrote) => gone.some((f) => wrote(f) === true))
+    let lost = false
     if (node.config.cache === true) {
-      const gone = (run.overlapping?.get(node.id) ?? [])
-        .flatMap((w) => [...tookAs(run.workspaceRoot, w.id).keys()])
-        .filter((f) => heldStat(f) === undefined)
       const makes = gone.length > 0 ? await makesStill(args, node) : NO_PAGE
       this.lacks = gone.filter(makes)
+      lost = makers.length > 0 && (node.addsToOutputsOf?.length ?? 0) > 0
     }
     if (
       keepOutputs &&
@@ -3702,11 +3724,12 @@ export class OutputGuard {
       !leftHalfWay(args) &&
       !this.owesClean &&
       !additionsTaken(args) &&
+      !lost &&
       !(node.config.cache === true ? this.partGone() : await this.halfGone()) &&
       !(await this.cutShort())
     )
       return
-    const taken = await this.madeOnce()
+    let taken = await this.madeOnce()
     // Its own go where it is cached and makes them of its sources: its entry lacks each a later step
     // took, so it makes all again. Not what it made of pages it took itself.
     const own = node.config.cache === true ? await renamedBy(args, node, true) : undefined
@@ -3751,13 +3774,15 @@ export class OutputGuard {
     // While one lies there that nothing names, so do its own beside the folder that nothing
     // names, a record that tells of all: then all of them stay.
     let unclear = false
-    // Its note names one that a run left alone since.
-    const last = wroteLast(run, node, true)
-    const byNote = (f: string): boolean => last(f) === true
+    // One its note or a later step's names is in no doubt, though a run left it alone since.
+    const notes = [node, ...(run.overlapping?.get(node.id) ?? [])].map((w) =>
+      wroteLast(run, w, true),
+    )
+    const told = (f: string): boolean => notes.some((wrote) => wrote(f) === true)
     const look = (f: string): void => {
       if (mine(f)) this.namedBeside.add(f)
       if (unsure?.(f) !== true && !doubted.some((d) => d.has(f))) return
-      if (!mine(f) && !named(f) && !added(f) && !byNote(f)) unclear = true
+      if (!mine(f) && !named(f) && !added(f) && !told(f)) unclear = true
       if (noted.has(f)) this.notedBeside.add(f)
       else if (was === undefined && !mine(f) && !named(f)) this.unknownBeside.add(f)
     }
@@ -3811,7 +3836,7 @@ export class OutputGuard {
       return (
         upstreams(f) &&
         !(unsure?.(f) === true && mine(f)) &&
-        !((named(f) || added(f) || stamped(f)) && above?.(f) === true) &&
+        !((named(f) || added(f) || stamped(f) || (lost && told(f))) && above?.(f) === true) &&
         !(added(f) && ownLast(f))
       )
     }
@@ -3822,11 +3847,6 @@ export class OutputGuard {
     const all = [...(tree?.files ?? []), ...(wsTree?.files ?? [])]
     compiles = all.some((f) => makes(f) && own?.(f) !== true && ownLast(f))
     const whole = !this.owesClean && !additionsTaken(args)
-    // One it or a later step makes, by the note of that one, is in no doubt.
-    const makers = [node, ...(run.overlapping?.get(node.id) ?? [])].map((w) =>
-      wroteLast(run, w, true),
-    )
-    const told = (f: string): boolean => makers.some((wrote) => wrote(f) === true)
     if (keepOutputs && whole && all.some((f) => unsure?.(f) === true && !mine(f) && !told(f)))
       return
     this.lookedBeside = true
@@ -3844,7 +3864,7 @@ export class OutputGuard {
       if (asNoted && allNamed(run.workspaceRoot, node.id)) added = exact
     }
     const nameless = (f: string): boolean =>
-      !upstreams(f) && !mine(f) && !named(f) && !added(f) && !byNote(f)
+      !upstreams(f) && !mine(f) && !named(f) && !added(f) && !told(f)
     const left = unclear && !additionsTaken(args) ? all.find(nameless) : undefined
     if (left !== undefined) {
       // Of an earlier build perhaps: no entry is made of it.
@@ -3870,17 +3890,20 @@ export class OutputGuard {
       (f) => !owned(f) && !spared(f) && !stays(f) && !given(f) && untold?.(f) !== true,
     )
     // Its own go all or none: a record that stays would call those that went done.
-    const stay = goes.some(ownLast) ? all.filter((f) => !owned(f) && ownLast(f)) : []
-    if (stay.some(moved)) {
-      // One a banner marked since is its own by the note of its work alone.
-      const wrote = wroteLast(run, node, true)
-      goes = goes.filter((f) => !ownLast(f) && wrote(f) !== true)
-    } else if (stay.some(renamed)) {
-      // Made of pages that are gone, and named after one perhaps: those of a deleted source go.
-      const [makes, above] = [await makesStill(args, node), await sourcesAbove(args, node)]
-      const gone = (f: string): boolean => !makes(f) || above?.has(stemOf(f)) === false
-      goes = goes.filter((f) => !ownLast(f) || gone(f))
+    const ownTogether = async (): Promise<void> => {
+      const stay = goes.some(ownLast) ? all.filter((f) => !owned(f) && ownLast(f)) : []
+      if (stay.some(moved)) {
+        // One a banner marked since is its own by the note of its work alone.
+        const wrote = wroteLast(run, node, true)
+        goes = goes.filter((f) => !ownLast(f) && wrote(f) !== true)
+      } else if (stay.some(renamed)) {
+        // Made of pages that are gone, and named after one perhaps: those of a deleted source go.
+        const [makes, above] = [await makesStill(args, node), await sourcesAbove(args, node)]
+        const gone = (f: string): boolean => !makes(f) || above?.has(stemOf(f)) === false
+        goes = goes.filter((f) => !ownLast(f) || gone(f))
+      }
     }
+    await ownTogether()
     // Those of a later step go all together: with its record left, it makes none again.
     const later = goes.length === 0 ? [] : (run.overlapping?.get(node.id) ?? [])
     const wrote = later.map((w) => wroteLast(run, w))
@@ -3888,11 +3911,21 @@ export class OutputGuard {
       ...wrote.map((by) => all.filter((f) => by(f) === true && !ownLast(f))),
       ...this.gave(true, 'both').map((to) => all.filter(to)),
     ]
-    for (let kept = -1; kept !== goes.length;) {
-      kept = goes.length
-      const go = new Set(goes.filter((f) => !renamed(f)))
-      const stay = new Set(takers.filter((lie) => !lie.every((f) => go.has(f))).flat())
-      if (stay.size > 0) goes = goes.filter((f) => !stay.has(f))
+    const together = (): void => {
+      for (let kept = -1; kept !== goes.length;) {
+        kept = goes.length
+        const go = new Set(goes.filter((f) => !renamed(f)))
+        const stay = new Set(takers.filter((lie) => !lie.every((f) => go.has(f))).flat())
+        if (stay.size > 0) goes = goes.filter((f) => !stay.has(f))
+      }
+    }
+    together()
+    // One of them keeps its own: nobody makes again what it made, nor what was made of that.
+    const go = new Set(goes)
+    if (makers.some((wrote) => all.some((f) => wrote(f) === true && !go.has(f)))) {
+      taken = await this.madeOnce(undefined, false)
+      await ownTogether()
+      together()
     }
     const going = new Set(goes.filter((f) => !renamed(f)))
     // Its own still, though a later step wrote into it and this command leaves it alone.
