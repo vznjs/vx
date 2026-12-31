@@ -122,6 +122,7 @@ import {
   isBanner,
   everBanner,
   madeUnder,
+  markedBy,
   wroteAfter,
   wroteLast,
   noteMovedUp,
@@ -2559,7 +2560,8 @@ export function madeBy(
     own: wroteLast(run, node),
     makes: madeUnder(run, node),
     others: sharers(args).map((t) => ({
-      banner: isBanner(run.workspaceRoot, t) && node.addsToOutputsOf?.includes(t.id) !== true,
+      marks: isBanner(run.workspaceRoot, t) ? () => true : markedBy(run, t),
+      above: node.addsToOutputsOf?.includes(t.id) === true,
       laid: laidBy(args, t),
       wrote: wroteLast(run, t),
       before: wroteAfter(run, node, t),
@@ -2575,11 +2577,20 @@ export function madeBy(
     const { own, makes, others } = (notes ??= read())
     if (others.some((t) => t.laid.has(abs))) return 'other'
     // A banner after it only marked one this task makes.
-    const makers = others.filter(
-      (t) => t.wrote(abs) === true && !(t.banner && makes(abs)) && !t.before(abs),
+    const wrote = others.filter(
+      (t) => t.wrote(abs) === true && !(!t.above && t.marks(abs) && makes(abs)) && !t.before(abs),
     )
-    if (makers.length > 0)
-      return makers.some((t) => t.moved(abs) && (t.told(abs) || !anew())) ? 'none' : 'other'
+    const alone = wrote.filter((t) => !t.marks(abs))
+    const makers = alone.length > 0 ? alone : wrote
+    const mayMove = (t: (typeof others)[number]): boolean =>
+      t.moved(abs) && (t.told(abs) || !anew())
+    // One only banners wrote since, and that moved here from a step whose note names it no more, is
+    // none of theirs.
+    const marked = alone.length === 0 && !wrote.some((t) => t.above)
+    const from = marked && others.some((t) => !t.marks(abs) && mayMove(t))
+    // Nor of theirs is one this task made under other work, while they did the same as now.
+    const its = marked && own(abs) === true && !others.some(mayMove)
+    if (makers.length > 0 && !from && !its) return makers.some(mayMove) ? 'none' : 'other'
     if (own(abs) === true) return 'own'
     if (!others.some((t) => t.wrote(abs) === undefined)) return 'none'
     // One a vx without notes left, perhaps: which step made it, only its next writing tells. Its

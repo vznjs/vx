@@ -3311,7 +3311,13 @@ export class OutputGuard {
       once?.(f) !== true && writtenIn(run, f) === undefined && !above(f) && !moved(f)
     // With one it wrote itself go all it wrote: a record left would call that one done.
     const by = added === undefined ? undefined : madeBy(args)
-    const ownNow = (f: string): boolean => by?.(f) === 'own'
+    // One a banner marked since is its own by its note.
+    const its = added === undefined ? undefined : wroteLast(run, node, true)
+    const alone = added === undefined ? [] : steps.filter((w) => !everBanner(run.workspaceRoot, w))
+    const makers = alone.map((w) => wroteLast(run, w, true))
+    const ownNow = (f: string): boolean =>
+      by?.(f) === 'own' ||
+      (by?.(f) === 'other' && its?.(f) === true && !makers.some((made) => made(f) === true))
     const lie =
       added === undefined
         ? []
@@ -3333,11 +3339,7 @@ export class OutputGuard {
           ),
     )
     // The same for a later step whose files a banner added since: that one's record would stay.
-    const alone = steps.filter((w) => goes.size > 0 && !everBanner(run.workspaceRoot, w))
-    const groups = alone.map((w) => {
-      const last = wroteLast(run, w, true)
-      return lie.filter((f) => last(f) === true && !ownNow(f))
-    })
+    const groups = makers.map((made) => lie.filter((f) => made(f) === true && !ownNow(f)))
     for (const its of groups)
       if (its.some((f) => goes.has(f)) && its.every(mayGo)) for (const f of its) goes.add(f)
     // Two may have noted one file: what stays for one stays for both.
@@ -3536,9 +3538,11 @@ export class OutputGuard {
       const marked = everBanner(run.workspaceRoot, w)
         ? await Promise.all(
             // Or one between them, whose record would call it done.
-            [...this.andAbove(), ...later.filter((t) => w.addsToOutputsOf?.includes(t.id))].map(
-              (t) => makesStill(this.args, t),
-            ),
+            [
+              node,
+              ...[...under].flatMap((id) => run.laterWriters!.node(id) ?? []),
+              ...later.filter((t) => w.addsToOutputsOf?.includes(t.id)),
+            ].map((t) => makesStill(this.args, t)),
           )
         : []
       // One a task between them keeps, or one beside this task in a folder of its own, and
@@ -3607,13 +3611,13 @@ export class OutputGuard {
         if (inProject(abs)) mine.add(relPosix(w.projectDir, abs))
         else wsMine.add(relPosix(run.workspaceRoot, abs))
       }
-      // One that may be a step's above by now may be its record as well: then what it still makes stays.
-      const doubt = [
+      // One that may be a step's above by now may be its record as well: then all it made stays.
+      const lie = [
         ...[...mine].map((r) => path.join(w.projectDir, r)),
         ...[...wsMine].map((r) => path.join(run.workspaceRoot, r)),
-      ].some((abs) => !known(abs) && moved(abs))
-      const makes = doubt ? await makesStill(this.args, w) : NO_PAGE
-      const goes = (abs: string): boolean => !stays(abs) && !makes(abs)
+      ].filter((abs) => !known(abs))
+      const makes = lie.some(moved) ? wroteLast(run, w, true) : NO_PAGE
+      const goes = (abs: string): boolean => !stays(abs) && makes(abs) !== true
       const rels = [...mine].filter((r) => goes(path.join(w.projectDir, r)))
       const wsRels = [...wsMine].filter((r) => goes(path.join(run.workspaceRoot, r)))
       if (rels.length + wsRels.length > 0) noteTaken(run.workspaceRoot, w.id)
@@ -3670,7 +3674,7 @@ export class OutputGuard {
       !(await this.cutShort())
     )
       return
-    const renamed = await this.madeOnce(this.andAbove())
+    const renamed = await this.madeOnce()
     const asked = upstreamOwns(args)
     if (asked === undefined) return
     // Asked of each page several times, and nothing is written till they are cleared.
@@ -3826,6 +3830,13 @@ export class OutputGuard {
       const [makes, above] = [await makesStill(args, node), await sourcesAbove(args, node)]
       const gone = (f: string): boolean => !makes(f) || above?.has(stemOf(f)) === false
       goes = goes.filter((f) => !ownLast(f) || gone(f))
+    }
+    // Those of a later step stay together where one of them does: it may be its record.
+    const later = run.overlapping?.get(node.id) ?? []
+    for (const w of goes.length === 0 ? [] : later) {
+      const wrote = wroteLast(run, w)
+      const its = (f: string): boolean => wrote(f) === true && !ownLast(f)
+      if (all.some((f) => its(f) && moved(f) && !owned(f))) goes = goes.filter((f) => !its(f))
     }
     // Those of a cached one go all together: with its record left, it makes none again.
     const takers = this.gave(true, 'both').map((to) => all.filter(to))
