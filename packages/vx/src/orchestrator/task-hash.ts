@@ -50,6 +50,7 @@ import {
   resolveInputs,
   type ResolveInputsArgs,
   type GitFilesCache,
+  type OnProbeWait,
   type TaskInputComponent,
   changedNames,
 } from '../cache/index.js'
@@ -67,8 +68,10 @@ import {
   isUserError,
   keysSorted,
   lstatOrAbsent,
+  maskedCommand,
   memoParts,
   outputMatcher,
+  printable,
   realPath,
   relPosix,
   secretMask,
@@ -148,6 +151,9 @@ export function inputStrategiesOf(hashCache: HashCache): InputStrategies | undef
 /** The run's timeout (`run.timeout`), for a task without `exec.timeout`: it bounds probes too. */
 const runTimeouts = new WeakMap<HashCache, number>()
 
+/** Where the run says which probe it waits for. */
+const probeWarns = new WeakMap<HashCache, (line: string) => void>()
+
 /** Each task's unfolded dependencies whose outputs it reads (`unkeyedWriters`). */
 const writersOf = new WeakMap<HashCache, ReadonlyMap<string, readonly TaskNode[]>>()
 
@@ -175,7 +181,12 @@ function tokenOf(args: ComputeHashArgs): string | undefined {
 }
 
 /** Set once the run's settings are resolved, before any key is taken. */
-export function setRunTimeout(hashCache: HashCache, ms: number | undefined): void {
+export function setRunProbes(
+  hashCache: HashCache,
+  ms: number | undefined,
+  warn: (line: string) => void,
+): void {
+  probeWarns.set(hashCache, warn)
   if (ms === undefined) runTimeouts.delete(hashCache)
   else runTimeouts.set(hashCache, ms)
 }
@@ -1031,6 +1042,7 @@ function inputsArgs(args: ComputeHashArgs): ResolveInputsArgs {
     ...(args.probesAfterWrites?.has(args.node.id) === true ? { runtimeScope: args.node.id } : {}),
     runtimeAsker: args.node.id,
     probeTimeout: probeTimeoutOf(cfg, args.hashCache),
+    onProbeWait: probeWaitOf(args.node, args.hashCache),
     ...(args.hashCache !== undefined
       ? {
           runtimeCache: args.hashCache.runtime,
@@ -1083,6 +1095,20 @@ function probeTimeoutOf(
   return ms === undefined ? undefined : { ms, whose: timeoutOwner(own !== undefined) }
 }
 
+/** Says, in one line, which `inputs.runtime` command a task waits for (`PROBE_NOTICE_MS`). */
+function probeWaitOf(node: TaskNode, hashCache: HashCache | undefined): OnProbeWait | undefined {
+  const warn = hashCache === undefined ? undefined : probeWarns.get(hashCache)
+  if (warn === undefined) return undefined
+  return (field, command) => {
+    const shown = maskedCommand(command, node.config.exec?.env)
+      .trim()
+      .replace(/\s*\n\s*/g, ' ')
+    warn(
+      `[vx] ${node.id}: inputs.${field} has been running for over 10s, we recommend less than 1s: ${printable(shown)}`,
+    )
+  }
+}
+
 const earlyForks = new WeakMap<HashCache, HashCache>()
 
 /**
@@ -1103,7 +1129,7 @@ export function forkHashCache(hashCache: HashCache): HashCache {
     runtime: new Map(hashCache.runtime),
     workspaceRuntime: new Map(hashCache.workspaceRuntime),
   }
-  for (const m of [workspaceClean, inputStrategies, runTimeouts, writersOf] as WeakMap<
+  for (const m of [workspaceClean, inputStrategies, runTimeouts, probeWarns, writersOf] as WeakMap<
     HashCache,
     unknown
   >[])

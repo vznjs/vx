@@ -59,7 +59,7 @@ import {
 import { resetSandbox } from '../sandbox/index.js'
 import { DeferredOutputs } from './deferred-outputs.js'
 import { encodeOutputLog } from './output-log.js'
-import { keepKeyRowsOf, setRunTimeout, workspaceCleanOf } from './task-hash.js'
+import { keepKeyRowsOf, setRunProbes, workspaceCleanOf } from './task-hash.js'
 import { markSecretRows, sayUnmatchedInputs } from './miss-inputs.js'
 import { resolveDownloadModes } from './download-policy.js'
 import { lateKeys, trailable, TrailingOutputs } from './trailing-outputs.js'
@@ -721,7 +721,7 @@ async function runOnBus(
   // Setting variables are read before any task, so a bad value is refused here,
   // not mid-run, and never throws past the teardown and cache close.
   options = await abandoning(() => withRunSettings(options, prepared.workspaceConfig))
-  setRunTimeout(prepared.hashCache, options.timeout)
+  setRunProbes(prepared.hashCache, options.timeout, warnOf(log))
   const inputStability: { run: InputStability; workspace?: InputStability } = await abandoning(
     () => ({
       run: inputStabilityEnv(),
@@ -3000,7 +3000,7 @@ export async function planCore(options: CoreRunOptions): Promise<RunPlan> {
   const linksRead = readLinksOnce(prepared.workspaceRoot)
   try {
     options = withRunSettings(options, prepared.workspaceConfig)
-    setRunTimeout(prepared.hashCache, options.timeout)
+    setRunProbes(prepared.hashCache, options.timeout, warnOf(log))
     if (prepared.unresolvedTasks.length > 0) {
       return {
         tasks: [],

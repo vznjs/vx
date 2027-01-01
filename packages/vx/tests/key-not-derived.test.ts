@@ -124,3 +124,42 @@ it("a probe that outlives the task's timeout fails the key, naming whose limit",
   )
   expect(await Bun.file(path.join(cwd, 'ran.txt')).exists()).toBe(false)
 }, 60_000)
+
+// With no timeout a hung probe held a CI run with no output at all.
+it('a probe over 10 seconds is named once, and the run goes on', async () => {
+  const say = (args: string[], notice = '300ms') =>
+    spawnVx(root, args, { env: { VX_TEST_PROBE_NOTICE: notice, CI: '1' } })
+  const line = (field: string, command: string): string =>
+    `[vx] app#build: inputs.${field} has been running for over 10s, we recommend less than 1s: ${command}\n`
+  await project(`runtime: ['sleep 1.5\\n  echo v1']`)
+  for (const flags of [['--dry'], []]) {
+    const r = await say(['run', 'build', '--all', ...flags])
+    expect({ code: r.code, err: r.err }).toEqual({
+      code: 0,
+      err: line('runtime', 'sleep 1.5 echo v1'),
+    })
+  }
+  // A quick one says nothing, and the answer above was the key's: a hit.
+  const quick = await say(['run', 'build', '--all'], '20s')
+  expect({ code: quick.code, err: quick.err }).toEqual({ code: 0, err: '' })
+  expect(quick.out).toContain('local 1✓')
+}, 60_000)
+
+it('a probe two tasks wait for is named once', async () => {
+  const slow = (name: string): string =>
+    `${name}: { exec: { command: 'true' }, inputs: { files: [], workspaceRuntime: ['sleep 1.5'] }, outputs: { files: [] }, cache: true }`
+  await addProject(root, 'app', `export default { tasks: { ${slow('build')}, ${slow('test')} } }`)
+  const r = await spawnVx(root, ['run', 'build', 'test', '--all'], {
+    env: { VX_TEST_PROBE_NOTICE: '300ms' },
+  })
+  expect(r.code).toBe(0)
+  expect(r.err.match(/inputs\.workspaceRuntime has been running/g)).toHaveLength(1)
+}, 60_000)
+
+it('a secret in the named command is masked', async () => {
+  await project(`runtime: ['sleep 1.5; : hunter2hunter2']`)
+  const r = await spawnVx(root, ['run', 'build', '--all'], {
+    env: { VX_TEST_PROBE_NOTICE: '300ms', API_TOKEN: 'hunter2hunter2' },
+  })
+  expect(r.err).toContain('less than 1s: sleep 1.5; : ***\n')
+}, 60_000)

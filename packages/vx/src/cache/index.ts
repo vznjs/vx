@@ -104,6 +104,7 @@ export {
   renameDirAcross,
   type ProjectFilesCache,
   type WorkspaceFilesCache,
+  type OnProbeWait,
   cleanOutputPaths,
   ownOutputsSince,
   ownWorkspaceOutputsSince,
