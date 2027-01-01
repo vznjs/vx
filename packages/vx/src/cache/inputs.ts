@@ -4192,6 +4192,7 @@ export interface InputListing {
         | 'noteNew'
         | 'switchedSince'
         | 'switchedSinceKey'
+        | 'onlyPutBack'
         | 'submoduleSwitchedSince'
       >
     | undefined
@@ -4394,7 +4395,7 @@ function addedTo(
     if (existsOnDisk(path.resolve(l.root, lit))) candidates.push(lit)
   }
   const known = listedDirs(l.listed)
-  const movedDirs: string[] = []
+  const movedDirs: { abs: string; madeLast: () => boolean }[] = []
   /** With `anyMove`: a folder a file may just have gone from. */
   let goneFrom: string | undefined
   // Git is no command: once it switched, no earlier look answers for another task.
@@ -4418,10 +4419,13 @@ function addedTo(
       const st = dirStat(abs)
       if (st === undefined) continue
       moved = !before(st.ctimeMs, listedAt)
-      if (moved && reached) movedDirs.push(abs)
       if (quick && !moved) continue
       // Unmoved, only its folders are asked: the same ones while its ctime holds.
       entries = moved ? dirEntries(abs) : subdirsOf(abs, st.ctimeMs)
+      if (moved && reached) {
+        const there = entries
+        movedDirs.push({ abs, madeLast: () => madeLast(l, dir, abs, st, there, true) })
+      }
       if (anyMove !== false && moved && reached && goneFrom === undefined) {
         const counts =
           anyMove === true
@@ -4481,8 +4485,15 @@ function addedTo(
   }
   // A name that came and went: a tool's own temp file as a rule, but a file
   // of the other branch when git switched there and back.
+  // A stash or a `reset --hard` names no file: a folder whose last change was
+  // a new output (a first build's `dist`) is not taken for one it wrote in.
   const cameAndWent = (): string | undefined =>
-    goneFrom ?? movedDirs.find((dir) => l.git?.switchedSinceKey(listedAt, dir, keyedAt) === true)
+    goneFrom ??
+    movedDirs.find(
+      ({ abs, madeLast }) =>
+        l.git?.switchedSinceKey(listedAt, abs, keyedAt) === true &&
+        !(l.git.onlyPutBack && madeLast()),
+    )?.abs
   if (!candidates.some((c) => mayHoldNew(l, c, keyFiles, skip))) return cameAndWent()
   const added = (rel: string): string | undefined => {
     if (isInstalledPath(rel) || l.nested(rel)) return undefined
@@ -4540,11 +4551,14 @@ function madeLast(
   abs: string,
   st: { mtimeMs: number; ctimeMs: number },
   entries: readonly Dirent[],
+  // A glob for every file names `dist` too: take a folder as well.
+  folders = false,
 ): boolean {
   const there = new Set(entries.map((e) => e.name))
   for (const name of listedNames(l.listed, dir)) if (!there.has(name)) return false
   return entries.some((e) => {
-    if (l.isInput(dir === '' ? e.name : `${dir}/${e.name}`)) return false
+    if (!(folders && e.isDirectory()) && l.isInput(dir === '' ? e.name : `${dir}/${e.name}`))
+      return false
     const made = lstatOrAbsent(path.join(abs, e.name))?.birthtimeMs ?? 0
     // Linux stamps the new name by its last clock tick, and a folder looked at
     // since its last change by the exact time: up to a tick (10 ms) later.

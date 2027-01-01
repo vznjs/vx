@@ -118,7 +118,7 @@ it(
     })
     expect(r.ok).toBe(true)
     expect(lines.filter((l) => l.startsWith('[vx] app#read:'))).toEqual([
-      "[vx] app#read: `packages/lib/src/a.txt` changed after its key was taken while lib#fmt ran — the result stands, but is not saved under a key that no longer describes it; vx cannot tell lib#fmt's writes from this task's: make one depend on the other so they never run together",
+      '[vx] app#read: `packages/lib/src/a.txt` changed after its key was taken while lib#fmt ran — the result stands, but is not saved under a key that no longer describes it',
     ])
     // The old bytes back: no entry holds the new ones under their key.
     gitIn(root)('checkout', '--', 'packages/lib/src/a.txt')

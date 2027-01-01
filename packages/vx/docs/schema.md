@@ -1524,7 +1524,7 @@ Paths start at the project folder. vx always leaves out what git ignores, its ow
 - `['**/*']` that can match another task's outputs is refused. Write `['**/*', '!dist/**']`, or ignore `dist/` in git.
 - That refusal holds unless git ignores the outputs whole, or the producer is a dependency whose key this task leaves out (see Inputs over outputs under Settings).
 - `src/**` as both the input and the output of one task is refused: vx removes outputs before a run, so the task would delete its sources.
-- A task that rewrites files in place, such as a formatter, sets `clean: false` and leaves `cache` out. `src/**` may then be both.
+- A task that rewrites files in place, such as a formatter, sets `clean: false` and leaves `cache` out. `src/**` may then be both. A task its key folds may not read those files.
 - Cached, it is still refused: a hit would put back a `src/` without a file you added since.
 - Other tasks may read what it rewrites: their key holds the files as they find them. Give them a `dependsOn` on it, or one that runs at the same time fails.
 - That holds for an output its own inputs name. An output outside them is refused in another task's inputs, as any other output is.
@@ -1871,10 +1871,11 @@ git ignores them.
 - `inputs.stability` on a task with no `exec` is refused: no command runs that could write its inputs.
 - `'immutable'`: any write counts. An edit undone mid-run, or another task changing the file and putting it back, cannot be told from no edit.
 - `'mutable'`: a file rewritten to the bytes the key read counts as unchanged, for a task that rewrites its own input identically (tsdown's `package.json`).
+- `'mutable'` covers the inputs of the tasks it depends on as well.
 - `'mutable'` still counts different bytes.
 - `'mutable'` still counts any write while another task that may write the file was running: it may have changed the file and put it back.
 - Such a task is one of the same project, one whose sandbox grants writes elsewhere in the workspace, or a server `vx watch` keeps from an earlier run.
-- The status line names that task: order the two with `dependsOn` to save.
+- The status line names that task.
 - `'unchecked'`: no write counts. The entry is saved under the key taken before the command, whatever the command did; `severity` is ignored.
 - `'unchecked'` still withholds the save when the key no longer held before the command started.
 - After an `'unchecked'` task, a later task that reads the rewritten file reads its new bytes.
