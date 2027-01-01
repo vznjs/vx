@@ -64,8 +64,9 @@ interface Manifest {
   skip?: true
 }
 
+/** Under `node_modules`: a check of the whole repo reads no file there, so a run adds none to it. */
 function compiledDir(root: string): string {
-  return path.join(root, '.vx', 'cache', 'compiled')
+  return path.join(root, '.vx', 'cache', 'compiled', 'node_modules')
 }
 
 /** A bundle's name: the config by path and bytes; its imports are checked by the manifest. */
@@ -240,7 +241,7 @@ export function buildCompiled(
   ns: { default?: unknown },
 ): void {
   answered.set(configPath, { bytes, ns })
-  const cacheDir = path.dirname(compiledDir(root))
+  const cacheDir = path.join(root, '.vx', 'cache')
   if (existsSync(cacheDir)) {
     // Before the first write there: the cache's own open, which refuses a
     // `.vx/cache` linked to the home directory, comes after this load.
@@ -452,9 +453,10 @@ async function build(
       // A CommonJS config's export is `module.exports`, not a namespace's `default`.
       if (file === entryFile && entry.format === 'cjs') manifest.skip = true
     }
-    for (const old of readdirSync(dir)) {
-      if (old.startsWith('workspace-')) rmSync(path.join(dir, old), { force: true })
-    }
+    // Beside it too, where an older vx left one: a check of the whole repo reads that.
+    for (const at of [dir, path.dirname(dir)])
+      for (const old of readdirSync(at))
+        if (old.startsWith('workspace-')) rmSync(path.join(at, old), { force: true })
     if (manifest.skip !== true) {
       renameSync(`${out}.jsc`, path.join(dir, `${name}.js.jsc`))
       renameSync(out, path.join(dir, `${name}.js`))

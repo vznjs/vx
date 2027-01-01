@@ -416,6 +416,8 @@ function refuseUnprovided(source: string, file: string, configPath: string, kind
 /** Whether a file of a package this process has loaded spells `key`. */
 function packagesNaming(root: string): (key: string) => boolean {
   const packages = `${path.sep}node_modules${path.sep}`
+  // The workspace config's own bundle lies in such a folder, and is no package.
+  const bundles = path.join(path.sep, '.vx', 'cache', 'compiled', path.sep)
   const texts = new Map<string, string>()
   const read = (file: string): string => {
     let text = texts.get(file)
@@ -430,7 +432,9 @@ function packagesNaming(root: string): (key: string) => boolean {
     return text
   }
   return (key) =>
-    [...loadedModules(root)].some((file) => file.includes(packages) && read(file).includes(key))
+    [...loadedModules(root)].some(
+      (file) => file.includes(packages) && !file.includes(bundles) && read(file).includes(key),
+    )
 }
 
 /** What one load learned of the files its configs share, each asked once. */

@@ -629,6 +629,16 @@ function listsVx(dir: string): boolean {
   })
 }
 
+/** The folder from `cwd` up to its workspace's root whose package.json lists vx, installed yet or not. */
+export async function projectListing(cwd: string): Promise<ProjectInstall | undefined> {
+  const root = await findWorkspaceRoot(cwd).catch(() => undefined)
+  if (root === undefined) return undefined
+  for (let d = path.resolve(cwd); ; d = path.dirname(d)) {
+    if (listsVx(d)) return { scope: 'project', cwd: d }
+    if (d === root || path.dirname(d) === d) return undefined
+  }
+}
+
 /** A release's platform binary, which the launcher pulls in itself: no plugin. */
 const PLATFORM = /^@vzn\/vx-(?:darwin|linux)-(?:x64|arm64)$/
 
@@ -1390,6 +1400,12 @@ export async function upgradeCmd(argv: readonly string[]): Promise<number> {
   }
   if (install?.scope === 'project') {
     await upgradeProject(install, await targetVersion(tag), VERSION, '', latest)
+    return 0
+  }
+  // A fresh clone has no vx of its own to hand over to yet.
+  const project = await projectListing(process.cwd())
+  if (project !== undefined) {
+    await upgradeBoth(dest, dest, project, await targetVersion(tag), latest)
     return 0
   }
   const moved =

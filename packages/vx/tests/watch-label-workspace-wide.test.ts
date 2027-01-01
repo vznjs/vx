@@ -43,11 +43,12 @@ describe('vx watch with a workspace-wide watcher (e2e)', () => {
 
     await writeFile(path.join(f.dir, 'src', 'a.txt'), '2\n')
     await until(async () => (await executions(f.log)) === 2, 'the re-run after the edit')
-    expect(w.out()).toContain(`changed app ${path.join('src', 'a.txt')}`)
+    // The task's own log is there before the line crosses vx's pipe.
+    await until(() => w.out().includes(`changed app ${path.join('src', 'a.txt')}`), 'the label')
 
     await writeFile(path.join(f.root, 'tsconfig.base.json'), '{ }\n')
     await until(async () => (await executions(f.log)) === 3, 'the re-run after the root edit')
-    expect(w.out()).toContain('changed root tsconfig.base.json')
+    await until(() => w.out().includes('changed root tsconfig.base.json'), 'the root label')
   }, 40_000)
 
   it('names a project the lock added since the arm too', async () => {
