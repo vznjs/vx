@@ -325,10 +325,7 @@ function keepEarlierWork(tasks: GeneratedTask[]): void {
     for (const [j, other] of tasks.entries()) {
       if (j === i || other.task === null || (!cached[j] && !before.has(j))) continue
       const theirs = writesOf(other.task)
-      const inProject = met(
-        side(mine.files, added(t)),
-        side(theirs.files, added(other)),
-      )
+      const inProject = met(side(mine.files, added(t)), side(theirs.files, added(other)))
       const pair =
         inProject ??
         met(side(mine.workspaceFiles, added(t)), side(theirs.workspaceFiles, added(other)))
