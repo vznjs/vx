@@ -11,6 +11,7 @@ import {
   formatBytes,
   isOutOfFds,
   OUT_OF_FDS_HINT,
+  lstatEach,
   relPosix,
   span,
   splitTaskId,
@@ -76,7 +77,7 @@ function insertInputs(
   ix.insertEntryInput.run(hash, kept.components, kept.files)
 }
 
-/** The lstats `treeBytes` has in flight at once. */
+/** The folders listed and paths stat'ed by `treeBytes` at once. */
 const TREE_STAT_BATCH = 4096
 
 /** The bytes a tree-form artifact holds on disk, its directories too, as `vx info` counts them. */
@@ -105,12 +106,9 @@ export async function treeBytes(dir: string): Promise<number> {
           if (e.isDirectory()) next.push(p)
         }
     }
-    for (let i = 0; i < paths.length; i += TREE_STAT_BATCH) {
-      const stats = await Promise.all(
-        paths.slice(i, i + TREE_STAT_BATCH).map((p) => lstat(p).catch(() => none)),
-      )
-      for (const st of stats) n += diskBytes(st)
-    }
+    for (let i = 0; i < paths.length; i += TREE_STAT_BATCH)
+      for (const st of await lstatEach(paths.slice(i, i + TREE_STAT_BATCH)))
+        if (!(st instanceof Error)) n += diskBytes(st)
     level = next
   }
   return n

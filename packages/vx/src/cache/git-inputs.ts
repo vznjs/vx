@@ -1017,6 +1017,18 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     return this.tracked.has(this.trackedKey(abs))
   }
 
+  /** Whether git may track a path below the folder `abs`, which `isTracked` was asked of. */
+  private mayTrackIn(abs: string): boolean {
+    if (this.tracked.size > 0) return true
+    for (const { base, rels } of this.trackedSorted) {
+      if (base.startsWith(`${abs}/`)) return true
+      if (!abs.startsWith(base)) continue
+      const rel = `${abs.slice(base.length)}/`
+      if (rels[lowerBoundOf(rels, rel)]?.startsWith(rel) === true) return true
+    }
+    return false
+  }
+
   /**
    * The files git tracks at or under `heads` (absolute, sorted) that `takes`
    * by their path from `root`: kept per `key`, as no task tracks a file.
@@ -1169,22 +1181,35 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     // Of one burst: a task may clone a repository between two.
     const outside = new Set<string>()
     let outsideMs = 0
+    // The topmost folder there that is not on disk: a restore asks of each folder it will make.
+    let absent: string | undefined
     const wasAsked = (at: string): boolean => {
       if (asked.has(at)) return true
       if (this.top === null || !this.covers(at)) return false
       const now = performance.now()
       if (now - outsideMs > 5) {
         outside.clear()
+        absent = undefined
         outsideMs = now
       }
+      if (absent !== undefined && at.startsWith(absent)) return true
       // Kept for good only where no folder above was taken from the burst.
       const fresh = outside.size === 0
       if (nestedRepoOf(at, this.top, outside) !== undefined) return false
-      if (fresh) asked.add(at)
+      if (fresh) {
+        // From the second folder on: a lone one is not asked of twice.
+        if (asked.size > 0)
+          for (let up = at; up.length > dir.length && !existsSync(up); up = path.dirname(up))
+            absent = up + path.sep
+        asked.add(at)
+      }
       return true
     }
+    // Of `free`, those git tracks nothing in either: each file there is answered at once.
+    const bare = new Set<string>()
     return (abs) => {
-      if (!listed && !wasAsked(path.dirname(abs))) {
+      const at = abs.endsWith('/') ? path.dirname(abs) : abs.slice(0, abs.lastIndexOf('/'))
+      if (!listed && !wasAsked(at)) {
         listed = true
         // A project at or in a checked-out submodule: the outer index holds
         // its gitlink alone, at or above `dir`, so no file under `dir` read
@@ -1202,7 +1227,9 @@ export class GitFilesCache extends Map<string, readonly string[]> {
       if (lists !== this.trackedLists.length) {
         lists = this.trackedLists.length
         free.clear()
+        bare.clear()
       }
+      if (bare.has(at)) return since(abs)
       let above = false
       for (let p = abs; p.length > dir.length; p = path.dirname(p)) {
         if (free.has(p)) break
@@ -1220,7 +1247,10 @@ export class GitFilesCache extends Map<string, readonly string[]> {
         }
         if (gitlink) return true
       }
-      if (!above) free.add(path.dirname(abs))
+      if (!above && !free.has(at)) {
+        free.add(at)
+        if (!this.mayTrackIn(at)) bare.add(at)
+      }
       return since(abs)
     }
   }

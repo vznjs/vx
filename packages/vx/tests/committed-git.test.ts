@@ -329,3 +329,21 @@ it(
   },
   TIMEOUT,
 )
+
+// A folder git lists nothing in answers for each file in it at once, where a
+// walk up per file cost a restore 20 ms of 12,000 files.
+it('a folder with nothing committed answers for its files, beside ones with a committed file', () => {
+  const dir = '/w/app'
+  const cache = new GitFilesCache()
+  cache.noteTrackedSorted([dir], '/w/', ['app/dist/a/b/kept', 'app/dist/c', 'app/distant/x'])
+  const committed = cache.committedIn(dir)
+  const ask = (rel: string) => committed(path.join(dir, rel))
+  for (let round = 0; round < 2; round++)
+    expect(
+      ['dist/a/b/new', 'dist/a/b/kept', 'dist/a/new', 'dist/new', 'dist/c', 'dist/o/'].map(ask),
+    ).toEqual([false, true, false, false, true, false])
+  expect(['gen/one', 'gen/two', 'gen/x/one'].map(ask)).toEqual([false, false, false])
+  // A list that names more is heeded, one of another git's included.
+  cache.noteTrackedLater([dir], () => [path.join(dir, 'gen/two')])
+  expect(['gen/one', 'gen/two'].map(ask)).toEqual([false, true])
+})

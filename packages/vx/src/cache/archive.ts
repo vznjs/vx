@@ -41,7 +41,6 @@ import {
 } from 'node:fs'
 import {
   copyFile,
-  lstat,
   mkdir,
   readlink,
   realpath,
@@ -57,6 +56,8 @@ import {
 import path from 'node:path'
 import {
   ignoreDir,
+  localDir,
+  lstatEach,
   lstatOrAbsent,
   rawEncode,
   readUmask,
@@ -333,9 +334,10 @@ function assertHeldSync(held: readonly Held[] | undefined): void {
 async function assertHeld(held: readonly Held[] | undefined): Promise<void> {
   if (held === undefined) return
   if (held.length <= ON_THREAD_STATS) return assertHeldSync(held)
-  const sts = await Promise.all(held.map((h) => lstat(h.abs).catch(() => undefined)))
+  const sts = await lstatEach(held.map((h) => h.abs))
   held.forEach((h, i) => {
-    if (!sameFile(h, sts[i])) throw movedError(h)
+    const st = sts[i]!
+    if (st instanceof Error || !sameFile(h, st)) throw movedError(h)
   })
 }
 
@@ -379,13 +381,13 @@ export async function planArtifact(args: PackArgs): Promise<ArtifactPlan> {
   // A few outputs are stat'ed on this thread: a pool round trip per stat cost
   // more than the stat.
   const few = args.outputs.size <= ON_THREAD_STATS
-  const lstatOf = few ? async (p: string) => lstatSync(p) : lstat
+  const looks = few ? undefined : await lstatEach([...args.outputs.values()])
   const readlinkOf = few ? async (p: string) => readlinkSync(p) : readlink
   if (args.key !== undefined) meta.key = args.key
   if (args.dirs !== undefined && args.dirs.length > 0) meta.dirs = [...args.dirs]
   const exec = usageOf(args.exec)
   if (exec !== undefined) meta.exec = exec
-  const files = await settleEach([...args.outputs], async ([name, abs]) => {
+  const files = await settleEach([...[...args.outputs].entries()], async ([i, [name, abs]]) => {
     // The path as the config spells it: a root-anchored output's entry name
     // is `workspace-outputs/…`.
     const shown = name.startsWith('outputs/')
@@ -402,7 +404,8 @@ export async function planArtifact(args: PackArgs): Promise<ArtifactPlan> {
         `${shown} is under workspace-outputs/, a name vx's artifacts reserve for outputs.workspaceFiles — write the task's files to another directory, or take them back with a '!' entry`,
       )
     }
-    const st = await lstatOf(abs)
+    const st = looks?.[i] ?? lstatSync(abs)
+    if (st instanceof Error) throw st
     if (st.isSymbolicLink()) {
       // Kept as the link, never read through: no byte of its target enters
       // the artifact.
@@ -754,6 +757,7 @@ export async function writeTree(plan: ArtifactPlan, dir: string): Promise<Artifa
   const moving = movingTimes(plan)
   // A stdout-only entry writes no file to make the directory.
   await mkdir(dir, { recursive: true })
+  const here = localDir(dir)
   // Every write settles before a failure is thrown: the caller removes `dir`,
   // and a write in flight would make its parents again.
   await settleEach(plan.inputs, async (i) => {
@@ -767,7 +771,8 @@ export async function writeTree(plan: ArtifactPlan, dir: string): Promise<Artifa
     const h = moving?.get(i.name)
     if (h !== undefined) packedAs(h, plan.key, await readDigest(to))
     const at = new Date(times[i.name]![1])
-    await utimes(to, at, at)
+    if (here) utimesSync(to, at, at)
+    else await utimes(to, at, at)
   })
   // Its row holds only the target's length and CRC: the link is the target's record.
   await settleEach(Object.entries(parsed.links ?? {}), async ([name, to]) => {
