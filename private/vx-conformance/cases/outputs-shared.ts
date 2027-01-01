@@ -262,6 +262,7 @@ export const outputsShared = [
       title: `A task that ${what} of the task before it: an unchanged tree replays all three`,
       why: `With nothing changed, all three tasks should replay. A shared output tree can make a tool see the second task’s files as damage to the first task’s outputs, so it reruns the first, then the second, on every build. That repeats work no edit asked for. ${note}`,
       from: ['overlapping-outputs'],
+      needs: ['shared-output-kept'],
       workspace: addition([...outputs]),
       steps: [
         { run: 'noop', expect: { exit: 0 } },

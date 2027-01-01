@@ -872,7 +872,7 @@ export default [
     title: 'A retry finds its dependency’s files as they were, not as the failed attempt left them',
     why: 'A step that edits the built files in place fails halfway and is tried again. If the second attempt starts on half-edited files, the edit is applied twice, the attempt passes, and that result is saved for everyone.',
     from: ['outputs-start-state'],
-    needs: ['retries'],
+    needs: ['retries', 'shared-output-kept'],
     workspace: {
       sharedOutputs: true,
       projects: {
