@@ -852,14 +852,20 @@ Hard invariants of the remote prefetch:
   close: `2 more requests failed the same way: <cause>`, the cause's
   hash written `<hash>`.
 
-### Remote uploads (background, drained at run end)
+### Remote uploads (background, during the run)
 
-Writes go to the local cache synchronously; the **remote PUT waits
-for the run's graph to be done**. The task's outcome (and its
-dependents) never wait on upload latency. The uploads start once the
-sweep of the inputs under every save has run (see below), and are drained
-before `cache.close()`: an entry that sweep drops never reaches a remote,
-so another machine cannot replay bytes its key does not name. An
+Writes go to the local cache synchronously; the **remote PUT waits for
+the run to look at the inputs under the save once more**. The task's
+outcome (and its dependents) never wait on upload latency. The look is
+taken as the run goes (`SaveSettler`): a second after a save, and then
+at most 1 % of the run, so a look that took 50 ms is followed by the next
+5 s later. What passes is uploaded at once. What does not is looked at
+again by the sweep once the graph is done (see below), which drops an
+entry whose inputs moved: that one never reaches a remote, so another
+machine cannot replay bytes its key does not name. The uploads are
+drained before `cache.close()`. Sent after the last task, 24 builds of
+15 MB over 40 MB/s held a CI job 9.4 s past it, against 2.1 s
+(2027-01-01); 3,000 builds of one small file took as long either way. An
 executor that asks for its task's upload (a DTE worker) sends it at once.
 An entry packed with local writes off waits the same way, its bytes in a
 temp file (`$TMPDIR/vx-upload-*`, removed once sent or dropped), not in
