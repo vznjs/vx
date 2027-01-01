@@ -10,6 +10,9 @@ import type { Logger } from '../src/report/index.js'
 import { MASKED, holdSecret } from '../src/util/index.js'
 import { run } from './helpers/orchestrator.js'
 import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
+import { warnOnMove } from './helpers/warn-on-move.js'
+
+warnOnMove()
 
 let root: string
 let status: string[]

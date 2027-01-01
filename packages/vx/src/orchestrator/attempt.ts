@@ -528,7 +528,6 @@ async function runAttempt(
       ) ?? (() => {}))
   if (!refused) {
     args.run.executing?.(node.id)
-    args.run.keyedTasks?.commandStarted()
     m.guard.writing(true)
   }
   try {

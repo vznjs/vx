@@ -21,9 +21,10 @@ import {
   FULL_CACHE_POLICY,
   type TaskInputComponent,
 } from '../cache/index.js'
+import type { LookForAdded } from './upstream-inputs.js'
 import { signalExitCode, warmSpares } from '../exec/index.js'
 import { RestoreDemoted, RestoreFailed, type TaskOutcome } from '../graph/index.js'
-import { span } from '../util/index.js'
+import { printable, relPosix, span } from '../util/index.js'
 import { type Logger, warnOf } from '../report/index.js'
 import { hashArgsOf } from './execute-args.js'
 import type { ExecuteArgs } from './execute-task.js'
@@ -395,19 +396,15 @@ async function runMiss(
       ? fsClockNow(runClockDir(args.run.cacheDir, args.run.workspaceRoot))
       : undefined
   forgetLaid(args.run.cache, args.node.id)
-  // An uncached task's dependants judge the hits it folds by what it finds:
-  // only for one that may save. Each start looks at every task under it that
-  // no save found unmoved, so a run that saves nothing was tasks².
+  // One over a task whose key names other bytes saves nothing, nor does any task above it.
   const writes = args.run.cachePolicy ?? FULL_CACHE_POLICY
-  // One over a task whose key names other bytes saves nothing, nor does any
-  // task above it: after an edit of a shared file every start looked.
-  const seen =
+  if (
     keyedTasks !== undefined &&
     policy.unkeyedUpstream === undefined &&
     (policy.save ||
       (wantsFacts && (writes.localWrite || writes.remoteWrite) && keyedTasks.isUnderSave(node.id)))
-      ? await keyedTasks.starting(args)
-      : undefined
+  )
+    await keyedTasks.starting(args)
   // Last before the attempts, reading only the listed folders that moved
   // (one lstat each when none did). Another machine runs from the key's inputs.
   // An uncached task saves nothing: what it found is its dependants' to judge.
@@ -418,6 +415,25 @@ async function runMiss(
     } catch {
       // Unreadable or git refused: moved, so nothing saves over it.
       m.addedBefore = node.projectDir
+    }
+  }
+  // It may act on what is under it (a deploy), and nothing takes that back.
+  const moved = policy.cacheable ? undefined : await keyedTasks?.builtOverMoved(args)
+  if (moved !== undefined) {
+    const inputMoved = printable(relPosix(args.run.workspaceRoot, moved.file))
+    warnOf(args.log)(
+      `[vx] ${node.id}: \`${inputMoved}\`, an input of ${moved.task}, changed after that task's key was taken, and ` +
+        `${moved.by} ran over it — inputs.stability.severity is 'error', so the task does not run`,
+    )
+    const at = process.hrtime.bigint() - args.run.runStartHrTimeNs
+    return {
+      node,
+      status: 'failed',
+      exitCode: 1,
+      durationMs: 0,
+      hash,
+      inputMoved,
+      timing: { startNs: at, endNs: at },
     }
   }
   if (isLocalExecutor(args.executor)) await noteKept(args, hash)
@@ -478,9 +494,10 @@ async function runMiss(
             added: addedOf(described),
           },
       policy.save ? m.endedAt : undefined,
-      // Read through a task its key folds, too: nothing it saves withholds.
-      m.addedBefore ?? seen,
+      m.addedBefore,
     )
+    // It fails over a move under it as a saved one does.
+    if (failsOnMove && !policy.save && ran.exitCode === 0) keyedTasks.saved(args)
   }
   if (ran.exitCode === 0 && (ran.result.changed?.length ?? 0) > 0)
     keyedTasks?.changedElsewhere(node, ran.result.changed!, args.run.gitFilesCache?.readerLinks)
@@ -501,31 +518,35 @@ async function runMiss(
     saves !== undefined &&
     policy.save &&
     ran.exitCode === 0 &&
-    // A moved input fails the task: decided before it is done.
-    policy.stability.severity !== 'error' &&
     // The sandbox's fix reads what the save leaves: built with the outcome.
     !(m.sandbox.listedThere === true && m.sandbox.violations.length > 0)
   ) {
-    // The command is done: its slot goes to the next task, and the re-checks
-    // and the save run after it. Its dependants still wait for them
-    // (`settledOf`); what they find rides the outcome when it settles.
-    const settled: Promise<SaveFacts> = new Promise<void>((r) => setImmediate(r)).then(async () => {
-      const now = await saveBy(check)
-      // A save withheld dates the outputs back.
-      if (!now.saved) noteDatedBack(args, hash)
-      // A save on the run's lane parked its own settling here.
-      const lane = saves.get(node.id)
-      const facts: SaveFacts =
-        lane !== undefined && lane !== settled ? await lane : now.saved ? { saved: true } : {}
-      return withCheckFacts(facts, check, now.unsavedBytes)
-    })
-    saves.set(node.id, settled)
-    save = { saved: false }
+    // A moved input fails the task: decided before it is done.
+    const verdict = failsOnMove ? await saveVerdict(m, ran, check) : undefined
+    if (verdict !== undefined && verdict.kind !== 'save') save = await applySave(m, ran, verdict, check)
+    else {
+      // The command is done: its slot goes to the next task, and the save
+      // runs after it. Its dependants still wait for it (`settledOf`); what
+      // it finds rides the outcome when it settles.
+      const settled: Promise<SaveFacts> = new Promise<void>((r) => setImmediate(r)).then(
+        async () => {
+          const now =
+            verdict === undefined ? await saveBy(check) : await applySave(m, ran, verdict, check)
+          // A save withheld dates the outputs back.
+          if (!now.saved) noteDatedBack(args, hash)
+          // A save on the run's lane parked its own settling here.
+          const lane = saves.get(node.id)
+          const facts: SaveFacts =
+            lane !== undefined && lane !== settled ? await lane : now.saved ? { saved: true } : {}
+          return withCheckFacts(facts, check, now.unsavedBytes)
+        },
+      )
+      saves.set(node.id, settled)
+      save = { saved: false }
+    }
   } else if (landed === undefined || !policy.save || ran.exitCode !== 0) save = await saveBy(check)
   else if (
     saves === undefined ||
-    // A moved input fails the task: decided before it is done.
-    policy.stability.severity === 'error' ||
     (await saveVerdict(sayOnce(m), ran, check)).kind !== 'save'
   ) {
     // Nothing to save, or no one to settle it later: once its files are here,
@@ -541,7 +562,15 @@ async function runMiss(
     const settled: Promise<SaveFacts> = landed.then(
       async () => {
         keyedTasks?.landed(node.id)
-        const now = await saveBy({ unkeyed: false })
+        // A write since the command ended is in no bytes it read: no failure.
+        const late = {
+          ...sayOnce(m),
+          policy: Object.create(policy, {
+            stability: { value: { ...policy.stability, severity: 'warn' } },
+          }) as TaskPolicy,
+        }
+        const check: KeyCheck = { unkeyed: false }
+        const now = await applySave(m, ran, await saveVerdict(late, ran, check), check)
         // A save on the run's lane parked its own settling here.
         const lane = saves.get(node.id)
         if (lane !== undefined && lane !== settled) return lane
@@ -624,9 +653,9 @@ export function prepareKey(args: ExecuteArgs): void {
  * (its kept log: up to 16 Mi characters a task).
  */
 function addedOf(described: {
-  added: (quick?: boolean) => string | undefined
-}): (quick?: boolean) => string | undefined {
-  return (quick) => described.added(quick)
+  added: LookForAdded
+}): LookForAdded {
+  return (...asked) => described.added(...asked)
 }
 
 function prepareMiss(args: ExecuteArgs, policy: TaskPolicy): PreparedMiss {

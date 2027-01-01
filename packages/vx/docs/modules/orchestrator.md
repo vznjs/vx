@@ -777,11 +777,11 @@ one-shot handler mid-cleanup.
    the command must equal it, no input may have moved since its
    fact (`movedInput`), and no input file may have been added since
    the listing (`described.added`, cache.md's `addedInput`; `KeyedTasks.addedTo`
-   leaves another project's folders no command reached to `sweep`), at the save and
+   leaves another project's folders no command reached to `sweep`, and names a folder that moved with no command of the run at work there: a file came and went), at the save and
    quickly just before the first attempt (`MissRun.addedBefore`: a file added
    while the task waited and gone by the save; an uncached task takes it
    too, handed to `KeyedTasks.ran` for its dependants' saves, and
-   `KeyedTasks.starting` takes it for each folded task). A move withholds the save, says so on the
+   `KeyedTasks.starting` takes it for each folded task). A move withholds the save, fails the task under the default severity, says so on the
    status line, and drops the project's facts as an uncached command
    does (every partition when the task declares workspace outputs,
    whose save would have marked them). Strategy `'unchecked'` skips the
@@ -1333,9 +1333,10 @@ and returns, so the next task starts while it runs. The re-checks lstat
 each input again, ~0.4 ms a miss, and that held every slot on the site's
 9,603-task cold run, where Vite Task won on Intel runners. What a
 re-check finds (`unkeyed`, `driftedInput`) and an unsaved miss's bytes
-ride `SaveFacts` onto the outcome before it settles. A save that throws there (an output it cannot store) fails the task when it settles (the scheduler's `settledOf` rejection), as a throw in the slot did. A task that fails
-on a moved input (`stability.severity: 'error'`), or whose sandbox fix
-reads what the save left, still decides in the slot.
+ride `SaveFacts` onto the outcome before it settles. A save that throws there (an output it cannot store) fails the task when it settles (the scheduler's `settledOf` rejection), as a throw in the slot did. Under
+`stability.severity: 'error'`, the default, `saveVerdict` is taken in the slot, since a moved
+input fails the task, and only the save itself is parked. A task whose
+sandbox fix reads what the save left is decided whole in the slot.
 
 ### Order, and why it is the order
 
@@ -1842,7 +1843,7 @@ export async function movedInput(
   byBytes?: (file: string, ctimeMs: number) => boolean, // `'mutable'`: true judges that write by bytes
   alone?: (file: string, ctimeMs: number) => boolean, // no other command may have written it: a time an SMB share moved is judged by bytes
   root?: string, // the workspace: no folder from it up is asked whether it moved
-  looks = new FileLooks(root), // looks made since the command ended (`KeyedTasks.saveLooks`)
+  looks = new FileLooks(root), // looks begun after the command ended (`KeyedTasks.saveLooks`)
 ): Promise<string | undefined>
 // command-windows.ts: when each command of the run ran, and each restore or deferred fetch, and where it may write.
 export interface CommandWindows {
@@ -1914,9 +1915,9 @@ export interface UpfrontGroupKey {
   share may have dated by itself (`maySettle`, memo.md), where `alone`
   answers that no other command may have written it. Returns the
   first moved path; execute-task then withholds the save. The looks are
-  those of `KeyedTasks.saveLooks`, made since the command ended or its files landed: saves share
-  one look at each file, none waits, and the check of the inputs under a save
-  (`KeyedTasks.moved`) reads the same ones.
+  those of `KeyedTasks.saveLooks`, begun after the command ended or its files landed, whichever task
+  asked first: each file is looked at once for all of them. The one check of the
+  inputs under every task (`KeyedTasks.unmoved`, `builtOverMoved`, `sweep`) reads the same ones.
 - `keyOf` — wraps a key derivation for `executeTask` and `plan()`: a
   throw (a runtime probe that exits non-zero, a refused `inputs.env`
   value) becomes `KeyFailed` (scheduler.md), so the run and `--dry` say
@@ -4989,7 +4990,7 @@ export class TrailingOutputs {
   (`cached-task.ts`): the verdict is taken before it ends and again
   after they land. Its dependants do not wait (the scheduler's `trails`);
   it finishes when the save settles. With an `inputs.stability`
-  severity of `'error'`, or nothing to save, it waits for its files.
+  severity of `'error'` (the default), or nothing to save, it waits for its files.
 - An executor answers `outputs: { kind: 'trailing', landed }`; the run
   keeps `landed` in `TrailingOutputs`.
 - A command, a server or a hit's restore on this machine waits for

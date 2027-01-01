@@ -18,6 +18,9 @@ import { type Box, makeBox } from './helpers/box.js'
 import { storesHome } from '../src/util/index.js'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
 import { gitIn } from './helpers/workspace.js'
+import { warnOnMove } from './helpers/warn-on-move.js'
+
+warnOnMove()
 
 const available = await sandboxAvailable('sandbox view tests')
 

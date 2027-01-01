@@ -518,7 +518,7 @@ Each field, its default, and what it does. "Also" lists its variable and flag.
 | Field | Default | What it does |
 | --- | --- | --- |
 | `inputs.stability.strategy` | `'immutable'` | What a write to an input during the command means, for tasks without their own. See [Inputs](../../schema/inputs/). Also: `VX_INPUTS_STABILITY_STRATEGY`. |
-| `inputs.stability.severity` | `'warn'` | `'warn'` keeps the run green and says why the entry was not saved. `'error'` fails the task. Also: `VX_INPUTS_STABILITY_SEVERITY`. |
+| `inputs.stability.severity` | `'error'` | `'error'` fails a task whose input changed while it ran. `'warn'` keeps the run green and says why the entry was not saved. Also: `VX_INPUTS_STABILITY_SEVERITY`. |
 | `outputs.clean` | `true` | Remove a task's outputs before it runs on a miss, for tasks without their own `outputs.clean`. |
 | `lock.reviewFiles` | `true` | `vx lock` writes `vx.lock.json` beside each config, for review. vx never reads it. Also: `VX_LOCK_REVIEW_FILES`. |
 | `watch.poll` | `false` | Poll for changes instead of using the OS watcher. Also: `VX_WATCH_POLL`, `vx watch --poll`. |

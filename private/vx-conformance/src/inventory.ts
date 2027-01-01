@@ -19,6 +19,8 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'input-key-gaps',
     'root-outputs',
     'nested-worktree-outputs',
+    'strict-chaos',
+    'strict-inputs',
     'workspace-members',
     'worktree-resave',
     'abort',

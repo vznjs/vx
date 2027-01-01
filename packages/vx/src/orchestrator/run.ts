@@ -1344,6 +1344,7 @@ async function runOnBus(
         }),
         gitFilesCache,
       ),
+      workspaceRoot,
     )
     // An empty local cache misses every probe: each task derives its key as it
     // starts instead (~100 ms before a cold 1,090-package run's first spawn).
@@ -2205,6 +2206,10 @@ async function runOnBus(
     for (const id of removed) {
       const c = outcomes.get(id)?.cache
       if (c !== undefined) delete c.saved
+    }
+    for (const [id, inputMoved] of keyedTasks.failed) {
+      const o = outcomes.get(id)
+      if (o !== undefined) Object.assign(o, { status: 'failed', exitCode: 1, inputMoved })
     }
     // A dependency's kept outputs a dependant rebuilt over an edit (`tsc -b`
     // builds its references) were dated after it: its next tool run judged

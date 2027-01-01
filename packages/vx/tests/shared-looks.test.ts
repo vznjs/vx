@@ -20,6 +20,9 @@ import {
 import { commandWindows } from '../src/orchestrator/index.js'
 import { addProject, gitInitCommit, makeWorkspace } from './helpers/workspace.js'
 import { vxSync } from './helpers/vx.js'
+import { warnOnMove } from './helpers/warn-on-move.js'
+
+warnOnMove()
 
 let root = ''
 beforeEach(async () => {

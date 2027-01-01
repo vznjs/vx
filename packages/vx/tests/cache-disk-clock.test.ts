@@ -20,6 +20,9 @@ import {
 import type { Logger } from '../src/report/index.js'
 import { run } from './helpers/orchestrator.js'
 import { addProject, gitIn, gitInitCommit, makeWorkspace } from './helpers/workspace.js'
+import { warnOnMove } from './helpers/warn-on-move.js'
+
+warnOnMove()
 
 const silent = new Proxy({}, { get: () => () => undefined }) as Logger
 const real = { stat: fs.statSync, fstat: fs.fstatSync, open: fs.openSync }

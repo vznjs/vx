@@ -20,6 +20,9 @@ import {
 } from '../src/cache/git-inputs.js'
 import { git, gitInit } from './helpers/workspace.js'
 import { vxSync } from './helpers/vx.js'
+import { warnOnMove } from './helpers/warn-on-move.js'
+
+warnOnMove()
 
 const TIMEOUT = 60_000
 

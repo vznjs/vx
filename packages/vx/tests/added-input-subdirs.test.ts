@@ -13,10 +13,7 @@ import * as cacheModule from '../src/cache/index.js'
 import {
   addedInput,
   Cache,
-  dirReads,
   type InputListing,
-  listAhead,
-  withDirReads,
 } from '../src/cache/index.js'
 import type { TaskNode } from '../src/graph/index.js'
 import { describeTaskInputs } from '../src/orchestrator/task-hash.js'
@@ -96,24 +93,6 @@ it('one listing asked again finds a folder and a file added since it found nothi
   mkdirSync(path.join(dir, 'test/late'))
   writeFileSync(path.join(dir, 'test/late/a.test.js'), 'a\n')
   expect(addedInput(one, keyFiles, listedAt)).toBe(path.join(dir, 'test/late/a.test.js'))
-})
-
-it('folders listed ahead of a look are not listed by it, unless one moved', async () => {
-  const { dir, listing, keyFiles } = await project()
-  const listedAt = Date.now()
-  const at = dirReads()
-  expect(withDirReads(at, () => addedInput([listing()], keyFiles, listedAt, true))).toBeUndefined()
-  listAhead(at)
-  const reads = spyOn(fs, 'readdirSync')
-  try {
-    expect(addedInput([listing()], keyFiles, listedAt)).toBeUndefined()
-    expect(reads.mock.calls.filter(([p]) => p === path.join(dir, 'test'))).toEqual([])
-  } finally {
-    reads.mockRestore()
-  }
-  await Bun.sleep(100)
-  writeFileSync(path.join(dir, 'test/late.test.js'), 'l\n')
-  expect(addedInput([listing()], keyFiles, listedAt)).toBe(path.join(dir, 'test/late.test.js'))
 })
 
 // One project's generators each fill a folder of `gen/`, and a task reads each

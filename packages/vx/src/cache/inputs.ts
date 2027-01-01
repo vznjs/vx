@@ -82,7 +82,13 @@ import {
   startingWith,
   underHeads,
 } from './git-inputs.js'
-import { FILE_HASH_RACY_MS, racyWindowMs, removalStarted, stampGrainMs } from '../memo/index.js'
+import {
+  FILE_HASH_RACY_MS,
+  offSourceDisk,
+  racyWindowMs,
+  removalStarted,
+  stampGrainMs,
+} from '../memo/index.js'
 
 // vx's own files are never task inputs, or a re-lock would move every `**`
 // reader's key. Relative to the project, so only where vx writes them: a
@@ -4328,8 +4334,7 @@ export function addedInput(
   quick = false,
   /** A file that counts as no input. */
   skip: (abs: string) => boolean = () => false,
-  /** A folder that moved just now is named, though nothing in it is new. */
-  anyMove = false,
+  anyMove: AnyMove = false,
   /** When the key was taken, where the listing is older. */
   keyedAt = listedAt,
 ): string | undefined {
@@ -4339,6 +4344,13 @@ export function addedInput(
   }
   return undefined
 }
+
+/**
+ * Whether a folder that moved is named though nothing in it is new, as a file
+ * came there and went: `true` for one that moved just now, or what says so of
+ * the folder and its ctime.
+ */
+export type AnyMove = boolean | ((dir: string, ctimeMs: number) => boolean)
 
 /** A listed folder `addedTo` asks: its path, and whether a positive entry reaches it. */
 interface AskedDir {
@@ -4373,7 +4385,7 @@ function addedTo(
   listedAt: number,
   quick: boolean,
   skip: (abs: string) => boolean,
-  anyMove: boolean,
+  anyMove: AnyMove,
   keyedAt: number,
 ): string | undefined {
   const candidates: string[] = []
@@ -4410,8 +4422,13 @@ function addedTo(
       if (quick && !moved) continue
       // Unmoved, only its folders are asked: the same ones while its ctime holds.
       entries = moved ? dirEntries(abs) : subdirsOf(abs, st.ctimeMs)
-      if (anyMove && moved && reached && Date.now() - st.ctimeMs < GIT_DONE_MS)
-        if (!madeLast(l, dir, abs, st, entries)) goneFrom ??= abs
+      if (anyMove !== false && moved && reached && goneFrom === undefined) {
+        const counts =
+          anyMove === true
+            ? Date.now() - st.ctimeMs < GIT_DONE_MS
+            : offSourceDisk(st.ctimeMs) > listedAt && anyMove(abs, st.ctimeMs)
+        if (counts && !madeLast(l, dir, abs, st, entries)) goneFrom = abs
+      }
     } catch {
       // Unreadable here: git answers for the whole directory instead.
       candidates.push(dir)
@@ -4793,17 +4810,6 @@ function subdirsOf(abs: string, ctimeMs: number): Dirent[] {
   // A ctime in the racy window may yet be shared by a change after this read.
   if (before(ctimeMs, Date.now())) subdirs.set(abs, { ctimeMs, dirs })
   return dirs
-}
-
-/** Lists the folders `reads` stat'd, as of those ctimes: the next look at one unmoved lists none. */
-export function listAhead(reads: DirReads): void {
-  for (const [abs, st] of reads.stats) {
-    try {
-      if (st?.isDirectory() === true) subdirsOf(abs, st.ctimeMs)
-    } catch {
-      // Gone or unreadable: the look that needs it says so.
-    }
-  }
 }
 
 /** Whether a ctime is from before the listing, past the racy window. */

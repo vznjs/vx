@@ -9,6 +9,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { run } from './helpers/orchestrator.js'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
 import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
+import { warnOnMove } from './helpers/warn-on-move.js'
+
+warnOnMove()
 
 const available = await sandboxAvailable('mid-run edit under the sandbox test')
 const MOVED = /changed after its key was taken/

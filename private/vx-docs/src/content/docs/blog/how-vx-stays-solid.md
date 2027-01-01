@@ -70,7 +70,7 @@ leaves out, and count as not passed.
 ## A run never guesses
 
 - A task's key is known before it runs, from files git already hashed.
-- An input edited mid-run keeps the result and skips the save.
+- An input edited mid-run fails the task, and nothing is saved.
 - After a hit, `dist` holds exactly what was cached.
 
 Read [Every cache key is known before anything runs](../cascade-through-inputs/),

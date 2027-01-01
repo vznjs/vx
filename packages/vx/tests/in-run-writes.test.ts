@@ -33,6 +33,9 @@ import {
 import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
 import { writeLocalWorkspace } from './helpers/local-workspace.js'
 import { writeEdges, writeLockClaim } from './helpers/plugin.js'
+import { warnOnMove } from './helpers/warn-on-move.js'
+
+warnOnMove()
 
 const TIMEOUT = 30_000
 const READ_ONLY: CachePolicy = {

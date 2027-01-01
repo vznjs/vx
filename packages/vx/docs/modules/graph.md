@@ -611,7 +611,7 @@ interface StartedOutcome extends OutcomeBase {
 interface FailureFacts { // failed only
   timedOut?: true // vx's own `timeout` killed the final attempt
   notReady?: 'timeout' | 'exited' | 'spawn' // failed persistent task: why it never became ready
-  inputMoved?: string // failed by inputs.stability.severity 'error': the input that changed ('' unnamed)
+  inputMoved?: string // failed over a moved input (inputs.stability): the input that changed ('' unnamed)
   outputsMissing?: readonly string[] // failed by vx's exit 1: the output globs an exit 0 left matching nothing
   unstarted?: true // the command never started: vx could not spawn it, or its program is not there
   executorFailed?: true // the plugin's executor threw: exitCode is vx's 1

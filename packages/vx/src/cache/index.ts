@@ -60,9 +60,9 @@ export {
 } from './linked-inputs.js'
 export {
   addedInput,
+  type AnyMove,
   type DirReads,
   dirReads,
-  listAhead,
   withDirReads,
   type InputListing,
   SharedLooks,

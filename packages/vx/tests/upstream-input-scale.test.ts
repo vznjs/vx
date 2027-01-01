@@ -1,5 +1,5 @@
-// A save or a command start asks only the tasks its own key folds. Both
-// scanned the run's whole dirty set, and each task kept a bit-set as wide
+// A command start asks only the tasks its own key folds, and the files of
+// the run are looked at once, for every entry. Each start scanned the run, and each task kept a bit-set as wide
 // as the graph: 101,000 per-file test tasks (1,000 projects of a build and
 // 100 tests on it) ran past 11 min cold at 3.5 GB; 96 s once each walks
 // only its own closure.
@@ -31,10 +31,12 @@ afterEach(async () => {
   if (root !== undefined) await rm(root, { recursive: true, force: true })
 })
 
+const quiet = { warn: () => {}, info: () => {}, status: () => {} } as unknown as Logger
+
 const PROJECTS = 40
 const TESTS = 25
 
-it('a save and a start ask only their own closure, not every dirty task', async () => {
+it('a start asks only its own closure, not every task of the run', async () => {
   root = await mkdtemp(path.join(os.tmpdir(), 'vx-scale-'))
   const nodes = new Map<string, TaskNode>()
   const node = (id: string, dir: string, deps: string[]) =>
@@ -73,78 +75,13 @@ it('a save and a start ask only their own closure, not every dirty task', async 
   try {
     const last = args(`p${PROJECTS - 1}#t0`)
     await keyed.starting(last)
-    expect(await keyed.moved(last)).toBeUndefined()
     expect(gets.mock.calls.length).toBeLessThan(TESTS)
   } finally {
     gets.mockRestore()
   }
 })
 
-it('a task marked dirty while a save awaits is still asked by that save', async () => {
-  root = await mkdtemp(path.join(os.tmpdir(), 'vx-scale-'))
-  const nodes = new Map<string, TaskNode>()
-  const file = (p: string) => path.join(root!, p, 'src/a')
-  const node = (id: string, deps: string[]) => {
-    const dir = path.join(root!, id.split('#')[0]!)
-    nodes.set(id, {
-      id,
-      projectName: path.basename(dir),
-      projectDir: dir,
-      taskName: id.split('#')[1],
-      config: { exec: { command: 'true' }, inputs: { files: ['src/**'] }, outputs: { files: [] } },
-      deps,
-      requested: false,
-    } as unknown as TaskNode)
-  }
-  for (const p of ['lib', 'other']) {
-    await mkdir(path.dirname(file(p)), { recursive: true })
-    writeFileSync(file(p), 'A\n')
-  }
-  node('lib#build', [])
-  node('other#build', [])
-  node('probe#build', ['other#build'])
-  node('app#build', ['lib#build', 'other#build'])
-  let release = () => {}
-  const gate = new Promise<void>((r) => (release = r))
-  const run = {
-    workspaceRoot: root,
-    cacheDir: root,
-    cache: {
-      memo: {
-        // lib's hash waits on the gate: the save awaits it.
-        hashFile: async (f: string) =>
-          f === file('lib') ? gate.then(() => 'A') : readFileSync(f, 'utf8').trim(),
-      },
-    },
-  }
-  const windows = commandWindows()
-  const keyed = new KeyedTasks(nodes, 0, 0, windows)
-  const args = (id: string) =>
-    ({ node: nodes.get(id)!, run, executor: {} }) as unknown as ExecuteArgs
-  for (const p of ['lib', 'other']) {
-    const ctime = fs.lstatSync(file(p)).ctimeMs
-    keyed.dispatched(args(`${p}#build`))
-    // Read in its own tick: judged by its bytes.
-    keyed.ran(
-      args(`${p}#build`),
-      { facts: [{ path: file(p), digest: 'A', since: ctime }] },
-      ctime + 1,
-    )
-  }
-  // other's inputs found unmoved: it leaves the dirty set.
-  expect(await keyed.moved(args('probe#build'))).toBeUndefined()
-  const checking = keyed.moved(args('app#build'))
-  // While app's save awaits lib's hash, other#gen writes other.
-  const close = windows.open('other#gen', path.join(root, 'other'), 'project')
-  await Bun.sleep(20)
-  writeFileSync(file('other'), 'B\n')
-  close()
-  release()
-  // Before the fix: the walk was taken before the window; app saved over B.
-  expect((await checking)?.file).toBe(file('other'))
-})
-
-it('a save reads a folder its tasks share once, however many list it', async () => {
+it('a folder the tasks share is read once for all their entries, however many list it', async () => {
   root = await mkdtemp(path.join(os.tmpdir(), 'vx-scale-'))
   const dir = path.join(root, 'a')
   const file = path.join(dir, 'src/a')
@@ -188,82 +125,16 @@ it('a save reads a folder its tasks share once, however many list it', async () 
   for (let i = 0; i < N; i++) {
     keyed.dispatched(args(i))
     keyed.ran(args(i), { facts: [{ path: file, digest: 'A', since }], added }, since)
+    keyed.saved(args(i), `h${i}`)
   }
   const reads = spyOn(fs, 'readdirSync')
   try {
-    expect(await keyed.moved(args(N - 1))).toBeUndefined()
-    // Before the fix: once per task under the save, N - 1.
+    expect([...(await keyed.sweep(run as unknown as RunContext, quiet))]).toEqual([])
+    // Once per task under each save: N² / 2.
     expect(reads.mock.calls.filter(([p]) => p === path.join(dir, 'src')).length).toBe(1)
   } finally {
     reads.mockRestore()
   }
-})
-
-it('a file added while a save awaits is seen by the tasks it asks after', async () => {
-  root = await mkdtemp(path.join(os.tmpdir(), 'vx-scale-'))
-  const dir = path.join(root, 'a')
-  const file = path.join(dir, 'src/a')
-  await mkdir(path.dirname(file), { recursive: true })
-  writeFileSync(file, 'A\n')
-  Bun.spawnSync({ cmd: ['git', 'init', '-q'], cwd: root })
-  const nodes = new Map<string, TaskNode>()
-  const add = (id: string, deps: string[]) =>
-    nodes.set(id, {
-      id,
-      projectName: 'a',
-      projectDir: dir,
-      taskName: id.split('#')[1],
-      config: { exec: { command: 'true' }, inputs: { files: ['src/**'] }, outputs: { files: [] } },
-      deps,
-      requested: false,
-    } as unknown as TaskNode)
-  add('a#t0', [])
-  add('a#t1', [])
-  add('a#t2', [])
-  add('a#save', ['a#t2', 'a#t1', 'a#t0'])
-  const listing: InputListing = {
-    root: dir,
-    workspaceRoot: root,
-    listed: ['src/a'],
-    isInput: () => true,
-    linked: () => false,
-    nested: () => false,
-    prefixes: ['src'],
-    below: () => true,
-    literals: [],
-  }
-  await Bun.sleep(50)
-  const listedAt = Date.now()
-  const added = (quick?: boolean) => addedInput([listing], new Set([file]), listedAt, quick)
-  let release = () => {}
-  const gate = new Promise<void>((r) => (release = r))
-  const hashed = path.join(dir, 'h')
-  writeFileSync(hashed, 'H\n')
-  const run = {
-    workspaceRoot: root,
-    cacheDir: root,
-    cache: { memo: { hashFile: async () => gate.then(() => 'H') } },
-  }
-  const windows = commandWindows()
-  const keyed = new KeyedTasks(nodes, 0, 0, windows)
-  const args = (id: string) =>
-    ({ node: nodes.get(id)!, run, executor: {} }) as unknown as ExecuteArgs
-  const later = fs.lstatSync(file).ctimeMs + 10_000
-  for (const id of ['a#t0', 'a#t2']) {
-    keyed.dispatched(args(id))
-    keyed.ran(args(id), { facts: [{ path: file, digest: 'A', since: later }], added }, later)
-  }
-  // t1 is judged by its bytes: the save awaits its hash between t0 and t2.
-  const ctime = fs.lstatSync(hashed).ctimeMs
-  keyed.dispatched(args('a#t1'))
-  keyed.ran(args('a#t1'), { facts: [{ path: hashed, digest: 'H', since: ctime }] }, ctime + 1)
-  const checking = keyed.moved(args('a#save'))
-  const close = windows.open('a#gen', dir, 'project')
-  writeFileSync(path.join(dir, 'src/new'), 'N\n')
-  close()
-  release()
-  // Before the fix: t2 looked at src/ as t0 read it, before the window.
-  expect((await checking)?.file).toBe(path.join(dir, 'src/new'))
 })
 
 it('a command window costs its projects, not each of their tasks', async () => {
@@ -289,7 +160,10 @@ it('a command window costs its projects, not each of their tasks', async () => {
   const run = {
     workspaceRoot: root,
     cacheDir: root,
-    cache: { memo: { hashFile: async () => 'A' } },
+    cache: {
+      memo: { hashFile: async (f: string) => readFileSync(f, 'utf8').trim() },
+      discard: async () => {},
+    },
   }
   const args = (id: string) =>
     ({ node: nodes.get(id)!, run, executor: {} }) as unknown as ExecuteArgs
@@ -298,8 +172,7 @@ it('a command window costs its projects, not each of their tasks', async () => {
     keyed.dispatched(args(id))
     keyed.ran(args(id), { facts: [{ path: file, digest: 'A', since }] }, since)
   }
-  // A save finds them unmoved: clean.
-  expect(await keyed.moved(args('p#t1'))).toBeUndefined()
+  keyed.saved(args('p#t1'), 'h')
   // The first window lists the project directories once.
   windows.open('p#t0', dir, 'project')()
   // Each window marked every keyed task of its project: tasks² per project.
@@ -310,13 +183,11 @@ it('a command window costs its projects, not each of their tasks', async () => {
   } finally {
     adds.mockRestore()
   }
-  // Still asked: t0 moved under a window, so a save that folds it sees it.
+  // t0 moved under a window: the entry that folds it goes.
   await Bun.sleep(20)
   writeFileSync(file, 'B\n')
-  const hashed = { ...run, cache: { memo: { hashFile: async () => 'B' } } }
-  const last = { node: nodes.get('p#t1')!, run: hashed, executor: {} } as unknown as ExecuteArgs
-  windows.open('p#t1', dir, 'project')
-  expect(await keyed.moved(last)).toBeDefined()
+  const removed = await keyed.sweep(run as unknown as RunContext, quiet)
+  expect([...removed]).toEqual(['p#t1'])
 })
 
 it('a file moved mid-run costs the end sweep one walk, not one per saved entry', async () => {
@@ -470,83 +341,6 @@ it('a save asks once whether a file its dependencies share is a link, not once f
   }
 })
 
-it("a dependency's folder is left to an earlier look only where the run's end looks again", async () => {
-  root = await makeWorkspace({ prefix: 'vx-scale-' })
-  for (const p of ['lib', 'app', 'docs']) await addProject(root, p, { files: { 'src/a': p } })
-  gitInitCommit(root)
-  await Bun.sleep(50)
-  const at = (p: string): string => path.join(root!, 'packages', p)
-  const node = (p: string, deps: string[]): TaskNode =>
-    ({
-      id: `${p}#t`,
-      projectName: p,
-      projectDir: at(p),
-      taskName: 't',
-      config: {
-        exec: { command: 'true' },
-        inputs: { files: ['src/**'], workspaceFiles: ['**/*.conf'] },
-        outputs: { files: [] },
-      },
-      deps,
-      requested: false,
-    }) as unknown as TaskNode
-  const nodes = new Map(
-    [node('lib', []), node('app', ['lib#t'])].map((n): [string, TaskNode] => [n.id, n]),
-  )
-  const added = path.join(at('docs'), 'new.conf')
-  const looked = async (discard: boolean, remote: boolean) => {
-    const listedAt = Date.now()
-    const { files, listings } = await resolveInputs({
-      projectDir: at('lib'),
-      workspaceRoot: root!,
-      envSource: {},
-      inputs: { files: ['src/**'], workspaceFiles: ['**/*.conf'] },
-      ownOutputs: [],
-      nestedProjectDirs: [],
-      gitFilesCache: new GitFilesCache(),
-      workspaceFilesCache: new Map(),
-    })
-    const keyFiles = new Set(files)
-    const dropped: string[] = []
-    const run = {
-      workspaceRoot: root,
-      cacheDir: root,
-      cache: {
-        memo: { hashFile: async () => 'A' },
-        ...(discard ? { discard: async (hash: string) => void dropped.push(hash) } : {}),
-      },
-    }
-    const args = (id: string, executor = {}) =>
-      ({ node: nodes.get(id)!, run, executor }) as unknown as ExecuteArgs
-    // `lib` is dirty again at each ask: a command runs in it.
-    const windows = commandWindows()
-    const keyed = new KeyedTasks(nodes, 0, 0, windows)
-    keyed.dispatched(args('lib#t'))
-    keyed.ran(
-      args('lib#t'),
-      { facts: [], added: (quick) => addedInput(listings, keyFiles, listedAt, quick) },
-      listedAt,
-    )
-    windows.open('lib#t', at('lib'), 'project')
-    const app = args('app#t', remote ? { capabilities: { remote: true } } : {})
-    expect(await keyed.moved(app)).toBeUndefined()
-    // No command did: a person.
-    writeFileSync(added, 'x')
-    const found = (await keyed.moved(app))?.file
-    if (found === undefined) {
-      keyed.saved(app, 'h')
-      const log = { warn: () => {}, info: () => {}, status: () => {} } as unknown as Logger
-      await keyed.sweep(run as unknown as RunContext, log)
-    }
-    await rm(added)
-    await Bun.sleep(50)
-    return { found, dropped }
-  }
-  expect(await looked(true, false)).toEqual({ found: undefined, dropped: ['h'] })
-  expect(await looked(false, false)).toEqual({ found: added, dropped: [] })
-  expect(await looked(true, true)).toEqual({ found: added, dropped: [] })
-})
-
 it('a run looks at a file every task shares once per save at most, not twice', async () => {
   root = await makeWorkspace({ prefix: 'vx-scale-' })
   const N = 12
@@ -597,12 +391,14 @@ it('a save shares the looks made since its command ended, and no older ones', as
   const before = one.at(file)!.ctimeMs
   await Bun.sleep(20)
   // Its command had ended by then, however much later its save asks.
-  expect(keyed.saveLooks('y#t')).toBe(one)
+  const stats = spyOn(fs, 'lstatSync')
+  expect(keyed.saveLooks('y#t').at(file)!.ctimeMs).toBe(before)
+  expect(stats).not.toHaveBeenCalled()
   // It asks again once files from another machine landed: that look is newer.
   keyed.landed('y#t')
-  const again = keyed.saveLooks('y#t')
-  expect(again).not.toBe(one)
-  again.at(file)
+  keyed.saveLooks('y#t').at(file)
+  expect(stats).toHaveBeenCalledTimes(1)
+  stats.mockRestore()
   await Bun.sleep(20)
   // The command of this one may have read what was written meanwhile.
   writeFileSync(file, 'B\n')
@@ -705,49 +501,4 @@ it('an entry over a build whose own save is under way waits for it', async () =>
   expect(await keyed.unmoved(run, () => true, outcomeOf)).toEqual([])
   rows = []
   expect(await keyed.unmoved(run, () => true, outcomeOf)).toEqual(['h'])
-})
-
-// The build, the checks and the tests of a package each walked the whole
-// graph below it, at the start and at the save: 6 % of a cold run's main thread.
-it('what lies below tasks that fold the same ones is walked once', () => {
-  const nodes = new Map<string, TaskNode>()
-  const add = (id: string, deps: string[], inputs?: object) =>
-    nodes.set(id, {
-      id,
-      projectName: id,
-      projectDir: `/ws/${id}`,
-      config: inputs === undefined ? {} : { exec: { command: 'true' }, inputs },
-      deps,
-    } as unknown as TaskNode)
-  const LAYERS = 1_500
-  let below: string[] = []
-  for (let l = 0; l < LAYERS; l++) {
-    // A group between them, as `installDeps` is.
-    add(`g${l}`, below)
-    for (const t of ['build', 'lint']) add(`${t}${l}`, [`g${l}`], { files: [] })
-    add(`types${l}`, below, { files: [] })
-    below = [`build${l}`, `types${l}`]
-  }
-  const keyed = new KeyedTasks(nodes, 0, 0) as unknown as {
-    dispatched(args: unknown): void
-    drop(id: string): void
-    dirtyUnder(node: TaskNode): string[]
-    walkOver(ids: Int32Array): Int32Array
-    closuresHeld: number
-  }
-  for (const node of nodes.values()) keyed.dispatched({ node, run: {}, executor: {} })
-  const walks = spyOn(keyed, 'walkOver')
-  const top = 20
-  for (const t of ['build', 'lint', 'types', 'build'])
-    expect(keyed.dirtyUnder(nodes.get(`${t}${top}`)!).filter((id) => !id.startsWith('g'))).toEqual(
-      Array.from({ length: top }, (_, i) => [`build${top - 1 - i}`, `types${top - 1 - i}`]).flat(),
-    )
-  expect(walks).toHaveBeenCalledTimes(1)
-  // The list is what may be dirty, not what is.
-  keyed.drop('types3')
-  expect(keyed.dirtyUnder(nodes.get(`build${top}`)!)).not.toContain('types3')
-  // Every list of a long chain would be tasks² of memory: 2.2 million here.
-  for (let l = 1; l < LAYERS; l++) keyed.dirtyUnder(nodes.get(`build${l}`)!)
-  expect(keyed.closuresHeld).toBeLessThanOrEqual(1 << 20)
-  expect(keyed.closuresHeld).toBeGreaterThan(1 << 19)
 })

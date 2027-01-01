@@ -697,7 +697,7 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   hit would have matched; held in memory for the attempt and never
   persisted (`env`/`runtime` values may be secrets — `entry_inputs` stores
   digests only).
-- `ExecuteResult extends RunResult { violations; outputs?; changed?; lacked?; outputsMissing?; outputsMissingFacts?; replayed?; deadServers?; where?; queuedMs?; foreignOutputs? }` —
+- `ExecuteResult extends RunResult { violations; outputs?; changed?; changedBefore?; lacked?; outputsMissing?; outputsMissingFacts?; replayed?; deadServers?; where?; queuedMs?; foreignOutputs? }` —
   `outputs` is `{ kind: 'disk' }` or `{ kind: 'deferred'; materialize }`
   (outputs left remote, fetched only if a local consumer needs them), or,
   to a `trailing` request alone, `{ kind: 'trailing'; landed }`: on their
@@ -737,7 +737,9 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   changed where an executor ran it elsewhere, and the untracked ones it
   found there: one the key read, or one its inputs declare (this disk
   lacks it, so the key never folded it), withholds core's save under the
-  key, with the line an input changed here gets. What a task that passed
+  key, with the line an input changed here gets, and fails the task under
+  `severity: 'error'`. `changedBefore` names those of `changed` that were
+  so before the command started there: not saved, no failure. What a task that passed
   changed there is kept for its dependants: a key that folds one of those
   files here names the old bytes, so it replays nothing
   (`KeyedTasks.keyedElsewhere`).

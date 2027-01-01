@@ -226,6 +226,11 @@ export function onSourceDisk(ms: number): number {
   return ms + (at === undefined ? sourceOffsetMs : apart(at, at - ms))
 }
 
+/** A stamp of the sources' disk, as this process's clock read that moment. */
+export function offSourceDisk(stampMs: number): number {
+  return stampMs - sourceOffsetMs
+}
+
 /** `offMs` between a stamp and this process's clock, where a tick and what the stamp hides leave any. */
 const apart = (stamp: number, offMs: number): number =>
   Math.abs(offMs) > FS_CLOCK_TICK_MS + stampGrainMs(stamp) ? offMs : 0

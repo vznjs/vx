@@ -125,6 +125,8 @@ function baseArgs(b: Bench, n: TaskNode, log: Logger, run: Partial<RunContext> =
       runStartHrTimeNs: process.hrtime.bigint(),
       runStartedAtMs: Date.now(),
       keyedProjects: () => new Set<string>(),
+      // These rows are about the save; the default, a failed task, has its own (strict-inputs).
+      inputStability: { run: {}, workspace: { severity: 'warn' as const } },
       ...run,
     },
     log,

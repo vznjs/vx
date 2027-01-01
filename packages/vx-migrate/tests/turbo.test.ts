@@ -77,7 +77,7 @@ beforeEach(async () => {
   // As in any real repo: build output is ignored, so it is nobody's input.
   // Without this, `dist/` written by `app#build` lands in `app#codegen`'s
   // default `**/*` input set and re-keys it on the second run.
-  await writeFile(path.join(root, '.gitignore'), 'dist\n')
+  await writeFile(path.join(root, '.gitignore'), 'dist\n*.txt\n')
   await writeFile(path.join(root, 'turbo.json'), JSON.stringify(TURBO_JSON, null, 2))
   await pkg('lib', { build: 'mkdir -p dist && echo lib > dist/lib.js' })
   await pkg(

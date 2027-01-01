@@ -8,6 +8,9 @@ import { adder, at, build, freshEach, HIT, list, root, TIMEOUT } from './helpers
 import { writeLocalWorkspace } from './helpers/local-workspace.js'
 import { vxSync } from './helpers/vx.js'
 import { git } from './helpers/workspace.js'
+import { warnOnMove } from './helpers/warn-on-move.js'
+
+warnOnMove()
 
 freshEach()
 

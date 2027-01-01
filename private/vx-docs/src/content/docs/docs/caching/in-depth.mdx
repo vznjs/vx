@@ -94,7 +94,7 @@ A task that passes is saved under its key: its declared outputs, each file's mod
 
 vx saves nothing, and says so on the status line, when:
 
-- an input changed while the task ran, so the key no longer matches what it read;
+- an input changed while the task ran, so the key no longer matches what it read. This fails the task too, unless `inputs.stability.severity` is `'warn'`;
 - a task it depends on was kept from running (`--exclude-dependencies`), so its outputs are unproven;
 - it depends on a task with no `inputs`, whose key is unknown;
 - the cache folder is read-only: vx serves hits from it and saves nothing.

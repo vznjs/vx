@@ -6,6 +6,7 @@ import path from 'node:path'
 import { CORE_BIN, DTE, LOCAL } from './local-e2e-fixture.js'
 import { namesPastLinks } from '../src/outputs.js'
 import { CACHED, commit, dte, root, sh, task, withStore, workspace } from './worker-fixture.js'
+import { warned } from './warned.js'
 
 const read = (f: string): Promise<string> => readFile(path.join(root, f), 'utf8')
 
@@ -311,33 +312,41 @@ it.each([
   60_000,
 )
 
-it('saves no build that read what an earlier task left behind an output link to a file', async () => {
-  await workspace({
-    '.gitignore': '.vx/cache\nlib/o\n',
-    'lib/schema': 'one\n',
-    'lib/real/keep': '',
-    'lib/dist/keep': '',
-    'lib/vx.config.mjs': `export default { name: 'lib', tasks: { prep: ${task('cat schema > real/out')}, build: ${task(
-      'sleep 0.5; cat real/out > o || echo none > o',
-      `inputs: { files: ['real/**'] }, outputs: { files: ['o', 'dist/out'] }, cache: true`,
-    )} } }`,
-  })
-  await symlink('../real/out', path.join(root, 'lib/dist/out'))
-  await commit()
-  expect(await dte('lib#prep', 'lib#build')).toContain('`lib/real/out`')
-}, 60_000)
+it(
+  'saves no build that read what an earlier task left behind an output link to a file',
+  warned(async () => {
+    await workspace({
+      '.gitignore': '.vx/cache\nlib/o\n',
+      'lib/schema': 'one\n',
+      'lib/real/keep': '',
+      'lib/dist/keep': '',
+      'lib/vx.config.mjs': `export default { name: 'lib', tasks: { prep: ${task('cat schema > real/out')}, build: ${task(
+        'sleep 0.5; cat real/out > o || echo none > o',
+        `inputs: { files: ['real/**'] }, outputs: { files: ['o', 'dist/out'] }, cache: true`,
+      )} } }`,
+    })
+    await symlink('../real/out', path.join(root, 'lib/dist/out'))
+    await commit()
+    expect(await dte('lib#prep', 'lib#build')).toContain('`lib/real/out`')
+  }),
+  60_000,
+)
 
-it('saves no build that adds a file its inputs name behind the output link it makes', async () => {
-  await workspace({
-    '.gitignore': '.vx/cache\n',
-    'app/src/a': 'one\n',
-    'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
-      'cat src/a > src/gen && ln -sfn src dist',
-      `inputs: { files: ['src/**'] }, outputs: { files: ['dist/gen'] }, cache: true`,
-    )} } }`,
-  })
-  expect(await dte('app#build')).toContain('`app/src/gen`')
-}, 60_000)
+it(
+  'saves no build that adds a file its inputs name behind the output link it makes',
+  warned(async () => {
+    await workspace({
+      '.gitignore': '.vx/cache\n',
+      'app/src/a': 'one\n',
+      'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
+        'cat src/a > src/gen && ln -sfn src dist',
+        `inputs: { files: ['src/**'] }, outputs: { files: ['dist/gen'] }, cache: true`,
+      )} } }`,
+    })
+    expect(await dte('app#build')).toContain('`app/src/gen`')
+  }),
+  60_000,
+)
 
 // Read through the new link, the committed files seemed to be there still: the
 // run was not told they went, and laid the link on the folder it held.

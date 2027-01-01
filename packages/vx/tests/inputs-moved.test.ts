@@ -57,7 +57,8 @@ beforeEach(async () => {
   root = await makeWorkspace({ prefix: 'vx-moved-', edges: { app: ['lib'] } })
   status = []
   delete process.env['VX_INPUTS_STABILITY_STRATEGY']
-  delete process.env['VX_INPUTS_STABILITY_SEVERITY']
+  // What a changed input costs under `warn`; `error`, the default, is strict-inputs.test.ts.
+  process.env['VX_INPUTS_STABILITY_SEVERITY'] = 'warn'
 })
 
 afterEach(async () => {
@@ -541,12 +542,13 @@ describe('inputs.stability: what a write during the command means', () => {
   it(
     "severity 'error': the save is withheld and the task fails, naming the file",
     async () => {
+      delete process.env['VX_INPUTS_STABILITY_SEVERITY']
       await fixture('unformatted', { severity: 'error' })
       const r = await run({ cwd: root, tasks: ['format'], log: logger })
       expect(r.ok).toBe(false)
       expect(statusOf(r, 'app#format')).toBe('failed')
       expect(status.filter((l) => MOVED.test(l))).toEqual([
-        "[vx] app#format: `packages/app/a.ts` changed after its key was taken — the result is not saved, and inputs.stability.severity is 'error', so the task fails; if the task generates it, declare it in outputs; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }",
+        "[vx] app#format: `packages/app/a.ts` changed after its key was taken — the result is not saved, and inputs.stability.severity is 'error', so the task fails; if the task generates it, declare it in outputs; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }, or { severity: 'warn' } where the bytes change",
       ])
       // The outcome names it too, so the label and `vx last` say why the
       // exit is 1 when the command itself passed.
@@ -573,6 +575,7 @@ describe('inputs.stability: what a write during the command means', () => {
   it(
     "'unchecked': no check, the entry is saved under the key of the bytes it rewrote",
     async () => {
+      delete process.env['VX_INPUTS_STABILITY_SEVERITY']
       await fixture('unformatted', { strategy: 'unchecked', severity: 'error' })
       await runTask('format')
       expect(status.filter((l) => MOVED.test(l))).toEqual([])
@@ -609,6 +612,7 @@ describe('inputs.stability: what a write during the command means', () => {
   it(
     "severity 'error' fails an uncached task whose input moved, judged by its strategy",
     async () => {
+      delete process.env['VX_INPUTS_STABILITY_SEVERITY']
       const uncached = (from: string, stability: object) => {
         const p = formatter(from, stability)
         return { ...p, config: p.config.replace('cache: true,', '') }
@@ -624,7 +628,9 @@ describe('inputs.stability: what a write during the command means', () => {
       // The cached task's line, but nothing was going to be saved.
       const FAILS =
         "[vx] app#format: `packages/app/a.ts` changed after its key was taken — inputs.stability.severity is 'error', so the task fails; if the task generates it, declare it in outputs"
-      const MUTABLE = "; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }"
+      const MUTABLE =
+        "; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }, or { severity: 'warn' } where the bytes change"
+      const WARN = "; if it rewrites it in place, set inputs.stability: { severity: 'warn' }"
       expect(await outcome('unformatted', { severity: 'error' })).toEqual({
         ok: false,
         moved: [`${FAILS}${MUTABLE}`],
@@ -635,7 +641,7 @@ describe('inputs.stability: what a write during the command means', () => {
       })
       expect(await outcome('unformatted', { strategy: 'mutable', severity: 'error' })).toEqual({
         ok: false,
-        moved: [FAILS],
+        moved: [`${FAILS}${WARN}`],
       })
       expect(await outcome('formatted', { strategy: 'mutable', severity: 'error' })).toEqual({
         ok: true,
@@ -646,7 +652,7 @@ describe('inputs.stability: what a write during the command means', () => {
         moved: [],
       })
       // Nothing to withhold: 'warn' says nothing of a task that saves nothing.
-      expect(await outcome('unformatted', {})).toEqual({ ok: true, moved: [] })
+      expect(await outcome('unformatted', { severity: 'warn' })).toEqual({ ok: true, moved: [] })
     },
     TIMEOUT,
   )
@@ -1781,6 +1787,7 @@ describe('outputs.clean: false and an edit during the command', () => {
   it(
     "an uncached task failed by severity 'error' dates its kept outputs before the edit",
     async () => {
+      delete process.env['VX_INPUTS_STABILITY_SEVERITY']
       const app = await addProject(root, 'app', {
         config: `
           export default {

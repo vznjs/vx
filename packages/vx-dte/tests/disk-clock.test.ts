@@ -56,6 +56,8 @@ for (const [ahead, disk] of [
         CI: 'true',
         VX_DTE_RUN: crypto.randomUUID(),
         BUN_OPTIONS: `--preload ${preload}`,
+        // `back` rewrites its input: the run goes on, and saves nothing of it.
+        VX_INPUTS_STABILITY_SEVERITY: 'warn',
       })
       const dry = await sh([CORE_BIN, 'run', ...tasks, '--dry', '--format=json'], { CI: 'true' })
       const plan = JSON.parse(dry) as { tasks: { id: string; cacheStatus: string }[] }

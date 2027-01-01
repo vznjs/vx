@@ -1508,7 +1508,7 @@ export function addedInput(
   listedAt: number, // ms epoch the listings are as old as
   quick?: boolean, // read only the listed directories that moved: no walk of unlisted ones
   skip?: (abs: string) => boolean, // a file that counts as no input
-  anyMove?: boolean, // name a folder that moved, though nothing in it is new
+  anyMove?: AnyMove, // name a folder that moved, though nothing in it is new
   keyedAt?: number, // when the key was taken, where the listings are older
 ): string | undefined
 
@@ -1521,7 +1521,8 @@ export interface DirReads {
   readonly looks: SharedLooks | undefined // the looks these leave to earlier ones; undefined: none
 }
 export function dirReads(looks?: SharedLooks): DirReads
-export function listAhead(reads: DirReads): void // lists the folders a look stat'd: the next look at one unmoved lists none
+// Whether a folder that moved with nothing new in it is named: a file came there and went.
+export type AnyMove = boolean | ((dir: string, ctimeMs: number) => boolean)
 export function withDirReads<T>(reads: DirReads | undefined, fn: () => T): T
 
 // One task's look at another project's folder answers for the next with the same `workspaceFiles`,

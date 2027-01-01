@@ -14,6 +14,9 @@ import { parseCachePolicy, type RemoteCacheLayer } from '../src/cache/index.js'
 import type { Logger } from '../src/report/index.js'
 import { run } from './helpers/orchestrator.js'
 import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
+import { warnOnMove } from './helpers/warn-on-move.js'
+
+warnOnMove()
 
 // macOS refuses a file name that is not UTF-8 (EILSEQ).
 function rawNamesWork(): boolean {
