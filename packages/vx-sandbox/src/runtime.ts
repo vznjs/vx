@@ -273,13 +273,7 @@ function ownProxyVariables(define: Readonly<Record<string, string>> = {}): strin
 export async function wrapSandboxedCommand(
   args: Pick<
     SandboxedRunArgs,
-    | 'command'
-    | 'cwd'
-    | 'forwardArgs'
-    | 'config'
-    | 'env'
-    | 'envDefine'
-    | 'ownedOutputs'
+    'command' | 'cwd' | 'forwardArgs' | 'config' | 'env' | 'envDefine' | 'ownedOutputs'
   > &
     Pick<SandboxedRunArgs, 'baseAllowRead' | 'baseDenyRead'> & {
       /** Report the command's refused reads to descriptor TRACE_FD (Linux; `traceFor`). */

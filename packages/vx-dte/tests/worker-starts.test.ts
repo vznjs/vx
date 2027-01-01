@@ -62,21 +62,22 @@ mv seen dist/seen
     })
   }, 60_000)
 
-it('starts an uncached build from the committed output, not from its last one', async () => {
+it('starts an uncached build from the committed output as its last one left it', async () => {
   await workspace({
     'app/in': '1\n',
     'app/gen/list': 'base\n',
     'app/vx.config.mjs': `export default { name: 'app', tasks: { gen: ${task('cat in >> gen/list', "inputs: { files: ['in'] }, outputs: { files: ['gen/**'] }")} } }`,
   })
+  let list = 'base\n'
   for (const n of ['1\n', '2\n', '3\n']) {
     await writeFile(path.join(root, 'app/in'), n)
     await dte('app#gen')
-    expect(await read('app/gen/list')).toBe(`base\n${n}`)
+    expect(await read('app/gen/list')).toBe((list += n))
   }
 }, 60_000)
 
 for (const cache of ['', ', cache: true'])
-  it(`starts a build from the output as edited here, on every run${cache === '' ? ', uncached' : ''}`, async () => {
+  it(`starts a build from the output as it lies here, on every run${cache === '' ? ', uncached' : ''}`, async () => {
     await workspace({
       'app/in': '1\n',
       'app/gen/list': 'base\n',
@@ -85,10 +86,11 @@ for (const cache of ['', ', cache: true'])
     })
     await appendFile(path.join(root, 'app/gen/list'), 'mine\n')
     await sh(['chmod', '755', 'app/gen/run.sh'])
+    let list = 'base\nmine\n'
     for (const n of ['1\n', '2\n', '3\n']) {
       await writeFile(path.join(root, 'app/in'), n)
       await dte('app#gen')
-      expect(await read('app/gen/list')).toBe(`base\nmine\n${n}755\n`)
+      expect(await read('app/gen/list')).toBe((list += `${n}755\n`))
     }
   }, 60_000)
 

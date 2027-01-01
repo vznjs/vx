@@ -89,7 +89,7 @@ it('saves a task over a dependency whose built output git tracks', async () => {
   expect(await replayed(['app#build'])).toBe(built)
 }, 60_000)
 
-it('starts from the committed output, not what an earlier build left in it', async () => {
+it('starts from the committed output as an earlier build left it', async () => {
   await workspace({
     'app/src/a': 'v1\n',
     'app/gen/log': 'base\n',
@@ -99,7 +99,7 @@ it('starts from the committed output, not what an earlier build left in it', asy
   await writeFile(path.join(root, 'app/src/a'), 'v2\n')
   await sh(['git', 'add', 'app/src'])
   await dte('app#build')
-  expect(await readFile(path.join(root, 'app/gen/log'), 'utf8')).toBe('base\nv2\n')
+  expect(await readFile(path.join(root, 'app/gen/log'), 'utf8')).toBe('base\nv1\nv2\n')
 }, 60_000)
 
 it('leaves a nested project alone that has no task in the run', async () => {

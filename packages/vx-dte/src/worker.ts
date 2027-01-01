@@ -919,10 +919,7 @@ async function serve(
     })
   }
 
-  const runTask = async (
-    m: RunOrder,
-    free: () => void,
-  ): Promise<void> => {
+  const runTask = async (m: RunOrder, free: () => void): Promise<void> => {
     const again = placed.has(m.task)
     // A run of it here supersedes what an earlier one left.
     lie.delete(m.task)
