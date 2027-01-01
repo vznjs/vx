@@ -659,11 +659,16 @@ describe.skipIf(!available)(`sandbox-runtime`, () => {
           }
         `,
       })
+      // From the workspace, as the CLI runs. A missing `~/` grant opens the
+      // home folder, and where that holds this checkout the runtime made its
+      // `.bashrc` and the like here for a moment, an input of the tests beside.
+      const here = process.cwd()
+      process.chdir(fixture.root)
       const r = await run({
         cwd: fixture.root,
         tasks: ['build'],
         log: collectingLogger(fixture),
-      })
+      }).finally(() => process.chdir(here))
       expectOk(r, fixture)
       expect(existsSync(path.join(projDir, '~'))).toBe(false)
       expect(existsSync(path.join(projDir, 'tmp'))).toBe(false)

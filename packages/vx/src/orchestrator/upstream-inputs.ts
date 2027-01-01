@@ -533,7 +533,8 @@ export class KeyedTasks {
   saved(args: ExecuteArgs, hash: string | undefined, from: number, at = Date.now()): void {
     if (args.executor.capabilities?.remote === true) return
     const no = this.keyed.get(args.node.id)?.endedNo ?? this.looked.ended()
-    this.builtHere.push({ args, hash, from, at, no })
+    // In whole milliseconds: its last write is stamped up to one later.
+    this.builtHere.push({ args, hash, from, at: at + 1, no })
   }
 
   /**
@@ -914,7 +915,7 @@ export class KeyedTasks {
     const drop = async (
       hit: (b: Built) => string | undefined,
       moved?: (hit: string, b: Built) => FailedOver | Promise<FailedOver>,
-      same?: (b: Built) => Promise<boolean>,
+      ranOver?: (b: Built, what: FailedOver) => Promise<boolean>,
     ): Promise<Map<string, { dropped: string[]; failed: string[] }>> => {
       const by = new Map<string, { dropped: string[]; failed: string[] }>()
       for (const b of builds) {
@@ -925,7 +926,7 @@ export class KeyedTasks {
         if (named === undefined) continue
         const what = await moved?.(named, b)
         const fails =
-          what !== undefined && this.failsOver(b, what.at, what) && (await same?.(b)) !== true
+          what !== undefined && ((await ranOver?.(b, what)) ?? this.failsOver(b, what.at, what))
         const dropped = over.has(b) || b.hash === undefined
         if (dropped && !fails) continue
         over.add(b)
@@ -1034,7 +1035,7 @@ export class KeyedTasks {
     const by = await drop(
       ({ args: { node } }) => up.get(node.id),
       async (id, b) => ({ ...(await this.firstWrite(moved.get(id)!, b.at)), task: id }),
-      (b) => this.sameBelow(b, moved),
+      (b, what) => this.ranOver(b, what, moved),
     )
     for (const [task, ids] of by) {
       const input = moved.get(task)!
@@ -1493,6 +1494,38 @@ export class KeyedTasks {
     )
   }
 
+  /**
+   * `failsOver`, by the bytes where `b` is `'mutable'`. What changed after `b`
+   * ended counts where a `'mutable'` task beside it put the same bytes back:
+   * `sameBelow` lets that one, and `b` may have read the others.
+   */
+  private async ranOver(
+    b: Built,
+    what: FailedOver,
+    moved: ReadonlyMap<string, MovedInput>,
+  ): Promise<boolean> {
+    const input = moved.get(what.task!)!
+    const putBack = this.besideMutable(b, what.at, input.task) && (await this.sameOnce(input))
+    return (
+      this.failsOver(putBack ? { ...b, at: Infinity } : b, what.at, what) &&
+      !(await this.sameBelow(b, moved))
+    )
+  }
+
+  /** Whether a `'mutable'` task over `task` ran beside `b`, and still at `ms`, after `b` ended. */
+  private besideMutable(b: Built, ms: number, task: string): boolean {
+    return (
+      ms > b.at &&
+      this.builtHere.some(
+        ({ args: { node, run }, from, at }) =>
+          from < b.at &&
+          ms <= at + FS_CLOCK_TICK_MS &&
+          inputStabilityOf(node.config.inputs, run).strategy === 'mutable' &&
+          (node.id === task || this.under([node]).has(task)),
+      )
+    )
+  }
+
   /** The key of each task that ended, for `sameBytes`. */
   readonly keys = new Map<string, string>()
 
@@ -1512,9 +1545,7 @@ export class KeyedTasks {
       const input = moved.get(id)
       if (input === undefined) continue
       judged = true
-      let same = this.sameOf.get(input)
-      if (same === undefined) this.sameOf.set(input, (same = this.sameBytes(input)))
-      const files = await same
+      const files = await this.sameOnce(input)
       for (const [f, ms] of files ?? [])
         if (
           ms > from &&
@@ -1526,7 +1557,12 @@ export class KeyedTasks {
     return judged
   }
 
-  /** `sameBytes` of each moved input one look found. */
+  /** `sameBytes`, once for each moved input a look found. */
+  private sameOnce(input: MovedInput): Promise<Map<string, number> | undefined> {
+    let same = this.sameOf.get(input)
+    if (same === undefined) this.sameOf.set(input, (same = this.sameBytes(input)))
+    return same
+  }
   private readonly sameOf = new WeakMap<MovedInput, Promise<Map<string, number> | undefined>>()
 
   /** The inputs of its task written since its key, each with when, where that key still names them all. */

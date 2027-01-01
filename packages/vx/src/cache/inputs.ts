@@ -957,10 +957,11 @@ function resolveWorkspaceFiles(args: {
   let mayHold: ((rel: string) => boolean) | undefined
   const excludedByDeclaration = (rel: string): boolean =>
     (isExcluded ??= anyTaskGlob([...WORKSPACE_ALWAYS_IGNORE, ...asTrees(negative)]))(rel)
+  const ownAny = (rel: string): boolean => ownOutput(rel) || ownProject(rel)
   // A committed file stays an input whatever output reaches it (`committedFiles`).
   let committed: ((abs: string) => boolean) | undefined
   const own = (rel: string): boolean =>
-    (ownOutput(rel) || ownProject(rel)) &&
+    ownAny(rel) &&
     !(committed ??= committedFiles(args.gitFilesCache, args.workspaceRoot))(
       path.join(args.workspaceRoot, rel),
     )
@@ -973,6 +974,7 @@ function resolveWorkspaceFiles(args: {
       !excludedByDeclaration(rel) &&
       !own(rel) &&
       !linkTakenBack(negative, excludedByDeclaration, rel, path.join(args.workspaceRoot, rel)),
+    isOwn: ownAny,
     linked: (rel) =>
       (mayHold ??= mayHoldMatch(positive))(rel) &&
       !excludedBeneath(excludedByDeclaration, rel) &&
@@ -3700,6 +3702,7 @@ function listingFor(
         (ownOnly(plan, rel) &&
           (committed ??= committedFiles(args.gitFilesCache, root))(path.join(root, rel)))) &&
       !ownWsOutput(rel),
+    isOwn: (rel) => plan.ownOutput(rel),
     linked: (rel) =>
       plan.mayHold(rel) &&
       !excludedBeneath(plan.isExcluded, rel) &&
@@ -3777,6 +3780,8 @@ export interface InputListing {
    */
   missing?: readonly string[]
   isInput: (rel: string) => boolean
+  /** Whether a project- or root-relative path is under the task's own outputs. */
+  isOwn: (rel: string) => boolean
   /**
    * Whether a link to a directory at `rel` is an input: a glob may match below
    * it though its name fits none.
@@ -4012,6 +4017,9 @@ function addedTo(
   anyMove: AnyMove,
   keyedAt: number,
 ): string | undefined {
+  // One kept in git and deleted is an input before the command starts. After,
+  // the command made it again.
+  const isInput = quick ? l.isInput : (rel: string) => l.isInput(rel) && !l.isOwn(rel)
   const candidates: string[] = []
   for (const lit of l.literals) {
     if (l.nested(lit) || keyFiles.has(path.resolve(l.root, lit))) continue
@@ -4047,14 +4055,14 @@ function addedTo(
       entries = moved ? dirEntries(abs) : subdirsOf(abs, st.ctimeMs)
       if (moved && reached) {
         const there = entries
-        movedDirs.push({ abs, madeLast: () => madeLast(l, dir, abs, st, there, true) })
+        movedDirs.push({ abs, madeLast: () => madeLast(l, isInput, dir, abs, st, there, true) })
       }
       if (anyMove !== false && moved && reached && goneFrom === undefined) {
         const counts =
           anyMove === true
             ? Date.now() - st.ctimeMs < GIT_DONE_MS
             : offSourceDisk(st.ctimeMs) > listedAt && anyMove(abs, st.ctimeMs)
-        if (counts && !madeLast(l, dir, abs, st, entries)) goneFrom = abs
+        if (counts && !madeLast(l, isInput, dir, abs, st, entries)) goneFrom = abs
       }
     } catch {
       // Unreadable here: git answers for the whole directory instead.
@@ -4121,7 +4129,7 @@ function addedTo(
   const added = (rel: string): string | undefined => {
     if (isInstalledPath(rel) || l.nested(rel)) return undefined
     const abs = path.resolve(l.root, rel)
-    if (!l.isInput(rel) && !(l.linked(rel) && dirLinkInput(abs, undefined))) return undefined
+    if (!isInput(rel) && !(l.linked(rel) && dirLinkInput(abs, undefined))) return undefined
     return !keyFiles.has(abs) && isInputOnDisk(abs) && !skip(abs) ? abs : undefined
   }
   // Named for another task of this run: with a no-op below each package, one
@@ -4170,6 +4178,7 @@ const GIT_DONE_MS = 10_000
  */
 function madeLast(
   l: InputListing,
+  isInput: (rel: string) => boolean,
   dir: string,
   abs: string,
   st: { mtimeMs: number; ctimeMs: number },
@@ -4180,7 +4189,7 @@ function madeLast(
   const there = new Set(entries.map((e) => e.name))
   for (const name of listedNames(l.listed, dir)) if (!there.has(name)) return false
   return entries.some((e) => {
-    if (!(folders && e.isDirectory()) && l.isInput(dir === '' ? e.name : `${dir}/${e.name}`))
+    if (!(folders && e.isDirectory()) && isInput(dir === '' ? e.name : `${dir}/${e.name}`))
       return false
     const made = lstatOrAbsent(path.join(abs, e.name))?.birthtimeMs ?? 0
     // Linux stamps the new name by its last clock tick, and a folder looked at
