@@ -2027,6 +2027,7 @@ async function runOnBus(
       },
       ...(cache instanceof LayeredCache ? { lends: (lend) => void (cache.lend = lend) } : {}),
       trails: (o) => trailingSaves.has(o.node.id),
+      clears: (node, slotFree) => keyedTasks.clears(node, slotFree, stop.signal),
       ...(hasPooledExecutor(executors) ? { poolOf: poolOfPlacement(placements) } : {}),
       ...(admit !== undefined ? { admit } : {}),
       ...(holders.size > 0 ? { exclusive: holders } : {}),

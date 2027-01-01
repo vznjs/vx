@@ -93,6 +93,11 @@ export interface ScheduleOptions {
    */
   lends?: (lend: (id: string, download: Promise<unknown>) => Promise<void>) => void
   /**
+   * Asked once all a task depends on is done: what it waits for before it is
+   * ready, holding no slot. `slotFree`: nothing ready can take a free one.
+   */
+  clears?: (node: TaskNode, slotFree: () => boolean) => Promise<unknown> | undefined
+  /**
    * True for an outcome whose dependants need nothing of what it still owes
    * (its files are on their way to this machine, and none of them reads this
    * machine): they are released at once, and it finishes when it settles.
@@ -626,12 +631,27 @@ class GraphRun {
       if (this.heldRelease.delete(d)) {
         this.startedEarly.delete(d)
         if (!this.heldBack(d)) enter(d)
-      } else if (!this.inRestoreTier(d)) {
-        this.execReady.push(d)
-        this.readyAt.set(d, performance.now())
-      }
+      } else if (!this.inRestoreTier(d)) this.clear(d)
     }
   }
+
+  /** Enqueues `id`, its deps done, once `clears` lets it. */
+  private clear(id: string): void {
+    const ready = (): void => void this.execReady.push(id)
+    this.readyAt.set(id, performance.now())
+    const waits = this.willSkip(id)
+      ? undefined
+      : this.options.clears?.(this.nodes.get(id) as TaskNode, this.slotFree)
+    if (waits === undefined) return ready()
+    const then = (): void => {
+      ready()
+      this.tick()
+    }
+    void waits.then(then, then)
+  }
+
+  // Between two ticks: what is ready then was refused.
+  private readonly slotFree = (): boolean => this.lanes.execRoom() && !this.lanes.holding
 
   // True when the task would finish `skipped` without running (fail-fast
   // tripped, or a failed upstream). Shared by

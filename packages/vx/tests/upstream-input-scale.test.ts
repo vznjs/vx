@@ -502,3 +502,63 @@ it('an entry over a build whose own save is under way waits for it', async () =>
   rows = []
   expect(await keyed.unmoved(run, () => true, outcomeOf)).toEqual(['h'])
 })
+
+it('tasks that save nothing share one look at all below them, before they start', async () => {
+  root = await mkdtemp(path.join(os.tmpdir(), 'vx-scale-'))
+  const N = 60
+  const nodes = new Map<string, TaskNode>()
+  const files: string[] = []
+  for (let i = 0; i < N; i++) {
+    const dir = path.join(root, `p${i}`)
+    await mkdir(path.join(dir, 'src'), { recursive: true })
+    files.push(path.join(dir, 'src/a'))
+    writeFileSync(files[i]!, 'A\n')
+    const node = (task: string, deps: string[]) =>
+      nodes.set(`p${i}#${task}`, {
+        id: `p${i}#${task}`,
+        projectName: `p${i}`,
+        projectDir: dir,
+        taskName: task,
+        config: {
+          exec: { command: 'true' },
+          inputs: { files: ['src/**'] },
+          outputs: { files: [] },
+        },
+        deps,
+        requested: false,
+      } as unknown as TaskNode)
+    node('build', i === 0 ? [] : [`p${i - 1}#build`])
+    node('e2e', [`p${i}#build`])
+  }
+  const keyed = new KeyedTasks(nodes, 0, 0)
+  const run = {
+    workspaceRoot: root,
+    cacheDir: root,
+    cache: { memo: { hashFile: async () => 'A' } },
+  }
+  const args = (id: string) =>
+    ({ node: nodes.get(id)!, run, executor: {} }) as unknown as ExecuteArgs
+  const since = fs.lstatSync(files[N - 1]!).ctimeMs + 10_000
+  const looks = spyOn(fs, 'lstatSync')
+  try {
+    for (let i = 0; i < N; i++) {
+      const build = args(`p${i}#build`)
+      keyed.dispatched(build)
+      keyed.ran(build, { facts: [{ path: files[i]!, digest: 'A', since }] }, since)
+      keyed.saved(build, `h${i}`, 0)
+    }
+    const clears = (i: number) =>
+      keyed.clears(nodes.get(`p${i}#e2e`)!, () => false, new AbortController().signal)
+    const all = Array.from({ length: N }, (_, i) => i)
+    const waits = all.map(clears)
+    expect(waits).not.toContain(undefined)
+    await Promise.all(waits)
+    for (const i of all) expect(await keyed.builtOverMoved(args(`p${i}#e2e`))).toBeUndefined()
+    // All below each was N × N / 2.
+    expect(looks.mock.calls.filter(([f]) => files.includes(String(f))).length).toBeLessThan(2 * N)
+    // Found in order, none is asked of again.
+    expect(clears(N - 1)).toBeUndefined()
+  } finally {
+    looks.mockRestore()
+  }
+})

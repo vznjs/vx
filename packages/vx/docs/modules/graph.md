@@ -705,6 +705,8 @@ export interface ScheduleOptions {
   promoted?: readonly Promise<readonly string[]>[]
   /** Asked of a hit restored before its deps ended, once they all have: a dep may have written over it. */
   beforeRelease?: (node: TaskNode) => Promise<void> | undefined
+  /** Asked once all a task depends on is done: what it waits for before it is ready, holding no slot. */
+  clears?: (node: TaskNode, slotFree: () => boolean) => Promise<unknown> | undefined
   /** Pool for tasks placed on an executor with its own capacity; undefined = the local pool. */
   poolOf?: (id: string) => { name: string; capacity: number } | undefined
   /** Admission over the worker count for local exec-tier tasks; `false` parks the task. */

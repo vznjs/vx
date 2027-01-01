@@ -586,14 +586,18 @@ export class KeyedTasks {
   /**
    * Before a task that saves nothing starts: an input that changed while a
    * command under it ran over it. What a cached task makes can be taken back
-   * at the run's end; a deploy cannot.
+   * at the run's end; a deploy cannot. What `clears` passed is not asked again.
    */
   async builtOverMoved(args: ExecuteArgs): Promise<(MovedInput & { by: string }) | undefined> {
-    if (this.builtHere.length === 0) return undefined
-    const under = this.under([args.node], (node) => node.deps)
-    const builds = this.builtHere.filter((b) => under.has(b.args.node.id))
+    const builds = this.builtUnder(args.node)
     if (builds.length === 0) return undefined
-    const { moved, over } = await this.movedBelow(builds)
+    return this.failedUnder(builds, await this.movedBelow(builds))
+  }
+
+  private failedUnder(
+    builds: readonly Built[],
+    { moved, over }: Awaited<ReturnType<KeyedTasks['movedBelow']>>,
+  ): (MovedInput & { by: string }) | undefined {
     for (const b of builds) {
       const input = moved.get(over.get(b.args.node.id) ?? '')
       // One written after `b` ended too: an earlier write to it no time shows.
@@ -606,14 +610,76 @@ export class KeyedTasks {
     return undefined
   }
 
+  /** What ran here under `node` and no look has passed. */
+  private builtUnder(node: TaskNode): Built[] {
+    if (this.builtHere.length === 0) return []
+    const under = this.under([node], (n) => n.deps, this.passedUnder)
+    return this.builtHere.filter((b) => under.has(b.args.node.id))
+  }
+  /** The tasks a look found in order, with all under them: a later write is in none of them. */
+  private readonly passedUnder = new Set<string>()
+
+  private nextLook: { builds: Set<Built>; done: Promise<void> } | undefined
+  private lastLook: Promise<void> = Promise.resolve()
+  /** When the last look ended, and what it took. */
+  private lookedAt = -Infinity
+  private lookMs = 1
+
+  /**
+   * The look `builtOverMoved` needs, before `node` is ready: one for all such
+   * tasks that wait. Each took its own: 600 packages with an uncached task
+   * each, all below looked at again for each, took 15 s instead of 7.
+   */
+  clears(node: TaskNode, slotFree: () => boolean, stop: AbortSignal): Promise<void> | undefined {
+    const { exec, cache } = node.config
+    if (exec === undefined || exec.persistent !== undefined || cache === true) return undefined
+    const builds = this.builtUnder(node)
+    if (builds.length === 0) return undefined
+    if (this.nextLook === undefined) {
+      const asked = new Set<Built>()
+      const done = this.lastLook.then(() => this.lookBelow(asked, slotFree, stop)).catch(() => {})
+      this.lastLook = done
+      this.nextLook = { builds: asked, done }
+    }
+    for (const b of builds) this.nextLook.builds.add(b)
+    return this.nextLook.done
+  }
+
+  private async lookBelow(
+    asked: ReadonlySet<Built>,
+    slotFree: () => boolean,
+    stop: AbortSignal,
+  ): Promise<void> {
+    while (!stop.aborted) {
+      const share = slotFree() ? IDLE_LOOK_SHARE : LOOK_SHARE
+      const left = this.lookedAt + this.lookMs * share - performance.now()
+      if (left <= 0) break
+      await new Promise((r) => setTimeout(r, Math.min(left, this.lookMs)))
+    }
+    this.nextLook = undefined
+    if (stop.aborted) return
+    const from = performance.now()
+    let paused = 0
+    const builds = [...asked]
+    const found = await this.movedBelow(
+      builds,
+      this.breaths((ms) => (paused += ms)),
+    )
+    this.lookedAt = performance.now()
+    this.lookMs = Math.max(1, this.lookedAt - from - paused)
+    if (this.failedUnder(builds, found) !== undefined) return
+    for (const b of builds) this.passedUnder.add(b.args.node.id)
+  }
+
   /**
    * The inputs that moved under `builds`, by task, and each build over one
    * with the task it is over.
    */
   private async movedBelow(
     builds: readonly Built[],
+    breath?: () => Promise<void> | undefined,
   ): Promise<{ moved: Map<string, MovedInput>; over: Map<string, string> }> {
-    const moved = await this.movedUnder(builds)
+    const moved = await this.movedUnder(builds, breath)
     const late = new Set<string>()
     const looks = new SharedLooks(() => false)
     const reads = dirReads(looks)
@@ -1195,12 +1261,13 @@ export class KeyedTasks {
   private under(
     from: readonly TaskNode[],
     next: (node: TaskNode) => readonly string[] = (node) => this.folded(node),
+    but?: ReadonlySet<string>,
   ): Set<string> {
     const under = new Set<string>()
     const stack = from.flatMap(next)
     while (stack.length > 0) {
       const id = stack.pop()!
-      if (under.has(id)) continue
+      if (under.has(id) || but?.has(id) === true) continue
       under.add(id)
       const node = this.nodes.get(id)
       if (node !== undefined) stack.push(...next(node))
@@ -1233,7 +1300,7 @@ export class KeyedTasks {
   pausedMs = 0
 
   /** Beside the scheduler: a pause to take once the thread was held for `SETTLE_SLICE_MS`. */
-  private breaths(): () => Promise<void> | undefined {
+  private breaths(paused: (ms: number) => void): () => Promise<void> | undefined {
     let from = performance.now()
     return () => {
       const at = performance.now()
@@ -1241,7 +1308,7 @@ export class KeyedTasks {
       return new Promise((resolve) =>
         setImmediate(() => {
           from = performance.now()
-          this.pausedMs += from - at
+          paused(from - at)
           resolve()
         }),
       )
@@ -1280,7 +1347,7 @@ export class KeyedTasks {
     if (askers.size > 0)
       for (const id of (await probesMoved?.(askers))?.keys() ?? askers) left.add(id)
     for (const id of this.askedWhileAway(run, saves)) left.add(id)
-    const breath = this.breaths()
+    const breath = this.breaths((ms) => (this.pausedMs += ms))
     for (const id of (await this.movedUnder(saves, breath)).keys()) left.add(id)
     for (const k of this.keyed.values())
       if (k.heldOver !== undefined && this.besideWriters(k).size > 0) left.add(k.args.node.id)
@@ -1439,6 +1506,10 @@ const OUTPUT_SWEEP_BATCH = 256
 
 /** How long `unmoved` holds the thread at once. */
 const SETTLE_SLICE_MS = 4
+/** `lookBelow` waits this many times what the last look took: 5 % of a run at most. */
+const LOOK_SHARE = 20
+/** The same while a slot is free: then the wait costs more than the look. */
+const IDLE_LOOK_SHARE = 4
 
 /** When a file that is gone went: the nearest folder still there moved then. */
 function goneAt(file: string): number {

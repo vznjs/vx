@@ -2876,3 +2876,43 @@ describe('a hit restored again before its dependants start', () => {
     expect(status).toEqual(['a#clean success', 'b#build failed', 'c#test skipped'])
   })
 })
+
+describe('runGraph: a task that waits for `clears` before it is ready', () => {
+  it('holds no slot, starts by priority, and is skipped over what died meanwhile', async () => {
+    const order: string[] = []
+    const free: boolean[] = []
+    let clear = (): void => {}
+    let dead = false
+    const out = await runGraph({
+      nodes: nodes(
+        {
+          ...node('a#web'),
+          config: { exec: { command: 'noop', persistent: { readyWhen: 'up' } } },
+        },
+        node('a#deploy', ['a#web']),
+        node('b#build'),
+        node('b#pack', ['b#build']),
+      ),
+      concurrency: 1,
+      priorities: new Map([['a#web', 9]]),
+      serverDied: (id) => dead && id === 'a#web',
+      clears: (n, slotFree) => {
+        if (n.id !== 'a#deploy') return undefined
+        setTimeout(() => free.push(slotFree()), 5)
+        return new Promise<void>((resolve) => (clear = resolve))
+      },
+      execute: async (n) => {
+        order.push(n.id)
+        if (n.id === 'b#build') {
+          await Bun.sleep(20)
+          dead = true
+          clear()
+        }
+        return success(n)
+      },
+    })
+    expect(order).toEqual(['a#web', 'b#build', 'b#pack'])
+    expect(free).toEqual([false])
+    expect(out.get('a#deploy')!.status).toBe('skipped')
+  })
+})
