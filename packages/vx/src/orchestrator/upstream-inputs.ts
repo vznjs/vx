@@ -533,7 +533,8 @@ export class KeyedTasks {
   saved(args: ExecuteArgs, hash: string | undefined, from: number, at = Date.now()): void {
     if (args.executor.capabilities?.remote === true) return
     const no = this.keyed.get(args.node.id)?.endedNo ?? this.looked.ended()
-    this.builtHere.push({ args, hash, from, at, no })
+    // In whole milliseconds: its last write is stamped up to one later.
+    this.builtHere.push({ args, hash, from, at: at + 1, no })
   }
 
   /**
