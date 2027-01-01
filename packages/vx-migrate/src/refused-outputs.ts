@@ -48,16 +48,23 @@ export function collectShared<P extends Project>(
 ): SharedOutput[] {
   const owner = new Map<GeneratedTask, P>()
   for (const p of projects) for (const t of p.tasks) if (t.task !== null) owner.set(t, p)
+  const at = new Map([...owner.keys()].map((t, i) => [t, i]))
   const out: SharedOutput[] = []
   for (const [t, p] of owner) {
     for (const c of clashes.get(t) ?? []) {
       const q = owner.get(c.with)
       if (q === undefined || terms.oneTarget?.(t, c.with) === true) continue
-      const paths = [...new Set([c.theirs, c.mine])].map((g) => terms.output(g, c.place))
+      // In declared order, so a pair both tasks recorded is one line.
+      const sides: [string, string][] = [
+        [terms.id(q, c.with), c.theirs],
+        [terms.id(p, t), c.mine],
+      ]
+      if (at.get(t)! < at.get(c.with)!) sides.reverse()
+      const paths = [...new Set(sides.map(([, g]) => terms.output(g, c.place)))]
       out.push({
         task: { project: p.name, task: t.name },
         other: { project: q.name, task: c.with.name },
-        line: `${terms.id(q, c.with)} and ${terms.id(p, t)} both write ${paths.join(' / ')}`,
+        line: `${sides[0]![0]} and ${sides[1]![0]} both write ${paths.join(' / ')}`,
         fix: terms.fix,
         todo: c.todo,
       })

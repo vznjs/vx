@@ -198,6 +198,94 @@ describe('turbo()', () => {
     expect([r.code, r.out.includes('both write')]).toEqual([0, false])
   }, 30_000)
 
+  // One package at the workspace root: its outputs are workspace paths.
+  const single = (
+    tasks: Record<string, object>,
+    more: Record<string, unknown> = {},
+    command = 'tsc',
+  ): Shape => ({
+    plugin: 'turbo()',
+    files: {
+      'package.json': {
+        name: 'r',
+        scripts: Object.fromEntries(Object.keys(tasks).map((t) => [t, command])),
+      },
+      'turbo.json': { tasks },
+      ...more,
+    },
+  })
+
+  it('CONTROL: nor does one the mapping adds at the root, or under a name of its own', async () => {
+    const tsconfig = (more: object) => ({
+      compilerOptions: { incremental: true, outDir: 'dist', ...more },
+      files: ['a.ts'],
+    })
+    const r = await lock(
+      single(
+        { build: { outputs: ['dist/**'] }, types: { outputs: ['types/**'] } },
+        { 'tsconfig.json': tsconfig({}), 'a.ts': 'export {}\n' },
+        'tsc -p tsconfig.json',
+      ),
+    )
+    expect([r.code, r.out.includes('both write')]).toEqual([0, false])
+    const named = await lock(
+      turboRepo(
+        {
+          build: { outputs: ['dist/**'] },
+          types: { dependsOn: ['build'], outputs: ['types/**'] },
+        },
+        {
+          'lib/tsconfig.json': tsconfig({ tsBuildInfoFile: '.cache/tsc.json' }),
+          'lib/a.ts': 'export {}\n',
+        },
+        { build: 'tsc -p tsconfig.json', types: 'tsc -p tsconfig.json' },
+      ),
+    )
+    expect([named.code, named.out.includes('both write')]).toEqual([0, false])
+  }, 30_000)
+
+  it('CONTROL: trees of two names at any depth are not shared, in a package or at the root', async () => {
+    const tasks = {
+      build: { outputs: ['dist/**', '**/dist'] },
+      types: { outputs: ['types/**', '**/types'] },
+    }
+    for (const shape of [turboRepo(tasks), single(tasks)]) {
+      const r = await lock(shape)
+      expect([r.code, r.out.includes('both write')]).toEqual([0, false])
+    }
+  }, 30_000)
+
+  it('refuses two tasks on the output of a third that a vx.config declares', async () => {
+    const own = (pkg: string, task: string) => ({
+      [`${pkg}/vx.config.mjs`]: `export default { tasks: { ${task}: { exec: { command: 'true' } } } }\n`,
+    })
+    const dist = { outputs: ['dist/**'] }
+    const after = { ...dist, dependsOn: ['build'] }
+    for (const t of [after, dist]) {
+      const r = await lock(turboRepo({ build: dist, t1: t, t2: t }, own('lib', 'build')))
+      expect(r.code).toBe(1)
+      expect(r.out).toContain('lib#t1 and lib#t2 both write dist/**\n')
+      expect(r.out).not.toContain('lib#t2 and lib#t1')
+      expect(r.out).not.toContain('lib#build and')
+    }
+    await rm(root, { recursive: true, force: true })
+    const scripts = { gen: 'gen' }
+    const r = await lock(
+      turboRepo(
+        { gen: { outputs: ['$TURBO_ROOT$/gen/**'] } },
+        {
+          'package.json': { name: 'r', private: true, workspaces: ['app', 'lib', 'web'] },
+          'app/package.json': { name: 'app', scripts },
+          'web/package.json': { name: 'web', scripts },
+          ...own('app', 'gen'),
+        },
+        scripts,
+      ),
+    )
+    expect(r.code).toBe(1)
+    expect(r.out).toContain('lib#gen and web#gen both write $TURBO_ROOT$/gen/**\n')
+  }, 60_000)
+
   it('CONTROL: a tree one task takes back with its own `!` is not shared', async () => {
     const r = await lock(
       turboRepo({
