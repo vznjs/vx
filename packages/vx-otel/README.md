@@ -85,7 +85,7 @@ Options override env, the `endpoint` option included over a signal's own variabl
 otel({
   endpoint: 'https://collector.example.com',
   serviceName: 'my-monorepo',
-  headers: { authorization: `Bearer ${process.env.OTLP_TOKEN}` },
+  headers: { authorization: process.env.OTLP_AUTH }, // Bearer …; unset leaves it out
   metrics: true, // default
   logs: true, // default: each executed task's output tail
   timeoutMs: 15_000, // default: per request

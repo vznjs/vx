@@ -328,7 +328,7 @@ import { otel } from '@vzn/vx-otel'
 export default defineWorkspace({
   plugins: [
     otel({
-      headers: { authorization: `Bearer ${process.env.OTLP_TOKEN}` },
+      headers: { authorization: process.env.OTLP_AUTH }, // Bearer …
     }),
   ],
 })
