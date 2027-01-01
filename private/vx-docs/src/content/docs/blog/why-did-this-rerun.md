@@ -51,7 +51,6 @@ nothing, so it answers later and on another machine. Keep a CI job's
 | Kind         | What it is                                                        |
 | ------------ | ----------------------------------------------------------------- |
 | `file`       | a path and its blob id                                            |
-| `linked`     | what a symlinked `file` points to                                 |
 | `env`        | a variable from `inputs.env`                                      |
 | `runtime`    | a declared command's output, run in the project                   |
 | `ws-runtime` | the same, run at the workspace root                               |

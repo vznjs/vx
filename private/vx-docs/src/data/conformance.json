@@ -41834,8 +41834,7 @@
       "title": "A variable keying a dependency’s build reaches the dependant that reads its output",
       "why": "The dependency writes the variable’s value into its output, and the dependant copies that output. When the value changes, the dependency rebuilds, and so must everything built on what it wrote. A tool that keys the dependant on the dependency’s files but not its variables replays the dependant with the old value inside. The dependant holds the new value.",
       "from": [
-        "env",
-        "dependency-outputs-there"
+        "env"
       ],
       "outcomes": {
         "vx": {
@@ -51465,7 +51464,6 @@
       "title": "A dependency replayed for a dependant that fails is restored before the dependant runs",
       "why": "The dependant reads its dependency’s output, and it must find it whether or not it then passes. A tool that restores lazily, or only on success, lets the dependant fail for the wrong reason. Once the dependant is fixed, the dependency replays and only the dependant runs.",
       "from": [
-        "dependency-outputs-there",
         "run-failures-store"
       ],
       "outcomes": {
@@ -62356,7 +62354,6 @@
       "title": "A program a dependency built, deleted and replayed, still runs for the dependant that calls it",
       "why": "The point of restoring an executable is that it can be run. A hit that brings the file back without its executable bit, or with a broken first line, passes a file check and fails the dependant with “permission denied”. The dependant must run the replayed program as it ran the built one.",
       "from": [
-        "dependency-outputs-there",
         "artifact-roundtrip"
       ],
       "outcomes": {
@@ -62616,7 +62613,6 @@
       "title": "A dependency’s output edited by hand is put back before the dependant that reads it rebuilds",
       "why": "A dependant builds from what its dependency left on disk. If the dependency replays without restoring its edited output, the dependant reads the edit and bakes it into a fresh build that is then cached. The dependency’s outputs must hold the stored bytes before the dependant starts.",
       "from": [
-        "dependency-outputs-there",
         "restore-in-place"
       ],
       "outcomes": {
@@ -69992,7 +69988,6 @@
       "title": "A dependency’s deleted optional output is back before a rebuilding dependant reads it",
       "why": "lib wrote its optional type declarations, so they are part of its stored result. app changed and rebuilds, reading those declarations; lib did not change and replays. A replay that skips optional outputs, or a dependant that starts before the restore, reads a missing file and fails or builds wrong.",
       "from": [
-        "dependency-outputs-there",
         "missing-outputs"
       ],
       "outcomes": {

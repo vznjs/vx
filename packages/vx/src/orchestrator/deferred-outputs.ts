@@ -15,16 +15,14 @@
 import {
   cleanOutputs,
   committedFiles,
-  committedPastOutputLinks,
   resolveOutputTree,
   type CacheLayer,
   type GitFilesCache,
 } from '../cache/index.js'
 import type { TaskNode } from '../graph/index.js'
 import { type Logger, warnOf } from '../report/index.js'
-import { relPosix } from '../util/index.js'
 import type { CommandWindows } from './command-windows.js'
-import { bracketLiteralHint, pastLinksLine, reachedFolders, reachedLine } from './miss-save.js'
+import { bracketLiteralHint, reachedFolders, reachedLine } from './miss-save.js'
 
 export interface DeferredEntry {
   /** Fetches this task's outputs onto disk. At-most-once by construction. */
@@ -185,22 +183,13 @@ export class DeferredOutputs {
         this.entries.delete(taskId)
         return
       }
-      // As the eager save: what a hit would restore short, or over a
-      // committed file, is not saved.
+      // As the eager save: what a hit would restore short is not saved.
       const reached = reachedFolders(
         { base: producer.projectDir, globs: outputs, nestedDirs: nestedProjectDirs },
         new Set(outputFiles),
       )
-      const past = committedPastOutputLinks(
-        producer.projectDir,
-        outputs,
-        outputFiles,
-        cleanArgs.committed,
-      ).map((f) => relPosix(producer.projectDir, f))
-      if (reached.length > 0 || past.length > 0) {
-        warnOf(this.args.log)(
-          past.length > 0 ? pastLinksLine(taskId, past) : reachedLine(taskId, reached),
-        )
+      if (reached.length > 0) {
+        warnOf(this.args.log)(reachedLine(taskId, reached))
         this.entries.delete(taskId)
         return
       }

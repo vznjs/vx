@@ -34,7 +34,7 @@ const live = new Map<string, string>()
 
 /** Whether an entry is one only its own run may take. */
 export function unsweptElsewhere(ix: StoreIndex, row: RunRow): boolean {
-  if (row.unswept === null || row.run_id === ix.runId || ix.readsUnswept) return false
+  if (row.unswept === null || row.run_id === ix.runId) return false
   return ix.sweeps === undefined || live.get(row.run_id!) !== ix.sweeps.root
 }
 

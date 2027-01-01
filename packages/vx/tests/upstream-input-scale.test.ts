@@ -394,10 +394,6 @@ it('a save shares the looks made since its command ended, and no older ones', as
   const stats = spyOn(fs, 'lstatSync')
   expect(keyed.saveLooks('y#t').at(file)!.ctimeMs).toBe(before)
   expect(stats).not.toHaveBeenCalled()
-  // It asks again once files from another machine landed: that look is newer.
-  keyed.landed('y#t')
-  keyed.saveLooks('y#t').at(file)
-  expect(stats).toHaveBeenCalledTimes(1)
   stats.mockRestore()
   await Bun.sleep(20)
   // The command of this one may have read what was written meanwhile.

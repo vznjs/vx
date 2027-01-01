@@ -380,7 +380,7 @@ export default [
     kind: 'correctness',
     title: 'A dependency replayed for a dependant that fails is restored before the dependant runs',
     why: 'The dependant reads its dependency’s output, and it must find it whether or not it then passes. A tool that restores lazily, or only on success, lets the dependant fail for the wrong reason. Once the dependant is fixed, the dependency replays and only the dependant runs.',
-    from: ['dependency-outputs-there', 'run-failures-store'],
+    from: ['run-failures-store'],
     workspace: {
       projects: {
         lib: { tasks: { build: task(CONCAT) }, files: { 'src/a.txt': 'lib\n' } },

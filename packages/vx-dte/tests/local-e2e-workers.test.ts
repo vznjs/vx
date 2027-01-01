@@ -15,6 +15,7 @@ import {
   setup,
   teardown,
   vx,
+  workerCheckout,
   workerOf,
 } from './local-e2e-fixture.ts'
 
@@ -70,7 +71,7 @@ it('refuses a worker whose runtime probe answers otherwise, and says when none i
   const out = r.stdout.toString() + r.stderr.toString()
   expect(r.exitCode).toBe(1)
   expect(out).toMatch(
-    /dte: refused worker \S+: `git rev-parse --git-dir` answers "[^"]+\/worktrees\/\d+" on this worker, "[^"]+\/\.git" on the run's machine/,
+    /dte: refused worker \S+: r#here: `git rev-parse --git-dir` answers "[^"]+\/worktrees\/\d+" on this worker, "[^"]+\/\.git" on the run's machine/,
   )
   expect(out).toContain('no worker could start')
   expect(out).not.toContain('failed on 2 workers')
@@ -109,11 +110,18 @@ export default { plugins: [dte({ relay: ${JSON.stringify(url)} })] }
       stdout: 'pipe',
       stderr: 'pipe',
     })
+    const beside = workerCheckout(root)
     const worker = workerOf(
       () =>
         Bun.spawn([process.execPath, CORE_BIN, 'dte', 'worker'], {
-          cwd: root,
-          env: { ...env, VX_DTE_RUN: hand, VX_DTE_SECRET: 'hand-secret', NO_COLOR: '1' },
+          cwd: beside.cwd,
+          env: {
+            ...env,
+            ...beside.env,
+            VX_DTE_RUN: hand,
+            VX_DTE_SECRET: 'hand-secret',
+            NO_COLOR: '1',
+          },
           stdout: 'pipe',
           stderr: 'pipe',
         }),
@@ -325,11 +333,12 @@ export default { plugins: [dte({ relay: ${JSON.stringify(url)}, workers: { linux
       stdout: 'pipe',
       stderr: 'pipe',
     })
+    const beside = workerCheckout(root)
     const worker = workerOf(
       () =>
         Bun.spawn([process.execPath, CORE_BIN, 'dte', 'worker'], {
-          cwd: root,
-          env: { ...shared, VX_DTE_WORKER: 'linux.small#3' },
+          cwd: beside.cwd,
+          env: { ...shared, ...beside.env, VX_DTE_WORKER: 'linux.small#3' },
           stdout: 'pipe',
           stderr: 'pipe',
         }),
@@ -390,17 +399,20 @@ export default { name: 'w', tasks: { n1: t, n2: t, n3: t, n4: t, n5: t, n6: t, n
       [process.execPath, CORE_BIN, 'run', ...Array.from({ length: 10 }, (_x, i) => `w#n${i + 1}`)],
       { cwd: root, env: shared, stdout: 'pipe', stderr: 'pipe' },
     )
-    const start = (id: string) => () =>
-      Bun.spawn([process.execPath, CORE_BIN, 'dte', 'worker'], {
-        cwd: root,
-        env: { ...shared, VX_DTE_WORKER: id },
-        stdout: 'pipe',
-        stderr: 'pipe',
-      })
+    const start = (id: string, n = '') => {
+      const beside = workerCheckout(root, n)
+      return () =>
+        Bun.spawn([process.execPath, CORE_BIN, 'dte', 'worker'], {
+          cwd: beside.cwd,
+          env: { ...shared, ...beside.env, VX_DTE_WORKER: id },
+          stdout: 'pipe',
+          stderr: 'pipe',
+        })
+    }
     const first = workerOf(start('linux.small#1'), run)
     // Long past its fellow's warm-up.
     await Bun.sleep(5000)
-    const late = workerOf(start('linux.small#2'), run)
+    const late = workerOf(start('linux.small#2', '2'), run)
     const out = await new Response(run.stdout).text()
     expect([await run.exited, out]).toEqual([
       0,
@@ -456,11 +468,12 @@ export default { plugins: [dte({ relay: ${JSON.stringify(url)}, workers: { linux
       stdout: 'pipe',
       stderr: 'pipe',
     })
+    const beside = workerCheckout(root)
     const worker = workerOf(
       () =>
         Bun.spawn([process.execPath, '--preload', preload, CORE_BIN, 'dte', 'worker'], {
-          cwd: root,
-          env: { ...shared, VX_DTE_WORKER: 'linux.mac#1' },
+          cwd: beside.cwd,
+          env: { ...shared, ...beside.env, VX_DTE_WORKER: 'linux.mac#1' },
           stdout: 'pipe',
           stderr: 'pipe',
         }),

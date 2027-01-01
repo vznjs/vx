@@ -1,7 +1,7 @@
-// Outputs still on their way to this machine after their task ended
-// (`ExecuteResult.outputs` `trailing`): a task another machine ran is done
-// once it ran there, and its dependants there start at once; its files come
-// here meanwhile. Only a task no later reader on this machine can observe
+// Outputs still on their way to this machine after their task ended: a task
+// another machine's vx ran (`settled-elsewhere.ts`) is done once it ran
+// there, and its dependants there start at once; its files come here
+// meanwhile. Only a task no later reader on this machine can observe
 // may trail (`trailable`), and whatever does write or read this disk after
 // it waits (`settle`).
 
@@ -237,6 +237,11 @@ export class TrailingOutputs {
   async settleIfLink(files: () => Iterable<string>): Promise<void> {
     if (this.coming.size === 0) return
     for (const f of files()) if (isLink(f)) return this.settle()
+  }
+
+  /** The files of tasks `ids` still on their way are here, or lost. */
+  async settledOf(ids: readonly string[]): Promise<void> {
+    if (this.coming.size > 0) await Promise.all(ids.map((id) => this.coming.get(id)))
   }
 
   /** Every file on its way is here, or lost: before this disk is written or read for a task. */

@@ -20,6 +20,7 @@ import { isGroupTask, type TaskNode } from '../graph/index.js'
 import { resolveDownloadModes } from './download-policy.js'
 import { type Logger, warnOf } from '../report/index.js'
 import { executorLabel, resolveExecutors } from './plugin-host.js'
+import { ledRequest } from './led-request.js'
 import type { prepareRun } from './prepare.js'
 import { cacheFacts, taskArtifacts } from './task-artifacts.js'
 import { workspaceCleanOf } from './task-hash.js'
@@ -364,7 +365,7 @@ export function placeTasks(
   const floor = executors.find(isLocalExecutor)!
   // The floor alone takes every task and starts no server: nothing to pin or
   // select. The walks below were 2.8 ms of a 1,200-task warm run.
-  if (executors.length === 1 && executors[0] === floor) {
+  if (executors.length === 1 && floor.capabilities?.servers !== true) {
     for (const node of nodes.values()) {
       delete node.platform
       delete node.worker
@@ -584,6 +585,7 @@ export async function planExecutorOf(
       concurrency: machineParallelism(),
       artifacts: taskArtifacts(prepared.cache, prepared.workspaceRoot),
       cacheFacts: () => cacheFacts(prepared.remotes, prepared.cacheRefs),
+      led: () => ledRequest(prepared.nodes, {}, prepared.workspaceRoot),
     })
   } catch (err) {
     warnOf(log)(

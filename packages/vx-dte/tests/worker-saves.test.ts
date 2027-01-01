@@ -18,10 +18,11 @@ import {
   withStore,
   workspace,
 } from './worker-fixture.js'
+import { warned } from './warned.js'
 
 const read = (f: string): Promise<string> => readFile(path.join(root, f), 'utf8')
 // Each worker makes its own copy; here each one's differs, as a fetched file may.
-it('saves a test only where its worker’s copy of an uncached setup is the one the key read', async () => {
+it('saves a test under the key of its worker’s copy of an uncached setup', async () => {
   const tests = ['t1', 't2', 't3', 't4']
   await workspace(
     {
@@ -42,15 +43,16 @@ it('saves a test only where its worker’s copy of an uncached setup is the one 
     false,
     "max: 2, cpu: 2, memory: '1GB'",
   )
-  const said = await dte(...tests.map((t) => `app#${t}`))
+  await dte(...tests.map((t) => `app#${t}`))
   const key = await read('app/gen/v')
   const other: string[] = []
   for (const t of tests) if ((await read(`app/dist/${t}`)) !== key) other.push(t)
   expect(other.length).toBeGreaterThan(0)
-  for (const t of tests)
-    expect(said.includes(`app#${t}: \`app/gen/v\` changed after its key was taken`)).toBe(
-      other.includes(t),
-    )
+  // Each under the key its worker's copy gives: here, only this copy's are found.
+  await sh(['rm', '-r', 'app/dist'])
+  const said = await sh([CORE_BIN, 'run', ...tests.map((t) => `app#${t}`)])
+  for (const t of tests) expect(await read(`app/dist/${t}`)).toBe(await read('app/gen/v'))
+  expect(Bun.stripANSI(said)).not.toMatch(new RegExp(`${tests.length}↓`))
 }, 90_000)
 
 it('saves a result though a task rewrote a committed file its key does not name', async () => {
@@ -75,8 +77,8 @@ it('saves a result though a task rewrote a committed file its key does not name'
     await sh([CORE_BIN, 'run', 'web#build', '--cache-download=none'], on)
     const dry = await sh([CORE_BIN, 'run', 'web#build', '--dry', '--format=json'], { CI: 'true' })
     expect(dry.match(/"cacheStatus":"hit/g)).toHaveLength(2)
-    // The stamp's log, and each build once: under the key a later run asks for.
-    expect(await uploads()).toHaveLength(3)
+    // Each build once: under the key a later run asks for.
+    expect(await uploads()).toHaveLength(2)
   })
 }, 60_000)
 
@@ -171,30 +173,41 @@ it('uploads a test without output files once when its worker saved it', async ()
   })
 }, 60_000)
 
-it('saves a task over an uncached install whose ignored files differ between workers', async () => {
-  const tests = ['t1', 't2', 't3', 't4']
-  await workspace(
-    {
-      '.gitignore': 'dist\nnode_modules\n.vx/cache\n',
-      'app/src/a': 'a',
-      'app/vx.config.mjs': `export default { name: 'app', tasks: {
-      install: ${task('mkdir -p node_modules && pwd > node_modules/state', "inputs: { files: ['src/**'] }, outputs: { files: ['node_modules/**'] }")},
+it.each([
+  ['the files it declares, which each worker writes alike', 'echo 1 > node_modules/state', true],
+  [
+    'its inputs alone, where its files differ and it declares none',
+    'pwd > node_modules/state',
+    false,
+  ],
+])(
+  'hits over an uncached install by %s',
+  async (_, write, declared) => {
+    const tests = ['t1', 't2', 't3', 't4']
+    await workspace(
+      {
+        '.gitignore': 'dist\nnode_modules\n.vx/cache\n',
+        'app/src/a': 'a',
+        'app/vx.config.mjs': `export default { name: 'app', tasks: {
+      install: ${task(`mkdir -p node_modules && ${write}`, `inputs: { files: ['src/**'] }${declared ? ", outputs: { files: ['node_modules/**'] }" : ''}`)},
       ${tests
         .map(
           (t) =>
             `${t}: ${task('sleep 4', `dependsOn: ['install'], inputs: { files: ['**'] }, outputs: { files: [] }, cache: true`)}`,
         )
         .join(',\n')} } }`,
-    },
-    false,
-    "max: 2, cpu: 2, memory: '1GB'",
-  )
-  await dte(...tests.map((t) => `app#${t}`))
-  const again = Bun.stripANSI(await dte(...tests.map((t) => `app#${t}`)))
-  expect(again).toMatch(/cache[^]*?local 4✓/)
-}, 90_000)
+      },
+      false,
+      "max: 2, cpu: 2, memory: '1GB'",
+    )
+    await dte(...tests.map((t) => `app#${t}`))
+    const again = Bun.stripANSI(await dte(...tests.map((t) => `app#${t}`)))
+    expect(again).toMatch(/cache[^]*?local 4✓/)
+  },
+  90_000,
+)
 
-it('hits past a formatter that changed its input before an unrelated setup ran', async () => {
+it('fails over a formatter that changed its input before it ran, as on one machine, and with a warning builds from it', async () => {
   const once = path.join(os.tmpdir(), `vx-once-${crypto.randomUUID()}`)
   await workspace({
     'app/src/a': 'a\n',
@@ -202,14 +215,17 @@ it('hits past a formatter that changed its input before an unrelated setup ran',
     // Its second try starts once the formatter is done.
     'app/vx.config.mjs': `export default { name: 'app', tasks: {
       setup: { exec: { command: 'sleep 1; [ -e ${once} ] || { touch ${once}; exit 1; }', retries: 1 }, inputs: { files: ['src/**'] } },
-      build: ${task('mkdir -p dist && date +%N > dist/o', `dependsOn: ['setup'], ${CACHED}`)} } }`,
+      build: ${task('mkdir -p dist && cat src/a > dist/o', `dependsOn: ['setup'], ${CACHED}`)} } }`,
   })
   try {
     await dte('app#build')
-    const built = await read('app/dist/o')
     await rm(once)
-    await dte('tools#format', 'app#build')
-    expect(await read('app/dist/o')).toBe(built)
+    await expect(dte('tools#format', 'app#build')).rejects.toThrow(
+      'app#setup has another key on linux.small#1, so it did not run there: app/src/a',
+    )
+    await rm(once)
+    await warned(async () => void (await dte('tools#format', 'app#build')))()
+    expect(await read('app/dist/o')).toBe('b\n')
   } finally {
     await rm(once, { force: true })
   }
@@ -281,7 +297,7 @@ it('saves what stands on a library put back while another task it depends on ran
 }, 60_000)
 
 // Off CI a worker reads the remote cache and writes none of it.
-it('says that a worker may only read the remote cache', async () => {
+it('brings files home off CI under keys no later run takes', async () => {
   await withStore(async () => {
     const build = (name: string): string =>
       `export default { name: '${name}', tasks: { build: ${task('mkdir -p dist && echo o > dist/o', CACHED)} } }`
@@ -294,19 +310,13 @@ it('says that a worker may only read the remote cache', async () => {
       },
       true,
     )
-    const ran = (env: Record<string, string>): Promise<string> =>
-      sh([CORE_BIN, 'run', 'app#build', 'web#build'], {
-        CI: '',
-        GITHUB_ACTIONS: '',
-        VX_DTE_RUN: crypto.randomUUID(),
-        ...env,
-      }).catch((err: Error) => err.message)
-    const said = await ran({})
-    expect(
-      said.match(
-        /linux\.small#1 may only read the remote cache, and workers hand files back through it: start each worker with CI set, or with VX_CACHE_POLICY=local:rw,remote:rw/g,
-      ),
-    ).toHaveLength(1)
-    expect(await ran({ VX_CACHE_POLICY: 'local:rw,remote:rw' })).not.toContain('may only read')
+    const env = { CI: '', GITHUB_ACTIONS: '' }
+    await sh([CORE_BIN, 'run', 'app#build', 'web#build'], {
+      ...env,
+      VX_DTE_RUN: crypto.randomUUID(),
+    })
+    expect([await read('app/dist/o'), await read('web/dist/o')]).toEqual(['o\n', 'o\n'])
+    await sh(['rm', '-r', 'app/dist', '.vx/cache'])
+    expect(Bun.stripANSI(await sh([CORE_BIN, 'run', 'app#build'], env))).toContain('local 1↑')
   })
 }, 60_000)

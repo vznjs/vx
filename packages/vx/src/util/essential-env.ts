@@ -179,10 +179,86 @@ export function envExclusions(names: readonly string[]): (name: string) => boole
   return (name) => taken.some((p) => p.test(name))
 }
 
-/** `process.env` as a task reads it: its spawn, its key and its run's key. */
-export function taskEnvSource(): NodeJS.ProcessEnv {
+/** The variables of the machine that leads this run, in place of this machine's. */
+export interface LeadEnv {
+  /** Each variable set there that its tasks may see or key. */
+  readonly env: Readonly<Record<string, string>>
+  /** Its checkout, and this machine's: a spawn reads a value that names the one as the other. */
+  readonly root: string
+  readonly here: string
+}
+
+let lead: LeadEnv | undefined
+
+export function setLeadEnv(from: LeadEnv | undefined): void {
+  lead = from
+  forgetEnvMatches()
+}
+
+/** `text`, which a command here printed, as the lead's own checkout would have it printed. */
+export function asLeadPrints(text: string): string {
+  return lead === undefined ? text : swapRoot(text, lead.here, lead.root)
+}
+
+/** `text` with each path at or under `from` moved to `to`. */
+export function swapRoot(text: string, from: string, to: string): string {
+  if (from === to || !text.includes(from)) return text
+  const at = from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return text.replace(new RegExp(`(?<![\\w.-])${at}(?![\\w.-])`, 'g'), () => to)
+}
+
+/**
+ * Names whose value is the machine's own, not the run's: a task led from
+ * another machine runs on this one's, unless its `inputs.env` keys them.
+ */
+export const HOST_ENV: readonly string[] = [
+  'HOME',
+  'SHELL',
+  'USER',
+  'LOGNAME',
+  'TMPDIR',
+  'TEMP',
+  'TMP',
+  'PNPM_HOME',
+  'COREPACK_HOME',
+  'RUSTUP_HOME',
+  'CARGO_HOME',
+  'GOPATH',
+  'GOMODCACHE',
+  'GOCACHE',
+  'XDG_CONFIG_HOME',
+  'XDG_DATA_HOME',
+  'XDG_CACHE_HOME',
+  'XDG_STATE_HOME',
+  'XDG_RUNTIME_DIR',
+]
+
+/**
+ * `process.env` as a task reads it: its spawn, its key and its run's key. Led
+ * by another machine, its variables (`setLeadEnv`); `keyed`, for a spawn: the
+ * `inputs.env` of the task, the host names it covers then the lead's too.
+ */
+export function taskEnvSource(spawns?: { readonly keyed: readonly string[] }): NodeJS.ProcessEnv {
+  if (lead !== undefined) return ledEnv(lead, spawns?.keyed)
   if (vxOnly.size === 0) return process.env
   const out: NodeJS.ProcessEnv = { ...process.env }
   for (const name of vxOnly) delete out[name]
+  return out
+}
+
+function ledEnv(from: LeadEnv, keyed: readonly string[] | undefined): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = Object.create(null)
+  const { root, here } = from
+  for (const [name, value] of Object.entries(from.env))
+    out[name] = keyed === undefined ? value : swapRoot(value, root, here)
+  if (keyed === undefined) return out
+  const taken = envExclusions(keyed)
+  const covers = envExclusions(keyed.filter((n) => !n.startsWith('!')).map((n) => `!${n}`))
+  for (const name of ['PATH', ...HOST_ENV]) {
+    if (covers(name) && !taken(name)) continue
+    const own = ownEnv(process.env, name)
+    if (own === undefined) delete out[name]
+    else out[name] = own
+  }
   return out
 }

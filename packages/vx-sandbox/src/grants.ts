@@ -95,7 +95,7 @@ export function readGrantLinks(
 
 /**
  * The links the dependencies' output reads are spelled through in
- * the workspace (`out -> real` under `out/**`), hop by hop, for
+ * the workspace (a project that is a link out of it), hop by hop, for
  * `readGrantLinks`. SRT binds a read at the path it resolves to, and the
  * link lay in the walled project, so the dependant met ENOENT at the
  * outputs it depends on. Only the directories are walked: a file that is

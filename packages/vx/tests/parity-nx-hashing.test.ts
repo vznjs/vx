@@ -320,7 +320,7 @@ describe('Nx parity — project roots, ignored files and refused spellings', () 
   )
 
   it(
-    "`defers_a_task_that_reads_an_upstream_output` — divergence: vx refuses an input glob over another task's outputs",
+    "`defers_a_task_that_reads_an_upstream_output` — a glob over a dependency's outputs follows its key",
     async () => {
       const root = await workspace('vx-parity-nx-overlap-', {
         lib: {
@@ -332,16 +332,11 @@ describe('Nx parity — project roots, ignored files and refused spellings', () 
         },
       })
       try {
-        const r = await vx(root, ['run', 'lib#build'])
-        expect(r.code).not.toBe(0)
-        expect(r.out + r.err).toContain('src/gen/**')
-        // Once excluded, the generated file still reaches the build through
-        // gen's key, and the run replays nothing stale.
         await writeFile(
           path.join(root, 'packages', 'lib', 'vx.config.mjs'),
           `export default { tasks: {
     gen: { exec: { command: 'mkdir -p src/gen && cat seed.txt > src/gen/x.ts' }, inputs: { files: ['seed.txt'] }, outputs: { files: ['src/gen/**'] }, cache: true },
-    build: ${task("{ files: ['src/**', '!src/gen/**'] }", 'cat src/gen/x.ts', "dependsOn: ['gen'],")},
+    build: ${task("{ files: ['src/**'] }", 'cat src/gen/x.ts', "dependsOn: ['gen'],")},
   } }\n`,
         )
         await writeFile(path.join(root, 'packages', 'lib', 'seed.txt'), 'one\n')

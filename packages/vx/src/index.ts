@@ -24,13 +24,7 @@ export { machineMemoryBytes, machineParallelism } from './util/index.js'
 // How core reads a task glob — its spelling, and which characters are
 // wildcards (`[` `]` and an escape are) — for a plugin that turns declared
 // outputs into something else (`@vzn/vx-reapi`'s literal `output_paths`).
-export {
-  isLiteralPattern,
-  normalizeGlob,
-  outputDirPrefixes,
-  projectFoldersOf,
-  restorableOutput,
-} from './util/index.js'
+export { isLiteralPattern, normalizeGlob, restorableOutput } from './util/index.js'
 
 // Schema types and helpers (used by user vx.config files and presets).
 export type {
@@ -73,14 +67,8 @@ export { mergeBaseWith } from './workspace/index.js'
 // re-added when one appears, shaped by its use.
 export { run, planRun, prepareRun } from './orchestrator/index.js'
 // Which declared outputs matched nothing where a remote executor ran the
-// task (`ExecuteResult.outputsMissing`), and why (`outputsMissingFacts`):
-// core's rule, where the files are.
-export {
-  missingOutputs,
-  outputsMissingFacts,
-  reachedFolders,
-  wholeTreeOf,
-} from './orchestrator/index.js'
+// task (`ExecuteResult.outputsMissing`): core's rule, where the files are.
+export { missingOutputs } from './orchestrator/index.js'
 // The per-task duration history a `schedule` plugin learns from
 // (`@vzn/vx-history` does; a plugin package reaches core only
 // through this façade, which is what put these here).
@@ -257,20 +245,26 @@ export type { Measure, RunStartInfo } from './report/index.js'
 // consumer is a special case in waiting. A remote
 // executor gives a task back to the local floor by rejecting with this: core
 // runs it here and says why once.
-export { executorFallback, hostPlatform, type TreeUsage } from './exec/index.js'
+export { executorFallback, hostPlatform, sampleTrees, type TreeUsage } from './exec/index.js'
 // How the local executor puts the args after `--` on a command, for an
 // executor that runs `ExecuteRequest.command` itself.
 export { withForwardArgs } from './exec/index.js'
 export type { CapturedChunk } from './exec/index.js'
 // What a distributed executor's worker runs a task through: the local
 // floor, sandbox, capture, probes and package manager of its own machine.
+// How that worker joins the run as core's own, each task through the path a
+// run here takes.
 export {
-  workerRuntime,
-  type PreparedTask,
-  type WorkerRuntime,
-  type WorkerSandbox,
-  type WorkerTask,
+  type EndedElsewhere,
+  type HostedRun,
+  hostRun,
+  type HostRunOptions,
+  type LedOrder,
+  type LedRequest,
+  type OtherFacts,
+  type RanHere,
 } from './orchestrator/index.js'
+export type { LeadEnv } from './util/index.js'
 export type {
   CaptureConfig,
   Distribution,
@@ -280,15 +274,16 @@ export type {
   ExecuteResult,
   InputFile,
   RunResult,
-  OutputsMissingFacts,
   SandboxViolation,
   TaskInputs,
   ExecuteSandbox,
+  KeyDiffers,
+  KeyFact,
+  SettledElsewhere,
   ExecutorCapabilities,
   MachineReport,
   GlobPattern,
   OutputOwnerOf,
-  ReadableOutputs,
   ResolvedSandboxConfig,
   ServerSpec,
   TaskExecutor,
@@ -354,7 +349,3 @@ export {
 } from './sandbox/index.js'
 export type { StreamTally } from './exec/index.js'
 export type { EmbeddedBinary } from './util/index.js'
-
-// Puts back a committed file a failed attempt changed, for an executor with a checkout of its own.
-export { clearsDir, writeIndexBlobs } from './cache/index.js'
-export { fsClockNow, writtenMs } from './memo/index.js'

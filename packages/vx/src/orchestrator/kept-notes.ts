@@ -21,7 +21,6 @@ import {
   outputsMovedSince,
   outputsWrittenSince,
 } from './input-recheck.js'
-import { laidRows } from './laid-rows.js'
 import { isLocalExecutor } from './local-executor.js'
 
 import { taskPolicy } from './task-policy.js'
@@ -527,13 +526,11 @@ export function keepNote(args: ExecuteArgs, hash: string, out: TaskOutcome): voi
   }
   const notes = args.run.keyedTasks && notesOf.get(args.run.keyedTasks)
   const file = fileOf(args)
-  if (notes?.written.delete(file) !== true) {
-    // Another machine ran it, and its files came here half written. An earlier
-    // run's note stands: this one laid its files beside what that one left.
-    if (laidRows(args.run.cache, args.node.id) === undefined || !taskPolicy(args).remembers) return
-    if (Number.isFinite(readNote(file)[0])) return
-    writeNote(file, [onSourceDisk(args.run.runStartedAtMs), hash])
-  }
+  const half = [onSourceDisk(args.run.runStartedAtMs), hash]
+  // Another machine ran it, and its files came here half written: laid whole all the same.
+  if (notes?.written.delete(file) === true) {
+    if (!isLocalExecutor(args.executor)) writeNote(file, half)
+  } else return
   if (!stopped) return
   writeNote(file, [startOf(args), hash, 'stopped'])
   writeNote(wroteOf(args.run.workspaceRoot, args.node.id), [endedNow(args)])

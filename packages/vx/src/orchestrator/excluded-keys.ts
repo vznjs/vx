@@ -22,7 +22,8 @@ import {
   type TaskOutcome,
 } from '../graph/index.js'
 import { computeGroupKey, computeTaskHash, type HashCache } from './task-hash.js'
-import { filterUpstreamHashes, keyedOutcome } from './upstream.js'
+import { madeKey } from './made-key.js'
+import { filterUpstreamHashes, keyedByOutputs, keyedOutcome } from './upstream.js'
 
 export interface KeyExcludedArgs {
   /** The scheduled graph, after `excludeDependencies`. */
@@ -71,16 +72,21 @@ export async function keyExcludedDependencies(
     Promise.all(ids.map(async (id) => keyedOutcome(nodeOf(id), await keys.get(id)!)))
   const derive = async (node: TaskNode): Promise<string | undefined> => {
     const upstream = await outcomes(fullDeps(node))
-    return (isGroupTask(node) ? computeGroupKey : computeTaskHash)({
+    const nestedProjectDirs = args.nestedDirsByProject.get(node.projectName) ?? []
+    const hash = await (isGroupTask(node) ? computeGroupKey : computeTaskHash)({
       node,
       upstream,
       workspaceRoot: args.workspaceRoot,
       cache: args.cache,
       forwardArgs: args.forwardArgs,
-      nestedProjectDirs: args.nestedDirsByProject.get(node.projectName) ?? [],
+      nestedProjectDirs,
       gitFilesCache: args.gitFilesCache,
       hashCache: args.hashCache,
     })
+    // What an uncached one made is what lies there: it does not run.
+    return keyedByOutputs(node)
+      ? madeKey({ node, upstream, nestedProjectDirs, run: args }, hash)
+      : hash
   }
   const stack: Array<[id: string, depsMade: boolean]> = []
   for (const lost of args.dropped.values()) for (const id of lost) stack.push([id, false])

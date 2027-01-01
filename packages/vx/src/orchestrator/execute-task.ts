@@ -7,7 +7,7 @@ import {
   type GitFilesCache,
   type TaskInputComponent,
 } from '../cache/index.js'
-import { type TaskExecutor } from '../exec/index.js'
+import { type ExecuteResult, type TaskExecutor } from '../exec/index.js'
 import type { OutputOwner } from '../sandbox/index.js'
 import { isGroupTask, RestoreDemoted, type TaskNode, type TaskOutcome } from '../graph/index.js'
 import type { CommandWindows } from './command-windows.js'
@@ -31,13 +31,9 @@ import { hashArgsOf } from './execute-args.js'
 import { executePersistentTask } from './persistent-task.js'
 import type { KeyedTasks } from './upstream-inputs.js'
 import type { ProcessSecrets } from '../util/index.js'
-import {
-  executeCachedTask,
-  type PreparedKey,
-  readsCache,
-  restoreOrMiss,
-  restoreProbed,
-} from './cached-task.js'
+import { executeCachedTask, type PreparedKey, readsCache, restoreProbed } from './cached-task.js'
+import { restoreOrMiss } from './restore-or-miss.js'
+import { foldedKey } from './upstream.js'
 
 /** What every task of a run shares: built once per run. */
 export interface RunContext {
@@ -212,8 +208,6 @@ export interface RunContext {
   preparedKeys?: Map<string, Promise<PreparedKey>>
   /** Asked as a task waits for a lookup `prepareKey` began: its slot is lent while that downloads. */
   waitsWithSlot?: (taskId: string) => Promise<void>
-  /** Tasks in `deferredSaves` whose save waits for files still coming here: their dependants do not. */
-  trailingSaves?: Set<string>
   /**
    * The run keeps its bytes in a remote (run-store.ts): an attempt captures
    * its output at the entry's bounds, and an outcome that saves no entry
@@ -262,6 +256,8 @@ export interface RunContext {
    * with this task and nothing built on it is saved.
    */
   leftRunning?: (node: TaskNode) => void
+  /** Another machine leads this run (`RunHandoff.host`): it retries, and asks for one task at a time. */
+  hosted?: true
   /** A `vx watch` cycle (`RunHandoff.watch`): an input edited mid-run is the next cycle's. */
   watch?: true
   /** Whether anything shows or takes a passing hit's stored output; absent: something does. */
@@ -270,12 +266,32 @@ export interface RunContext {
   keyedTasks?: KeyedTasks
 }
 
+/** A task another machine sent here. */
+export interface LedTask {
+  /** Stops it: the leader's own word, or the end of the run here. */
+  readonly stop: AbortSignal
+  /** Hears its output and vx's lines about it. */
+  readonly log: Logger
+  /** The key the leader holds for it: another one here refuses it (`OtherKey`). */
+  readonly expects?: string
+  /** Nothing it leaves is saved under its key. */
+  readonly unsaved?: boolean
+  /** No remote held its key when the leader asked. */
+  readonly absent?: boolean
+  /** The leader knew another key, and looked for that one: this one may be a hit. */
+  readonly reads?: boolean
+  /** What its last attempt's command gave. */
+  result?: ExecuteResult
+}
+
 /** One dispatch: the run it belongs to, plus this task's own facts. */
 export interface ExecuteArgs {
   run: RunContext
   node: TaskNode
   upstream: TaskOutcome[]
   log: Logger
+  /** What the machine that leads this run said of the task (`HostedRun.run`). */
+  led?: LedTask
   /** The executor this task was PLACED on (run.ts, before scheduling). */
   executor: TaskExecutor
   /**
@@ -506,7 +522,7 @@ function sameUpstream(live: TaskOutcome[], upfront: TaskOutcome[]): boolean {
   for (let i = 0; i < live.length; i++) {
     const a = live[i]
     const b = upfront[i]!
-    if (a === undefined || a.node.id !== b.node.id || a.hash !== b.hash) return false
+    if (a === undefined || a.node.id !== b.node.id || foldedKey(a) !== foldedKey(b)) return false
   }
   return true
 }

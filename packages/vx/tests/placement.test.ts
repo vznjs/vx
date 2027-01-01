@@ -180,7 +180,7 @@ describe('placeTasks (item 650)', () => {
     const { executor, asks } = seen()
     const placements = placeTasks(
       graph(node('a#dev', { persistent: {} }), node('b#build', {}, ['a#dev'])),
-      [executor],
+      [executor, localExecutor()],
     )
     expect([[...placements.executors.keys()], asks.map(([id]) => id)]).toEqual([
       ['b#build'],
@@ -192,7 +192,7 @@ describe('placeTasks (item 650)', () => {
     const { executor, asks } = seen()
     const cached = node('a#build', {})
     ;(cached.config as { cache?: unknown }).cache = true
-    placeTasks(graph(cached, node('b#lint', {})), [executor])
+    placeTasks(graph(cached, node('b#lint', {})), [executor, localExecutor()])
     expect(asks.sort((x, y) => x[0].localeCompare(y[0]))).toEqual([
       ['a#build', true],
       ['b#lint', false],
@@ -399,7 +399,10 @@ describe('placeTasks — what an executor is offered, and where a task lands', (
     const offered: TaskPlacement[] = []
     const lib = node('lib#build', { command: 'tsc -b', remote: false })
     ;(lib.config as { cache?: unknown }).cache = true
-    placeTasks(graph(lib, node('app#lint', { command: 'oxlint' })), [taker('x', {}, offered)])
+    placeTasks(graph(lib, node('app#lint', { command: 'oxlint' })), [
+      taker('x', {}, offered),
+      localExecutor(),
+    ])
     expect(offered).toEqual([
       {
         taskId: 'lib#build',

@@ -14,7 +14,6 @@ import {
   cleanOutputPaths,
   ArtifactVanishedError,
   committedFiles,
-  inputsReadBelow,
   storedOids,
   resolveOutputTree,
   resolveWorkspaceOutputTree,
@@ -39,7 +38,6 @@ import {
 import {
   lstatOrAbsent,
   relPosix,
-  restorableOutput,
   maskStreams,
   noteOutputsHeld,
   printable,
@@ -70,6 +68,10 @@ export interface RestoreHitArgs {
   taskStartNs: bigint
   /** This task's own run here, which failed: what it wrote is no person's. */
   failed?: TaskOutcome
+  /** One of the files on their way here itself: it waited for its upstreams', and would wait for itself. */
+  arriving?: boolean
+  /** Its command ran on another machine since then: what is newer here and not the entry's is a person's, and stays. */
+  ranSinceMs?: number
 }
 
 /**
@@ -86,7 +88,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
   const { node } = args
   // Laid after what is still coming here: an upstream's files landing later
   // would lie over this task's.
-  await args.run.trailing?.settle()
+  if (given.arriving !== true) await args.run.trailing?.settle()
   const outputNested = args.outputNestedDirs ?? args.nestedProjectDirs
   const cfgOut = node.config.outputs
   const outputs = cfgOut?.files ?? []
@@ -120,12 +122,6 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
   // of a task that declares outputs: most hits declare none, and a warm run of
   // 1,000 such hits paid this set-up for each.
   const dirPrefixes = anyOutputs ? dirPrefixesOf(outputs, wsOutputs) : null
-
-  const ownInputs = {
-    projectDir: node.projectDir,
-    workspaceRoot: args.run.workspaceRoot,
-    declared: node.config.inputs,
-  }
 
   // "Tree is already current" short-circuit — skip cleanOutputs
   // + restoreOutputs when the on-disk state matches what this
@@ -166,14 +162,12 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         projectDir: node.projectDir,
         outputs,
         nestedProjectDirs: outputNested,
-        inputs: ownInputs,
         special: 'later',
         clearing: true,
       })
       const wsTree = await resolveWorkspaceOutputTree({
         workspaceRoot: args.run.workspaceRoot,
         outputs: wsOutputs,
-        inputs: ownInputs,
         special: 'later',
         clearing: true,
       })
@@ -256,14 +250,12 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         projectDir: node.projectDir,
         outputs,
         nestedProjectDirs: outputNested,
-        inputs: ownInputs,
         special: 'later',
         clearing: true,
       })
       const actualWs = await resolveWorkspaceOutputTree({
         workspaceRoot: args.run.workspaceRoot,
         outputs: wsOutputs,
-        inputs: ownInputs,
         special: 'later',
         clearing: true,
       })
@@ -282,13 +274,11 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
       projectDir: node.projectDir,
       outputs,
       nestedProjectDirs: outputNested,
-      inputs: ownInputs,
       committed: committedFiles(args.run.gitFilesCache, node.projectDir),
     }
     const wsCleanArgs = {
       workspaceRoot: args.run.workspaceRoot,
       outputs: wsOutputs,
-      inputs: ownInputs,
       committed: committedFiles(args.run.gitFilesCache, args.run.workspaceRoot),
     }
     const heldRels = hit.outputFiles.filter((p) => !p.startsWith(WORKSPACE_OUTPUT_PREFIX))
@@ -300,6 +290,9 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
       ...heldWsRels.map((r) => path.join(args.run.workspaceRoot, r)).filter(wsCleanArgs.committed),
     ]
 
+    const { ranSinceMs } = given
+    const mayGo = (dir: string) => (rel: string) =>
+      ranSinceMs === undefined || !((heldStat(path.join(dir, rel))?.ctimeMs ?? 0) >= ranSinceMs)
     await noteKept(args, hash, true)
     const changed = changedSince(args, mayHold, given.failed)
     if (changed !== undefined)
@@ -352,7 +345,9 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         respellOwn(node.projectDir, heldRels, cleanArgs.committed)
         const blocking = inTheWay(foundRels, heldRels)
         refuseCommitted(hash, node.projectDir, blocking, heldRels, cleanArgs.committed)
-        staleRels = notHeld(foundRels, heldRels).filter((f) => !blocking.has(f))
+        staleRels = notHeld(foundRels, heldRels)
+          .filter((f) => !blocking.has(f))
+          .filter(mayGo(node.projectDir))
         const dirs = splitDirs(node.projectDir, tree.emptyDirs, heldRels)
         staleDirs = dirs.stale
         if (blocking.size > 0 || dirs.blocking.length > 0) {
@@ -374,7 +369,9 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         respellOwn(args.run.workspaceRoot, heldWsRels, wsCleanArgs.committed)
         const blocking = inTheWay(foundWsRels, heldWsRels)
         refuseCommitted(hash, args.run.workspaceRoot, blocking, heldWsRels, wsCleanArgs.committed)
-        staleWsRels = notHeld(foundWsRels, heldWsRels).filter((f) => !blocking.has(f))
+        staleWsRels = notHeld(foundWsRels, heldWsRels)
+          .filter((f) => !blocking.has(f))
+          .filter(mayGo(args.run.workspaceRoot))
         const dirs = splitDirs(args.run.workspaceRoot, tree.emptyDirs, heldWsRels)
         staleWsDirs = dirs.stale
         if (blocking.size > 0 || dirs.blocking.length > 0) {
@@ -399,7 +396,6 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         workspaceFiles: wsOutputs,
         ...(absent !== undefined ? { absent } : {}),
         ...dated,
-        readsBelow: (real) => inputsReadBelow(real, ownInputs),
       })
       if (staleRels.length > 0 || staleDirs.length > 0) {
         await cleanOutputPaths({
@@ -634,22 +630,6 @@ function datedAt(args: ExecuteArgs): { datedAt?: number } {
   return {}
 }
 
-/**
- * Whether the outputs of another step of the run name a file: an older entry of this one may
- * hold it, from before its making moved there.
- */
-export function namedBeside({ node, run }: ExecuteArgs): (abs: string) => boolean {
-  let names: ((abs: string) => boolean)[] | undefined
-  const read = (): ((abs: string) => boolean)[] =>
-    (run.steps?.() ?? [])
-      .filter(
-        (t) =>
-          t.config.outputs !== undefined && t.config.exec?.remote !== 'only' && t.id !== node.id,
-      )
-      .map((t) => globsHold(t.projectDir, run.workspaceRoot, t.config.outputs))
-  return (abs) => (names ??= read()).some((holds) => holds(abs))
-}
-
 const filesOf = (
   { run }: ExecuteArgs,
   { projectDir }: TaskNode,
@@ -711,26 +691,6 @@ function withoutTaken<R extends { path: string }>(
   return rows.filter(({ path: p }) =>
     p.startsWith(prefix) ? ws?.(p.slice(prefix.length)) !== true : own?.(p) !== true,
   )
-}
-
-/** Whether `outputs`, a task's in `projectDir`, name a file (absolute). */
-function globsHold(
-  projectDir: string,
-  workspaceRoot: string,
-  outputs:
-    | { readonly files?: readonly string[]; readonly workspaceFiles?: readonly string[] }
-    | undefined,
-): (abs: string) => boolean {
-  const files = outputs?.files ?? []
-  const wsFiles = outputs?.workspaceFiles ?? []
-  const inProject = files.length === 0 ? undefined : restorableOutput(files, 'project')
-  const inRoot = wsFiles.length === 0 ? undefined : restorableOutput(wsFiles, 'workspace')
-  return (abs) => {
-    const rel = relPosix(projectDir, abs)
-    if (inProject !== undefined && !rel.startsWith('../') && inProject(rel)) return true
-    const wsRel = relPosix(workspaceRoot, abs)
-    return inRoot !== undefined && !wsRel.startsWith('../') && inRoot(wsRel)
-  }
 }
 
 /**

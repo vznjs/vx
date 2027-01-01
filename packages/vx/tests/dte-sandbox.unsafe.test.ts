@@ -1,5 +1,5 @@
 // A sandboxed task runs on a `@vzn/vx-dte` worker inside the worker's own
-// sandbox (`capabilities.sandbox`, `workerRuntime`): its writes land there and
+// sandbox (`capabilities.sandbox`, `hostRun`): its writes land there and
 // come back, and a read outside its grants fails it with the violation in
 // this checkout's paths. Unsafe: it runs a sandbox, which cannot nest inside
 // a sandboxed shard (A-24).
@@ -231,15 +231,18 @@ export default { plugins: [sandbox(), dte({ relay: ${JSON.stringify(server.url)}
 `,
       )
       commit()
+      // A worker needs a checkout of its own: vx refuses one in the run's.
+      const other = path.join(homes, 'checkout')
+      git('clone', '-q', root, other)
       const { VX_DTE_RUN: _, ...env } = process.env
       const shared = {
         VX_DTE_RUN: crypto.randomUUID(),
         VX_DTE_SECRET: 'hand-secret',
         NO_COLOR: '1',
       }
-      const spawn = (args: string[], home: string) =>
+      const spawn = (args: string[], home: string, cwd = root) =>
         Bun.spawn([process.execPath, BIN, ...args], {
-          cwd: root,
+          cwd,
           env: { ...env, ...shared, HOME: path.join(homes, home) },
           stdout: 'pipe',
           stderr: 'pipe',
@@ -248,7 +251,7 @@ export default { plugins: [sandbox(), dte({ relay: ${JSON.stringify(server.url)}
       // A worker before the run is live leaves at once ("has no live run"),
       // and the run waits for one: started again until it joins.
       for (let i = 0; ; i++) {
-        const worker = spawn(['dte', 'worker'], 'worker')
+        const worker = spawn(['dte', 'worker'], 'worker', other)
         const [said] = await Promise.all([new Response(worker.stderr).text(), worker.exited])
         if (!said.includes('has no live run') || i === 50) break
         await Bun.sleep(100)

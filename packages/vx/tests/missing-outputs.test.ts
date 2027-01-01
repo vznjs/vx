@@ -314,16 +314,6 @@ describe('a declared literal output that matches no files', () => {
     }
   })
 
-  // An output head that links to a folder (`linked -> real`) is read through.
-  it('saves no pass whose wildcard reached a folder through a linked head', async () => {
-    const r = await runTask('pagelink')
-    expect([r.status, r.saved, r.lines]).toEqual([
-      'success',
-      undefined,
-      [expect.stringContaining('outputs linked/* reach the folder linked/assets,')],
-    ])
-  })
-
   it('names the folder a wildcard reached when it matched nothing else', async () => {
     const r = await runTask('shallow')
     expect(r.lines[0]).toEndWith(

@@ -208,11 +208,11 @@ describe.skipIf(!available || process.platform !== 'linux')(
       ).toEqual(['success', false, 'host\nhost\n'])
     })
 
-    // `dist -> build` at the project root, `outputs: ['dist/**']`: the root
+    // `dist -> build` at the project root, `outputs: ['build/**']`: the root
     // is not mounted, so neither is the link. With `build/` granted the
     // write met ENOENT, judged by where it lands, granted, and the task
     // failed with no violation and no fix. With nothing granted, the fix
-    // named `build/`, which led there.
+    // names the declared output, and with that granted the link.
     it('a write through a hidden link names the link', async () => {
       const writes = async (write: string[], command = 'echo x > dist/o') => {
         const dir = path.join(root, 'packages', 'app')
@@ -220,7 +220,7 @@ describe.skipIf(!available || process.platform !== 'linux')(
         await addProject(root, 'app', {
           config: `export default { tasks: { t: {
           exec: { command: '${command}', sandbox: { allow: { write: ${JSON.stringify(write)} } } },
-          inputs: { files: [] }, outputs: { files: ${JSON.stringify(command.includes('out/') ? ['dist/**', 'out/**'] : ['dist/**'])} }, cache: true,
+          inputs: { files: [] }, outputs: { files: ['build/**'] }, cache: true,
         } } }\n`,
         })
         await mkdir(path.join(dir, 'build', 'sub'), { recursive: true })
@@ -235,7 +235,7 @@ describe.skipIf(!available || process.platform !== 'linux')(
         ]
       }
       expect(await writes(['build/']), said).toEqual(['failed', ['dist/'], ''])
-      expect(await writes([]), said).toEqual(['failed', ['dist/'], ''])
+      expect(await writes([]), said).toEqual(['failed', ['build/'], ''])
       expect(await writes(['dist/']), said).toEqual(['success', undefined, 'x\n'])
       // Two links to one folder are two grants; a move lands through one too.
       const both = 'echo x > out/o; echo y > dist/t; mv dist/t dist/o'
@@ -243,7 +243,7 @@ describe.skipIf(!available || process.platform !== 'linux')(
       expect(await writes(['dist/', 'out/'], both), said).toEqual(['success', undefined, 'y\n'])
       // A grant spelled through the link lays only what it names.
       const other = await writes(['dist/sub/'], 'echo x > dist/sub/a && echo x > dist/o')
-      expect(other, said).toEqual(['failed', ['dist/'], ''])
+      expect(other, said).toEqual(['failed', ['build/'], ''])
     })
 
     // Granted `via/`, vx named `dist` hidden and failed the write that had

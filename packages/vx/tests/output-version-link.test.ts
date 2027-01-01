@@ -40,19 +40,9 @@ for (const [what, command, globs] of [
     await right('1')
   }, 60_000)
 
-it('a link into outputs named in part is no place to write another version', async () => {
-  const { dir, run } = await workspace(link.replace('; ln', '; echo $V > rel/$V/g; ln'), [
-    'rel/*/f',
-    'current',
-  ])
-  await run('1')
-  await run('2')
-  for (const v of ['1', '1', '2']) {
-    expect(await run(v)).toMatch(/local 1[✓↓]/)
-    for (const f of ['f', 'g'])
-      expect(readFileSync(path.join(dir, 'current', f), 'utf8')).toBe(`${v}\n`)
-  }
-  expect(readFileSync(path.join(dir, 'rel/2/g'), 'utf8')).toBe('2\n')
+it('a link into outputs named in part is refused, naming the folder to declare', async () => {
+  const { run } = await workspace(link, ['rel/*/f', 'current'])
+  expect(await run('1', 1)).toContain('Declare "rel/1" instead, or remove the link.')
 }, 60_000)
 
 async function workspace(command: string, globs: readonly string[]) {
@@ -65,10 +55,10 @@ async function workspace(command: string, globs: readonly string[]) {
   })
   gitIn(root)('add', '-A')
   gitIn(root)('commit', '-q', '-m', 'fixture')
-  const run = async (v: string): Promise<string> => {
+  const run = async (v: string, code = 0): Promise<string> => {
     await writeFile(path.join(dir, 'v'), `${v}\n`)
     const r = await vx(root, ['run', 'app#build'])
-    expect(r.code, r.text).toBe(0)
+    expect(r.code, r.text).toBe(code)
     return r.text
   }
   return { dir, run }

@@ -114,7 +114,6 @@ export async function liveRun(
           ? body.tasks.flatMap((t) => t.deps)
           : []
     for (const d of sent) {
-      if (typeof d === 'string') continue
       whole++
       const k = `${worker}\0${d.task}\0${d.key}`
       if (had.has(k)) again++
@@ -133,8 +132,11 @@ export async function liveRun(
           body: {
             type: 'end',
             task: t.task,
-            key: t.key ?? t.runKey,
-            result: { exitCode: 0, durationMs: options.taskMs },
+            result: {
+              exitCode: 0,
+              durationMs: options.taskMs,
+              settled: { facts: { status: 'passed' }, entry: t.key ?? t.runKey },
+            },
             startedAt: now - options.taskMs,
             ranAt: now,
             endedAt: now,
@@ -156,6 +158,7 @@ export async function liveRun(
       share: async () => true,
       resend: async () => true,
     } as unknown as ConstructorParameters<typeof Orchestrator>[0]['artifacts'],
+    led: () => ({ tasks: [], root: '/ws', env: {}, salt: '' }),
     cacheFacts: async () => ({ refs: [], lent: {} }),
     run: 'run',
     keyOf: (id) => `k-${id}`,

@@ -4,7 +4,7 @@
 // task of its own, so neither is the run's longest.
 
 import { existsSync, readdirSync, readFileSync, readlinkSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { expect } from 'bun:test'
@@ -158,14 +158,6 @@ export default { name: 'p', tasks: {
   use: { dependsOn: ['gen'], exec: { command: 'cat gen/keep.txt gen/out.txt' } },
 } }
 `,
-    // A committed file behind a linked output directory (`dist -> build`).
-    'ln/build/logo.txt': 'v1\n',
-    'ln/src.txt': 'a\n',
-    'ln/.gitignore': 'build/a.js\n',
-    'ln/vx.config.mjs': `export default { name: 'ln', tasks: {
-  b: { exec: { command: 'mkdir -p build && cat src.txt > build/a.js' }, inputs: { files: ['src.txt'] }, outputs: { files: ['dist/**'] }, cache: true },
-} }
-`,
     // A literal output the command never writes: required where it ran too.
     'o/vx.config.mjs': `export default { name: 'o', tasks: {
   lit: { exec: { command: 'mkdir -p out' }, inputs: { files: ['vx.config.mjs'] }, outputs: { files: ['out/x.js'] }, cache: true },
@@ -209,7 +201,6 @@ export default { name: 'c', tasks: {
     await mkdir(path.dirname(path.join(root, rel)), { recursive: true })
     await writeFile(path.join(root, rel), text)
   }
-  await symlink('build', path.join(root, 'ln/dist'))
   const git = (...a: string[]) => Bun.spawnSync(['git', ...a], { cwd: root })
   git('init', '-q')
   expect(vx(['lock']).exitCode).toBe(0)
@@ -222,8 +213,20 @@ export async function teardown(): Promise<void> {
   // reports success with the tree still there: one root left per test.
   for (let i = 0; i < 100 && existsSync(root); i++) {
     await rm(root, { recursive: true, force: true }).catch(() => {})
+    for (const n of ['', '2'])
+      await rm(`${root}-worker${n}`, { recursive: true, force: true }).catch(() => {})
     if (existsSync(root)) await Bun.sleep(50)
   }
+}
+
+/**
+ * A checkout of `at`'s commit for a worker started by hand, as another CI job
+ * has: its directory, and the variable that shares the run's store with it.
+ */
+export function workerCheckout(at: string, n = ''): { cwd: string; env: Record<string, string> } {
+  const cwd = `${at}-worker${n}`
+  Bun.spawnSync(['git', 'worktree', 'add', '-q', '--detach', cwd], { cwd: at })
+  return { cwd, env: { VX_CACHE_DIR: path.join(at, '.vx/cache') } }
 }
 
 /** `vx`, a distributed run when `run` names one; its id is a fresh UUID. */

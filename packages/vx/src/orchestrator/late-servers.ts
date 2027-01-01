@@ -13,6 +13,7 @@ import {
   topoOrder,
 } from './stable-keys.js'
 import { earlyHashCache, forkHashCache } from './task-hash.js'
+import { foldedKey } from './upstream.js'
 
 export interface LateServers {
   /** Each held server → the dependants found cached once the tasks before them ended (`heldServers`). */
@@ -88,7 +89,7 @@ export async function lateServers(
       if (o !== undefined && !isPassStatus(o.status)) return ask.resolve([])
       if (ask.waitsOn.has(id) && o?.hash === undefined) return ask.resolve([])
       if (o?.hash === undefined) own.add(id)
-      keys.set(id, o?.hash ?? '')
+      keys.set(id, (o && foldedKey(o)) ?? '')
     }
     // Asked apart: where one misses, the server starts, and each task's command
     // is asked again after it.

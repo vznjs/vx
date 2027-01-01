@@ -620,7 +620,7 @@ async function changedPaths(
       !lockedOnly.has(s) &&
       !isReviewCopy(s),
   )
-  const { dirLinks, behind, links } = await unseenChanges(
+  const { dirLinks, links } = await unseenChanges(
     args,
     base,
     changed,
@@ -660,7 +660,6 @@ async function changedPaths(
     rootDir,
     changed,
     dirLinks,
-    behind,
     links,
     nested,
     baseDependencies,
@@ -717,7 +716,7 @@ async function submodulesWhere(
 /**
  * Adds what the diff cannot list: links whose target moved, and paths git was
  * told not to look at. Returns the changed paths that are or were links to a
- * directory, and the links only their target moved (`behind`).
+ * directory.
  */
 async function unseenChanges(
   args: AffectedArgs,
@@ -747,10 +746,11 @@ async function unseenChanges(
   const led = new Set<string>()
   // A link only its target moved: git's bytes for it did not change.
   const listed = new Set(changed)
-  const behind = (
-    await linkedChanges(args.workspaceRoot, links, changed, dirLinkSet, led, await caseArgs)
-  ).filter((l) => !listed.has(l))
-  changed.push(...behind)
+  changed.push(
+    ...(
+      await linkedChanges(args.workspaceRoot, links, changed, dirLinkSet, led, await caseArgs)
+    ).filter((l) => !listed.has(l)),
+  )
   // A path git was told not to look at (`--assume-unchanged`,
   // `--skip-worktree`): `git diff` reports no edit, but the key hashes it from
   // disk.
@@ -782,7 +782,7 @@ async function unseenChanges(
     led,
   ))
     dirLinks.add(l)
-  return { dirLinks, behind, links }
+  return { dirLinks, links }
 }
 
 /** Before and after of each extra file a claimed lockfile names, by that lockfile. */
@@ -970,7 +970,7 @@ async function pathOwners(
   claimedOwned: Map<string, string>,
   perTask: boolean,
 ) {
-  const { base, changed, projects, rootDir, dirLinks, untracked, diffed, behind } = diff
+  const { base, changed, projects, rootDir, dirLinks, untracked, diffed } = diff
   const realDirs = new Map(
     await Promise.all(
       projects.map(async (p) => [p.dir, await realpath(p.dir).catch(() => p.dir)] as const),
@@ -982,11 +982,6 @@ async function pathOwners(
   // base key folded it, so it moved a key and stays an input.
   const tracked = new Set(diffed.paths)
   const untrackedSet = new Set(untracked.filter((rel) => !tracked.has(rel)))
-  // A link only its target moved counts with them in its project, never as a
-  // `workspaceFiles` path: `dist -> build` under the task's own `dist/**`
-  // keys its target string alone, so the build behind it re-selected the
-  // task on every run.
-  const behindSet = new Set(behind)
   const untrackedIn = new Map<string, Set<string>>()
   const whole = new Set<string>(claimedOwned.keys())
   // What moved a project whole for a reason other than a claim's answer.
@@ -1020,7 +1015,7 @@ async function pathOwners(
             const list = paths.get(name)
             if (list) list.push(rel)
             else paths.set(name, [rel])
-            if (untrackedSet.has(wsRel) || behindSet.has(wsRel)) {
+            if (untrackedSet.has(wsRel)) {
               const loose = untrackedIn.get(name)
               if (loose) loose.add(rel)
               else untrackedIn.set(name, new Set([rel]))

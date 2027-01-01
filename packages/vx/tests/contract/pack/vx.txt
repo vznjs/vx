@@ -27,6 +27,7 @@ src/cache/layer.ts
 src/cache/layered-cache.ts
 src/cache/linked-inputs.ts
 src/cache/lookup.ts
+src/cache/output-links.ts
 src/cache/plugin-cache.ts
 src/cache/policy.ts
 src/cache/prune.ts
@@ -147,18 +148,21 @@ src/orchestrator/graph-memo.ts
 src/orchestrator/graph-stage.ts
 src/orchestrator/held-servers.ts
 src/orchestrator/hit-restore.ts
+src/orchestrator/host-run.ts
+src/orchestrator/hosted-run.ts
 src/orchestrator/index.ts
 src/orchestrator/input-recheck.ts
 src/orchestrator/kept-notes.ts
 src/orchestrator/keyed-projects.ts
-src/orchestrator/laid-rows.ts
 src/orchestrator/late-servers.ts
+src/orchestrator/led-request.ts
 src/orchestrator/live-usage.ts
 src/orchestrator/local-executor.ts
 src/orchestrator/local-floor.ts
 src/orchestrator/local-shortcircuit.ts
 src/orchestrator/locked-digests.ts
 src/orchestrator/lockfile-claim.ts
+src/orchestrator/made-key.ts
 src/orchestrator/migration.ts
 src/orchestrator/miss-inputs.ts
 src/orchestrator/miss-outcome.ts
@@ -167,6 +171,7 @@ src/orchestrator/miss-save.ts
 src/orchestrator/options.ts
 src/orchestrator/output-host.ts
 src/orchestrator/output-log.ts
+src/orchestrator/outputs-held.ts
 src/orchestrator/persistent-task.ts
 src/orchestrator/persistent.ts
 src/orchestrator/placement.ts
@@ -178,6 +183,7 @@ src/orchestrator/prepare.ts
 src/orchestrator/projects.ts
 src/orchestrator/read-only.ts
 src/orchestrator/remote-prefetch.ts
+src/orchestrator/restore-or-miss.ts
 src/orchestrator/run-artifacts.ts
 src/orchestrator/run-context.ts
 src/orchestrator/run-failures.ts
@@ -191,6 +197,7 @@ src/orchestrator/run-stop.ts
 src/orchestrator/run.ts
 src/orchestrator/save-lane.ts
 src/orchestrator/settle-unswept.ts
+src/orchestrator/settled-elsewhere.ts
 src/orchestrator/shell-verdict.ts
 src/orchestrator/signals.ts
 src/orchestrator/stable-keys.ts
@@ -209,7 +216,6 @@ src/orchestrator/upfront-keys.ts
 src/orchestrator/upstream-inputs.ts
 src/orchestrator/upstream.ts
 src/orchestrator/watch-kept.ts
-src/orchestrator/worker-runtime.ts
 src/orchestrator/worktree-walls.ts
 src/report/events.ts
 src/report/forecast.ts
@@ -385,7 +391,6 @@ types/memo/share-bytes.d.ts
 types/memo/written.d.ts
 types/orchestrator/affected-tasks.d.ts
 types/orchestrator/attempt-outputs.d.ts
-types/orchestrator/attempt.d.ts
 types/orchestrator/cached-task.d.ts
 types/orchestrator/command-windows.d.ts
 types/orchestrator/deferred-outputs.d.ts
@@ -394,8 +399,11 @@ types/orchestrator/doctor.d.ts
 types/orchestrator/execute-task.d.ts
 types/orchestrator/fingerprint-watch.d.ts
 types/orchestrator/graph-stage.d.ts
+types/orchestrator/host-run.d.ts
+types/orchestrator/hosted-run.d.ts
 types/orchestrator/index.d.ts
 types/orchestrator/input-recheck.d.ts
+types/orchestrator/led-request.d.ts
 types/orchestrator/local-floor.d.ts
 types/orchestrator/lockfile-claim.d.ts
 types/orchestrator/migration.d.ts
@@ -414,6 +422,7 @@ types/orchestrator/run-live.d.ts
 types/orchestrator/run-lock.d.ts
 types/orchestrator/run-stop.d.ts
 types/orchestrator/run.d.ts
+types/orchestrator/settle-unswept.d.ts
 types/orchestrator/signals.d.ts
 types/orchestrator/stable-keys.d.ts
 types/orchestrator/task-artifacts.d.ts
@@ -425,7 +434,6 @@ types/orchestrator/telemetry.d.ts
 types/orchestrator/trailing-outputs.d.ts
 types/orchestrator/upstream-inputs.d.ts
 types/orchestrator/watch-kept.d.ts
-types/orchestrator/worker-runtime.d.ts
 types/report/events.d.ts
 types/report/forecast.d.ts
 types/report/framed-output.d.ts

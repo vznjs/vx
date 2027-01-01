@@ -201,51 +201,37 @@ describe.skipIf(!available)('a sandboxed task reads the outputs it depends on', 
     TIMEOUT,
   )
 
-  // `out -> real` under `out/**`: the walk met the link and bound nothing
-  // (a link is a leaf), and the link itself lay in the walled project, so
-  // the dependant met ENOENT at the outputs it depends on. Linux only:
-  // seatbelt still refuses the lookup through the link in the walled
-  // project (CI's Mac read NOOUT), which no mount can lay.
-  it.skipIf(process.platform !== 'linux')(
-    'outputs declared through a linked directory are readable',
-    async () => {
-      await mkdir(path.join(fixture.root, 'packages', 'tools', 'real'), { recursive: true })
-      await symlink('real', path.join(fixture.root, 'packages', 'tools', 'out'))
-      expect(await peek(`dependsOn: ['tools#node'],`)).toEqual(['OUT', 'NOSRC', 'ROOT'])
-    },
-    TIMEOUT,
-  )
-
-  // Bound file by file (a file beside them is no output), the link above
-  // them is laid on its own: SRT bound only `real/bin/tool.txt`.
-  it.skipIf(process.platform !== 'linux')(
-    'outputs bound one by one through a linked directory are readable',
-    async () => {
+  // Outputs are declared at the real folder; the link beside them is no
+  // output, so a read through it is refused and named. Linux only: a Mac
+  // tells of the refused lookup in other words.
+  it.skipIf(process.platform !== 'linux').each(['real/**', 'real/**/*.txt'])(
+    'a folder behind a link, declared as %s, is read at the folder and not through the link',
+    async (files) => {
       const tools = path.join(fixture.root, 'packages', 'tools')
       await mkdir(path.join(tools, 'real'), { recursive: true })
       await symlink('real', path.join(tools, 'out'))
       await addProject(fixture.root, 'tools', {
         files: { 'src/s.txt': 'SRC\n' },
         config: `export default { tasks: { node: {
-          exec: { command: 'mkdir -p out/bin && echo OUT > out/bin/tool.txt && echo N > out/bin/n.md' },
-          inputs: { files: ['src/**'] }, outputs: { files: ['out/**/*.txt'] }, cache: true,
+          exec: { command: 'mkdir -p real/bin && echo OUT > real/bin/tool.txt && echo N > real/bin/n.md' },
+          inputs: { files: ['src/**'] }, outputs: { files: [${JSON.stringify(files)}] }, cache: true,
         } } }`,
       })
-      const read = 'read t < ../tools/out/bin/tool.txt && echo "$t"'
+      const use = (dir: string) =>
+        `{ exec: { command: 'read t < ../tools/${dir}/bin/tool.txt && echo "$t"',
+          sandbox: { allow: { read: ['.'] } } }, dependsOn: ['tools#node'] }`
       await addProject(fixture.root, 'app', {
         files: { 'src/a.txt': 'A\n' },
-        config: `export default { tasks: { use: {
-          exec: { command: ${JSON.stringify(read)}, sandbox: { allow: { read: ['.'] } } },
-          dependsOn: ['tools#node'],
-        } } }`,
+        config: `export default { tasks: { folder: ${use('real')}, link: ${use('out')} } }`,
       })
       const r = await run({
         cwd: fixture.root,
-        tasks: ['node', 'use'],
+        tasks: ['folder', 'link'],
         log: collectingLogger(fixture),
       })
-      const said = fixture.log.flatMap((l) => l.split('\n')).map((l) => l.trim())
-      expect({ ok: r.ok, out: said.includes('OUT') }).toEqual({ ok: true, out: true })
+      expect(r.outcomes.find((o) => o.node.taskName === 'folder')?.status).toBe('success')
+      expect(r.outcomes.find((o) => o.node.taskName === 'link')?.status).toBe('failed')
+      expect(fixture.log.join('\n')).toContain('tools/out')
     },
     TIMEOUT,
   )
@@ -449,40 +435,6 @@ describe.skipIf(!available)('a link among a dependency’s outputs', () => {
       await run({ cwd: fixture.root, tasks: ['use'], log: collectingLogger(fixture) })
       const lines = fixture.log.flatMap((l) => l.split('\n')).map((l) => l.trim())
       expect(lines.filter((l) => /^(CSRC|NOC|DSRC|NOD)$/.test(l))).toEqual(['NOC', 'NOD'])
-    },
-    TIMEOUT,
-  )
-
-  it.skipIf(process.platform !== 'linux')(
-    'under a glob head linked to a folder of the project',
-    async () => {
-      await addProject(fixture.root, 'tools', {
-        config: `
-          export default {
-            tasks: {
-              gen: {
-                exec: { command: 'mkdir -p real && ln -sfn real out && echo REAL > real/libx.so.1.2 && ln -s libx.so.1.2 real/libx.so.1 && echo LOG > real/build.log' },
-                inputs: { files: [] },
-                outputs: { files: ['out/**', '!out/build.log'] },
-              },
-            },
-          }
-        `,
-      })
-      await addProject(fixture.root, 'app', {
-        config: `
-          export default {
-            tasks: {
-              use: {
-                exec: { command: 'cat ../tools/out/libx.so.1', sandbox: { allow: { read: ['.'] } } },
-                dependsOn: ['tools#gen'],
-              },
-            },
-          }
-        `,
-      })
-      const r = await run({ cwd: fixture.root, tasks: ['use'], log: collectingLogger(fixture) })
-      expect([r.ok, fixture.log.join('\n')]).toEqual([true, expect.stringContaining('REAL')])
     },
     TIMEOUT,
   )

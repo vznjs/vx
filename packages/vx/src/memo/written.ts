@@ -64,9 +64,6 @@ export interface FileLook {
   readonly ctimeMs: number
   /** `writtenMs` of the name itself. */
   readonly writtenMs: number
-  readonly link: boolean
-  /** Of a link: the later of its own times and those of the file behind it. */
-  behindMs?: number
 }
 
 /** Every look a run took, by file and folder: what it found, and how many commands had ended by then. */
@@ -108,26 +105,12 @@ export class FileLooks {
     let look: FileLook | undefined
     try {
       const st = lstatSync(file)
-      look = { ctimeMs: st.ctimeMs, writtenMs: writtenMs(file, st), link: st.isSymbolicLink() }
+      look = { ctimeMs: st.ctimeMs, writtenMs: writtenMs(file, st) }
     } catch {
       // Gone, or not reachable.
     }
     this.looked.files.set(file, { no: this.looked.ended, look })
     return look
-  }
-
-  /** `at`'s `writtenMs`, of a link what lies behind it too. */
-  writtenThrough(file: string): number | undefined {
-    const look = this.at(file)
-    if (look?.link !== true) return look?.writtenMs
-    if (look.behindMs !== undefined) return look.behindMs
-    look.behindMs = look.ctimeMs
-    try {
-      look.behindMs = Math.max(look.ctimeMs, writtenMs(file, statSync(file)))
-    } catch {
-      // It points nowhere: its own time stands.
-    }
-    return look.behindMs
   }
 
   /** `folderMovedMs` of the folder `file` lies in. */

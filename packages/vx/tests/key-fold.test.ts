@@ -112,3 +112,23 @@ describe('the key fold (item 691)', () => {
     ])
   })
 })
+
+// A file behind a link out of the workspace lies elsewhere on each machine:
+// folded in the order of its path, equal rows made unequal keys.
+it('folds a named file by its name, wherever it lies', async () => {
+  const keyAt = (shared: string) =>
+    foldKey(
+      {
+        ...input(),
+        inputFiles: [path.join(root, 'b.ts'), shared].sort(),
+        fileHashes: new Map([
+          [path.join(root, 'b.ts'), '1'],
+          [shared, '2'],
+        ]),
+        fileNames: new Map([[shared, 'lnk -> x']]),
+      },
+      () => Promise.reject(new Error('not read')),
+      (f) => relPosix(root, f),
+    )
+  expect(await keyAt('/a/x')).toBe(await keyAt('/zz/x'))
+})

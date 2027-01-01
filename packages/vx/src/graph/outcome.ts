@@ -181,6 +181,8 @@ export interface OutcomeCache {
   saved?: true
   /** On a cacheable task that ran: how many files its key read. */
   inputFiles?: number
+  /** The key its files lie under in the cache where it is not `hash`: a run's own copy, laid here. */
+  entry?: string
   /** The artifact's compressed size: on a hit the entry's, on a miss its save's (a sink listening). */
   artifactBytes?: number
   /** The raw bytes of its outputs: on a hit as restored, on a miss as saved. */
@@ -225,6 +227,9 @@ export interface OutcomeCache {
    */
   kept?: true
 }
+
+/** The key `o`'s files lie under in the cache. */
+export const laidUnder = (o: TaskOutcome): string | undefined => o.cache?.entry ?? o.hash
 
 /** A sandboxed task's denials (`exec.sandbox`): any one fails the task. */
 export interface OutcomeSandbox {
@@ -318,6 +323,11 @@ interface StartedOutcome extends OutcomeBase {
    * upstream's input key, not its output).
    */
   hash?: string
+  /**
+   * An uncached task that declares outputs: the digest of the files it left,
+   * over what its key folds. Dependents' keys fold it in place of `hash`.
+   */
+  made?: string
 }
 
 /** Why a failed outcome failed, beyond its exit. */
@@ -425,6 +435,7 @@ export interface SkippedOutcome extends OutcomeBase, None<FailureFacts>, BlockFa
   exitCode?: never
   /** Its key, when fail-fast stopped it after the key was derived and before its command began. */
   hash?: string
+  made?: never
   serverExit?: never
 }
 

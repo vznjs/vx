@@ -1,4 +1,4 @@
-import { lstatSync, type Stats } from 'node:fs'
+import type { Stats } from 'node:fs'
 import path from 'node:path'
 import type { ExecConfig, InputStability, TaskConfig } from '../config.js'
 import {
@@ -21,16 +21,13 @@ import {
   absentOr,
   addedInput,
   type AnyMove,
-  behindLink,
-  type Reached,
-  workspaceSpelling,
+  type LinkedInputs,
+  linkedInputs,
   changedCommittedOutputs,
   listInputsAhead,
   filesToken,
   foldHead,
   hashFileSeen,
-  linkedHasher,
-  type LinkedHasher,
   hashFilesOf,
   type InputListing,
   type CacheKeyInput,
@@ -59,11 +56,9 @@ import {
   memoParts,
   outputMatcher,
   printable,
-  realPath,
   relPosix,
   secretMask,
   span,
-  onNetworkFs,
   taskEnvSource,
   UserError,
   xxh3hex,
@@ -75,7 +70,7 @@ import { taskTimeoutMs, timeoutOwner } from './task-process.js'
 import type { DependencyClosure } from './dependency-closure.js'
 import type { TrailingOutputs } from './trailing-outputs.js'
 import { writtenInputs } from './unkeyed-outputs.js'
-import { closureOf, expandGroupUpstream, filterUpstreamHashes } from './upstream.js'
+import { closureOf, expandGroupUpstream, filterUpstreamHashes, foldedKey } from './upstream.js'
 
 /**
  * Per-run memos for what does not change across tasks:
@@ -503,10 +498,19 @@ export function isKeyless(task: TaskConfig): boolean {
  */
 let keylessSalt: string | undefined
 
+/** The salt, for a machine that runs this run's tasks (`LedRequest.salt`). */
+export function runSalt(): string {
+  return (keylessSalt ??= crypto.randomUUID())
+}
+
+/** Takes the salt of the run this one is led from. */
+export function setRunSalt(salt: string): void {
+  keylessSalt = salt
+}
+
 /** A keyless task's key: this run's alone, so every key folding it misses. */
 function keylessHash(taskId: string): string {
-  keylessSalt ??= crypto.randomUUID()
-  return xxh3hex(`keyless\0${keylessSalt}\0${taskId}`)
+  return xxh3hex(`keyless\0${runSalt()}\0${taskId}`)
 }
 
 /**
@@ -524,16 +528,6 @@ export interface InputFact {
    * not a write since, though the command's start shares its coarse tick.
    */
   ctimeMs?: number
-  /**
-   * For a link, the content behind it (`behindLink`), which the key folds
-   * after the link's own target string. An edit there leaves the link
-   * untouched, so the re-check compares this rather than the link's ctime.
-   */
-  behind?: string
-  /** For a link, the task whose input it is: what `behindLink` bounds it by. */
-  task?: string
-  /** For a link, the ctime of each path `behindLink` read, as the describe saw it. */
-  behindCtimes?: ReadonlyMap<string, number>
 }
 
 /**
@@ -559,7 +553,7 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
   head: () => bigint
 }> {
   const hashedAt = args.gitFilesCache === undefined ? Date.now() : momentNow()
-  const { input: now, listings, starts } = await resolveKeyInput(args)
+  const { input: now, listings, linked, starts } = await resolveKeyInput(args)
   const last = await keyOfLast(args, now, starts)
   // Its rows are captured already.
   const input = last === undefined ? now : withoutRows(last.input)
@@ -574,38 +568,14 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
       (f) => known(f) ?? hashFileSeen(args.cache.memo, f, (c) => ctimes.set(f, c)).catch(absentOr),
     ),
   )
-  // Learned BEFORE the key folds it: an edit in between then reads as a
-  // move at the re-check (a withheld save), never as content the key
-  // did not fold matching it (a stale entry).
-  const linkedDigests = new Map<string, string>()
-  const hasher = linkedHasher(args.cache.memo)
-  const hashFile: LinkedHasher = async (f, seen) => {
-    const digest = await hasher(f, seen)
-    linkedDigests.set(f, digest)
-    return digest
-  }
-  const behind = new Map<string, string>()
-  const behindCtimes = new Map<string, Map<string, number>>()
-  await Promise.all(
-    sorted.map(async (f, i) => {
-      if (!digests[i]!.startsWith('120000:')) return
-      const reached: Reached = new Map()
-      behind.set(f, await behindLink(f, hashFile, args.node.id, reached))
-      behindCtimes.set(f, new Map([...reached].map(([p, st]) => [p, st.ctimeMs])))
-    }),
-  )
   // The key folds these same digests: asked again, each file was a second
   // lstat and memo lookup per miss (8,002 cold tasks: 160,000 of each), and
   // the key could fold bytes the facts the re-check compares never saw.
-  // Likewise what lies behind each link.
   const hash = await args.cache.key({
     ...input,
     fileHashes: new Map(sorted.map((f, i) => [f, digests[i]!])),
-    ...(behind.size > 0 ? { linked: behind } : {}),
   })
   // A file gone since the enumeration is no input: the task will not read it.
-  // Link targets are real paths, and the workspace may be reached through a link.
-  const realRoot = behindCtimes.size === 0 ? '' : realPath(input.workspaceRoot)
   const lies = new Map<string, string>()
   for (const f of held?.keys() ?? []) lies.set(f, await args.cache.memo.hashFile(f).catch(absentOr))
   const overLast =
@@ -615,14 +585,7 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
   const files: InputFile[] = sorted.flatMap((f, i) => {
     const digest = lies.get(f) ?? digests[i]!
     if (digest === ABSENT_INPUT) return []
-    const file = { path: relPosix(input.workspaceRoot, f), digest }
-    const reached = behindCtimes.get(f)
-    if (reached === undefined || reached.size === 0) return [file]
-    const through = [...reached.keys()].map((p) => {
-      const digest = linkedDigests.get(p)
-      return { path: relPosix(realRoot, p), ...(digest === undefined ? {} : { digest }) }
-    })
-    return [{ ...file, behind: through }]
+    return [{ path: relPosix(input.workspaceRoot, f), digest }]
   })
   const indexedAt = args.gitFilesCache?.enumeratedAtMs ?? 0
   const facts: InputFact[] = sorted.map((f, i) => {
@@ -633,12 +596,6 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
     }
     const ctimeMs = ctimes.get(f)
     if (ctimeMs !== undefined) fact.ctimeMs = ctimeMs
-    const linked = behind.get(f)
-    if (linked !== undefined) {
-      fact.behind = linked
-      fact.task = args.node.id
-      fact.behindCtimes = behindCtimes.get(f)!
-    }
     return fact
   })
   // Output lists from the local index, one SELECT for every upstream entry. A
@@ -731,7 +688,7 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
         skip,
         anyMove,
         hashedAt,
-      ),
+      ) ?? linked?.added(hashedAt, anyMove),
     inputs: {
       files,
       env: input.envValues.map(([name, value]) => ({ name, value })),
@@ -762,8 +719,7 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
  * content when it answers true: the task's own identical rewrite (tsdown's
  * package.json), unless another writer ran until then (command-windows.ts), and
  * so is one an SMB share may have dated by itself (`maySettle`), where `alone`
- * says no other command may have written it. A
- * link's target (`InputFact.behind`) is followed again.
+ * says no other command may have written it.
  */
 export async function movedInput(
   facts: readonly InputFact[],
@@ -799,55 +755,16 @@ export async function movedInput(
       continue
     }
     // By `movedMs`: a name explains it, and so would bytes written with their date kept.
-    if (movedMs >= f.since - racyWindowMs(movedMs, FILE_HASH_RACY_MS)) suspects.push(f)
+    // A file server's clock may lag this one: there its moved ctime alone tells.
+    if (
+      movedMs >= f.since - racyWindowMs(movedMs, FILE_HASH_RACY_MS) ||
+      (f.ctimeMs !== undefined && f.ctimeMs !== movedMs)
+    )
+      suspects.push(f)
   }
   for (const f of suspects) {
     const now = await cache.memo.hashFile(f.path).catch(() => undefined)
     if (now !== f.digest) return f.path
-  }
-  // What a link points to changes without touching the link: each is
-  // followed again (links are rare, so a task without one pays nothing).
-  // A file behind it written during the command moved too, whatever it
-  // holds now: edited and put back, its digest matched and the entry saved
-  // the other content's output.
-  const hashFile = linkedHasher(cache.memo)
-  // A network file system stamps on its server's clock, not the one
-  // `commandFrom` is read on: there the digest alone judges. Local mounts
-  // share the kernel's.
-  for (const f of facts) {
-    if (f.behind === undefined) continue
-    const reached: Reached | undefined = commandFrom === undefined ? undefined : new Map()
-    if ((await behindLink(f.path, hashFile, f.task, reached)) !== f.behind) return f.path
-    if (reached === undefined || reached.size === 0) continue
-    let linkDev: number
-    try {
-      linkDev = lstatSync(f.path).dev
-    } catch {
-      return f.path
-    }
-    for (const [abs, st] of reached) {
-      const under = looks.folderMovedMs(abs)
-      if (under > commandFrom! && byBytes?.(abs, under) !== true) return f.path
-      if (
-        !writtenDuring(st.ctimeMs, commandFrom!, f.behindCtimes?.get(abs)) ||
-        networkDev(abs, st.dev, linkDev)
-      )
-        continue
-      // Outside the workspace no check for another writer can place a
-      // write: only a fine stamp before the start, or at it and seen so by
-      // the describe, is judged by bytes (which matched), and only where
-      // `byBytes` would judge one so.
-      const spelled = workspaceSpelling(f.path, abs)
-      const seen = f.behindCtimes?.get(abs)
-      const byStamp =
-        spelled !== undefined
-          ? byBytes?.(spelled, st.ctimeMs) !== true
-          : byBytes === undefined ||
-            stampGrainMs(st.ctimeMs) > 0 ||
-            st.ctimeMs > commandFrom! ||
-            (st.ctimeMs === commandFrom! && seen !== st.ctimeMs)
-      if (byStamp) return f.path
-    }
   }
   return undefined
 }
@@ -879,23 +796,6 @@ export async function movedWith(
   return out
 }
 
-const networkDevs = new Map<number, boolean>()
-
-/**
- * Whether `abs`, on device `dev`, lies on a network file system: asked once
- * a device. Where no magic tells (macOS), any device but the link's own.
- */
-function networkDev(abs: string, dev: number, linkDev: number): boolean {
-  if (process.platform !== 'linux') return dev !== linkDev
-  let known = networkDevs.get(dev)
-  if (known === undefined) {
-    // Its folder: a link's own statfs answers for its target's file system.
-    known = onNetworkFs(path.dirname(abs))
-    networkDevs.set(dev, known)
-  }
-  return known
-}
-
 /**
  * Whether a ctime may stand for a write during the command. A whole-second
  * stamp may stand for any write in its second (two for an even one, FAT's
@@ -904,14 +804,14 @@ function networkDev(abs: string, dev: number, linkDev: number): boolean {
  * ended before the command: that file system stamps the command's start a
  * whole second too, and an edit a second before a run was withheld as moved
  * (ext2, 2026-12-04). `seenMs`, the ctime the describe saw, makes a stamp
- * equal to the start an upstream's write.
+ * equal to the start an upstream's write; a fine one still equal to it is no
+ * write since, whatever a file server's clock says.
  */
 function writtenDuring(ctimeMs: number, commandFrom: number, seenMs?: number): boolean {
   const grainMs = stampGrainMs(ctimeMs)
-  return (
-    ctimeMs > commandFrom ||
-    (grainMs > 0 ? ctimeMs > commandFrom - grainMs : ctimeMs === commandFrom && seenMs !== ctimeMs)
-  )
+  return grainMs > 0
+    ? ctimeMs > commandFrom - grainMs
+    : ctimeMs >= commandFrom && seenMs !== ctimeMs
 }
 
 /**
@@ -993,19 +893,20 @@ export async function inputListingOf(
     ...inputsArgs(args),
     inputs: { files, ...(workspaceFiles !== undefined ? { workspaceFiles } : {}) },
   })
+  const { files: all, linked } = throughLinks(args, resolved.files)
   let keyFiles: ReadonlySet<string> | undefined
   return {
-    files: resolved.files,
+    files: all,
     added: (quick, skip, anyMove) =>
       addedInput(
         resolved.listings,
-        (keyFiles ??= new Set(resolved.files)),
+        (keyFiles ??= new Set(all)),
         listedAt,
         quick,
         skip,
         anyMove,
         keyedAtMs,
-      ),
+      ) ?? linked?.added(listedAt, anyMove),
     listings: resolved.listings,
   }
 }
@@ -1146,6 +1047,7 @@ async function resolveKeyInput(
 ): Promise<{
   input: CacheKeyInput
   listings: InputListing[]
+  linked?: LinkedInputs | undefined
   starts?: readonly Start[]
 }> {
   const cfg = args.node.config
@@ -1209,6 +1111,13 @@ async function resolveKeyInput(
   }
   // A link git holds as it lies was there as the run began (`lateKeys`).
   if (!skipFiles) await args.trailing?.settleIfLink(() => files.filter((f) => !fileHashes?.has(f)))
+  const through = skipFiles ? undefined : throughLinks(args, files)
+  const linked = through?.linked
+  if (linked !== undefined) {
+    files = through!.files
+    const all = args.gitFilesCache?.oidsFor(args.workspaceRoot)
+    if (all !== undefined) fileHashes = fileHashes === undefined ? all : layered(all, fileHashes)
+  }
   const taskConfigHash = hashTaskConfig(cfg, args.hashCache)
 
   // Args after `--` reach a requested command; the default build (a keyed
@@ -1229,6 +1138,7 @@ async function resolveKeyInput(
     upstreamIds,
     forwardArgs: effectiveForwardArgs,
     ...(fileHashes !== undefined ? { fileHashes } : {}),
+    ...(linked !== undefined && linked.names.size > 0 ? { fileNames: linked.names } : {}),
     ...(args.node.keyParts !== undefined ? { pluginParts: args.node.keyParts } : {}),
     // One only a server beside it asks for is where it runs, and unkeyed as on one machine.
     ...(args.node.platform !== undefined && args.node.config.exec?.platforms !== undefined
@@ -1236,8 +1146,27 @@ async function resolveKeyInput(
       : {}),
     ...(args.captureInto !== undefined ? { captureInto: args.captureInto } : {}),
   }
-  return { input, listings: resolved.listings, ...(starts !== undefined ? { starts } : {}) }
+  return { input, listings: resolved.listings, linked, ...(starts !== undefined ? { starts } : {}) }
 }
+
+/** `files` with what its links lead to: each real file is an input like any from here on. */
+function throughLinks(
+  args: ComputeHashArgs,
+  files: string[],
+): { files: string[]; linked?: LinkedInputs } {
+  const run = args.gitFilesCache
+  const own = run?.oidsFor(args.node.projectDir)
+  const all = run?.oidsFor(args.workspaceRoot)
+  const links = files.filter((f) => {
+    const oid = own?.get(f) ?? all?.get(f)
+    return oid !== undefined ? oid.startsWith('120000:') : run?.isPlain(f) !== true && isLink(f)
+  })
+  if (links.length === 0) return { files }
+  const linked = linkedInputs(links, args.workspaceRoot, args.node.id)
+  return { files: [...new Set([...files, ...linked.files])].sort(), linked }
+}
+
+const isLink = (f: string): boolean => lstatOrAbsent(f)?.isSymbolicLink() === true
 
 const withoutRows = ({ captureInto: _rows, ...bare }: CacheKeyInput): CacheKeyInput => bare
 
@@ -1516,7 +1445,7 @@ export interface UpfrontGroupKey {
  */
 export function computeGroupHash(node: TaskNode, upstream: TaskOutcome[]): string {
   const ids = upstream
-    .map((u) => `${idOfTask(u.node)}:${u.hash ?? ''}`)
+    .map((u) => `${idOfTask(u.node)}:${foldedKey(u) ?? ''}`)
     .sort()
     .join('|')
   return xxh3hex(`group|${hashTaskConfig(node.config)}|${ids}`)
@@ -1538,10 +1467,11 @@ function groupRows(
   const nested: TaskOutcome[] = []
   for (const g of groups)
     for (const m of g.groupUpstream!) {
-      if (seen.has(m.node) || m.hash === undefined) continue
+      const hash = foldedKey(m)
+      if (seen.has(m.node) || hash === undefined) continue
       seen.add(m.node)
       const name = `${idOfTask(g.node)}${GROUP_VIA}${idOfTask(m.node)}`
-      rows.push({ kind: 'upstream', name, hash: m.hash })
+      rows.push({ kind: 'upstream', name, hash })
       nested.push(m)
     }
   if (sink === undefined) return rows
@@ -1560,3 +1490,12 @@ function groupRows(
   return rows
 }
 const groupRowsTaken = new WeakMap<KeyRowsSink, Set<string>>()
+
+/** What each probe of a task's `inputs` printed, by its key row. */
+export function probeAnswers(
+  inputs: Pick<TaskInputs, 'runtime' | 'workspaceRuntime'>,
+): (row: { readonly kind: string; readonly name: string }) => string | undefined {
+  const of = { runtime: inputs.runtime, 'ws-runtime': inputs.workspaceRuntime }
+  return ({ kind, name }) =>
+    of[kind as keyof typeof of]?.find(({ command }) => command === name)?.output
+}

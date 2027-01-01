@@ -4,7 +4,8 @@
 //
 // `.unsafe`: the docs, the Dockerfiles and the workflows live outside this
 // project, which a sandboxed task may not read (the cross-project law).
-import { existsSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'bun:test'
 import config from '../vx.config.ts'
@@ -111,7 +112,9 @@ describe('release.docker', () => {
       const cmd = JSON.parse(health!) as string[]
       expect(cmd[0]).toBe('bun')
       const dir = path.join(ROOT, path.dirname(image.dockerfile))
-      const db = path.join(dir, '.healthcheck-test.sqlite')
+      // Outside the package: a file that comes and goes in it fails each task that reads it.
+      const data = mkdtempSync(path.join(tmpdir(), 'vx-healthcheck-'))
+      const db = path.join(data, 'db.sqlite')
       const server = Bun.spawn(
         [
           'bun',
@@ -154,7 +157,7 @@ describe('release.docker', () => {
         expect([image.name, check(port)]).toEqual([image.name, 1])
       } finally {
         server.kill('SIGKILL')
-        for (const f of [db, `${db}-wal`, `${db}-shm`]) rmSync(f, { force: true })
+        rmSync(data, { recursive: true, force: true })
       }
     }
   }, 60_000)

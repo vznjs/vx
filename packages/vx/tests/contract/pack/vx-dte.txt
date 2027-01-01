@@ -5,7 +5,6 @@ package.json
 src/container.ts
 src/cpu-account.ts
 src/declared.ts
-src/disk-clock.ts
 src/docker.ts
 src/forecast.ts
 src/github.ts
@@ -17,7 +16,6 @@ src/measures.ts
 src/messages.ts
 src/noise.ts
 src/orchestrator.ts
-src/outputs.ts
 src/plan/advise.ts
 src/plan/engine.ts
 src/plan/index.ts

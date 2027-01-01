@@ -2,7 +2,7 @@
 // key does not name. And what it still saves: anything else it changed.
 
 import { expect, it } from 'bun:test'
-import { readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { CORE_BIN } from './local-e2e-fixture.js'
 import { CACHED, commit, dte, replayed, root, sh, task, workspace } from './worker-fixture.js'
@@ -29,60 +29,49 @@ it(
   60_000,
 )
 
-it('saves no result of a test whose dev server’s source another task changed', async () => {
-  await workspace({
-    'web/src/page': 'committed\n',
-    'web/vx.config.mjs': `export default { name: 'web', tasks: {
+it(
+  'saves no result of a test whose dev server’s source another task changed',
+  warned(async () => {
+    await workspace({
+      'web/src/page': 'committed\n',
+      'web/vx.config.mjs': `export default { name: 'web', tasks: {
       dev: { exec: { command: 'echo ready; sleep 60', persistent: { readyWhen: 'ready' } }, inputs: { files: ['src/**'] } },
       format: ${task('sleep 0.5; echo changed > src/page')} } }`,
-    'app/src/a': 'a',
-    'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
-      'sleep 2; mkdir -p dist && cat ../web/src/page > dist/o',
-      `dependsOn: ['web#dev'], ${CACHED}`,
-    )} } }`,
-  })
-  expect(await replayed(['web#format', 'app#build'])).toBe('committed\n')
-}, 60_000)
+      'app/src/a': 'a',
+      'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
+        'sleep 2; mkdir -p dist && cat ../web/src/page > dist/o',
+        `dependsOn: ['web#dev'], ${CACHED}`,
+      )} } }`,
+    })
+    expect(await replayed(['web#format', 'app#build'])).toBe('committed\n')
+  }),
+  60_000,
+)
 
-it('saves no result that read a dependency’s file changed for a moment, or one added', async () => {
-  await workspace({
-    'lib/src/version': 'committed\n',
-    'lib/vx.config.mjs': `export default { name: 'lib', tasks: {
+it(
+  'saves no result that read a dependency’s file changed for a moment, or one added',
+  warned(async () => {
+    await workspace({
+      'lib/src/version': 'committed\n',
+      'lib/vx.config.mjs': `export default { name: 'lib', tasks: {
       build: ${task('true', "inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true")},
       pack: ${task('sleep 0.5; echo released > src/version; sleep 2; echo committed > src/version')},
       add: ${task('sleep 0.5; echo new > src/new')} } }`,
-    'app/src/a': 'a',
-    'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
-      'sleep 1.5; mkdir -p dist && cat ../lib/src/* > dist/o; sleep 2',
-      `dependsOn: ['lib#build'], ${CACHED}`,
-    )} } }`,
-  })
-  expect(await replayed(['lib#pack', 'app#build'])).toBe('committed\n')
-  await writeFile(path.join(root, 'app/src/a'), 'b')
-  await commit()
-  await dte('lib#add', 'app#build')
-  await sh(['git', 'clean', '-fdXq', 'app', 'lib'])
-  await sh([CORE_BIN, 'run', 'app#build'])
-  expect(await read('app/dist/o')).toBe('committed\n')
-}, 90_000)
-
-it(
-  'saves no result built from an output two dependencies down another task changed',
-  warned(async () => {
-    await workspace({
-      'lib/src/a': 'a',
-      'lib/vx.config.mjs': `export default { name: 'lib', tasks: { build: ${task('mkdir -p dist && echo built > dist/n', CACHED)}, tweak: ${task('sleep 0.5; echo changed > dist/n', "dependsOn: ['build']")} } }`,
-      'mid/src/a': 'a',
-      'mid/vx.config.mjs': `export default { name: 'mid', tasks: { build: ${task('mkdir -p dist && echo mid > dist/n', `dependsOn: ['lib#build'], ${CACHED}`)} } }`,
       'app/src/a': 'a',
       'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
-        'sleep 2; mkdir -p dist && cat ../lib/dist/n > dist/o',
-        `dependsOn: ['mid#build'], ${CACHED}`,
+        'sleep 1.5; mkdir -p dist && cat ../lib/src/* > dist/o; sleep 2',
+        `dependsOn: ['lib#build'], ${CACHED}`,
       )} } }`,
     })
-    expect(await replayed(['lib#tweak', 'app#build'])).toBe('built\n')
+    expect(await replayed(['lib#pack', 'app#build'])).toBe('committed\n')
+    await writeFile(path.join(root, 'app/src/a'), 'b')
+    await commit()
+    await dte('lib#add', 'app#build')
+    await sh(['git', 'clean', '-fdXq', 'app', 'lib'])
+    await sh([CORE_BIN, 'run', 'app#build'])
+    expect(await read('app/dist/o')).toBe('committed\n')
   }),
-  60_000,
+  90_000,
 )
 
 for (const [as, inputs, kept] of [
@@ -135,11 +124,11 @@ it('builds again behind a generator that rewrote a committed file on its worker'
   expect(await read('app/dist/o')).toBe('one\n')
   await writeFile(path.join(root, 'app/schema'), 'two\n')
   await commit()
-  const said = await dte('app#pack')
+  await dte('app#pack')
   expect(await read('app/dist/o')).toBe('two\n')
-  // Its key folds the build's, which names the old file.
   expect(await read('app/out/o')).toBe('two\n')
-  expect(said).toContain('`app/src/gen` changed after its key was taken')
+  // Saved under the key their worker took, which the next run takes too.
+  expect(Bun.stripANSI(await dte('app#pack'))).toMatch(/local 1✓ 1∅ 1↓/)
 }, 60_000)
 
 it('takes from the cache behind two generators that ran side by side on one worker', async () => {
@@ -179,18 +168,19 @@ it('saves a build whose workers leave out the committed file this checkout does'
   expect(await read('app/dist/at')).toBe(built)
 }, 60_000)
 
-it('saves no build of a committed file that is on its worker and left out here', async () => {
+it('saves a build of a committed file that is on its worker and left out here under its worker’s key', async () => {
   await workspace({ 'app/src/a': 'a\n', 'app/big/s': 's\n', 'app/vx.config.mjs': BIG })
   // As a sparse checkout does, for this one alone.
   await sh(['git', 'update-index', '--skip-worktree', 'app/big/s'])
   await rm(path.join(root, 'app/big'), { recursive: true })
-  expect(await dte('app#build')).toContain(
-    '`app/big/s` is in the checkout where it ran, but not in this one',
-  )
+  await dte('app#build')
   expect(await read('app/dist/o')).toBe('a\ns\n')
   const built = await read('app/dist/at')
   await dte('app#build')
-  expect(await read('app/dist/at')).not.toBe(built)
+  expect(await read('app/dist/at')).toBe(built)
+  await mkdir(path.join(root, 'app/big'))
+  await sh([CORE_BIN, 'run', 'app#build'])
+  expect(await read('app/dist/o')).toBe('a\n')
 }, 60_000)
 
 it(
@@ -213,36 +203,28 @@ it(
 )
 
 // The first task to end was told as the one that changed the other's new file, so no key that reads it was saved.
-it.each(['build', 'dist'])(
-  'takes an app from the cache above two uncached tasks that fill one %s folder side by side',
-  async (as) => {
-    const gen = (n: number): string =>
-      task(
-        `sleep 0.${n * 3} && mkdir -p build/p${n} && cat schema > build/p${n}/v`,
-        `outputs: { files: ['${as}/p${n}/**'] }`,
-      )
-    await workspace({
-      '.gitignore': 'app/dist\n.vx/cache\n',
-      'lib/schema': 'one\n',
-      'lib/vx.config.mjs': `export default { name: 'lib', tasks: { one: ${gen(1)}, two: ${gen(2)} } }`,
-      'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
-        'mkdir -p dist && cat ../lib/build/p1/v > dist/o',
-        `dependsOn: ['lib#one', 'lib#two'], inputs: { files: [], workspaceFiles: ['lib/build/p1/**'], tasks: [] }, outputs: { files: ['dist/**'] }, cache: true`,
-      )} } }`,
-    })
-    // Outputs declared through a link lie where it leads.
-    await symlink('build', path.join(root, 'lib/dist'))
-    await commit()
-    await dte('app#build')
-    await sh(['git', 'clean', '-fdxq', '-e', '.vx/cache'])
-    expect(await dte('app#build')).toContain('restored-local')
-  },
-  60_000,
-)
+it('takes an app from the cache above two uncached tasks that fill one folder side by side', async () => {
+  const gen = (n: number): string =>
+    task(
+      `sleep 0.${n * 3} && mkdir -p build/p${n} && cat schema > build/p${n}/v`,
+      `outputs: { files: ['build/p${n}/**'] }`,
+    )
+  await workspace({
+    '.gitignore': 'app/dist\n.vx/cache\n',
+    'lib/schema': 'one\n',
+    'lib/vx.config.mjs': `export default { name: 'lib', tasks: { one: ${gen(1)}, two: ${gen(2)} } }`,
+    'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
+      'mkdir -p dist && cat ../lib/build/p1/v > dist/o',
+      `dependsOn: ['lib#one', 'lib#two'], inputs: { files: [], workspaceFiles: ['lib/build/p1/**'], tasks: [] }, outputs: { files: ['dist/**'] }, cache: true`,
+    )} } }`,
+  })
+  await dte('app#build')
+  await sh(['git', 'clean', '-fdxq', '-e', '.vx/cache'])
+  expect(await dte('app#build')).toContain('restored-local')
+}, 60_000)
 
-// Each reads the repository's whole index: a third, for the projects its key
-// names, asked what the listing of its own had just walked past.
-it('lists the untracked files of a checkout twice for a task, once before it and once after', async () => {
+// Each walks the repository: one on this machine, one on the worker, for all its tasks.
+it('lists the files of a checkout once for all the tasks of a worker', async () => {
   const config = (name: string, extra: string): string =>
     `export default { name: '${name}', tasks: { build: ${task('sleep 0.5; mkdir -p dist && cat src/a > dist/o', `${extra} ${CACHED}`)} } }`
   const names = ['p1', 'p2', 'p3']
@@ -264,6 +246,6 @@ it('lists the untracked files of a checkout twice for a task, once before it and
   })
   const asked = (await read('.vx/cache/git.log'))
     .split('\n')
-    .filter((l) => l.includes('built-in: git ls-files --others --exclude-standard -z --'))
-  expect(asked.length).toBe(8)
+    .filter((l) => /git (status|ls-files --others)/.test(l))
+  expect(asked.length).toBe(2)
 }, 60_000)

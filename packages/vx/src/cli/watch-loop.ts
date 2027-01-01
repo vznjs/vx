@@ -1129,7 +1129,9 @@ class WatchLoop {
   }
 
   private arm(dir: string, recursive: boolean, onEvent: (filename: string) => void): WatchHandle {
-    return this.pool.arm(dir, recursive, onEvent)
+    // A folder outside the workspace is not vx's to write a probe in.
+    const inside = ((realDir(dir) ?? dir) + path.sep).startsWith(this.realRoot + path.sep)
+    return this.pool.arm(dir, recursive, onEvent, inside)
   }
 
   // The stream names a file by its real place under the root, so a project
@@ -1500,7 +1502,7 @@ class WatchLoop {
     )
   }
 
-  /** The targets of the links in the folder `real`, and in theirs: the key follows each (`behindLink`). */
+  /** The targets of the links in the folder `real`, and in theirs: the key follows each (`linkedInputs`). */
   private targetsBehind(
     real: string,
     found: Map<string, boolean>,

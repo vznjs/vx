@@ -22,6 +22,7 @@ import {
 } from '../util/index.js'
 import type { OutputGuard } from './attempt-outputs.js'
 import type { ExecuteArgs } from './execute-task.js'
+import { stopOf } from './task-process.js'
 import { isLocalExecutor } from './local-executor.js'
 import type { MissInputs } from './miss-inputs.js'
 import { encodeOutputLog, failedOutputHead, failedOutputTail } from './output-log.js'
@@ -289,16 +290,16 @@ export class AttemptSignal {
         // Under `--fail-fast` the stop folds fail-fast in: its trip is not a stop.
         this.unbegunBy ??= args.run.failFast?.aborted === true ? 'failFast' : 'stop'
       }
-      stop.abort(args.run.stopSignal?.reason)
+      stop.abort(stopOf(args)?.reason)
     }
     this.unlisten?.()
     this.unlisten = undefined
     this.unbegun = false
     this.unbegunBy = undefined
     this.withdrawUnbegun = undefined
-    if (args.run.stopSignal?.aborted === true) abort()
-    else if (args.run.stopSignal !== undefined) {
-      const run = args.run.stopSignal
+    const run = stopOf(args)
+    if (run?.aborted === true) abort()
+    else if (run !== undefined) {
       run.addEventListener('abort', abort, { once: true })
       this.unlisten = () => run.removeEventListener('abort', abort)
     }

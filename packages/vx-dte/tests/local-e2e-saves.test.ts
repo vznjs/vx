@@ -5,7 +5,6 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
-import { shared } from '../src/worker.js'
 import { CORE_BIN, CORE_INDEX, DTE, LOCAL, root, setup, teardown, vx } from './local-e2e-fixture.ts'
 
 beforeEach(setup)
@@ -245,33 +244,10 @@ it('fails a task whose outputs link out of its project, not its worker', async (
   const out = r.stdout.toString()
   expect(r.exitCode).toBe(1)
   // Its worker's result, not a fault: the line names the worker that ran it.
-  expect(out).toMatch(/└─ b#away · linux.small#\d ── \(\d+ms\) failed \(exit 1\)/)
-  expect(out).toContain('leaves the project')
+  expect(out).toMatch(/└─ b#away · linux.small#\d ── \(\d+ms\) failed \(cache save failed\)/)
+  // Once, though its worker keeps what a failed task left too.
+  expect(out.split('is a symbolic link to /: vx never clears, saves or restores')).toHaveLength(2)
   expect(await readFile(path.join(root, 'a/out/a.txt'), 'utf8')).toBe('made\n')
-}, 60_000)
-
-// Through `dist -> build`, the clear before the task took the committed
-// `build/logo.txt` (git's name) for an earlier task's and deleted it here,
-// and the worker saved it under its key: a later hit put the old logo back
-// over a newer commit. Core keeps the file and saves no such entry.
-it('keeps a committed file behind a linked output dir and saves no entry holding it', async () => {
-  const logo = path.join(root, 'ln/build/logo.txt')
-  const run = async (src: string, id: string) => {
-    await writeFile(path.join(root, 'ln/src.txt'), src)
-    const r = vx(['run', 'ln#b'], id)
-    expect([id, r.exitCode, r.stdout.toString().includes('linux.small#')]).toEqual([id, 0, true])
-  }
-  await run('a\n', 'link-1')
-  expect(await readFile(logo, 'utf8')).toBe('v1\n')
-  await writeFile(logo, 'v2\n')
-  Bun.spawnSync(
-    ['git', '-c', 'user.email=t@vx.local', '-c', 'user.name=t', 'commit', '-qam', 'logo v2'],
-    { cwd: root },
-  )
-  await run('b\n', 'link-2')
-  await run('a\n', 'link-3')
-  expect(await readFile(logo, 'utf8')).toBe('v2\n')
-  expect(await readFile(path.join(root, 'ln/build/a.js'), 'utf8')).toBe('a\n')
 }, 60_000)
 
 it('leaves a tracked file under a task’s outputs in place on its worker', async () => {
@@ -389,27 +365,6 @@ export default { plugins: [
   }
 }, 90_000)
 
-// Each reads the whole index, whatever the project's size: four a task cost
-// 68 ms in a repository of 100,000 files.
-it('asks git for the checkout’s edits once for all tasks that wait on the answer', async () => {
-  let asks = 0
-  const over: ((n: number) => void)[] = []
-  const ask = shared(() => {
-    asks++
-    return new Promise<number>((r) => over.push(r))
-  })
-  const first = ask()
-  // Begun before they asked, the first may have missed their files.
-  const waiting = [ask(), ask(), ask()]
-  expect(asks).toBe(1)
-  over[0]!(1)
-  expect(await first).toBe(1)
-  await Bun.sleep(0)
-  expect(asks).toBe(2)
-  over[1]!(2)
-  expect(await Promise.all(waiting)).toEqual([2, 2, 2])
-})
-
 // A generator that declares nothing changed a committed file on the worker,
 // and the formatter over it wrote it again: what the generator changed was
 // held against all above the formatter, which ran again on every run.
@@ -452,7 +407,8 @@ it('hits above a formatter that wrote an uncached generator’s committed file a
   expect(await built()).toEqual(['fmt 1\n', 'fmt 1\n'])
   const again = run()
   expect(again).not.toContain('changed where it ran')
-  expect(again).toContain('local 3✓')
+  // The formatter's entry is laid again over what the generator wrote, as in a run of one machine.
+  expect(again).toMatch(/local 2✓ 1∅ 1↓/)
   // CONTROL: what the generator makes of other sources is read, not hit over.
   await writeFile(path.join(root, 'g/schema'), '2\n')
   commit()

@@ -345,47 +345,23 @@ it('a run selects an edit behind a git-ignored link its inputs name', async () =
   ])
 })
 
-// `dist -> build`, `build` git-ignored, under the task's own `dist/**`: the
-// key reads the link's target string alone, but `--affected` counted the
-// build behind it as a change, so it picked the task on every run.
-it("a build behind a link the task's own outputs spell selects nothing", async () => {
+// The key folds the file behind a committed link, also one that lies under the
+// task's own outputs: left out, CI passed a change it had not built.
+it('an edit behind a committed link under its own outputs selects the task', async () => {
   await addProject(root, 'c', {
     config:
-      "export default { tasks: { build: { exec: { command: 'true' }, inputs: { files: ['**', '!build/**'] }, outputs: { files: ['dist/**'] }, cache: true } } }\n",
+      "export default { tasks: { build: { exec: { command: 'true' }, inputs: { files: ['**'] }, outputs: { files: ['dist/**'] }, cache: true } } }\n",
     files: { 'src/own.txt': 'c' },
   })
-  await writeFile(path.join(root, '.gitignore'), 'secret.txt\nbuild/\n')
-  await mkdir(path.join(root, 'packages/c/build'))
-  await writeFile(path.join(root, 'packages/c/build/o.txt'), 'O\n')
-  await symlink('build', path.join(root, 'packages/c/dist'))
+  await mkdir(path.join(root, 'packages/c/dist'))
+  await symlink('../../../shared/x.txt', path.join(root, 'packages/c/dist/cfg.txt'))
   await lock(root)
   commit()
-  const plan = (since: string): string[] => {
-    const p = Bun.spawnSync({
-      cmd: [
-        process.execPath,
-        CORE_BIN,
-        'run',
-        'build',
-        `--affected=${since}`,
-        '--dry',
-        '--format',
-        'json',
-      ],
-      cwd: root,
-      env: { ...process.env, NO_COLOR: '1' },
-    })
-    const out = p.stdout.toString()
-    return out.trim() === ''
-      ? []
-      : (JSON.parse(out) as { tasks: { id: string }[] }).tasks.map((t) => t.id)
-  }
-  expect(plan('HEAD')).toEqual([])
-  // A source edit, and a retargeted link, still select it.
-  await writeFile(path.join(root, 'packages/c/src/own.txt'), 'c2')
-  expect(plan('HEAD')).toEqual(['c#build'])
-  gitIn(root)('checkout', '-q', '--', '.')
-  await rm(path.join(root, 'packages/c/dist'))
-  await symlink('src', path.join(root, 'packages/c/dist'))
-  expect(plan('HEAD')).toEqual(['c#build'])
+  await writeFile(path.join(root, 'shared', 'x.txt'), 'V2\n')
+  const p = Bun.spawnSync({
+    cmd: [process.execPath, CORE_BIN, 'run', 'build', '--affected=HEAD', '--dry', '--format=json'],
+    cwd: root,
+    env: { ...process.env, NO_COLOR: '1' },
+  })
+  expect(p.stdout.toString(), p.stderr.toString()).toContain('"c#build"')
 })

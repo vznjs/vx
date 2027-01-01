@@ -302,7 +302,7 @@ export default [
     kind: 'correctness',
     title: 'A variable keying a dependency’s build reaches the dependant that reads its output',
     why: 'The dependency writes the variable’s value into its output, and the dependant copies that output. When the value changes, the dependency rebuilds, and so must everything built on what it wrote. A tool that keys the dependant on the dependency’s files but not its variables replays the dependant with the old value inside. The dependant holds the new value.',
-    from: ['env', 'dependency-outputs-there'],
+    from: ['env'],
     needs: ['env-inputs'],
     workspace: {
       projects: {

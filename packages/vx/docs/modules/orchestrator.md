@@ -88,14 +88,13 @@ export function holdLockFiles(
 export function workspaceCachePolicy(config): CachePolicy | undefined
 export function namesRemote(spec: string | undefined): boolean // `cache.policy` names `remote:r` or `remote:w`
 // Task entries by key for a task run on another machine
-// (`ExecutorContext.artifacts`, `CommandContext.artifacts`).
+// (`ExecutorContext.artifacts`, `HostedRun.artifacts`).
 export function taskArtifacts(cache: CacheLayer, workspaceRoot: string): TaskArtifacts
 export interface TaskArtifacts {
   // Resolves the output as the entry holds it, secrets masked.
   save(key: string, task: ArtifactTask, run: ArtifactRun): Promise<readonly CapturedChunk[] | void>
-  restore(key: string, task: ArtifactTask): Promise<CapturedChunk[] | null>
   // The output alone, no file laid (a remote-only task's stay off this disk).
-  // A remote read is kept locally, so a later restore downloads nothing; it
+  // A remote read is kept locally; it
   // names no task, so its row reads `<key>#unknown` and its names go unchecked.
   output(key: string): Promise<CapturedChunk[] | null>
   // True once a remote the run reads holds it: this machine's entry uploaded
@@ -104,9 +103,7 @@ export interface TaskArtifacts {
   // This machine's entry `key` uploaded as `as`, a key of this run alone, whatever
   // the policy says: how files travel under a read-only policy or `--force`.
   shareAs?(key: string, as: string): Promise<boolean>
-  // Names the copy of `key` held here: two builds of one key differ, and a
-  // restore given `ArtifactTask.copy` lays that one or none.
-  // One given `ArtifactTask.upstreamHolds` leaves the files another task holds.
+  // Names the copy of `key` held here: two builds of one key differ.
   copyOf?(key: string): Promise<string | undefined>
   // This machine's entry sent over the remotes' copy another machine found corrupt.
   resend(key: string): Promise<boolean>
@@ -115,11 +112,9 @@ export interface TaskArtifacts {
   uploaded?(key: string): Promise<boolean | 'held' | undefined>
   // After a false: why no remote can ever take it (its size, over a limit).
   refused?(key: string): Promise<string | undefined>
-  // Whether the entry `restore` laid for `task` holds `file`; undefined when none was laid.
-  laid?(task: { id: string; projectDir: string }, file: string): boolean | undefined
 }
 // What a machine that runs the run's tasks reads its cache under
-// (`ExecutorContext.cacheFacts`, `CommandContext.artifactsFor`).
+// (`ExecutorContext.cacheFacts`, `HostRunOptions.facts`).
 export interface CacheFacts {
   refs: readonly string[]
   lent: Readonly<Record<string, string>> // plugin name → its remote's `lend` token
@@ -518,6 +513,7 @@ export interface RunOptions {
 }
 // What only vx's own CLI hands run(): not on the façade's RunOptions.
 export interface RunHandoff {
+  host?: RunHost // another machine leads this run: it asks for each task, this one runs it (hosted-run.ts)
   secretAnswers?: Map<string, Promise<string>> // what `ctx.secret` prompts were answered, for every cycle of one watch
   staged?: ReadonlyMap<string, ProjectEntry> // the CLI's own selection load, reused once (below)
   discovered?: { root: string; projects: ProjectMeta[] } // the selection pass's discovery, reused once when the root matches
@@ -623,10 +619,6 @@ export function noteStood(o: TaskOutcome): void // the cycle that left it has en
 // attempt-outputs.ts: the declared globs a run matched no file for, where the files are (a remote executor's worker);
 // a trailing-slash glob (`out/`) matches only a folder
 export function missingOutputs(sets: readonly OutputSet[]): string[]
-export function outputsMissingFacts(
-  missing: readonly string[],
-  sets: readonly { readonly base: string; readonly globs: readonly string[] }[],
-): OutputsMissingFacts // why they matched nothing, read on this disk
 ```
 
 Cache-key derivation (`ComputeHashArgs`, `computeTaskHash`,
@@ -727,8 +719,8 @@ one-shot handler mid-cleanup.
      deps, so it throws `RestoreDemoted` instead and the scheduler
      runs it once they are done (graph.md; admission drops the
      probe, so that dispatch probes afresh and misses).
-   - Any other throw (a full disk, a path in the way, a link out of the
-     project) is `RestoreFailed`: the task fails with that error, and
+   - Any other throw (a full disk, a path in the way, a link on the
+     way) is `RestoreFailed`: the task fails with that error, and
      every surface counts it as failed only, never a miss or a hit.
 4. Miss-or-no-cache:
    - If the run's stop landed during the awaits before this (the key,
@@ -1252,6 +1244,7 @@ export interface SaveMissArgs {
   outputDirSnapshots?: OutputDirSnapshot[] | undefined // queued for the snapshots when present (`snapshotWhileRunning`)
   deferSave?: ((save: () => Promise<void>, taskId: string) => Promise<boolean>) | undefined // the run's save lane; resolves when the save settles, true when it landed
   ranElsewhere?: boolean | undefined // another machine ran it: files the store's own entry laid keep that entry
+  absent?: boolean | undefined // no remote held its key when the run asked: its upload asks none first
   keepsOutputs?: boolean | undefined // `outputs.clean: false`, its own or the workspace's
   measure?: boolean | undefined // a telemetry sink listens: time the save, stat its artifact
   outputsMissing?: (() => boolean) | undefined // the attempt's outputs check asked again: only empty folders it refuses save nothing
@@ -1353,9 +1346,8 @@ sandbox fix reads what the save left is decided whole in the slot.
    later hit restores only the literal files. A sandboxed task whose outputs no write
    grant covers never gets here: it is refused before it runs
    (`outputsOutsideWrites`, M 2026-12-13). An
-   output directory linked out of the project, or a `workspaceFiles` one
-   out of the workspace, never gets here: the resolver refuses the task,
-   naming the link (X-88, M-65).
+   output behind a link never gets here: the resolver refuses the task,
+   naming the folder to declare (`cache/output-links.ts`).
 3. `markOutputsChanged` / `markWorkspaceOutputsChanged` — the git
    snapshot learns the exact paths, not "everything changed"; on a
    1,000-package cold run that is one `git ls-files` spawn per project
@@ -1672,6 +1664,8 @@ export interface RestoreHitArgs {
   /** ns offset from run start for the outcome's wallclock window. */
   taskStartNs: bigint
   failed?: TaskOutcome // this task's own run here, which failed: what it wrote is no person's
+  arriving?: boolean // files on their way here: they waited for their upstreams' already
+  ranSinceMs?: number // its command ran elsewhere since then: what is newer here and not the entry's stays
 }
 export function restoreHit(restore: RestoreHitArgs): Promise<TaskOutcome>
 // the hit's outcome as a thunk when its tree is current with no walk and no await, else undefined
@@ -1832,9 +1826,6 @@ export interface InputFact {
   digest: string
   since: number
   ctimeMs?: number // the ctime of the describe's stat behind the digest (none for an index OID)
-  behind?: string // a link's content as the key folds it (`behindLink`)
-  task?: string // a link's task, which bounds what `behindLink` follows
-  behindCtimes?: ReadonlyMap<string, number> // ctimes of what `behindLink` read, at the describe
 }
 export async function movedInput(
   facts: readonly InputFact[],
@@ -2239,6 +2230,35 @@ export async function applyGraphStage(
 ): Promise<void>
 ```
 
+## `src/orchestrator/made-key.ts` — what an uncached task made
+
+### Purpose
+
+The key of an uncached task names its inputs and vouches for no output: the
+command ran again and may have written something else. Where it declares
+`outputs`, its dependents fold `TaskOutcome.made` instead (`foldedKey`,
+`upstream.ts`): a key over the files its outputs match as it ends, and its own
+key. One with no `inputs` has a key of this run alone, so what its
+dependencies fold stands in.
+
+- `runMiss` derives it at a pass, and only where a task that saves folds it.
+- A worker sends it with the task's end (`EndedElsewhere.made`), so the
+  leader's other workers fold the same.
+- `keyedByOutputs(node)` says a task is one: its dependents' keys are not
+  known ahead of it, so none is looked up before it ended.
+
+### Public surface
+
+```ts
+export async function madeKey(
+  args: Pick<ExecuteArgs, 'node' | 'upstream' | 'nestedProjectDirs' | 'outputNestedDirs'> & {
+    readonly run: Pick<ExecuteArgs['run'], 'workspaceRoot' | 'cache' | 'hashCache'>
+  },
+  hash: string,
+  rows?: TaskInputComponent[], // filled with what the digest folds
+): Promise<string>
+```
+
 ## `src/orchestrator/excluded-keys.ts` — keying a dependency that does not run
 
 ### Purpose
@@ -2574,7 +2594,7 @@ export function poolOfPlacement(
 ): (id: string) => { name: string; capacity: number } | undefined
 export const UNPLACED_EXECUTOR: TaskExecutor
 
-// core's local executor outside a run; arms the sandbox itself. Internal: a worker reaches it through workerRuntime
+// core's local executor outside a run; arms the sandbox itself. Internal: a hosted run runs its tasks on it
 export interface LocalFloor {
   execute(req: ExecuteRequest): Promise<ExecuteResult>
   stop(taskId: string): Promise<void>
@@ -2584,41 +2604,6 @@ export function localFloor(
   sandboxes?: readonly SandboxConfig[],
   onServer?: (taskId: string, pid: number | undefined) => void,
 ): LocalFloor
-
-// the one entry a distributed executor's worker runs a task through (on @vzn/vx)
-export interface WorkerSandbox {
-  config: SandboxConfig
-  keyed?: string[]
-  reads?: string[]
-  reported?: string[]
-  readable?: ReadableOutputs[] // in their place: listed here as the task is prepared
-}
-export interface WorkerTask extends Omit<
-  ExecuteRequest,
-  'sandbox' | 'capture' | 'onStdout' | 'onStderr' | 'workspaceRoot'
-> {
-  projectDir: string
-  nested: readonly string[]
-  sandbox?: WorkerSandbox
-}
-export interface PreparedTask {
-  run(): Promise<ExecuteResult & { output: CapturedChunk[] }>
-  sweep(): Promise<void>
-}
-export interface WorkerRuntime {
-  prepare(task: WorkerTask): Promise<PreparedTask>
-  probe(command: string, dir: string, workspace: boolean, path?: string): Promise<string>
-  sample(roots: readonly number[]): Promise<ReadonlyMap<number, TreeUsage>>
-  rearm(sandboxes: readonly SandboxConfig[]): Promise<void>
-  projects(folders: readonly string[]): void
-  stop(taskId: string): Promise<void>
-  close(): Promise<void>
-}
-export function workerRuntime(opts: {
-  root: string
-  onServer?: (taskId: string, pid: number | undefined) => void
-  tasks?: () => Iterable<{ task; project; outputs }>
-}): WorkerRuntime
 ```
 
 - `localExecutor()` — the floor at the tail of every executor list.
@@ -2629,17 +2614,6 @@ export function workerRuntime(opts: {
   children, and a Ctrl-C took 7.6 s (B-55). A sandboxed request asks
   again after its own awaits (the runtime, the tracer probe, the wrap),
   just before the spawn: a stop landing there ran the task (B-72). Internal, not on `@vzn/vx`.
-- `workerRuntime({ root, onServer, tasks })` — runs a task another machine
-  placed as the local floor would: `prepare` builds its sandbox here
-  (walls, real paths, the folders its grants bind) from the config the task carries,
-  before anything lists the tree; `run` runs it on the floor with both
-  streams in one bounded capture, in written order; `sweep` removes each
-  bind the task never wrote. `probe` answers a runtime probe once per
-  (dir, command), `sample` reads process trees. The floor and its sandbox arm on
-  the first task or `rearm`. `tasks` names the tasks whose outputs lie here:
-  an output that is a link into another's is refused, as where the graph is built.
-  `projects` names the folders that hold one (`projectFoldersOf`): a
-  `node_modules` there is installed, no output.
 - `isLocalExecutor(executor)` — whether it is core's own, by identity (a
   plugin may name its executor 'local'): core bounds a plugin's
   `execute` after the request's abort, never the local one's (H-14).
@@ -3545,8 +3519,8 @@ names until 0.0.397; it is the kinds record since.
 | `measures(nodes)`      | once, before `schedule`; only when a plugin has `schedule` | measure id (`<plugin>#<name>`) → definition hash: what the plugin times that is no task (a worker's warm-up). Every `schedule` gets the union as `ctx.measures`, so a history plugin fetches them with the tasks; `ctx.measure({ id, def, durationMs, cores? })` reports one in the run, heard as `onMeasure`; core keeps the run's last of each as a task's timing, read back by `localHistory(…).measuresFor(ids)`                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `schedule(nodes, ctx)` | once, if a task will start                                 | task id → weight, merged over the structural baseline; later plugin wins per task. Awaited before the first task, so it answers from what is at hand; `ctx.refs` are the refs the run reads, as `CacheContext.refs`; `ctx.refine(weights)` replaces the plugin's weights later and re-ranks the tasks not yet started (fetched timings), never holding the run; `ctx.onRefine(listener)` calls back when another plugin refines, so a plugin that read history here reads it again; `ctx.refine(promise)` promises weights, and `ctx.refining()` settles once every promised refine has landed, so a plugin that sizes the run by fetched data (vx-dte's workers) waits for it; `ctx.flaky(taskIds)` names tasks a shared record knows as flaky, so a failing one gets the one retry a known flake gets                                                                 |
 | `admit(task, ctx)`     | every local dispatch                                       | `false` holds a ready task beside `ctx.running` until something finishes (with nothing running, it is overridden, by name); a persistent task leaves `ctx.running` at ready, when it frees its worker; sync, cheap; a throw, a Promise or an answer not `true`/`false`/`undefined` admits from then on                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `commands`             | unknown CLI verb                                           | `{ verb: { description, run(argv, ctx) } }` (`ctx.cache` read-only, opened on first use; `ctx.artifacts` saves and restores task entries by key under a run's policy and scope; `ctx.artifactsFor(facts)` does it under another run's refs and lent access, the `CacheContext.lent` a plugin's remote reads); a core verb's name, an empty one or one opening with `-` is refused; `vx help`                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `executor(ctx)`        | `plugin-host.ts`                                           | return a `TaskExecutor` or decline; ALL kept in order, first accepting runs; `ctx.artifacts` (`TaskArtifacts`) saves and restores task entries by key in the run's cache, for a task another machine ran; `ctx.cacheFacts()` is what that machine reads the cache under (`CacheFacts`: the run's refs and each remote's `lend`); `ctx.status(line)` says a line the footer does not count as a warning (a wait)                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `commands`             | unknown CLI verb                                           | `{ verb: { description, run(argv, ctx) } }` (`ctx.cache` read-only, opened on first use); a core verb's name, an empty one or one opening with `-` is refused; `vx help`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `executor(ctx)`        | `plugin-host.ts`                                           | return a `TaskExecutor` or decline; ALL kept in order, first accepting runs; `ctx.artifacts` (`TaskArtifacts`) saves and reads task entries by key in the run's cache, for a task another machine ran; `ctx.led()` is what that machine joins the run with (`hostRun`); `ctx.cacheFacts()` is what that machine reads the cache under (`CacheFacts`: the run's refs and each remote's `lend`); `ctx.status(line)` says a line the footer does not count as a warning (a wait)                                                                                                                                                                                                                                                                                                                                                                                           |
 | `sandbox`              | `vx lock`, every sandboxed attempt                         | a `SandboxRuntime` object (`sandbox.md`): runs each task's `exec.sandbox`; one plugin per workspace, set as the workspace loads (`setSandboxRuntime`); with none, `vx lock` refuses a task that sets `exec.sandbox` and a run (on an older lock) loads each task without it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `cache(ctx)`           | run setup                                                  | return a `RemoteCacheLayer` or decline; core layers each over the local cache, in declared order, under the run policy (plugin-host.md)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `telemetry(ctx)`       | `telemetry-host.ts`                                        | return sink(s) or decline                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -4932,13 +4906,113 @@ export class DependencyClosure {
   was taken. Asked once of each list before its first use, and once after the
   first task given it ran. Either way nothing built on it is saved.
 
-An executor with `capabilities.dependencyOutputs` gets its direct
-dependencies alone, with no outputs and no `folded`: its workers bring them.
+An executor with `capabilities.settles` gets its direct dependencies
+alone, with no outputs and no `folded`: its machines read their own files.
 
 ### Tests
 
 `tests/far-executor.test.ts`: an executor whose machine is a folder built
 from the request alone.
+
+## `src/orchestrator/host-run.ts`, `hosted-run.ts` — a run another machine leads
+
+### Purpose
+
+A machine that runs another's tasks (`@vzn/vx-dte`'s worker) does it by an
+ordinary `runCore` of its own checkout: the same graph, the same keys from the
+files that lie there, the same clear, command, checks and save. Only the
+scheduler is not there: the leader says which task to run next.
+
+### Public surface
+
+```ts
+export interface HostRunOptions extends Omit<RunHost, 'floor' | 'led' | 'onSpawn' | 'serve'> {
+  // from RunHost: facts(), the leader's refs and what its remotes lend
+  cwd: string
+  tasks: readonly string[] // what the leader was asked to run
+  forwardArgs?: readonly string[]
+  excludeDependencies?: 'all' | readonly string[]
+  cache?: CachePolicy
+  timeout?: number
+  env: LeadEnv // the leader's variables, its root and this one
+  salt: string // `LedRequest.salt`
+  log: Logger // vx's own lines about no one task
+  signal?: AbortSignal
+  serve: (run: HostedRun) => Promise<void> // the run ends when it resolves
+  onRan?: (taskId: string, result: ExecuteResult) => void // its command is over, its save still to come
+  onSpawn?: (taskId: string, pid: number) => void
+  onServer?: (taskId: string, pid: number | undefined) => void // undefined as it stops
+}
+export async function hostRun(opts: HostRunOptions): Promise<void>
+export interface HostedRun {
+  readonly nodes: ReadonlyMap<string, TaskNode>
+  readonly artifacts: TaskArtifacts
+  // A task that ran elsewhere: its entry laid as a hit's. False: no cache holds it.
+  ended(id: string, how: EndedElsewhere, after?: Promise<unknown>): Promise<boolean>
+  // Runs it over what its dependencies left here. `OtherFacts`: its key here is another, nothing ran.
+  run(id: string, order?: LedOrder): Promise<RanHere | OtherFacts>
+  // What it left, as an entry only the leader knows: a failure's, an uncached task's.
+  keep(id: string, as: string, ran: RanHere, files: boolean): Promise<readonly CapturedChunk[]>
+  stop(id: string): Promise<void> // a server
+}
+// what a machine that joins the run is told (`ExecutorContext.led`)
+export function ledRequest(nodes, options, root): LedRequest // { tasks, forwardArgs?, excludeDependencies?, timeout?, root, env, salt }
+```
+
+### Rules
+
+- Each machine has a checkout of its own. Its key for a task comes from the
+  files it reads there. Where that key is not the leader's the task does not
+  run: `run` answers with what the key was taken from, and the leader says what
+  differs or, after an uncached generator, tells it to run on.
+- It saves once, under the key, as a run alone would. What may not be saved
+  under it travels under a key only this run knows (`keep`).
+- A failed try that may run again puts the outputs back (`outputs-held.ts`).
+- A task whose dependency's outcome was never given is refused.
+- Its variables are the leader's (`led-request.ts`): only names a task of the
+  run may see, and never the machine's own (`PATH`, `HOME`, `HOST_ENV`).
+- Of a plugin it asks the `cache` stage alone: placement, telemetry, schedule
+  and output are the leader's.
+
+### Tests
+
+`tests/hosted-run.test.ts`, `tests/led-request.test.ts`; the smallest
+distributor over it is `private/vx-plugin-examples/distribute`.
+
+## `src/orchestrator/settled-elsewhere.ts` — the outcome of a task another vx ran
+
+### Purpose
+
+An executor with `capabilities.settles` answers with what the vx that ran the
+task said of it (`ExecuteResult.settled`).
+
+### Public surface
+
+```ts
+export function settledFacts(o: TaskOutcome): SettledElsewhere['facts'] // there: the outcome as it travels
+export async function layEntry(
+  node,
+  cache,
+  entry,
+  { copy, gone },
+  argsOf,
+  ranSinceMs?,
+): Promise<TaskOutcome | null> // an entry's files laid as a hit's
+export function watchCommitted(args: ExecuteArgs): () => string[] // committed outputs gone since
+export async function changedSince(args, sinceMs, missing): Promise<string[]> // what an uncached task left undeclared
+export async function takeSettled(m: MissRun, ran: Attempts, wallclock): Promise<TaskOutcome> // here: the outcome, its files brought home
+```
+
+### Rules
+
+- The outcome is taken whole. Nothing of it is judged again here, and nothing
+  saved: the files it read and wrote are not on this disk.
+- Its files come from the entry, as a hit's do, a failed task's too. A new file
+  someone put in its output folder here meanwhile (`ranSinceMs`) stays. An entry
+  no cache here holds fails the task, naming it.
+- No `settled` means it ran nowhere: the task failed.
+- A file an uncached task changed there and declares nowhere stays there, so a
+  key here that names it is dropped (`KeyedTasks.changedElsewhere`).
 
 ## `src/orchestrator/trailing-outputs.ts` — outputs that come after their task
 
@@ -4978,7 +5052,7 @@ export class TrailingOutputs {
 
 ### Rules
 
-- `trailable` is the tasks asked with `download: 'trailing'`: commands
+- `trailable` is the tasks whose files may trail: commands
   on another machine with no dependant, however far, that runs here or
   still takes a key from files, and none sharing its outputs
   (`exclusiveOutputs: false`). Only under
@@ -4988,16 +5062,12 @@ export class TrailingOutputs {
   them with a command's answer in it, a link or an ignored path in those
   folders, or no answer from git. A link a task made since is met as the
   key is taken: it then waits for every file on its way.
-- A cached one is saved from this disk once its files are here
-  (`cached-task.ts`): the verdict is taken before it ends and again
-  after they land. Its dependants do not wait (the scheduler's `trails`);
-  it finishes when the save settles. With an `inputs.stability`
-  severity of `'error'` (the default), or nothing to save, it waits for its files.
-- An executor answers `outputs: { kind: 'trailing', landed }`; the run
-  keeps `landed` in `TrailingOutputs`.
+- Only a `settles` executor's files trail: its outcome is whole before they
+  come (`settled-elsewhere.ts`), and the run keeps their landing in
+  `TrailingOutputs`. Any other executor's task waits for its files.
 - A command, a server or a hit's restore on this machine waits for
   `settle()` first, and the run does before it ends.
-- A `landed` that rejects fails the run, naming the task.
+- Files that never come fail the run, naming the task.
 
 ## `src/orchestrator/local-shortcircuit.ts` — restore-ahead classify
 

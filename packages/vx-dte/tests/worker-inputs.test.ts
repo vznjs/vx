@@ -149,7 +149,7 @@ it('hands over no half of a build a one-level wildcard names', async () => {
   expect(said).toContain('Write dist/**')
 }, 60_000)
 
-it('keeps what an earlier run left where the outputs are not cleaned', async () => {
+it('leaves here what its worker built where the outputs are not cleaned, as a hit does', async () => {
   await workspace({
     'app/src/a': 'one',
     'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
@@ -160,7 +160,7 @@ it('keeps what an earlier run left where the outputs are not cleaned', async () 
   await dte('app#build')
   await writeFile(path.join(root, 'app/src/a'), 'two')
   await dte('app#build')
-  expect((await readdir(path.join(root, 'app/dist'))).toSorted()).toEqual(['one', 'two'])
+  expect((await readdir(path.join(root, 'app/dist'))).toSorted()).toEqual(['two'])
 }, 60_000)
 
 it('refuses an untracked file its key found behind a link, which no worker has', async () => {
@@ -173,7 +173,7 @@ it('refuses an untracked file its key found behind a link, which no worker has',
   await commit()
   await writeFile(path.join(root, 'common/b'), 'b\n')
   const said = await dte('app#build').catch((e: Error) => e.message)
-  expect(said).toContain('app#build keys common/b through app/src/l')
+  expect(said).toContain('git does not track common/b, so no worker has it')
   await commit()
   await dte('app#build')
   expect(await readFile(path.join(root, 'app/dist/o'), 'utf8')).toBe('a\nb\n')

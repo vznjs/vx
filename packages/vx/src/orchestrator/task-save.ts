@@ -1,7 +1,7 @@
 // Whether a miss is saved, decided in one place (`saveVerdict`), and what
 // each verdict does to the cache and the run's facts (`applySave`).
 
-import { printable, span } from '../util/index.js'
+import { span } from '../util/index.js'
 import { warnOf } from '../report/index.js'
 import type { Attempts } from './attempt.js'
 import { missingOutputs, outputsStep } from './attempt-outputs.js'
@@ -56,14 +56,14 @@ export async function saveVerdict(
   const { args, policy } = m
   const passed = ran.exitCode === 0
   if (passed && policy.save && (policy.deferred || ran.result.outputs?.kind === 'deferred')) {
-    const ended = nothingLeftRunning(m, ran) && nothingLacked(m, ran)
+    const ended = nothingLeftRunning(m, ran)
     const materialize =
       ran.result.outputs?.kind === 'deferred' ? ran.result.outputs.materialize : undefined
     if (materialize === undefined) return { kind: 'defer', keyed: false }
     const keyed =
       ended &&
-      (await keyStillTrue(m, ran.result, check)) &&
-      (await upstreamOutputsHeld(m, ran.result, check)) &&
+      (await keyStillTrue(m, check)) &&
+      (await upstreamOutputsHeld(m, check)) &&
       (await upstreamInputsHeld(m, check)) &&
       (await noServerDied(m))
     return { kind: 'defer', materialize, keyed }
@@ -77,9 +77,9 @@ export async function saveVerdict(
     !policy.remoteOnly &&
     policy.stability.severity === 'error' &&
     policy.stability.strategy !== 'unchecked' &&
-    (await keyStillTrue(m, ran.result, check))
+    (await keyStillTrue(m, check))
   )
-    await upstreamOutputsHeld(m, ran.result, check)
+    await upstreamOutputsHeld(m, check)
   // Saved or not, a dependant that runs here needs the files.
   if (passed && ran.result.outputs?.kind === 'deferred')
     return { kind: 'defer', materialize: ran.result.outputs.materialize, keyed: false }
@@ -87,17 +87,14 @@ export async function saveVerdict(
     passed &&
     policy.save &&
     nothingLeftRunning(m, ran) &&
-    nothingLacked(m, ran) &&
-    (await keyStillTrue(m, ran.result, check)) &&
-    (await upstreamOutputsHeld(m, ran.result, check)) &&
+    (await keyStillTrue(m, check)) &&
+    (await upstreamOutputsHeld(m, check)) &&
     (await upstreamInputsHeld(m, check)) &&
     (await noServerDied(m))
   ) {
     // A hit that could not be laid: run from its own output, it made another result.
     if (m.inputs.described?.overLast === true) return { kind: 'mark' }
     if (m.guard.own()) return { kind: 'save' }
-    // What a dependant reads on disk is not what this pass built from.
-    if (m.guard.editedMeanwhile) check.unkeyed = true
   }
   const dated = check.unkeyed
   // An uncached task saves nothing, but a dependant folding its key would
@@ -109,8 +106,7 @@ export async function saveVerdict(
     check.movedFails === undefined &&
     (args.noDependants !== true || policy.stability.severity === 'error')
   )
-    await upstreamOutputsHeld(m, ran.result, check)
-  if (passed && !policy.cacheable && m.guard.editedMeanwhile) check.unkeyed = true
+    await upstreamOutputsHeld(m, check)
   // An input edited while it ran (its own, or a dependency's input it was
   // built over) is older than what it kept, so a tool judging by mtime
   // (`tsc -b` compares a reference's newest source with its own outputs,
@@ -174,6 +170,7 @@ export async function applySave(
           outputDirSnapshots: args.run.outputDirSnapshots,
           deferSave: args.run.deferSave,
           ...(args.executor.capabilities?.remote === true ? { ranElsewhere: true } : {}),
+          ...(args.led?.absent === true ? { absent: true } : {}),
           keepsOutputs: policy.keepOutputs,
           // A sink listens: say what the save cost.
           measure: args.run.explainMiss !== undefined,
@@ -240,7 +237,7 @@ export async function applySave(
       // the bytes from before the command. A withheld save already dropped
       // the project; this finds the same move again and drops it again.
       const endCheck = span('miss: recheck inputs')
-      const moved = await movedSinceKey(m, result, check)
+      const moved = await movedSinceKey(m, check)
       endCheck()
       if (moved !== undefined) {
         forgetUndeclaredWrites(
@@ -370,17 +367,6 @@ function nothingLeftRunning(m: MissRun, ran: Attempts): boolean {
   warnOf(m.args.log)(
     `[vx] ${m.args.node.id}: a process it left running may still write its outputs — ` +
       `the result stands, but is not saved; wait for it in the command (\`wait\`)`,
-  )
-  return false
-}
-
-/** A result built without a file its key names is not that key's (`ExecuteResult.lacked`). */
-function nothingLacked(m: MissRun, ran: Attempts): boolean {
-  const { lacked } = ran.result
-  if (lacked === undefined) return true
-  warnOf(m.args.log)(
-    `[vx] ${m.args.node.id}: ${printable(lacked)} was left here by an earlier run, and where it ran it was not — ` +
-      `the result stands, but is not saved; delete the file, or let its task clear its outputs`,
   )
   return false
 }

@@ -98,12 +98,6 @@ export interface ScheduleOptions {
    */
   clears?: (node: TaskNode, slotFree: () => boolean) => Promise<unknown> | undefined
   /**
-   * True for an outcome whose dependants need nothing of what it still owes
-   * (its files are on their way to this machine, and none of them reads this
-   * machine): they are released at once, and it finishes when it settles.
-   */
-  trails?: (outcome: TaskOutcome) => boolean
-  /**
    * A task the caller settles in place: a thunk returning its outcome, or
    * undefined to dispatch it through `execute`. Its outcome lands in the same
    * tick and holds no slot: the dispatch and promise cost ~10 µs per group or
@@ -227,6 +221,52 @@ export async function runGraph(options: ScheduleOptions): Promise<Map<string, Ta
   return new GraphRun(options).run()
 }
 
+/**
+ * The outcome of a task whose own work threw: failed, or aborted once the run
+ * stopped, as a rejection is then the stop's doing (a probe it killed).
+ */
+export function thrownOutcome(node: TaskNode, thrown: unknown, stopped: boolean): TaskOutcome {
+  const exitCode = thrown instanceof OutputsFailed ? thrown.exitCode : 1
+  const durationMs = thrown instanceof OutputsFailed ? thrown.durationMs : 0
+  const outcome: TaskOutcome = stopped
+    ? { node, status: 'aborted', exitCode, durationMs }
+    : {
+        node,
+        status: 'failed',
+        exitCode,
+        durationMs,
+        ...(thrown instanceof RestoreFailed ? { restoreFailed: true as const } : {}),
+      }
+  if (thrown instanceof KeyFailed && !stopped) markKeyFailed(outcome)
+  if (thrown instanceof OutputsFailed && !stopped) markOutputsFailed(outcome, thrown.step)
+  return outcome
+}
+
+/** The line naming what task `id` threw (`ScheduleOptions.onError`), and what it threw, unwrapped. */
+export function thrownLine(id: string, thrown: unknown): { line: string; err: unknown } {
+  const err = unwrapThrown(thrown)
+  const said = plainFailure(thrown, err)
+  return {
+    line:
+      said === undefined ? internalErrorLine(id, err, thrownMessage(err)) : `[vx] ${id}: ${said}\n`,
+    err,
+  }
+}
+
+/**
+ * A config or input failure, or the environment's limit, said plainly and never
+ * as a vx bug; undefined for one. Out of descriptors is the environment's too:
+ * a stack naming a file that was fine sent the user after the file.
+ */
+function plainFailure(thrown: unknown, err: unknown): string | undefined {
+  if (!isUserError(err) && !isFsRefusal(err) && !isOutOfFds(err)) return undefined
+  const message = thrownMessage(err)
+  const said = isUserError(err)
+    ? message
+    : `${message} — ${isOutOfFds(err) ? OUT_OF_FDS_HINT : fsRefusalHint(err)}`
+  return thrown instanceof KeyFailed ? `cache key not derived: ${said}` : said
+}
+
 /** A ready exec-tier id refused this tick, with its enqueue seq. */
 type Parked = Array<[string, number]>
 
@@ -263,7 +303,7 @@ class GraphRun {
   /** Ready tasks handed to `prepare` (true) and dispatched since (false). */
   private readonly prepared = new Map<string, boolean>()
   private settledIdle = 0
-  /** Outcomes in, dependants released, still to finish (`trails`). */
+  /** Hits `beforeRelease` still works on. */
   private settling = 0
   private readonly startedEarly = new Set<string>()
   // Two ready queues, exec tier (misses, unstable tasks) and restore tier, each
@@ -959,20 +999,10 @@ class GraphRun {
       this.tick()
       return
     }
-    const early =
-      outcome.status === 'success' &&
-      !this.inRestoreTier(id) &&
-      this.options.trails?.(outcome) === true
-    if (early) {
-      this.settling++
-      this.outcomes.set(id, outcome)
-      this.release(id)
-    }
     this.tick()
     // What the save cost rides the outcome it settles.
     const done = (settledOutcome?: TaskOutcome | void): void => {
-      if (early) this.settling--
-      this.finishOne(id, settledOutcome ?? outcome, early)
+      this.finishOne(id, settledOutcome ?? outcome)
       this.tick()
     }
     // A save that threw after the slot went fails the task, as it did in the slot.
@@ -984,25 +1014,8 @@ class GraphRun {
     })
   }
 
-  /** The outcome of a task whose own work threw: failed, or aborted after the run's stop. */
   private failedOutcome(node: TaskNode, thrown: unknown): TaskOutcome {
-    // After the run's stop a rejection is the stop's doing (a probe it killed):
-    // aborted, as any task it kills, and unsaid.
-    const stopped = this.aborted()
-    const exitCode = thrown instanceof OutputsFailed ? thrown.exitCode : 1
-    const durationMs = thrown instanceof OutputsFailed ? thrown.durationMs : 0
-    const outcome: TaskOutcome = stopped
-      ? { node, status: 'aborted', exitCode, durationMs }
-      : {
-          node,
-          status: 'failed',
-          exitCode,
-          durationMs,
-          ...(thrown instanceof RestoreFailed ? { restoreFailed: true as const } : {}),
-        }
-    if (thrown instanceof KeyFailed && !stopped) markKeyFailed(outcome)
-    if (thrown instanceof OutputsFailed && !stopped) markOutputsFailed(outcome, thrown.step)
-    return outcome
+    return thrownOutcome(node, thrown, this.aborted())
   }
 
   private rejected(
@@ -1057,24 +1070,16 @@ class GraphRun {
 
   // The line naming a rejected `execute`, to `onError` or stderr.
   private report(id: string, node: TaskNode, thrown: unknown, err: unknown): void {
-    const message = thrownMessage(err)
-    // A UserError is a config or input failure, not a vx bug: report it
-    // plainly, never as an internal error.
     let line: string
-    // Out of descriptors is the environment's limit too: a stack
-    // naming a file that was fine sent the user after the file.
-    if (isUserError(err) || isFsRefusal(err) || isOutOfFds(err)) {
-      const said = isUserError(err)
-        ? message
-        : `${message} — ${isOutOfFds(err) ? OUT_OF_FDS_HINT : fsRefusalHint(err)}`
-      const text = thrown instanceof KeyFailed ? `cache key not derived: ${said}` : said
+    const text = plainFailure(thrown, err)
+    if (text !== undefined) {
       // In the task's own output block, in full: that block is read alone, so
       // "as <task> above" may name nothing visible. On bare stderr the first is
       // above.
       const first = this.options.onError === undefined ? this.refusedBy.get(text) : undefined
       if (!this.refusedBy.has(text)) this.refusedBy.set(text, id)
       line = `[vx] ${id}: ${first === undefined ? text : `as ${first} above`}\n`
-    } else line = internalErrorLine(id, err, message)
+    } else line = internalErrorLine(id, err, thrownMessage(err))
     try {
       if (this.options.onError === undefined) notify({ kind: 'line', tone: 'error', text: line })
       else this.options.onError(node, line, err)

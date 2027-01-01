@@ -372,7 +372,12 @@ export function buildIsolatedEnv(opts: BuildEnvOptions): NodeJS.ProcessEnv
 export function withoutWorkspaceBins(PATH: string, workspaceRoot: string): string // util/essential-env.ts; runtime probes use it too
 export function ownEnv(source: NodeJS.ProcessEnv, name: string): string | undefined // util/essential-env.ts; an inherited name (`constructor`) is unset
 export function setVxOnlyEnv(name: string, value: string): void // util/essential-env.ts; a pipeline's `env`: vx's and its plugins', no task's
-export function taskEnvSource(): NodeJS.ProcessEnv // util/essential-env.ts; process.env without those, for a task's spawn and key
+export function taskEnvSource(spawns?: { keyed: readonly string[] }): NodeJS.ProcessEnv // util/essential-env.ts; process.env (led by another machine, its variables) without those, for a task's spawn and key
+export interface LeadEnv // util/essential-env.ts; the leading machine's variables, its root and this one
+export function setLeadEnv(from: LeadEnv | undefined): void // util/essential-env.ts; a hosted run's tasks read them
+export const HOST_ENV: readonly string[] // util/essential-env.ts; names each machine keeps its own value of (`HOME`, `TMPDIR`), unless `inputs.env` keys them
+export function asLeadPrints(text: string): string // util/essential-env.ts; a command's output with this checkout's root as the lead's
+export function swapRoot(text: string, from: string, to: string): string // util/essential-env.ts
 export function envPatternProblem(pattern: string): string | null // util/essential-env.ts; why a `*` env pattern is refused
 export function expandEnvNames(names: readonly string[]): readonly string[] // util/essential-env.ts; each pattern's matches less a `!`'s, once per run
 export function envExclusions(names: readonly string[]): (name: string) => boolean // util/essential-env.ts; whether one list's `!` takes a name back
@@ -503,42 +508,36 @@ sandbox violations). Core's own executor, `localExecutor`, is the same
   other key, at the top or inside either group, refuses the run, naming
   where a moved key lives now; either group that is not an object does
   too.
-- `ExecutorCapabilities { remote?; sandbox?; servers?; runtime?; dependencyOutputs?; exclusive?; timeouts?; platforms?; capacity? }`
+- `ExecutorCapabilities { remote?; sandbox?; servers?; runtime?; settles?; exclusive?; timeouts?; platforms?; capacity? }`
   — `remote: true` declares that the executor runs the command somewhere
   else (so it is never offered a `pinnedLocal` task); `sandbox: true`
   says it enforces `req.sandbox` where it runs and returns the
   violations: only such an executor is offered a task that declares
   `exec.sandbox`, here or remote (one that ran it unsandboxed passed a
   boundary it never checked, and cached the output), and for a remote one
-  a sandboxed task's dependants are not pinned either (a worker runs
-  them through `workerRuntime`, which also stops a request's children
-  when its `signal` aborts and no run holds them); a cached task's
-  `req.sandbox.keyed` lists the project directories its key answers
-  for, so such an executor can build the request again on its own
-  machine (`WorkerRuntime.prepare`), and `WorkerRuntime.declares` /
-  `.writes` say what a task's key names and where its command may write;
+  a sandboxed task's dependants are not pinned either;
+  `settles: true` says a remote one's machines run vx: each runs the task
+  through core's own path (`hostRun`, orchestrator.md) and answers with
+  what that vx said (`ExecuteResult.settled`), so core reads, judges and
+  saves nothing of the run here, and brings its files as a hit's;
   `servers: true` says a remote one starts a task's persistent
   dependencies where it runs the task (`req.servers`, each a `ServerSpec
 { taskId; command; cwd; env; readyWhen?; timeoutMs?; sandbox? }`, in dependency
-  order; `timeoutMs` is its `exec.timeout`, else the run's), so their dependants are not pinned for it; the worker runtime starts
-  each once, a sandboxed one inside its `exec.sandbox` built there, shares it with every later task, and stops one on `stop(id)` (core calls the executor's `distribution.unneeded(id)` once no task left in the run uses it) or all on `close()`; its `onServer` hears each server's pid as it spawns and stops (a worker meters its servers),
+  order; `timeoutMs` is its `exec.timeout`, else the run's), so their dependants are not pinned for it; a hosted run starts
+  each once, shares it with every later task, and stops one on `HostedRun.stop(id)` (core calls the executor's `distribution.unneeded(id)` once no task left in the run uses it) or all as it ends; `onServer` hears each server's pid as it spawns and stops (a worker meters its servers),
   and a server that never became ready, or crashed after it was, fails the task with why,
   and a stop of the request ends its wait on one; `runtime: true`
   says a remote one answers a task's `inputs.runtime` / `workspaceRuntime`
-  probes where it runs the task (`WorkerRuntime.probe`) and fails it when one
+  probes where it runs the task and fails it when one
   answers otherwise than `req.inputs` says this machine did, so a task
-  whose key folds a probe is not pinned for it; `dependencyOutputs: true`
-  says a remote one lists the dependencies' outputs a sandboxed task may
-  read where it runs it, from `req.sandbox.readableDeps` (each a
-  `ReadableOutputs { taskId; projectDir; outputs }`), so core walks none
-  here and the request needs no dependency's files on this machine; `platforms` (a non-empty
+  whose key folds a probe is not pinned for it; `platforms` (a non-empty
   list of `PLATFORMS`, else the run is refused) are the machines it runs
   tasks on: a task naming `exec.platforms` is offered only to it when one
   is shared, and to no other remote executor; `capacity` is how
   many tasks it runs at once (a positive integer, else the run is
   refused), which makes its tasks a POOL of that size instead of local
   worker slots. Each flag (`remote`, `sandbox`, `servers`, `runtime`,
-  `dependencyOutputs`, `exclusive`, `timeouts`) is `true`, `false` or absent, else the run is
+  `settles`, `exclusive`, `timeouts`) is `true`, `false` or absent, else the run is
   refused: core reads it as `=== true`.
 - `Distribution { workers?; demand?(remaining, missed); running?(id); unneeded?(id); footer?(); machines?(); idealMs?(); advice?(); profile?(); graph?() }` (`graph`: sizes on offer, workers asked and where each task ran, for `profile.jsonl`; `DistributionGraph`, `DistributionGraphTask`)
   — the distribution contract: what core asks of an executor that
@@ -581,12 +580,12 @@ endMs; workers: { count; cores; memoryBytes; platform?; size? }[] }`):
 - `TaskPlacement { taskId; projectName; projectDir; command; pinnedLocal;
 cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   before scheduling, so it cannot depend on anything resolved per attempt.
-- `InputFile { path; digest; behind? }` — one entry of `TaskInputs.files`: the
+- `InputFile { path; digest }` — one entry of `TaskInputs.files`: the
   workspace-relative POSIX path and the git blob OID of the WORKTREE
   bytes (for a symlink, of its target string) — the same digest the key
-  folds, so an executor elsewhere reproduces what a hit would match.
-  `behind`: for a symlink, the files the key folds through it, and the
-  links on the way (no digest).
+  folds, so an executor elsewhere reproduces what a hit would match. The
+  real files behind a symlink are entries of their own; one outside the
+  workspace has a path that starts with `../`.
 - `executorFallback(reason)` / `isExecutorFallback(err)` — a remote
   executor's way to give a task back, and core's test for it (matched by
   name, so another copy of `@vzn/vx` is recognised); see below. Only the
@@ -630,21 +629,16 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   left out or a server that died under it, ran unkeyed or is keyless; or, with a remote layer composed, the policy
   writes no remote; an executor that saves results for dependants keeps
   them off the key too), `remoteOnly?` (`exec.remote: 'only'`:
-  leave outputs off this disk), `keepOutputs?` (`outputs.clean: false`),
-  `upstreamHolds?` (whether a dependency's result of this run holds a file,
-  for a task that adds to its outputs, or another task's outputs name it: a
-  restore given it as `ArtifactTask.upstreamHolds` leaves that file),
-  `rewrites?` (`inputs.stability.strategy` when not `immutable`: whether a
-  write that left an input's bytes withholds the entry), `onKeptEdit?` (it left an
-  output someone wrote here meanwhile as it is; core then saves nothing from
-  this disk), `describeInputs?` (an uncached task's inputs, described when
-  asked), `attempts?` (how many tries the task has), `platform?` (one of the
+  leave outputs off this disk), `keyDiffers?` (for a `settles` executor: in
+  what another machine's key facts for this task differ from this one's),
+  `unread?` (this machine asked no cache under `cacheKey`, so a `settles`
+  executor's machine asks with the key it takes), `inputsMayMove?` (an input
+  another task changes meanwhile fails nothing, `inputs.stability`),
+  `attempts?` (how many tries the task has), `platform?` (one of the
   `exec.platforms` of the task, or of a server started beside it, that the
   executor's `platforms` lists: run it there; its key folds the task's own), `worker?` (the type of the executor's `workers` to run it
   on: `exec.worker`, else the first with one of its platforms; unkeyed),
-  `download?: 'eager' | 'deferred' | 'trailing'` (`trailing`: the task is
-  done once it ran, and its files come to this machine meanwhile; asked
-  only of a task no dependant reads on this machine).
+  `download?: 'eager' | 'deferred'`.
   `outputs` is the DECLARED output globs (`files` project-relative,
   `workspaceFiles` root-relative) — what an executor running elsewhere has
   to bring back; `shared`: another task writes under them too, so the
@@ -659,8 +653,7 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   projects nested in its own: a hidden read in one is named for
   `inputs.workspaceFiles` too, since `inputs.files` stops there),
   `dependencyReads` and `dependencyReported` (the dependencies' outputs
-  it may read, listed here), or in their place `readableDeps` for an
-  executor with `dependencyOutputs`; for a local run, `outputOwners`
+  it may read, listed here); for a local run, `outputOwners`
   (each an `OutputOwnerOf { id; files; dependency?; folded?; unkeyed?; adds?; via? }`, the other tasks'
   declared outputs, asked once a write was refused outside the project)
   and `dependencyMade` (whether a dependency's entry holds a file: in a
@@ -689,7 +682,8 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   outputs found on disk, and a cacheable one with no local cache entry has
   none; `indirect` marks a task below that `dependsOn` does not name, whose
   missing file a later task took away; read up front for a plugin executor,
-  never for the local floor),
+  never for the local floor; a `settles` one gets its direct dependencies
+  with no outputs),
   and `configDigest`.
   Present on the miss path of a cacheable task only; a task with no
   `cache` ships nothing. Built by `task-hash.describeTaskInputs` from the
@@ -697,27 +691,31 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   hit would have matched; held in memory for the attempt and never
   persisted (`env`/`runtime` values may be secrets — `entry_inputs` stores
   digests only).
-- `ExecuteResult extends RunResult { violations; outputs?; changed?; changedBefore?; lacked?; outputsMissing?; outputsMissingFacts?; replayed?; deadServers?; where?; queuedMs?; foreignOutputs? }` —
+- `KeyFact { kind; name; hash; says? }`: one thing a key is made of, as the
+  machine that read it has it; `says` is what a runtime probe printed.
+- `KeyDiffers { kind; name; change; here?; there? }`: one such fact another
+  machine has otherwise: `added` is there alone, `removed` here alone.
+- `ExecuteResult extends RunResult { violations; settled?; outputs?; outputsMissing?; replayed?; deadServers?; where?; queuedMs?; foreignOutputs? }` —
+  `settled` (`SettledElsewhere { facts; entry?; copy?; gone?; changed?; said? }`)
+  is a `settles` executor's answer: `facts` is the task's outcome as the vx
+  that ran it holds it, `entry` the cache entry its files and output lie
+  under (`copy` its one build, where a cache may hold several), `gone` the
+  committed files under its outputs its command removed, `changed` the files
+  an uncached task left otherwise than git has them, and `said` vx's own
+  lines about it. Without it, a task such an executor ran is a failure.
   `outputs` is `{ kind: 'disk' }` or `{ kind: 'deferred'; materialize }`
-  (outputs left remote, fetched only if a local consumer needs them), or,
-  to a `trailing` request alone, `{ kind: 'trailing'; landed }`: on their
-  way here; the run waits for `landed` before it ends, and a rejection
-  fails the run. `foreignOutputs` names what something else put under the
+  (outputs left remote, fetched only if a local consumer needs them).
+  `foreignOutputs` names what something else put under the
   outputs while the command ran, where the executor can tell (a sandbox on
   Linux, for a task with no `network` or `unixSockets` grant: a program it
   asks may write for it): the save leaves it out.
   A `remote` executor checks the declared outputs where they were written
   (`missingOutputs`, core's rule) and returns the globs that matched
   nothing as `outputsMissing`: core fails the task naming them, as it
-  does for one run here. `outputsMissingFacts` (`OutputsMissingFacts
-{ wroteNone?; folderAsFile?; bracket? }`, from `outputsMissingFacts()`
-  read there) says why, as a run here does: this machine's disk lacks
-  what the command wrote.
+  does for one run here.
   `replayed` says nothing ran: the result is an earlier run's, from the
   executor's own store. Core counts the task as a remote hit, so the look's
   few milliseconds never become its usual time.
-  `lacked` names a file the key folds that the machine which ran the task did
-  not have: core saves nothing.
   A `servers` executor names in `deadServers` each server of the request
   that failed where it ran (`{ taskId, exitCode, began, notReady?, output? }`): core fails
   that server's row, and with `began: false` (it died or never became
@@ -733,16 +731,6 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   still in the task's process group that bound later): core saves no
   entry for the task. A pool's workers that die just after their parent
   (Turbopack's, ~90 ms in a cold `next build`) are not a leftover.
-  `changed` lists the tracked files (workspace-relative) the command
-  changed where an executor ran it elsewhere, and the untracked ones it
-  found there: one the key read, or one its inputs declare (this disk
-  lacks it, so the key never folded it), withholds core's save under the
-  key, with the line an input changed here gets, and fails the task under
-  `severity: 'error'`. `changedBefore` names those of `changed` that were
-  so before the command started there: not saved, no failure. What a task that passed
-  changed there is kept for its dependants: a key that folds one of those
-  files here names the old bytes, so it replays nothing
-  (`KeyedTasks.keyedElsewhere`).
   Checked at the
   seam (`assertExecuteResult`): a plugin that resolves something else is
   refused with one line naming the executor, the task and the field

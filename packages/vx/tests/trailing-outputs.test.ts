@@ -1,8 +1,8 @@
 // A task another machine ran is done once it ran there: its files come to
-// this machine meanwhile (`download: 'trailing'`), its dependants there start
+// this machine meanwhile, its dependants there start
 // at once, and the run ends only with every file here. Asked only of a task
 // nothing on this machine reads before then (`trailable`).
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -266,6 +266,38 @@ describe('a key taken while files are still coming', () => {
   })
 })
 
+/** A workspace whose tasks a far vx runs, and what it said of them, in order. */
+async function farWorkspace(writes: Record<string, string>, lost = false, cached = false) {
+  const root = await makeWorkspace({ prefix: 'vx-trailing-' })
+  const said = path.join(root, 'said.log')
+  const helper = path.resolve(import.meta.dir, 'helpers/far-vx.ts')
+  await Bun.write(
+    path.join(root, '.vx/workspace.mjs'),
+    `import { farVx } from ${JSON.stringify(helper)}\n${localWorkspaceSource([
+      pluginSource('org/far', `farVx(${JSON.stringify({ said, writes, lost, cached })})`),
+    ])}`,
+  )
+  const use = () => {
+    const p = Bun.spawnSync({
+      cmd: [
+        process.execPath,
+        path.resolve(import.meta.dir, 'helpers', 'vx-locked.ts'),
+        'run',
+        'use',
+        '--all',
+      ],
+      cwd: root,
+      stdout: 'pipe',
+      stderr: 'pipe',
+      env: { ...process.env, NO_COLOR: '1', CI: '' },
+    })
+    const lines = existsSync(said) ? readFileSync(said, 'utf8').trim().split('\n') : []
+    rmSync(said, { force: true })
+    return { code: p.exitCode, out: p.stdout.toString() + p.stderr.toString(), lines }
+  }
+  return { root, said, use }
+}
+
 for (const mode of ['trails', 'key apart', 'ignored link', 'local dependant', 'lost'] as const) {
   it(
     {
@@ -274,88 +306,49 @@ for (const mode of ['trails', 'key apart', 'ignored link', 'local dependant', 'l
       'key apart':
         'a dependant whose key is still to be taken, from other files, starts before they are here',
       'ignored link': 'a dependant whose key reads them through a link git ignores waits for them',
-      'local dependant':
-        'CONTROL: with a dependant that runs here, the task is asked for its files first',
+      'local dependant': 'CONTROL: a dependant that runs here waits for them',
       lost: 'files that never come fail the run',
     }[mode],
     async () => {
-      const root = await makeWorkspace({ prefix: 'vx-trailing-' })
-      const said = path.join(root, 'said.log')
+      const { root, said, use } = await farWorkspace(
+        { 'tools#make': 'out/made.txt' },
+        mode === 'lost',
+      )
       try {
-        const far = `{ executor() { return {
-  name: 'far',
-  capabilities: { remote: true },
-  execute: async (req) => {
-    const { appendFileSync, mkdirSync, writeFileSync } = await import('node:fs')
-    appendFileSync(${JSON.stringify(said)}, req.taskId + ' ' + (req.download ?? 'eager') + '\\n')
-    const done = { exitCode: 0, durationMs: 1, stdout: '', stderr: '', violations: [] }
-    if (!req.taskId.endsWith('#make')) return done
-    const land = () => {
-      mkdirSync(req.cwd + '/out', { recursive: true })
-      writeFileSync(req.cwd + '/out/made.txt', 'M')
-      appendFileSync(${JSON.stringify(said)}, 'landed\\n')
-    }
-    if (req.download !== 'trailing') return land(), done
-    const landed = new Promise((ok, no) =>
-      setTimeout(() => (${mode === 'lost'} ? no(new Error('the download failed')) : (land(), ok())), 300),
-    )
-    return { ...done, outputs: { kind: 'trailing', landed } }
-  },
-} } }`
-        await Bun.write(
-          path.join(root, '.vx/workspace.mjs'),
-          localWorkspaceSource([pluginSource('org/far', far)]),
-        )
         await addProject(root, 'tools', {
-          config: `export default { tasks: { make: { exec: { command: 'true' }${mode === 'ignored link' ? ", outputs: { files: ['out/**'] }" : ''} } } }`,
+          config: `export default { tasks: { make: { exec: { command: 'true' }, outputs: { files: ['out/**'] } } } }`,
         })
-        const here = mode === 'local dependant' ? `, remote: false` : ''
+        const here =
+          mode === 'local dependant'
+            ? `{ command: 'echo used >> ${said}', remote: false }`
+            : `{ command: 'true' }`
         await addProject(root, 'app', {
           config:
             mode === 'key apart' || mode === 'ignored link'
               ? `export default { tasks: { prep: { exec: { command: 'true' }, inputs: { files: ['src/**'] } }, use: { exec: { command: 'true' }, dependsOn: ['prep', 'tools#make'], inputs: { files: ['${mode === 'key apart' ? 'src' : 'lnk'}/**'] }, outputs: { files: [] }, cache: true } } }`
-              : `export default { tasks: { use: { exec: { command: 'true'${here} }, dependsOn: ['tools#make'] } } }`,
+              : `export default { tasks: { use: { exec: ${here}, dependsOn: ['tools#make'] } } }`,
           files: { 'src/a': 'a', '.gitignore': 'lnk\n' },
         })
         if (mode === 'ignored link')
           await symlink('../tools/out', path.join(root, 'packages/app/lnk'))
-        const p = Bun.spawnSync({
-          cmd: [
-            process.execPath,
-            path.resolve(import.meta.dir, 'helpers', 'vx-locked.ts'),
-            'run',
-            'use',
-            '--all',
-          ],
-          cwd: root,
-          stdout: 'pipe',
-          stderr: 'pipe',
-          env: { ...process.env, NO_COLOR: '1', CI: '' },
-        })
-        const out = p.stdout.toString() + p.stderr.toString()
-        const lines = readFileSync(said, 'utf8')
-          .trim()
-          .split('\n')
-          .filter((l) => !l.startsWith('app#prep'))
+        const { code, out, lines } = use()
+        const order = lines.filter((l) => l !== 'app#prep')
         const made = existsSync(path.join(root, 'packages/tools/out/made.txt'))
-        if (mode === 'trails' || mode === 'key apart') {
-          expect([p.exitCode, out]).toEqual([0, expect.any(String)])
-          expect([lines, made]).toEqual([
-            ['tools#make trailing', 'app#use trailing', 'landed'],
-            true,
-          ])
-        } else if (mode === 'ignored link') {
-          expect([p.exitCode, out]).toEqual([0, expect.any(String)])
-          expect(lines).toEqual(['tools#make eager', 'landed', 'app#use trailing'])
-        } else if (mode === 'local dependant') {
-          expect([p.exitCode, out]).toEqual([0, expect.any(String)])
-          expect(lines).toEqual(['tools#make eager', 'landed'])
-        } else {
-          expect([p.exitCode, lines]).toEqual([1, ['tools#make trailing', 'app#use trailing']])
-          expect(out).toContain(
-            'tools#make ran, and its files did not come back to this machine: the download failed',
-          )
-        }
+        const want = {
+          trails: ['tools#make', 'app#use', 'landed'],
+          'key apart': ['tools#make', 'app#use', 'landed'],
+          'ignored link': ['tools#make', 'landed', 'app#use'],
+          'local dependant': ['tools#make', 'landed', 'used'],
+          lost: ['tools#make', 'app#use'],
+        }[mode]
+        expect([order, made, code, out]).toEqual([
+          want,
+          mode !== 'lost',
+          mode === 'lost' ? 1 : 0,
+          mode === 'lost'
+            ? expect.stringContaining('tools#make ran, and its files did not come back')
+            : expect.any(String),
+        ])
       } finally {
         await rm(root, { recursive: true, force: true })
       }
@@ -364,82 +357,39 @@ for (const mode of ['trails', 'key apart', 'ignored link', 'local dependant', 'l
   )
 }
 
+const cached = `exec: { command: 'true' }, inputs: { files: ['src.txt'] }, outputs: { files: ['made.txt'] }, cache: true`
+
 for (const mode of ['saved', 'lost'] as const) {
   it(
     {
-      saved:
-        'a cached task is done before its files are here, and saved from this disk once they are',
-      lost: 'a cached task whose files never come saves nothing',
+      saved: 'a cached task is done before its files are here, and the next run restores it',
+      lost: 'a cached task whose files never come runs again',
     }[mode],
     async () => {
-      const root = await makeWorkspace({ prefix: 'vx-trailing-cached-' })
-      const said = path.join(root, 'said.log')
+      const { root, use } = await farWorkspace({ 'tools#make': 'made.txt' }, mode === 'lost', true)
       try {
-        const far = `{ executor() { return {
-  name: 'far',
-  capabilities: { remote: true },
-  execute: async (req) => {
-    const { appendFileSync, writeFileSync } = await import('node:fs')
-    appendFileSync(${JSON.stringify(said)}, req.taskId + ' ' + (req.download ?? 'eager') + '\\n')
-    const done = { exitCode: 0, durationMs: 1, stdout: '', stderr: '', violations: [] }
-    if (!req.taskId.endsWith('#make') || req.download !== 'trailing') return done
-    const landed = new Promise((ok, no) =>
-      setTimeout(() => {
-        if (${mode === 'lost'}) return no(new Error('the download failed'))
-        writeFileSync(req.cwd + '/made.txt', 'M')
-        appendFileSync(${JSON.stringify(said)}, 'landed\\n')
-        ok()
-      }, 300),
-    )
-    return { ...done, outputs: { kind: 'trailing', landed } }
-  },
-} } }`
-        await Bun.write(
-          path.join(root, '.vx/workspace.mjs'),
-          localWorkspaceSource([pluginSource('org/far', far)]),
-        )
         await addProject(root, 'tools', {
-          config: `export default { tasks: { make: { exec: { command: 'true' }, cache: true, inputs: { files: ['src/**'] }, outputs: { files: ['made.txt'] } } } }`,
-          files: { 'src/a.txt': 'a' },
+          config: `export default { tasks: { make: { ${cached} } } }`,
+          files: { 'src.txt': 'a' },
         })
         await addProject(root, 'app', {
           config: `export default { tasks: { use: { exec: { command: 'true' }, dependsOn: ['tools#make'] } } }`,
         })
-        const run = () =>
-          Bun.spawnSync({
-            cmd: [
-              process.execPath,
-              path.resolve(import.meta.dir, 'helpers', 'vx-locked.ts'),
-              'run',
-              'use',
-              '--all',
-            ],
-            cwd: root,
-            stdout: 'pipe',
-            stderr: 'pipe',
-            env: { ...process.env, NO_COLOR: '1', CI: '' },
-          })
-        const first = run()
-        const out = first.stdout.toString() + first.stderr.toString()
-        const lines = () => readFileSync(said, 'utf8').trim().split('\n')
         const made = path.join(root, 'packages/tools/made.txt')
+        const first = use()
         if (mode === 'saved') {
-          expect([first.exitCode, out]).toEqual([0, expect.any(String)])
-          expect(lines()).toEqual(['tools#make trailing', 'app#use trailing', 'landed'])
-          // Saved from what landed: the next run restores it, asking no one.
-          await rm(made)
-          await rm(said)
-          const second = run()
-          expect([second.exitCode, second.stderr.toString()]).toEqual([0, expect.any(String)])
-          expect([lines(), readFileSync(made, 'utf8')]).toEqual([['app#use trailing'], 'M'])
-        } else {
-          expect([first.exitCode, lines()]).toEqual([
-            1,
-            ['tools#make trailing', 'app#use trailing'],
+          expect([first.lines, first.code, first.out]).toEqual([
+            ['tools#make', 'app#use', 'landed'],
+            0,
+            expect.any(String),
           ])
-          await rm(said)
-          run()
-          expect(lines()[0]).toBe('tools#make trailing')
+          await rm(made)
+          const second = use()
+          expect([second.lines, second.code]).toEqual([['app#use'], 0])
+          expect(readFileSync(made, 'utf8')).toBe('M')
+        } else {
+          expect([first.lines, first.code]).toEqual([['tools#make', 'app#use'], 1])
+          expect(use().lines[0]).toBe('tools#make')
         }
       } finally {
         await rm(root, { recursive: true, force: true })
@@ -453,115 +403,27 @@ for (const mode of ['saved', 'lost'] as const) {
 // was not taken up front: each step of a chain waited for a download the
 // main job alone needed (12-22).
 it('a cached dependant starts before the files are here, on an empty store and on a warm one', async () => {
-  const root = await makeWorkspace({ prefix: 'vx-trailing-chain-' })
-  const said = path.join(root, 'said.log')
+  const { root, use } = await farWorkspace(
+    { 'tools#make': 'made.txt', 'app#use': 'made.txt' },
+    false,
+    true,
+  )
   try {
-    const far = `{
-  cache: () => ({ has: async () => null, get: async () => null, put: async () => {} }),
-  executor() { return {
-  name: 'far',
-  capabilities: { remote: true },
-  execute: async (req) => {
-    const { appendFileSync, writeFileSync } = await import('node:fs')
-    appendFileSync(${JSON.stringify(said)}, req.taskId + '\\n')
-    const done = { exitCode: 0, durationMs: 1, stdout: '', stderr: '', violations: [] }
-    if (req.download !== 'trailing') return done
-    const landed = new Promise((ok) =>
-      setTimeout(() => {
-        writeFileSync(req.cwd + '/made.txt', 'M')
-        appendFileSync(${JSON.stringify(said)}, 'landed\\n')
-        ok()
-      }, 300),
-    )
-    return { ...done, outputs: { kind: 'trailing', landed } }
-  },
-} } }`
-    await Bun.write(
-      path.join(root, '.vx/workspace.mjs'),
-      localWorkspaceSource([pluginSource('org/far', far)]),
-    )
-    const cached = `exec: { command: 'true' }, inputs: { files: ['src.txt'] }, outputs: { files: ['made.txt'] }, cache: true`
-    await addProject(root, 'tools', {
-      config: `export default { tasks: { make: { ${cached} } } }`,
-    })
+    await addProject(root, 'tools', { config: `export default { tasks: { make: { ${cached} } } }` })
     await addProject(root, 'app', {
       config: `export default { tasks: { use: { ${cached}, dependsOn: ['tools#make'] } } }`,
+      files: { 'src.txt': '1' },
     })
-    for (const p of ['tools', 'app'])
-      await Bun.write(path.join(root, 'packages', p, 'src.txt'), '1')
     for (const store of ['empty', 'warm']) {
       await Bun.write(path.join(root, 'packages/tools/src.txt'), store)
-      const p = Bun.spawnSync({
-        cmd: [
-          process.execPath,
-          path.resolve(import.meta.dir, 'helpers', 'vx-locked.ts'),
-          'run',
-          'use',
-          '--all',
-        ],
-        cwd: root,
-        stdout: 'pipe',
-        stderr: 'pipe',
-        env: { ...process.env, NO_COLOR: '1', CI: '' },
-      })
-      expect([store, p.exitCode, p.stderr.toString()]).toEqual([store, 0, expect.any(String)])
-      expect([store, readFileSync(said, 'utf8').trim().split('\n')]).toEqual([
+      const { code, lines, out } = use()
+      expect([store, lines, code, out]).toEqual([
         store,
         ['tools#make', 'app#use', 'landed', 'landed'],
+        0,
+        expect.any(String),
       ])
-      await rm(said)
     }
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
-}, 30_000)
-
-it('an input written while the files come is seen by the save', async () => {
-  const root = await makeWorkspace({ prefix: 'vx-trailing-edit-' })
-  try {
-    const far = `{ executor() { return {
-  name: 'far',
-  capabilities: { remote: true },
-  execute: async (req) => {
-    const { writeFileSync } = await import('node:fs')
-    const done = { exitCode: 0, durationMs: 1, stdout: '', stderr: '', violations: [] }
-    if (req.download !== 'trailing') throw new Error('not trailing')
-    const landed = new Promise((ok) =>
-      setTimeout(() => {
-        writeFileSync(req.cwd + '/src.txt', '2')
-        writeFileSync(req.cwd + '/made.txt', 'M')
-        ok()
-      }, 300),
-    )
-    return { ...done, outputs: { kind: 'trailing', landed } }
-  },
-} } }`
-    await Bun.write(
-      path.join(root, '.vx/workspace.mjs'),
-      localWorkspaceSource([pluginSource('org/far', far)]),
-    )
-    await addProject(root, 'tools', {
-      config: `export default { tasks: { make: { exec: { command: 'true' }, inputs: { files: ['src.txt'] }, outputs: { files: ['made.txt'] }, cache: true } } }`,
-    })
-    await Bun.write(path.join(root, 'packages/tools/src.txt'), '1')
-    const p = Bun.spawnSync({
-      cmd: [
-        process.execPath,
-        path.resolve(import.meta.dir, 'helpers', 'vx-locked.ts'),
-        'run',
-        'make',
-        '--all',
-      ],
-      cwd: root,
-      stdout: 'pipe',
-      stderr: 'pipe',
-      env: { ...process.env, NO_COLOR: '1', CI: '' },
-    })
-    const said = p.stdout.toString() + p.stderr.toString()
-    expect([p.exitCode, said]).toEqual([
-      0,
-      expect.stringContaining('src.txt` changed after its key was taken'),
-    ])
   } finally {
     await rm(root, { recursive: true, force: true })
   }

@@ -1,5 +1,5 @@
 // A clean never deletes from Git's or vx's metadata. An output glob's
-// literal head is followed (X-88), and the only check asked that its real
+// literal head was followed (X-88), and the only check asked that its real
 // path stay in the project: for the root project and for
 // `outputs.workspaceFiles`, `.git` is in it, so `dist -> .git` with
 // `dist/**` had the clean before a run, and the stale sweep after a hit,
@@ -44,9 +44,9 @@ const intact = (): void => {
 }
 
 const refusal = (link: string, to: string): string =>
-  `${path.join(root, link)} is a symbolic link to ${path.join(root, to)}, Git's or vx's ` +
-  'metadata — vx never cleans, saves or restores declared outputs through a link into ' +
-  '.git or .vx. Remove the link and re-run, or stop declaring outputs under it.'
+  `${path.join(root, link)} is a symbolic link to ${path.join(root, to)}: vx never clears, saves ` +
+  "or restores a task's outputs through a link. Remove the link, or declare outputs that do not " +
+  'lie behind it.'
 
 for (const to of ['.git', '.git/refs', '.vx']) {
   it(`a project output dir linked to ${to} is refused, and nothing is deleted`, async () => {
@@ -90,22 +90,4 @@ it('control: a link below the glob root is unlinked, never followed', async () =
   await cleanOutputs({ projectDir: root, outputs: ['dist/**'], nestedProjectDirs: [] })
   expect(readdirSync(path.join(root, 'dist'))).toEqual([])
   intact()
-})
-
-it('control: a link out of the project is still refused as leaving it', async () => {
-  const project = path.join(root, 'p')
-  mkdirSync(project)
-  symlinkSync('../.git', path.join(project, 'dist'))
-  await expect(
-    cleanOutputs({ projectDir: project, outputs: ['dist/**'], nestedProjectDirs: [] }),
-  ).rejects.toThrow(`outside ${project}`)
-  intact()
-})
-
-it('control: a link to a .git-like name is cleaned through', async () => {
-  mkdirSync(path.join(root, '.github'))
-  writeFileSync(path.join(root, '.github', 'a.yml'), 'x')
-  symlinkSync('.github', path.join(root, 'dist'))
-  await cleanOutputs({ projectDir: root, outputs: ['dist/**'], nestedProjectDirs: [] })
-  expect(readdirSync(path.join(root, '.github'))).toEqual([])
 })

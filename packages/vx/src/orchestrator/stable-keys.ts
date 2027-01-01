@@ -53,7 +53,7 @@ import {
   type HashCache,
   type UpfrontGroupKey,
 } from './task-hash.js'
-import { filterUpstreamHashes, keyedOutcome, keyUpstream } from './upstream.js'
+import { filterUpstreamHashes, keyedByOutputs, keyedOutcome, keyUpstream } from './upstream.js'
 
 export interface DeriveStableKeysArgs {
   nodes: Map<string, TaskNode>
@@ -235,8 +235,10 @@ export function rootOutputLinks(
 }
 
 /**
- * The links a task that has dependencies may read through, with what each names, workspace-relative: `shared/**` over `shared ->
- * packages/lib/gen` reads what `lib` generates, by a name no output has.
+ * The links a task that leaves a dependency out of its key may read through,
+ * with what each names, workspace-relative: `shared/**` over `shared ->
+ * packages/lib/gen` reads what `lib` generates, by a name no output has. A key
+ * that folds its dependencies reads none of their files there (`linkedInputs`).
  */
 export function readerLinks(
   nodes: ReadonlyMap<string, TaskNode>,
@@ -246,28 +248,18 @@ export function readerLinks(
 ): Map<string, string> {
   const out = new Map<string, string>()
   const heads = new Set<string>()
-  // A task whose key folds its dependencies reads them early all the same: the
-  // links git lists are enough there, as a look at every folder that every
-  // task names cost each run.
-  const folding = new Set<string>()
-  const listed = [...tracked, ...loose]
   for (const n of nodes.values()) {
     const { inputs } = n.config
-    const leavesOut = inputs?.tasks !== undefined || n.orderOnly !== undefined
-    if (!leavesOut && (inputs === undefined || n.deps.length === 0 || listed.length === 0)) continue
-    const into = leavesOut ? heads : folding
+    if (inputs?.tasks === undefined && n.orderOnly === undefined) continue
     const at = relPosix(workspaceRoot, n.projectDir)
-    for (const h of headsOf(inputs?.workspaceFiles)) into.add(h)
-    for (const h of headsOf(inputs?.files)) into.add(h === '' ? at : path.posix.join(at, h))
+    for (const h of headsOf(inputs?.workspaceFiles)) heads.add(h)
+    for (const h of headsOf(inputs?.files)) heads.add(h === '' ? at : path.posix.join(at, h))
   }
-  if (heads.size + folding.size === 0) return out
+  if (heads.size === 0) return out
   const at = new Set<string>()
   for (const h of heads) for (const f of [...foldersAbove(h), h]) if (f !== '') at.add(f)
-  const through = new Set<string>()
-  for (const h of folding) for (const f of [...foldersAbove(h), h]) through.add(f)
-  const isRead = (f: string): boolean => heads.has(f) || folding.has(f)
-  for (const l of listed)
-    if (through.has(l) || isRead('') || foldersAbove(l).some(isRead)) at.add(l)
+  for (const l of [...tracked, ...loose])
+    if (heads.has('') || foldersAbove(l).some((f) => heads.has(f))) at.add(l)
   for (const l of at) {
     let to: string
     try {
@@ -540,6 +532,12 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
   for (const id of order) {
     const node = args.nodes.get(id)!
     const upstream = synthUpstream(node, args.nodes, keyById)
+    // What an uncached task made is known once it ran, and its dependants' keys fold it.
+    const waits = (d: string): boolean => {
+      if (unstableById.has(d)) return true
+      const dep = args.nodes.get(d)
+      return dep !== undefined && keyedByOutputs(dep) && foldedBy(node, upstream, keyById)(d)
+    }
 
     // Fold each dep's accumulated producers and declared outputs into this
     // node's sets. They depend on the deps alone, so a `^build` reader shares
@@ -669,7 +667,7 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
         keyById.set(id, await computeTaskHash(hashInputs(args, node, upstream)))
       }
       if (
-        node.deps.some((d) => unstableById.has(d)) ||
+        node.deps.some(waits) ||
         (node.config.inputs !== undefined &&
           dependsOnSiblingOutputs(
             node,
@@ -704,7 +702,7 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
     keyById.set(id, hash)
 
     const unstable =
-      node.deps.some((d) => unstableById.has(d)) ||
+      node.deps.some(waits) ||
       dependsOnSiblingOutputs(
         node,
         unfolded === undefined ? outputProjects : unfolded.or(outputProjects),

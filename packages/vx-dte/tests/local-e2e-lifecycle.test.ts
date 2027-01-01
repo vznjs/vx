@@ -14,6 +14,7 @@ import {
   setup,
   teardown,
   vx,
+  workerCheckout,
   workerOf,
 } from './local-e2e-fixture.ts'
 
@@ -102,11 +103,12 @@ function runAndWorker(at: string, task: string, id = crypto.randomUUID()) {
     stdout: 'pipe',
     stderr: 'pipe',
   })
+  const own = workerCheckout(at)
   const worker = workerOf(
     () =>
       Bun.spawn([process.execPath, CORE_BIN, 'dte', 'worker'], {
-        cwd: at,
-        env: shared,
+        cwd: own.cwd,
+        env: { ...shared, ...own.env },
         stdout: 'pipe',
         stderr: 'pipe',
       }),
@@ -170,5 +172,6 @@ it('keeps two runs on one relay apart', async () => {
   } finally {
     await relay.stop()
     await rm(other, { recursive: true, force: true })
+    await rm(`${other}-worker`, { recursive: true, force: true })
   }
 }, 90_000)

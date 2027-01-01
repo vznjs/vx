@@ -241,7 +241,7 @@ it(
 )
 
 it(
-  'vx lock refuses a read of outputs the reader’s key folds, directly or through another task',
+  'vx lock takes a read of outputs the reader’s key folds, directly or through another task',
   async () => {
     const reader = (deps: string, tasks: string) =>
       `{ exec: { command: 'true' }, dependsOn: [${deps}], inputs: { files: ['dist/**']${tasks} }, outputs: { files: [] }, cache: true }`
@@ -251,16 +251,12 @@ it(
       await rm(root, { recursive: true, force: true })
       return r.code === 0 ? null : r.out + r.err
     }
-    const refusal = "drop that entry, as lib#t's key already covers those files through lib#mid"
-    // A direct dependant is told it depends, and only the fix left to it.
-    const direct =
-      "leave lib#build out of lib#t's inputs.tasks, so its key hashes those bytes instead"
-    expect(await lock({ t: reader("'build'", '') })).toContain(direct)
-    expect(await lock({ t: reader("'build'", ", tasks: ['build']") })).toContain(direct)
+    expect(await lock({ t: reader("'build'", '') })).toBeNull()
+    expect(await lock({ t: reader("'build'", ", tasks: ['build']") })).toBeNull()
     // `mid` folds `build`, and `t` folds `mid`: `build`'s key reaches `t`'s.
     const mid = `{ exec: { command: 'true' }, dependsOn: ['build'], inputs: { files: [] }, outputs: { files: [] }, cache: true }`
-    expect(await lock({ mid, t: reader("'mid'", ", tasks: ['mid']") })).toContain(refusal)
-    // CONTROL: `mid` folds nothing, so `build` reaches `t` only as an order.
+    expect(await lock({ mid, t: reader("'mid'", ", tasks: ['mid']") })).toBeNull()
+    // `mid` folds nothing, so `build` reaches `t` only as an order.
     const midBare = mid.replace('files: [] }', 'files: [], tasks: [] }')
     expect(await lock({ mid: midBare, t: reader("'mid'", ", tasks: ['mid']") })).toBeNull()
     expect(await lock({ t: reader("'build'", ', tasks: []') })).toBeNull()

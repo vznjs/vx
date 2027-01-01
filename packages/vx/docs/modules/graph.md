@@ -358,7 +358,11 @@ refused; the stability gate keeps the "may reach" cases preliminary. An
 output the reader's own `!` entries take back whole (`outputTakenBack`)
 does not count, nor do its own outputs (less what they hand back with a
 `!`, which its key does read), nor an output git ignores
-whole: the overlaps found are collected, one per output, and git is
+whole. Where the reader's key folds the writer (`folds`), nothing is
+refused: the writer's key answers for the file, so `leaveOut` takes it out of
+the reader's list (a `!` entry, or the entry itself when the output covers
+it), and `vx lock` writes the list so (`Overlap.without`). Only an output no
+`!` entry can name is refused there. The overlaps found are collected, one per output, and git is
 asked once for all of them (`refuseOverlaps`: one `git
 check-ignore` over each output's directory, `util/git-ignored.ts`, and a
 `git ls-files` for a glob that reaches below it, which must list no file
@@ -504,9 +508,7 @@ something before its dependents start — `settledOf(outcome)`, the
 orchestrator's off-slot cache save landing — and the scheduler frees
 the slot at the outcome and unblocks the dependents at the settle. What
 the settle resolves with (the save's time and size) is merged into the
-outcome the dependents and observers see. An outcome `trails(outcome)`
-names releases its dependents at once and finishes at the settle: its
-files are still coming to this machine, and no dependent reads them here.
+outcome the dependents and observers see.
 While no slot is free, the next four ready exec-tier tasks are handed to
 `prepare(node, upstream)` once each, a turn later and only if still
 queued, so the orchestrator takes their keys while they wait instead of
@@ -540,11 +542,17 @@ export interface OutcomeUsage { // what this run's execution used; absent on a h
   avgRssBytes?: number // sampled: mean resident memory
 }
 
+// a task whose own work threw: failed, or aborted once the run stopped
+export function thrownOutcome(node: TaskNode, thrown: unknown, stopped: boolean): TaskOutcome
+export function thrownLine(id: string, thrown: unknown): { line: string; err: unknown } // the line that names it, and the error itself
+export const laidUnder: (o: TaskOutcome) => string | undefined // the key its files lie under in the cache
+
 export interface OutcomeCache {
   stored?: { durationMs: number; cpuMs?: number; peakRssBytes?: number } // hits: what the producing execution took — the work skipped
   restored?: boolean // cache hits: false = tree already current (up-to-date)
   saved?: true // ran here and its result went to the cache: the footer's `↑`
   inputFiles?: number // on a cacheable task that ran: the files its key read
+  entry?: string // the key its files lie under where that is not `hash`: a run's own copy (`laidUnder`)
   artifactBytes?: number // a hit's entry size, or (sink listening) the size a miss's save wrote
   outputBytes?: number // its output files' raw bytes, restored or saved: the row's `outputs`
   inputChanges?: InputChanges // on one that ran with a sink listening: its key against the last saved entry
@@ -610,6 +618,7 @@ interface OutcomeBase { // every status; a group exists only when it holds a val
 interface StartedOutcome extends OutcomeBase {
   exitCode: number
   hash?: string // cache key (pure-input transitive; folded into dependents)
+  made?: string // an uncached task with outputs: the digest of the files it left, folded in place of `hash`
 }
 
 interface FailureFacts { // failed only
@@ -653,6 +662,7 @@ export interface SkippedOutcome extends OutcomeBase, None<FailureFacts>, BlockFa
   status: 'skipped' // never started: no exit
   exitCode?: never
   hash?: string // fail-fast stopped it after its key was derived
+  made?: never
   serverExit?: never
 }
 
@@ -687,8 +697,6 @@ export interface ScheduleOptions {
   lends?: (lend: (id: string, download: Promise<unknown>) => Promise<void>) => void
   /** Asked once all a task depends on is done: what it waits for before it is ready, holding no slot. */
   clears?: (node: TaskNode, slotFree: () => boolean) => Promise<unknown> | undefined
-  /** True for an outcome whose dependents need nothing of what it still owes. */
-  trails?: (outcome: TaskOutcome) => boolean
   /** The outcome of an exec-tier task settled in place, or undefined to dispatch it. */
   settleNow?: (node: TaskNode, upstream: TaskOutcome[]) => (() => TaskOutcome) | undefined
   /** Optional per-node weight override (a scheduling policy's seam). */

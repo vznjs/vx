@@ -92,6 +92,15 @@ describe('the walk (R3)', () => {
     expect(keyedOf(through, 'app#test')).toEqual(['/ws/lib', '/ws/ui'])
   })
 
+  it('one without inputs that declares outputs keys those alone, not its project', () => {
+    const nodes = graph({
+      'app#test': [CACHED, ['ui#gen']],
+      'ui#gen': [{ exec: { command: 'x' }, outputs: { files: ['gen/**'] } }, ['lib#source']],
+      'lib#source': [CACHED, []],
+    })
+    expect(keyedOf(nodes, 'app#test')).toEqual(['/ws/lib'])
+  })
+
   it('a group keys nothing of its own project', () => {
     const nodes = graph({
       'app#test': [CACHED, ['ui#ci']],

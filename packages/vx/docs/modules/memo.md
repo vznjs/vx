@@ -402,8 +402,7 @@ export class FileLooks {
   constructor(root: string | undefined) // no folder from `root` up is looked at
   ended(): number // a command ended: its number
   since(no: number): FileLooks // the looks that answer for that command
-  at(file: string): { ctimeMs: number; writtenMs: number; link: boolean } | undefined // undefined: no file
-  writtenThrough(file: string): number | undefined // of a link, what lies behind it too
+  at(file: string): { ctimeMs: number; writtenMs: number } | undefined // undefined: no file
   folderMovedMs(file: string): number
 }
 export function removalStarted(): Removal // `going(file)` before each goes, `ended()` once they are gone

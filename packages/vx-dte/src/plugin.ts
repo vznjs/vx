@@ -447,6 +447,7 @@ export function dte(options: DteOptions = {}) {
   // Each finished task's cache key, a hit's too: what a worker restores a
   // dependency by.
   const keys = new Map<string, string>()
+  const madeBy = new Map<string, string>()
   // Tasks that run a command and have not ended, by the platform they name
   // ('' for none): a worker the run cannot start again stays while its
   // platform has one (`keepLast`).
@@ -481,6 +482,7 @@ export function dte(options: DteOptions = {}) {
     scheduled = undefined
     likely = new Set()
     keys.clear()
+    madeBy.clear()
     await o?.close()
     await adapter?.close?.()
   }
@@ -610,7 +612,6 @@ export function dte(options: DteOptions = {}) {
             token: () => token(relay),
             headers,
             proof: secret === undefined ? seal.githubProof() : seal.secretProof(secret),
-            artifacts: ctx.artifactsFor,
             ...(adapter?.over === undefined ? {} : { over: () => adapter.over!() }),
           })
           // A relay that refuses or cannot be reached is the user's setup, not
@@ -678,6 +679,7 @@ export function dte(options: DteOptions = {}) {
       ctx.on('onTaskComplete', (node, outcome) => {
         report()
         if (outcome.hash !== undefined) keys.set(node.id, outcome.hash)
+        if (outcome.made !== undefined) madeBy.set(node.id, outcome.made)
         if (node.config.exec?.command === undefined || ended.has(node.id)) return
         ended.add(node.id)
         const p = placeOf(node.worker, node.platform) ?? ''
@@ -874,8 +876,10 @@ export function dte(options: DteOptions = {}) {
         warmUp: (size) => learned.warmUps.get(size) ?? WARM_UP_MS,
         artifacts: ctx.artifacts,
         cacheFacts: () => ctx.cacheFacts(),
+        led: () => ctx.led(),
         run,
         keyOf: (id) => keys.get(id),
+        madeOf: (id) => madeBy.get(id),
         planner: () => plannerOf(),
         spawn: (size) => spawnSize(size),
         adapter: adapter !== undefined,
@@ -1107,8 +1111,8 @@ export function dte(options: DteOptions = {}) {
           // Each worker times a task from its start: a wait for a booting worker is not its run.
           timeouts: true,
           sandbox: true,
-          // A worker lists the dependencies' outputs its task may read, once restored there.
-          dependencyOutputs: true,
+          // Each worker is a vx of its own.
+          settles: true,
           // A task's persistent dependencies start on its worker, never here.
           servers: true,
           // A worker answers a task's runtime probes before it runs it.

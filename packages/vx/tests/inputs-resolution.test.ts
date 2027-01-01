@@ -834,9 +834,9 @@ describe('output resolution contains itself — the loader guard is now the SECO
     const dist = path.join(projectDir, 'dist')
     await symlink(victim, dist)
     const refusal =
-      `${dist} is a symbolic link to ${await realpath(victim)}, outside ${projectDir} — vx never ` +
-      'cleans, saves or restores declared outputs through a link that leaves the project. ' +
-      'Remove the link and re-run, or stop declaring outputs under it.'
+      `${dist} is a symbolic link to ${await realpath(victim)}: vx never ` +
+      "clears, saves or restores a task's outputs through a link. " +
+      'Remove the link, or declare outputs that do not lie behind it.'
     const refused = async (outputs: string[]): Promise<string> =>
       resolveOutputs({ projectDir, outputs, nestedProjectDirs: [] }).then(
         () => 'resolved',
@@ -865,10 +865,8 @@ describe('output resolution contains itself — the loader guard is now the SECO
     await Bun.write(path.join(nested, 'gen/o.txt'), 'built')
     await symlink('n/gen', path.join(projectDir, 'dist'))
     const refusal =
-      `${path.join(projectDir, 'dist')} is a symbolic link to ${await realpath(path.join(nested, 'gen'))}, ` +
-      `in the nested project ${nested} — vx never cleans, saves or restores declared outputs ` +
-      'through a link into another project. Remove the link and re-run, or stop declaring ' +
-      'outputs under it.'
+      `${path.join(projectDir, 'dist')} is a symbolic link to ${await realpath(path.join(nested, 'gen'))}: ` +
+      "vx never clears, saves or restores a task's outputs through a link. Remove the link, or declare outputs that do not lie behind it."
     const args = { projectDir, outputs: ['dist/**'], nestedProjectDirs: [nested] }
     await expect(resolveOutputs(args)).rejects.toThrow(refusal)
     await expect(cleanOutputs(args)).rejects.toThrow(refusal)
@@ -886,10 +884,8 @@ describe('output resolution contains itself — the loader guard is now the SECO
     ] as const) {
       await symlink(target, path.join(projectDir, link))
       const refusal =
-        `${path.join(projectDir, link)} is a symbolic link to ${await realpath(projectDir)}, ` +
-        'which holds the link itself — vx never cleans, saves or restores declared outputs ' +
-        'through a link that loops back, as every file beside it would be an output. Remove ' +
-        'the link and re-run, or stop declaring outputs under it.'
+        `${path.join(projectDir, link)} is a symbolic link to ${await realpath(projectDir)}: ` +
+        "vx never clears, saves or restores a task's outputs through a link. Remove the link, or declare outputs that do not lie behind it."
       const args = { projectDir, outputs: [`${link}/**`], nestedProjectDirs: [] }
       await expect(cleanOutputs(args)).rejects.toThrow(refusal)
       await rm(path.join(projectDir, link))
@@ -897,39 +893,13 @@ describe('output resolution contains itself — the loader guard is now the SECO
     expect(await readFile(path.join(projectDir, 'untracked.txt'), 'utf8')).toBe('precious')
   })
 
-  // `gen -> src/generated` under inputs `src/**, !src/generated/**`: the
-  // negation takes the tree back, as the lexical `src/generated/**` output is
-  // allowed, so the link is no read of the task's own inputs.
-  it('an output dir linked into a tree the inputs take back is cleaned', async () => {
-    await Bun.write(path.join(projectDir, 'src/generated/old.js'), 'old')
-    await Bun.write(path.join(projectDir, 'src/a.ts'), 'a')
-    await symlink('src/generated', path.join(projectDir, 'gen'))
-    const inputs = (files: string[]) => ({
-      projectDir,
-      outputs: ['gen/**'],
-      nestedProjectDirs: [],
-      inputs: { projectDir, workspaceRoot: projectDir, declared: { files } },
-    })
-    // The refusal names the negation that takes the target back.
-    await expect(cleanOutputs(inputs(['src/**']))).rejects.toThrow(
-      "which the task's own inputs read — vx removes a task's outputs before it runs, so the " +
-        'task would delete its own sources. Remove the link and re-run, stop declaring outputs ' +
-        "under it, or, if no source lives there, take it out of the inputs: '!src/generated/**'.",
-    )
-    await cleanOutputs(inputs(['src/**', '!src/generated/**']))
-    expect(existsSync(path.join(projectDir, 'src/generated/old.js'))).toBe(false)
-    expect(existsSync(path.join(projectDir, 'src/a.ts'))).toBe(true)
-  })
-
-  it('a clean follows a symlinked output dir that points INSIDE the project', async () => {
-    // `dist -> real-out`: the save follows the link (output-shape.test.ts,
-    // turborepo#13042), so the clean must too, or the next entry saves the
-    // last run's files beside its own (X-88; X-5 had made it skip them).
-    // The link is kept.
+  it('an output dir linked elsewhere in the project is refused, naming the folder to declare', async () => {
     await Bun.write(path.join(projectDir, 'real-out/old.js'), 'old')
     await symlink('real-out', path.join(projectDir, 'dist'))
-    await cleanOutputs({ projectDir, outputs: ['dist/**'], nestedProjectDirs: [] })
-    expect(existsSync(path.join(projectDir, 'real-out/old.js'))).toBe(false)
+    await expect(
+      cleanOutputs({ projectDir, outputs: ['dist/**'], nestedProjectDirs: [] }),
+    ).rejects.toThrow('Declare "real-out/**" instead, or remove the link.')
+    expect(existsSync(path.join(projectDir, 'real-out/old.js'))).toBe(true)
     expect(lstatSync(path.join(projectDir, 'dist')).isSymbolicLink()).toBe(true)
   })
 
@@ -1065,7 +1035,7 @@ describe('output resolution contains itself — the loader guard is now the SECO
       await Bun.write(path.join(outside, 'precious.txt'), 'precious')
       await symlink(outside, path.join(root, 'linked-gen'))
 
-      const said = 'through a link that leaves the workspace'
+      const said = 'is a symbolic link to'
       await expect(
         resolveWorkspaceOutputs({ workspaceRoot: root, outputs: ['linked-gen/**'] }),
       ).rejects.toThrow(said)

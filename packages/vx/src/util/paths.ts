@@ -987,16 +987,6 @@ function holdsProject(folder: string): boolean {
   return false
 }
 
-/**
- * The folders the root globs `globs` start in that hold a project: what
- * another machine, which loads no projects, passes to `setProjectRels`.
- */
-export function projectFoldersOf(globs: readonly string[]): string[] {
-  const { positive } = splitNegations(globs)
-  if (positive.length === 0) return []
-  return [...new Set(asTrees(positive).map(staticPrefix))].filter(holdsProject)
-}
-
 /** Whether a positive glob in `globs` names a `node_modules` directory. */
 function namesNodeModules(globs: readonly string[]): boolean {
   return globs.some(

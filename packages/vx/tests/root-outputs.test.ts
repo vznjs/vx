@@ -295,8 +295,8 @@ it.each([
   TIMEOUT,
 )
 
-// Followed or kept whole: a link kept beside part of its target lost the rest.
-it('a link whose target the other outputs name only in part is followed', async () => {
+// A link kept beside part of its target lost the rest.
+it('a link whose target the other outputs name only in part is refused', async () => {
   root = await realpath(await mkdtemp(path.join(tmpdir(), 'vx-root-out-')))
   await Bun.write(path.join(root, 'rel/a.txt'), '')
   await Bun.write(path.join(root, 'rel/b.js'), '')
@@ -305,11 +305,7 @@ it('a link whose target the other outputs name only in part is followed', async 
     (await resolveOutputs({ projectDir: root, outputs, nestedProjectDirs: [] }))
       .map((f) => relPosix(root, f))
       .sort()
-  expect(await found('current', 'rel/*.txt')).toEqual([
-    'current/a.txt',
-    'current/b.js',
-    'rel/a.txt',
-  ])
+  await expect(found('current', 'rel/*.txt')).rejects.toThrow('Declare "rel" instead')
   expect(await found('current', 'rel/**')).toEqual(['current', 'rel/a.txt', 'rel/b.js'])
 })
 
@@ -423,18 +419,8 @@ for (const [name, out, link, inputs] of [
     ['packages/app/gen', '../../shared'],
     `files: ['gen/**']`,
   ],
-  [
-    'through a link of its folder',
-    'shared/**',
-    ['shared', 'packages/app/gen'],
-    `files: ['gen/**']`,
-  ],
 ] as const)
-  for (const tasks of name.includes('slash')
-    ? [', tasks: []']
-    : name.endsWith('its folder')
-      ? ['']
-      : ['', ', tasks: []'])
+  for (const tasks of name.includes('slash') ? [', tasks: []'] : ['', ', tasks: []'])
     it(
       `a task that reads a root output ${name} builds from what it is now${tasks}`,
       async () => {

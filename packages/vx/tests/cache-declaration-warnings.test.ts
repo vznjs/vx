@@ -266,7 +266,7 @@ describe('cache declarations that match nothing', () => {
         expect(summary.ok).toBe(false)
         const app = path.join(root, 'packages', 'app')
         expect(lines.filter((l) => l.includes('symbolic link'))).toEqual([
-          `[vx] app#linked: ${path.join(app, 'dist')} is a symbolic link to ${realpathSync(outside)}, outside ${app} — vx never cleans, saves or restores declared outputs through a link that leaves the project. Remove the link and re-run, or stop declaring outputs under it.`,
+          `[vx] app#linked: ${path.join(app, 'dist')} is a symbolic link to ${realpathSync(outside)}: vx never clears, saves or restores a task's outputs through a link. Remove the link, or declare outputs that do not lie behind it.`,
         ])
       } finally {
         await rm(outside, { recursive: true, force: true })
@@ -302,7 +302,7 @@ describe('cache declarations that match nothing', () => {
       })
       expect(summary.ok).toBe(false)
       expect(lines.filter((l) => l.includes('symbolic link') || l.includes('matched no'))).toEqual([
-        `[vx] app#linked: ${path.join(root, 'shared')} is a symbolic link to ${realpathSync(outside)}, outside ${root} — vx never cleans, saves or restores declared outputs through a link that leaves the workspace. Remove the link and re-run, or stop declaring outputs under it.`,
+        `[vx] app#linked: ${path.join(root, 'shared')} is a symbolic link to ${realpathSync(outside)}: vx never clears, saves or restores a task's outputs through a link. Remove the link, or declare outputs that do not lie behind it.`,
       ])
       expect(await Bun.file(path.join(outside, 'creds.txt')).text()).toBe('not yours\n')
     } finally {
