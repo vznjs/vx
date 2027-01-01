@@ -39,9 +39,15 @@ const SLOW =
 /**
  * The live heap, in MiB, once `tasks` cached tasks have each printed 4 MiB
  * (and failed, with `fail`), read while one more task waits. `remote`
- * adds a remote the run writes, whose uploads wait for the run's end.
+ * adds a remote the run writes, whose uploads wait for the run's end. The
+ * least of four readings, or of 15 s of them with `enough`, which ends them.
  */
-async function heldMib(tasks: number, fail: boolean, remote = false): Promise<number> {
+async function heldMib(
+  tasks: number,
+  fail: boolean,
+  remote = false,
+  enough?: number,
+): Promise<number> {
   const names = Array.from({ length: tasks }, (_, i) => `t${i}`)
   const each = names
     .map((n) => {
@@ -79,15 +85,23 @@ async function heldMib(tasks: number, fail: boolean, remote = false): Promise<nu
   ])
   try {
     await until(() => Bun.file(path.join(root, '.ready')).exists(), 'the last task', 60_000)
-    // The last mark lands before its task's outcome: let that one settle.
-    await Bun.sleep(500)
-    s.proc.kill('SIGUSR2')
+    // A mark lands before its task is saved, and a loaded CI worker was still
+    // saving half a second later (+127 MiB, 2027-01-01). What vx lets go of
+    // shows in a later reading; what it keeps to the run's end never does.
     const heap = `${s.probe}.heap`
-    await until(
-      async () => (await Bun.file(heap).exists()) && (await Bun.file(heap).text()).trim() !== '',
-      'a heap reading',
-    )
-    return Number((await readFile(heap, 'utf8')).trim()) / MIB
+    const readings = async (): Promise<number[]> =>
+      (await Bun.file(heap).exists())
+        ? (await readFile(heap, 'utf8')).trim().split('\n').filter(Boolean).map(Number)
+        : []
+    let least = Infinity
+    for (let n = 1; n <= (enough === undefined ? 4 : 30); n++) {
+      await Bun.sleep(500)
+      s.proc.kill('SIGUSR2')
+      await until(async () => (await readings()).length >= n, 'a heap reading')
+      least = Math.min(...(await readings())) / MIB
+      if (enough !== undefined && least < enough) break
+    }
+    return least
   } finally {
     s.proc.kill('SIGKILL')
   }
@@ -176,7 +190,7 @@ describe.skipIf(!linux)('vx peak memory under task output', () => {
       // the last task waits, 15 tasks against 3: main held 8 MiB more for each
       // (+99 MiB).
       const few = await heldMib(3, false)
-      const many = await heldMib(15, false)
+      const many = await heldMib(15, false, false, few + 32)
       expect(many - few).toBeLessThan(32)
     },
     TIMEOUT,
@@ -189,7 +203,7 @@ describe.skipIf(!linux)('vx peak memory under task output', () => {
       // the whole capture's text, which a slice keeps alive: each failure held
       // its whole kept log until the run ended. 15 failures against 3.
       const few = await heldMib(3, true)
-      const many = await heldMib(15, true)
+      const many = await heldMib(15, true, false, few + 32)
       expect(many - few).toBeLessThan(32)
     },
     TIMEOUT,
@@ -201,7 +215,7 @@ describe.skipIf(!linux)('vx peak memory under task output', () => {
       // A remote's upload waits for the run's end, and the closure holding it
       // was made in the async save, which kept the whole entry, log and all.
       const few = await heldMib(3, false, true)
-      const many = await heldMib(15, false, true)
+      const many = await heldMib(15, false, true, few + 32)
       expect(many - few).toBeLessThan(32)
     },
     TIMEOUT,
