@@ -1131,6 +1131,8 @@ export async function upgradeProject(
     ui.print('out', ui.status('info', 'vx upgrade', `${step}already at ${current}`))
     return
   }
+  // The registry has its latest; one typed may be no version there, and the install then fails.
+  if (!latest && written.length > 0) await fetchManifest(PACKAGE, version)
   for (const { file, next } of written) writeFileSync(file, next!)
   const left = stale.flatMap((m) =>
     m.unversioned.map(([name, spec]) => [

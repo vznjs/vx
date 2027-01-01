@@ -1439,7 +1439,10 @@ describe('upgradeProject: writes package.json, nothing else', () => {
       return true
     })
     try {
-      await upgradeProject({ scope: 'project', cwd: path.join(root, at) }, '9.9.9', current)
+      await withFetch(
+        { ['https://registry.npmjs.org/@vzn/vx/9.9.9']: () => Response.json({ version: '9.9.9' }) },
+        () => upgradeProject({ scope: 'project', cwd: path.join(root, at) }, '9.9.9', current),
+      )
     } finally {
       out.mockRestore()
       process.env['PATH'] = PATH
@@ -1575,6 +1578,18 @@ describe('latest below the running vx is refused on every install path', () => {
       process.env['PATH'] = PATH
     }
   }
+  it("a version the registry does not have is refused before a project's package.json is written", async () => {
+    const root = mkdtempSync(path.join(dir, 'unknown-'))
+    const file = path.join(root, 'package.json')
+    await writeFile(file, '{"devDependencies":{"@vzn/vx":"0.0.5"}}')
+    await withFetch({}, async () => {
+      await expect(
+        upgradeProject({ scope: 'project', cwd: root }, '9.9.8', '0.0.5'),
+      ).rejects.toThrow('9.9.8')
+    })
+    expect(await readFile(file, 'utf8')).toBe('{"devDependencies":{"@vzn/vx":"0.0.5"}}')
+  })
+
   it("a project's package.json is not written", async () => {
     const root = mkdtempSync(path.join(dir, 'below-'))
     const file = path.join(root, 'package.json')
