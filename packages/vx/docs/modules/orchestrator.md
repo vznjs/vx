@@ -2406,7 +2406,8 @@ export type CacheStatus =
   | 'no-cache' // task opts out (no `cache: true`) or --no-cache
   | 'group' // no `exec`; aggregator only
   | 'not-started' // a server every dependant of which restores early: never spawned
-  | 'skipped' // `exec.platforms` leave this machine out, or a task it depends on is skipped
+  | 'fails' // no key (an `inputs.runtime` command that fails): the run fails it before its command
+  | 'skipped' // `exec.platforms` leave this machine out, or a task it depends on fails or is skipped
 
 export interface PlannedTask {
   node: TaskNode
@@ -2421,7 +2422,7 @@ export interface PlannedTask {
   remoteBytes?: number // what restoring its remote hit downloads, when the remote sized it
   affected?: AffectedReason // why `--affected` kept this requested task (affected-tasks.md)
   otherPlatform?: { readonly needs: readonly string[]; readonly host: string } // a `skipped` task's own platforms, and this machine's
-  blockedBy?: string // a `skipped` task's root: the task off this machine's platform it depends on
+  blockedBy?: string // a `skipped` task's root: the task it depends on that fails or is off this machine's platform
 }
 
 export interface PlanPrediction {

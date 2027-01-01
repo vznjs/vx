@@ -2187,15 +2187,16 @@ vx run build test --all --dry
 
 Each row is a task in the run's own words: `cached` `local` is a hit, `run` `miss` would execute. `worker` says where it would run.
 
-| Status / cache    | Meaning                                                                       |
-| ----------------- | ----------------------------------------------------------------------------- |
-| `cached` `local`  | entry already in `<cacheDir>/`                                                |
-| `cached` `remote` | entry would be fetched from the layer                                         |
-| `run` `miss`      | task would execute (under `--force` too: nothing is read, what runs is saved) |
-| `run` `no-cache`  | task opts out (no `cache: true`, or `--no-cache`)                             |
-| `noop`            | task would not run anywhere                                                   |
-| `not run`         | a server you did not request whose every dependant is a hit, local or remote  |
-| `skipped`         | `exec.platforms` leave this machine out, or a task it depends on is skipped   |
+| Status / cache    | Meaning                                                                              |
+| ----------------- | ------------------------------------------------------------------------------------ |
+| `cached` `local`  | entry already in `<cacheDir>/`                                                       |
+| `cached` `remote` | entry would be fetched from the layer                                                |
+| `run` `miss`      | task would execute (under `--force` too: nothing is read, what runs is saved)        |
+| `run` `no-cache`  | task opts out (no `cache: true`, or `--no-cache`)                                    |
+| `noop`            | task would not run anywhere                                                          |
+| `not run`         | a server you did not request whose every dependant is a hit, local or remote         |
+| `fails`           | its key cannot be derived: the run fails it before its command runs                  |
+| `skipped`         | `exec.platforms` leave this machine out, or a task it depends on fails or is skipped |
 
 Default: off. A run without `--dry` executes.
 
@@ -2250,7 +2251,9 @@ Default: off. A run without `--dry` executes.
 - A task whose `inputs.runtime` or `workspaceRuntime` probe exits non-zero, or whose `inputs.env` value is refused, has no key. The run fails it.
 - `--dry` prints the run's own line to stderr: `[vx] @demo/web#build: cache key not derived: inputs.runtime probe exited 7: …`.
 - It still prints the plan, then exits 1.
-- That task's row and its dependants' read `run` `no-cache` with an empty `hash`: the status list has no word for a failure.
+- That task's row reads `run` `fails`, and its `cacheStatus` is `fails`.
+- Each task that depends on it is `skipped`, as in the run: `blocked by @demo/web#build`, in the JSON `blockedBy`.
+- Both have an empty `hash`.
 
 </div>
 </details>

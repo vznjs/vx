@@ -133,9 +133,10 @@ describe('the picture', () => {
     expect(layers(graph, 'docs#build').rows).toEqual([['docs#build']])
   })
 
-  it('colours a restore green, a run cyan, the rest muted', () => {
+  it('colours a restore green, a run cyan, a failure red, the rest muted', () => {
     expect(statusTone('hit-remote')).toBe('ok')
     expect(statusTone('no-cache')).toBe('link')
+    expect(statusTone('fails')).toBe('danger')
     expect(statusTone('group')).toBe('muted')
   })
 })

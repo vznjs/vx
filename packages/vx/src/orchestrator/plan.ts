@@ -52,7 +52,8 @@ export type CacheStatus =
   | 'no-cache' // task opts out of caching (no `cache: true`) or --no-cache
   | 'group' // no `exec`; just an aggregator
   | 'not-started' // a server every dependant of which restores early: the run never spawns it
-  | 'skipped' // `exec.platforms` leave this machine out, or a task it depends on is skipped
+  | 'fails' // no key (an `inputs.runtime` command that fails): the run fails it before its command
+  | 'skipped' // `exec.platforms` leave this machine out, or a task it depends on fails or is skipped
 
 export interface PlannedTask {
   node: TaskNode
@@ -90,7 +91,7 @@ export interface PlannedTask {
   affected?: AffectedReason
   /** A `skipped` task's own platforms, and this machine's. */
   otherPlatform?: { readonly needs: readonly string[]; readonly host: string }
-  /** A `skipped` task's root: the task off this machine's platform it depends on. */
+  /** A `skipped` task's root: the task it depends on that fails or is off this machine's platform. */
   blockedBy?: string
 }
 
@@ -302,10 +303,20 @@ export async function plan(args: PlanArgs): Promise<RunPlan> {
     const node = args.nodes.get(id)
     if (!o || !node || isTwin(node)) continue
     const executor = args.executorOf?.(id)
+    const skip =
+      skips.get(id) ??
+      (o.status === 'skipped' && o.blockedBy !== undefined
+        ? { blockedBy: idOfTask(args.nodes.get(o.blockedBy)!) }
+        : undefined)
     tasks.push({
       node,
       hash: o.hash ?? '',
-      cacheStatus: skips.has(id) ? 'skipped' : (cacheStatusById.get(id) ?? 'no-cache'),
+      cacheStatus:
+        skip !== undefined
+          ? 'skipped'
+          : isKeyFailed(o)
+            ? 'fails'
+            : (cacheStatusById.get(id) ?? 'no-cache'),
       deps: tasksOf(node, args.nodes),
       ...(node.config.exec !== undefined
         ? { command: shownCommand(node, args.forwardArgs ?? [], masked) }
@@ -316,7 +327,7 @@ export async function plan(args: PlanArgs): Promise<RunPlan> {
       ...(executor !== undefined ? { executor } : {}),
       ...(args.downloadOf?.(id) === 'deferred' ? { download: 'deferred' as const } : {}),
       ...(remoteBytesById.has(id) ? { remoteBytes: remoteBytesById.get(id)! } : {}),
-      ...skips.get(id),
+      ...skip,
     })
   }
 

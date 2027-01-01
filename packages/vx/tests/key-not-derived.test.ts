@@ -45,11 +45,22 @@ it("--dry exits 1 with the run's error line when a task's key cannot be derived"
   const json = await vx('run', 'test', '--all', '--dry', '--format', 'json')
   expect({ code: json.code, err: json.err }).toEqual({ code: 1, err: line })
   // The plan document is still printed whole on stdout.
+  // It read `no-cache`, as a task that runs, for both.
+  type Row = { id: string; cacheStatus: string; blockedBy?: string; hash: string }
   expect(
-    JSON.parse(json.out)
-      .tasks.map((t: { id: string }) => t.id)
-      .sort(),
-  ).toEqual(['app#build', 'app#test'])
+    (JSON.parse(json.out).tasks as Row[])
+      .map((t) => [t.id, t.cacheStatus, t.blockedBy, t.hash])
+      .sort((a, b) => (a[0]! < b[0]! ? -1 : 1)),
+  ).toEqual([
+    ['app#build', 'fails', undefined, ''],
+    ['app#test', 'skipped', 'app#build', ''],
+  ])
+  const words = dry.out.split('\n').map((l) => l.trim().split(/\s+/))
+  const row = (id: string) => words.find((w) => w[10] === id || w[9] === id)
+  expect(row('app#build')!.slice(0, 2)).toEqual(['run', 'fails'])
+  expect(row('app#test')![0]).toBe('skipped')
+  expect(dry.out).toContain('app#test  blocked by app#build')
+  expect(dry.out).toContain('2 planned · 1 fails · 1 skipped')
   const run = await vx('run', 'test', '--all')
   expect(run.code).toBe(1)
   expect(run.out + run.err).toContain(line)

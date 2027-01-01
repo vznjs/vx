@@ -33,9 +33,10 @@
               "no-cache",
               "group",
               "not-started",
+              "fails",
               "skipped"
             ],
-            "description": "skipped: exec.platforms leave this machine out, or a task it depends on is skipped; the run skips it too"
+            "description": "fails: its key cannot be derived (an inputs.runtime command that fails), so the run fails it; skipped: exec.platforms leave this machine out, or a task it depends on fails or is skipped; the run skips it too"
           },
           "deps": {
             "type": "array",
@@ -78,7 +79,7 @@
           },
           "blockedBy": {
             "type": "string",
-            "description": "a skipped task's root: the task off this machine's platforms it depends on"
+            "description": "a skipped task's root: the task it depends on that fails or is off this machine's platforms"
           },
           "affected": {
             "type": "object",

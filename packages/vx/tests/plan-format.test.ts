@@ -286,6 +286,14 @@ describe('placement in the plan', () => {
 })
 
 describe('docs/modules/cli.md shows what the formatters print', () => {
+  it('a task with no key fails, also one no executor takes', () => {
+    const t = task('a#gpu', 'fails', '')
+    t.executor = 'noop'
+    const out = formatPlanText({ tasks: [t] })
+    expect(out).toMatch(/run +fails .* a#gpu/)
+    expect(out).toContain('1 planned · 1 fails\n')
+  })
+
   // The page showed a "no-cache — opts out" row, a group row the text form
   // hides, a four-task plan summed as three, and a DOT document the
   // formatter never wrote (item 313,

@@ -699,7 +699,7 @@ them — keep runtime inputs side-effect-free.
 
 - `--dry` (`--format pretty|json`) → pretty (default) or JSON list of predicted
   outcomes per task: `hit-local`, `hit-remote`, `miss`, `no-cache`,
-  `group`. Formatter: `cli/plan-format.ts:formatPlanText` /
+  `fails`, `skipped`, `not-started`, `group`. Formatter: `cli/plan-format.ts:formatPlanText` /
   `formatPlanJson`. When the workspace declares more than one executor,
   each line also names the executor the task would be PLACED on — the only
   surface that makes `exec.remote` checkable before the run. Resolving the
