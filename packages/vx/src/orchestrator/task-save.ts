@@ -68,6 +68,18 @@ export async function saveVerdict(
       (await noServerDied(m))
     return { kind: 'defer', materialize, keyed }
   }
+  // A cached task that saves nothing this run (`--no-cache`, a dependency with no
+  // `inputs`) still fails over what moved while it ran; one never cached was asked before.
+  if (
+    passed &&
+    policy.cacheable &&
+    !policy.save &&
+    !policy.remoteOnly &&
+    policy.stability.severity === 'error' &&
+    policy.stability.strategy !== 'unchecked' &&
+    (await keyStillTrue(m, ran.result, check))
+  )
+    await upstreamOutputsHeld(m, ran.result, check)
   // Saved or not, a dependant that runs here needs the files.
   if (passed && ran.result.outputs?.kind === 'deferred')
     return { kind: 'defer', materialize: ran.result.outputs.materialize, keyed: false }

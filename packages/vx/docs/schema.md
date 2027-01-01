@@ -1847,7 +1847,7 @@ A task that edits its own sources, such as `prettier --write`, needs no
 **Strategy**
 
 - An uncached task saves nothing, but its strategy decides for a cached task after it.
-- A write that counts fails an uncached task too, except a server. Run elsewhere, it fails on an input its executor says it changed.
+- A write that counts fails an uncached task too, and any task under `--no-cache`. Not a server. Run elsewhere, it fails on an input its executor says it changed.
 - Under `'immutable'`, any write to its inputs while it ran withholds that task's save. `'mutable'` and `'unchecked'` judge the write by its bytes.
 - `inputs.stability` on a task with no `exec` is refused: no command runs that could write its inputs.
 - `'immutable'`: any write counts. An edit undone mid-run, or another task changing the file and putting it back, cannot be told from no edit.

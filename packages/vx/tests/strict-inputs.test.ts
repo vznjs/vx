@@ -52,12 +52,14 @@ async function commit(): Promise<void> {
   gitIn(root)('add', '-A')
   gitIn(root)('commit', '-q', '-m', 'fixture')
 }
-const go = (watch?: boolean) =>
+const NO_CACHE = { localRead: false, localWrite: false, remoteRead: false, remoteWrite: false }
+const go = (watch?: boolean, noCache?: boolean) =>
   run({
     cwd: root,
     tasks: ['build'],
     log: logger,
     ...(watch === true ? { handoff: { watch: true } } : {}),
+    ...(noCache === true ? { cache: NO_CACHE } : {}),
   })
 const stateOf = (r: Awaited<ReturnType<typeof run>>) =>
   Object.fromEntries(r.outcomes.map((o) => [path.basename(o.node.projectDir), o.status]))
@@ -67,19 +69,20 @@ const SETTLED_MS = 100
 const LIB = 'mkdir -p dist && cat src/a > dist/o'
 const READS = (dep: string): string => `mkdir -p dist && cat ../${dep}/dist/o > dist/o`
 
-for (const more of ['cache: true', 'cache: false'])
+for (const more of ['cache: true', 'cache: false', '--no-cache'])
   it(`an input edited while its task runs fails it, and nothing behind it starts (${more})`, async () => {
-    await project('lib', `${held('lib')} ${LIB}`, more)
+    const noCache = more === '--no-cache'
+    await project('lib', `${held('lib')} ${LIB}`, noCache ? undefined : more)
     await project('app', READS('lib'))
     await commit()
-    const running = go()
+    const running = go(false, noCache)
     await started('lib')
     await writeFile(at('lib/src/a'), 'edit\n')
     await release('lib')
     const r = await running
     expect([r.ok, stateOf(r)]).toEqual([false, { lib: 'failed', app: 'skipped' }])
     expect(existsSync(at('app/dist/o'))).toBe(false)
-    const again = await go()
+    const again = await go(false, noCache)
     expect([again.ok, stateOf(again)]).toEqual([true, { lib: 'success', app: 'success' }])
     expect(await readFile(at('app/dist/o'), 'utf8')).toBe('edit\n')
   }, 30_000)
