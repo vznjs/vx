@@ -174,7 +174,7 @@ export class FileHashStore {
    * form while this hashes the worktree bytes, so `inputs.ts` drops
    * the index OID for those paths and routes them here. The one deliberate
    * exception: a committed own output no input glob names keys by its index
-   * OID while its bytes differ (`committedOutputOids`).
+   * OID while its bytes differ (`changedCommittedOutputs`).
    */
   async hashFile(filePath: string, seen?: (ctimeMs: number, dev: number) => void): Promise<string> {
     // lstatSync intentional: a single stat is ~1.6µs (Bun 1.3); the

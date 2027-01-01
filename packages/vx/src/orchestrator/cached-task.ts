@@ -110,13 +110,21 @@ export async function restoreOrMiss(
   hit: CacheEntry,
   cacheOpStart: number,
   taskStartNs: bigint,
+  failed?: TaskOutcome,
 ): Promise<TaskOutcome | null> {
   const describing = performance.now()
   const inputs = hit.source === 'remote' ? await remoteHitInputs(args, hash, hit) : undefined
   // The re-derivation is not the restore's time.
   const opStart = cacheOpStart + (performance.now() - describing)
   try {
-    const restored = await restoreHit({ args, hash, hit, cacheOpStart: opStart, taskStartNs })
+    const restored = await restoreHit({
+      args,
+      hash,
+      hit,
+      cacheOpStart: opStart,
+      taskStartNs,
+      ...(failed !== undefined ? { failed } : {}),
+    })
     if (inputs !== undefined) recordHitInputs(args, hash, inputs)
     return restored
   } catch (err) {
@@ -175,9 +183,13 @@ function restoresCommitted(args: ExecuteArgs, hit: CacheEntry): boolean {
   const git = args.run.gitFilesCache
   if (git === undefined) return true
   const { projectDir } = args.node
-  const tracked = committedFiles(git, projectDir)
-  return hit.outputFiles.some(
-    (rel) => !rel.startsWith(WORKSPACE_OUTPUT_PREFIX) && tracked(path.join(projectDir, rel)),
+  const { workspaceRoot } = args.run
+  const own = committedFiles(git, projectDir)
+  const root = committedFiles(git, workspaceRoot)
+  return hit.outputFiles.some((rel) =>
+    rel.startsWith(WORKSPACE_OUTPUT_PREFIX)
+      ? root(path.join(workspaceRoot, rel.slice(WORKSPACE_OUTPUT_PREFIX.length)))
+      : own(path.join(projectDir, rel)),
   )
 }
 
@@ -244,7 +256,7 @@ async function fetchedAfterAll(
   const opStart = performance.now()
   const entry = await cache.getGivenUp?.(hash, getContext(args.node, policy.exec.command))
   if (!entry) return null
-  const restored = await restoreOrMiss(args, hash, entry, opStart, taskStartNs)
+  const restored = await restoreOrMiss(args, hash, entry, opStart, taskStartNs, ran)
   if (restored !== null)
     warnOf(args.log)(
       `[vx] ${args.node.id}: failed here, run instead of a slow download; its cached result was fetched after all`,
@@ -416,21 +428,8 @@ async function runMiss(
     ran = await runAttempts(m, wallclockStartNs, back?.soFar)
   } catch (err) {
     if (farAway) m.guard.writing(false)
-    // The try here after a failed one far away starts from the same copies.
-    if (!(err instanceof GivenBack)) {
-      m.guard.dropFound()
-      // A command that never began (no sandbox here) was not killed: with its
-      // note left, the next run took every save since for that command's work.
-      // Judged under the watch: what git laid meanwhile is no work of it either.
-      await m.guard.noteLeft(false).catch(() => {})
-      m.guard.unwatch()
-    } else if ((err.soFar?.attempt ?? 0) === 0) {
-      m.guard.unwatch()
-      m.guard.dropFound()
-    }
     throw err
   }
-  m.guard.dropFound(farAway)
   const passed = 'exitCode' in ran && ran.exitCode === 0
   const outs = 'outcome' in ran ? undefined : ran.result.outputs
   // Files still on their way are judged once here: before, the last build's
@@ -440,17 +439,15 @@ async function runMiss(
       ? outs.landed
           .finally(() => {
             if (farAway) m.guard.writing(false)
-            return m.guard.noteLeft(passed)
+            return m.guard.noteOwn(passed)
           })
-          .then(() => m.guard.noteOwn())
           .then(() => (policy.save ? undefined : backdateUnsaved(m)))
       : undefined
   if (landed === undefined && farAway) m.guard.writing(false)
 
-  if (landed === undefined) await m.guard.noteLeft(passed)
   // A throw before anything waits for it is said by its waiter, not by the process.
   landed?.catch(() => {})
-  if (landed === undefined) await m.guard.noteOwn()
+  if (landed === undefined) await m.guard.noteOwn(passed)
   // Killed mid-command (`--fail-fast`, Ctrl-C), it kept what it wrote, maybe from bytes an edit
   // has since replaced (task-save.ts). Once noted: `noteOwn` takes a new date for a write.
   if ('outcome' in ran && ran.outcome.status === 'aborted') await backdateUnsaved(m)

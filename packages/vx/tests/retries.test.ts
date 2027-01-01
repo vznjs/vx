@@ -3,24 +3,12 @@
 // final outcome (and the cached artifact) is the last attempt's. The
 // CLI default never touches cache keys.
 
-import * as fs from 'node:fs'
-import {
-  lstatSync,
-  mkdirSync,
-  readFileSync,
-  readlinkSync,
-  renameSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
-import { addProject, gitIn, makeWorkspace as makeWorkspaceRoot } from './helpers/workspace.js'
-import { type OutputStamp, siblingTemp, stampFound } from '../src/cache/index.js'
-import { FoundOutputs } from '../src/orchestrator/found-outputs.js'
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { addProject, makeWorkspace as makeWorkspaceRoot } from './helpers/workspace.js'
 import type { RunSummaryRecord, TelemetrySink } from '../src/orchestrator/index.js'
 import type { Logger } from '../src/report/index.js'
 import { run } from './helpers/orchestrator.js'
@@ -64,142 +52,6 @@ describe('exec.retries — e2e', () => {
   })
   afterEach(async () => {
     await rm(fixture.root, { recursive: true, force: true })
-  })
-
-  // A page was laid back through the link, over the source it leads to.
-  it.each([
-    ['', 'ln -s ../src/assets dist/assets'],
-    ['a folder higher', 'mv dist old; ln -s src dist'],
-  ])(
-    'a retry lays no page through a link the failed attempt made %s',
-    async (_, link) => {
-      const { root } = fixture
-      const dir = await addProject(root, 'p', {
-        config: `export default { tasks: { build: {
-          exec: { command: 'if [ -e tried ]; then cat dist/assets/a.css > seen; exit 0; fi; touch tried; rm -rf dist/assets; ${link}; exit 1', retries: 1 },
-          outputs: { files: ['dist/**'] } } } }`,
-        files: { 'src/assets/a.css': 'source\n', 'dist/assets/a.css': 'page\n' },
-      })
-      gitIn(root)('add', '-A')
-      gitIn(root)('commit', '-q', '-m', 'fixture')
-      expect((await run({ cwd: root, tasks: ['build'], log: capturingLogger(fixture) })).ok).toBe(
-        true,
-      )
-      expect(readFileSync(path.join(dir, 'src/assets/a.css'), 'utf8')).toBe('source\n')
-      expect(readFileSync(path.join(dir, 'seen'), 'utf8')).toBe('page\n')
-      expect(readFileSync(path.join(dir, 'dist/assets/a.css'), 'utf8')).toBe('page\n')
-    },
-    TIMEOUT,
-  )
-
-  it('a retry finds the folders its files lie in as they were, links and all', async () => {
-    const at = (...p: string[]): string => path.join(fixture.root, ...p)
-    const page = (f: string): string => readFileSync(at(f), 'utf8')
-    mkdirSync(at('dist'))
-    mkdirSync(at('real'))
-    symlinkSync('real', at('linked'))
-    const files = ['dist/a', 'dist/b', 'linked/c'].map((f) => at(f))
-    for (const f of files) writeFileSync(f, 'page')
-    const found = new FoundOutputs(fixture.root)
-    try {
-      found.keep(files)
-      let before: ReadonlyMap<string, OutputStamp> = new Map(files.map((f) => [f, stampFound(f)!]))
-      // Moved away and linked to: `b` is not written, but no longer lies there.
-      renameSync(at('dist'), at('old'))
-      symlinkSync('old', at('dist'))
-      writeFileSync(at('dist/a'), 'other')
-      // Repointed.
-      mkdirSync(at('src'))
-      writeFileSync(at('src/c'), 'source')
-      rmSync(at('linked'))
-      symlinkSync('src', at('linked'))
-      before = found.putBack(before)
-      expect(lstatSync(at('dist')).isDirectory()).toBe(true)
-      expect(['dist/a', 'dist/b', 'linked/c'].map(page)).toEqual(['page', 'page', 'page'])
-      expect(readlinkSync(at('linked'))).toBe('real')
-      expect([page('old/a'), page('src/c')]).toEqual(['other', 'source'])
-      // The link stands, the folder behind it is gone.
-      rmSync(at('real'), { recursive: true })
-      found.putBack(before)
-      expect(page('real/c')).toBe('page')
-    } finally {
-      found.drop()
-    }
-  })
-
-  it.each([
-    ['is moved away', 'renameSync'],
-    ['is laid again', 'linkSync'],
-  ] as const)('a line saved as a committed page %s for a retry is kept', (_, step) => {
-    const page = path.join(fixture.root, 'page')
-    writeFileSync(page, 'page')
-    const found = new FoundOutputs(fixture.root)
-    found.keep([page])
-    const before = new Map([[page, stampFound(page)!]])
-    writeFileSync(page, 'written')
-    const editor = fs.openSync(page, 'a')
-    const real = fs[step]
-    const spy = spyOn(fs, step).mockImplementation((from, to) => {
-      if (step === 'linkSync') writeFileSync(page, 'by hand')
-      real(from, to)
-      if (step === 'renameSync') fs.writeSync(editor, ' by hand')
-    })
-    const kept: string[] = []
-    try {
-      found.putBack(
-        before,
-        () => true,
-        (_f, copy) => kept.push(readFileSync(copy, 'utf8')),
-      )
-      expect(spy).toHaveBeenCalledTimes(1)
-      const late = step === 'linkSync'
-      expect(kept).toEqual([late ? 'written' : 'written by hand'])
-      expect(readFileSync(page, 'utf8')).toBe(late ? 'by hand' : 'page')
-      // One saved there is not to be undone by the older one moved aside.
-      expect(found.undone().length).toBe(late ? 0 : 1)
-      expect(found.savedSince()).toBe(late ? page : undefined)
-      expect(fs.readdirSync(fixture.root).filter((f) => f.startsWith('.vx-tmp'))).toEqual([])
-    } finally {
-      spy.mockRestore()
-      fs.closeSync(editor)
-      found.drop()
-    }
-  })
-
-  it('a committed page is laid again over a closed one, a folder and a killed run’s temp', () => {
-    const page = path.join(fixture.root, 'page')
-    writeFileSync(page, 'page')
-    const found = new FoundOutputs(fixture.root)
-    found.keep([page])
-    const before = new Map([[page, stampFound(page)!]])
-    writeFileSync(page, 'written')
-    fs.chmodSync(page, 0)
-    // The next name: a run with this process id was killed with it there.
-    const n = Number.parseInt(siblingTemp(page).split('-').at(-1)!, 36) + 1
-    writeFileSync(
-      path.join(fixture.root, `.vx-tmp-${process.pid.toString(36)}-${n.toString(36)}`),
-      'half',
-    )
-    const real = fs.linkSync
-    let folder = true
-    const spy = spyOn(fs, 'linkSync').mockImplementation((from, to) => {
-      if (folder) mkdirSync(page)
-      folder = false
-      real(from, to)
-    })
-    const kept: string[] = []
-    try {
-      found.putBack(
-        before,
-        () => true,
-        (_f, copy) => kept.push(readFileSync(copy, 'utf8')),
-      )
-      expect(kept).toEqual(['written'])
-      expect(readFileSync(page, 'utf8')).toBe('page')
-    } finally {
-      spy.mockRestore()
-      found.drop()
-    }
   })
 
   // Item 1101: the outcome carried the last attempt's duration alone, so a

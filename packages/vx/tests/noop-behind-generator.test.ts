@@ -60,6 +60,8 @@ for (const [name, cached, declared] of [
         await Bun.write(at('schema'), schema)
         expect(run()).not.toContain('not saved')
         expect(await readFile(at('dist/o'), 'utf8')).toBe(schema)
+        // No entry says an uncached task left its file in git: keyed by its bytes, one more build.
+        if (!cached && declared) run()
         expect(run()).toMatch(HIT)
         expect(await readFile(at('dist/o'), 'utf8')).toBe(schema)
       }

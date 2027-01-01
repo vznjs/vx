@@ -14,6 +14,7 @@ import {
   type OutputIndex,
   rowPath,
   underBases,
+  type FoldedStamps,
   type StampProbe,
 } from './output-index.js'
 import { seeAll, type SeenBytes, timesMayMove } from './share-bytes.js'
@@ -40,7 +41,7 @@ export interface StoreMemo {
   readonly folds: FoldMemo
   loadOutputFilesBatch(hashes: readonly string[]): Map<string, OutputFileRow[]>
   stampedRowsOf(hash: string): readonly OutputFileRow[] | undefined
-  foldedStamps(files: readonly StampProbe[]): Set<string>
+  foldedStamps(files: readonly StampProbe[]): FoldedStamps
   isOutputsCurrent(
     projectDir: string,
     expected: readonly OutputFileRow[],
@@ -296,8 +297,8 @@ export class LocalMemo implements StoreMemo {
     return this.outputs.stampedRowsOf(hash)
   }
 
-  /** The identities among `files`' a stamp holds under an entry whose key folded the file's OID. */
-  foldedStamps(files: readonly StampProbe[]): Set<string> {
+  /** What the key behind each of `files` folded for it (`OutputIndex.foldedStamps`). */
+  foldedStamps(files: readonly StampProbe[]): FoldedStamps {
     return this.guard(() => this.outputs.foldedStamps(files))
   }
 
@@ -375,17 +376,6 @@ export class LocalMemo implements StoreMemo {
     })
     if (settled !== undefined) this.settling.set(hash, settled)
     return settled
-  }
-
-  /**
-   * The next `recordOutputStamps` of `hash` takes none of `paths`: a user saved
-   * over them. Not on a share, whose times move with no save.
-   */
-  leaveUnstamped(hash: string, paths: Iterable<string>, workspaceRoot: string): void {
-    if (timesMayMove(workspaceRoot)) return
-    const dated = this.datedMtimes.get(hash) ?? new Map<string, number>()
-    for (const p of paths) dated.set(p, Number.NaN)
-    this.datedMtimes.set(hash, dated)
   }
 
   /** The rows this process saved of keys another checkout re-saved since, until `settleResaved`. */

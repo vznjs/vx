@@ -6,6 +6,7 @@ import { readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { addProject, makeWorkspace, silentLogger, TIMEOUT } from './helpers/orchestrator-fixture.js'
+import { gitInitCommit } from './helpers/workspace.js'
 import type { RemoteCacheLayer } from '../src/cache/index.js'
 import { run } from './helpers/orchestrator.js'
 
@@ -58,16 +59,25 @@ it(
 
 // A pull slower than the task is dropped and the task run. One that needs a
 // secret or a tool this machine lacks failed then, though its result was held.
-it(
-  'a task run instead of a slow download, and failing, takes the cached result',
-  async () => {
+it.each([false, true])(
+  'a task run instead of a slow download, and failing, takes the cached result (output in git: %p)',
+  async (committed) => {
     const fx = await makeWorkspace('vx-given-up-')
     try {
       const app = await addProject(fx.root, 'app', {
         files: { 'src/in.txt': 'v1' },
-        config: CFG.replace('echo built', 'test -e ../../secret && echo built'),
+        config: committed
+          ? CFG.replace(
+              'echo built > out.txt',
+              'echo built > out.txt; test -e ../../secret || { echo bad > out.txt; exit 1; }',
+            )
+          : CFG.replace('echo built', 'test -e ../../secret && echo built'),
       })
       await writeFile(path.join(fx.root, 'secret'), '')
+      if (committed) {
+        await writeFile(path.join(app, 'out.txt'), 'old\n')
+        gitInitCommit(fx.root)
+      }
       let stored: Uint8Array | undefined
       const remote: RemoteCacheLayer = {
         endpoint: 'mem://test',
@@ -104,6 +114,7 @@ it(
       await run({ cwd: fx.root, tasks: ['build'], log, remoteCache: remote })
       for (const f of ['secret', '.vx/cache', 'packages/app/out.txt'])
         await rm(path.join(fx.root, f), { recursive: true, force: true })
+      if (committed) await writeFile(path.join(app, 'out.txt'), 'old\n')
       const r = await run({ cwd: fx.root, tasks: ['build'], log, remoteCache: remote })
       expect(r.outcomes[0]!.status).toBe('cache-hit-remote')
       expect(await readFile(path.join(app, 'out.txt'), 'utf8')).toBe('built\n')

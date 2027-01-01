@@ -458,7 +458,6 @@ type PackArgs = Pick<
   | 'workspaceOutputFiles'
   | 'workspaceOutputDirs'
   | 'workspaceRoot'
-  | 'writtenOver'
 >
 
 /** Archive name → absolute source path for every declared output. */
@@ -549,12 +548,6 @@ export async function planOutputs(args: PackArgs): Promise<ArtifactPlan> {
     root: args.workspaceRoot ?? args.projectDir,
     projectDir: args.projectDir,
   })
-  // After the plan's look: a write from here on is refused as the bytes are read.
-  const over = args.writtenOver?.()
-  if (over !== undefined) {
-    const root = over.startsWith(args.projectDir + path.sep) ? args.projectDir : args.workspaceRoot
-    throw new OutputMovedError(relPosix(root ?? args.projectDir, over), over)
-  }
   return plan
 }
 

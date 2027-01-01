@@ -303,26 +303,3 @@ it(
   },
   TIMEOUT,
 )
-
-it(
-  'a failed build whose command clears its committed folder costs no more builds once it is right',
-  async () => {
-    await setUp(`{ build: { exec: { command: 'rm -rf dist; if grep -q error src/one; then exit 1; fi; mkdir dist; cp src/* dist/; echo x >> ../../runs' },
-      inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true } }`)
-    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\nruns\n')
-    await run()
-    gitIn(root)('add', '-A')
-    gitIn(root)('commit', '-q', '-m', 'dist')
-    await run()
-    const runs = async () => (await readFile(path.join(root, 'runs'), 'utf8')).length / 2
-    for (const round of [1, 2, 3]) {
-      await src('one', 'error')
-      expect((await vx(root, ['run', 'build', '--all'])).code).not.toBe(0)
-      await src('one', `v${round + 1}`)
-      const before = await runs()
-      for (let i = 0; i < 3; i++) await run()
-      expect((await runs()) - before).toBe(1)
-    }
-  },
-  TIMEOUT,
-)

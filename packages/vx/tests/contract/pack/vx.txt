@@ -134,7 +134,6 @@ src/orchestrator/attempt-request.ts
 src/orchestrator/attempt.ts
 src/orchestrator/cached-task.ts
 src/orchestrator/command-windows.ts
-src/orchestrator/committed-notes.ts
 src/orchestrator/default-build-order.ts
 src/orchestrator/deferred-outputs.ts
 src/orchestrator/dependency-closure.ts
@@ -144,12 +143,10 @@ src/orchestrator/excluded-keys.ts
 src/orchestrator/execute-args.ts
 src/orchestrator/execute-task.ts
 src/orchestrator/fingerprint-watch.ts
-src/orchestrator/found-outputs.ts
 src/orchestrator/graph-memo.ts
 src/orchestrator/graph-stage.ts
 src/orchestrator/held-servers.ts
 src/orchestrator/hit-restore.ts
-src/orchestrator/index-watch.ts
 src/orchestrator/index.ts
 src/orchestrator/input-recheck.ts
 src/orchestrator/kept-notes.ts

@@ -46,28 +46,6 @@ it(
 )
 
 it(
-  'a page of a renamed source stays after stash -u, a build and a pop',
-  async () => {
-    await setUp(
-      `{ build: ${task('js', "inputs: { files: ['src/**'] },").replaceAll('.rec-', 'dist/.rec-')} }`,
-    )
-    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
-    await run()
-    gitIn(root)('add', '-A')
-    gitIn(root)('commit', '-q', '-m', 'dist')
-    await unlink(path.join(app, 'src/two'))
-    await src('three', 'v1')
-    await run()
-    gitIn(root)('stash', '-q', '-u')
-    await run()
-    gitIn(root)('stash', 'pop', '-q')
-    await run()
-    expect(dist()).toEqual(['.rec-js', 'one.js', 'three.js'])
-  },
-  TIMEOUT,
-)
-
-it(
   'an uncached task makes the committed page of a source put back again',
   async () => {
     await setUp(
@@ -259,56 +237,6 @@ it(
 )
 
 it(
-  'a page deleted by hand is built again beside one typed in',
-  async () => {
-    await setUp(
-      `{ build: ${task('js', "inputs: { files: ['src/**'] },").replaceAll('.rec-', 'dist/.rec-')} }`,
-    )
-    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
-    await run()
-    gitIn(root)('add', '-A')
-    gitIn(root)('commit', '-q', '-m', 'dist')
-    await src('one', 'v2')
-    await src('two', 'v2')
-    await run()
-    await writeFile(path.join(app, 'dist/one.js'), 'v2\nby hand\n')
-    await unlink(path.join(app, 'dist/two.js'))
-    await src('one', 'v3')
-    await run()
-    expect(dist()).toEqual(['.rec-js', 'one.js', 'two.js'])
-    expect(holds('two.js')).toBe('v2')
-  },
-  TIMEOUT,
-)
-
-it(
-  "a file a last task writes again starts from git's version once a page of that one is gone",
-  async () => {
-    await setUp(`{
-      m: { exec: { command: 'mkdir -p dist; cat src/one >> dist/list' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true },
-      build: ${task('d', "dependsOn: ['m'], inputs: { files: ['d/**'] },")
-        .replaceAll('.rec-', 'dist/.rec-')
-        .replace("dist/.rec-d'", "dist/.rec-d d && cp dist/list t && mv t dist/list'")},
-    }`)
-    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
-    await mkdir(path.join(app, 'd'))
-    for (const f of ['x', 'y']) await writeFile(path.join(app, 'd', f), 'v1')
-    await src('one', 'v1\n')
-    await run()
-    gitIn(root)('add', '-A')
-    gitIn(root)('commit', '-q', '-m', 'dist')
-    await src('one', 'v2\n')
-    await run()
-    await unlink(path.join(app, 'd/y'))
-    await unlink(path.join(app, 'dist/y.d'))
-    await src('one', 'v3\n')
-    await run()
-    expect(holds('list').split(/\n+/)).toEqual(['v1', 'v3'])
-  },
-  TIMEOUT,
-)
-
-it(
   'the page of a deleted source stays gone for an uncached task whose record git ignores',
   async () => {
     await setUp(
@@ -323,26 +251,6 @@ it(
       await run()
       expect(dist()).toEqual(['.rec-js', 'one.js'])
     }
-  },
-  TIMEOUT,
-)
-
-it(
-  'a new page stays once another source is deleted with its page',
-  async () => {
-    await setUp(
-      `{ build: ${task('js', "inputs: { files: ['src/**'] },").replaceAll('.rec-', 'dist/.rec-')} }`,
-    )
-    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
-    await run()
-    gitIn(root)('add', '-A')
-    gitIn(root)('commit', '-q', '-m', 'dist')
-    await src('three', 'v1')
-    await run()
-    await unlink(path.join(app, 'src/two'))
-    await unlink(path.join(app, 'dist/two.js'))
-    await run()
-    expect(dist()).toEqual(['.rec-js', 'one.js', 'three.js'])
   },
   TIMEOUT,
 )
@@ -425,29 +333,6 @@ it(
     await unlink(path.join(app, 'dist/two'))
     await run()
     expect(dist()).toEqual(['one'])
-  },
-  TIMEOUT,
-)
-
-it(
-  'a deleted page a hit laid again is no edit of a user',
-  async () => {
-    await setUp(`{ build: { exec: { command: 'mkdir -p dist; cat src/two >> dist/two' }, inputs: { files: ['src/**'] },
-      outputs: { files: ['dist/**'] }, cache: true } }`)
-    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
-    await run()
-    gitIn(root)('add', '-A')
-    gitIn(root)('commit', '-q', '-m', 'dist')
-    for (const v of ['v2\n', 'v3\n']) {
-      await src('two', v)
-      await run()
-    }
-    await unlink(path.join(app, 'dist/two'))
-    for (const v of ['v2\n', 'v4\n']) {
-      await src('two', v)
-      await run()
-    }
-    expect(holds('two').split(/\n+/)).toEqual(['v1', 'v4'])
   },
   TIMEOUT,
 )

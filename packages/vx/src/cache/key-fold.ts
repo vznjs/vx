@@ -66,7 +66,7 @@ export async function foldKey(
   // WORKTREE bytes the task reads: the map holds only paths whose worktree and
   // index forms match, since a clean filter makes the index blob different
   // bytes. Except a committed own output no input glob names, folded by what
-  // git holds (`committedOutputOids`). When the map covers every file there is nothing to await, so one
+  // git holds (`changedCommittedOutputs`). When the map covers every file there is nothing to await, so one
   // pass fills the array and the first gap falls back to the awaited form.
   let fileHashes: readonly string[] | undefined
   const provided = input.fileHashes

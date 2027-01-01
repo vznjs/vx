@@ -166,24 +166,6 @@ it(
 )
 
 it(
-  'a page its build removes from a folder laid back whole is no hit for who has it',
-  async () => {
-    await setUp(`{ build: ${task('js', "inputs: { files: ['src/**'] },")} }`)
-    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
-    await run()
-    gitIn(root)('add', '-A')
-    gitIn(root)('commit', '-q', '-m', 'dist')
-    await unlink(path.join(app, 'src/two'))
-    await rm(path.join(app, 'dist'), { recursive: true })
-    await run()
-    gitIn(root)('checkout', '-q', '--', 'packages/app/dist')
-    await run()
-    expect(dist()).toEqual(['one.js'])
-  },
-  TIMEOUT,
-)
-
-it(
   'a build that fails after its committed dist was deleted leaves no page out of the next',
   async () => {
     await setUp(
@@ -445,23 +427,6 @@ it(
     expect(dist()).toEqual(['.rec', 'one.js', 'two.js'])
     await run()
     expect(await run()).toMatch(/build[^\n]*(up-to-date|restored)/)
-  },
-  TIMEOUT,
-)
-
-it(
-  'an empty file git keeps an ignored dist with comes back once the dist is deleted',
-  async () => {
-    await setUp(`{ build: ${PLAIN('', 'mkdir -p dist; echo z > dist/z')} }`)
-    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\ndist/*\n!dist/.gitkeep\n')
-    await mkdir(path.join(app, 'dist'))
-    await writeFile(path.join(app, 'dist/.gitkeep'), '')
-    gitIn(root)('add', '-A')
-    gitIn(root)('commit', '-q', '-m', 'keep')
-    await run()
-    await rm(path.join(app, 'dist'), { recursive: true })
-    expect(await run()).toMatch(/build[^\n]*(up-to-date|restored)/)
-    expect(dist()).toEqual(['.gitkeep', 'z'])
   },
   TIMEOUT,
 )
