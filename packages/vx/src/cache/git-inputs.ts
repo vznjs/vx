@@ -102,10 +102,10 @@ function ruleFilesOver(abs: string): { file: string; mark: string }[] {
 const ruleFilesStamp = (abs: string, isDir = false): string =>
   [...ruleFilesOver(abs).map((r) => r.mark), ...(isDir ? [ownRules(abs).mark] : [])].join('\0')
 
-/** `dir`'s own rule file: none where this user may not enter, as git reads none there. */
+/** `dir`'s own rule file. */
 function ownRules(dir: string): { file: string; mark: string } {
   const file = path.join(dir, '.gitignore')
-  return { file, mark: unlessBarred(() => markOf(file)) ?? '' }
+  return { file, mark: markOf(file) }
 }
 
 /** `abs`'s name, kind and the rule files there over it: equal for `a/coverage` and `b/coverage`. */
@@ -143,9 +143,9 @@ function rulesName(rule: string, abs: string, isDir: boolean): boolean {
   return new Bun.Glob(name).match(path.basename(abs))
 }
 
-/** A path's change time and inode, `''` where nothing is. */
+/** A path's change time and inode, `''` where nothing is, or where this user may not enter: git reads nothing there either. */
 function markOf(p: string): string {
-  const st = lstatOrAbsent(p)
+  const st = unlessBarred(() => lstatOrAbsent(p))
   return st === undefined ? '' : `${st.ctimeMs} ${st.ino}`
 }
 

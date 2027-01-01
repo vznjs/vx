@@ -2,11 +2,12 @@
 // list is dropped after it. git was asked again once per package on every run,
 // 1,000 times in 1,000 packages; a list no name moved under is kept instead.
 
-import { mkdir, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it, spyOn } from 'bun:test'
 import { GitFilesCache, populateGitFilesCache, runGitLsFiles } from '../src/cache/git-inputs.js'
 import { listInputsAhead } from '../src/cache/inputs.js'
+import { skipAsRoot } from './helpers/nonroot-gate.js'
 import { addProject, git, gitInitCommit, makeWorkspace } from './helpers/workspace.js'
 
 let root = ''
@@ -203,3 +204,28 @@ it("where the user's ignore file lies is read from the config the run has: git i
     spawned.mockRestore()
   }
 })
+
+it.skipIf(skipAsRoot('standing-listing'))(
+  'a settings folder the user may not enter holds no rules, as git has it',
+  async () => {
+    const closed = path.join(root, '.git', 'closed')
+    await mkdir(closed)
+    await chmod(closed, 0)
+    const was = process.env.XDG_CONFIG_HOME
+    process.env.XDG_CONFIG_HOME = closed
+    try {
+      cache = new GitFilesCache()
+      await populateGitFilesCache(root, [app], cache)
+      expect((await after(() => {})).files).toEqual([
+        'package.json',
+        'src/a.ts',
+        'src/deep/.gitignore',
+        'src/deep/b.ts',
+      ])
+    } finally {
+      if (was === undefined) delete process.env.XDG_CONFIG_HOME
+      else process.env.XDG_CONFIG_HOME = was
+      await chmod(closed, 0o700)
+    }
+  },
+)
