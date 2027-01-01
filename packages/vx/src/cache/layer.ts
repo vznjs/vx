@@ -306,14 +306,6 @@ export interface TaskMemo {
    * Misses are absent.
    */
   loadOutputFilesBatch(hashes: readonly string[]): Map<string, OutputFileRow[]>
-  /** The empty folders any of these entries holds, as its rows name them. */
-  loadOutputFolders(hashes: readonly string[]): string[]
-  /** Changes when the names `loadOutputNames` gives for these entries may have. */
-  namesVersion(hashes: readonly string[]): string
-  /** Each name these entries' rows give, once. */
-  loadOutputNames(hashes: readonly string[]): { path: string; link: boolean }[]
-  /** When this index took the place of one whose vx kept no notes on shared folders (ms), else 0. */
-  noNotesTill?(): number
   /**
    * An entry's rows as this process last stamped them (optional): a check
    * after a save or restore here needs no query.

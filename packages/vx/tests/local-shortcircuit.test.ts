@@ -1111,60 +1111,6 @@ describe('local cache short-circuit', () => {
   )
 
   it(
-    "the design note's cross-project overlap stays dep-gated on both sides",
-    async () => {
-      // `docs/design/overlapping-outputs-2026-09.md`'s fixture: `a#build`
-      // writes `dist/**`, `b#build` declares a workspace output INSIDE a's
-      // dist, depends on a, and detaches its key with `inputs.tasks: []` so
-      // it could hit while a misses — the one arrangement in which b could
-      // restore into a directory a is about to clean. Under the reach rule
-      // (item 584) b's output reaches a's directory, so a is kept out, and b
-      // — a's dependant — with it: b restores AFTER a, as the note measured
-      // under the graph-wide rule. Both stay in probe reuse. The pair loads
-      // only with `rules.exclusiveOutputs` off (X-53).
-      await Bun.write(
-        path.join(fixture.root, '.vx/workspace.mjs'),
-        localWorkspaceSource([EDGES], '', '{ exclusiveOutputs: false }'),
-      )
-      await addProject(fixture.root, 'a', {
-        files: { 'src/a.txt': 'a' },
-        config: `
-          export default {
-            tasks: {
-              build: {
-                exec: { command: "mkdir -p dist && echo a > dist/a.txt" },
-                inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
-              },
-            },
-          }
-        `,
-      })
-      await addProject(fixture.root, 'b', {
-        files: { 'src/b.txt': 'b' },
-        config: `
-          export default {
-            tasks: {
-              build: {
-                dependsOn: ['^build'],
-                exec: { command: "echo b > ../a/dist/b.txt" },
-                inputs: { files: ['src/**'], tasks: [] }, outputs: { files: [], workspaceFiles: ['packages/a/dist/b.txt'] }, cache: true,
-              },
-            },
-          }
-        `,
-      })
-      const cold = await run({ cwd: fixture.root, tasks: ['build'], log: silentLogger(fixture) })
-      expect(cold.ok).toBe(true)
-      const c = await classify(fixture, ['build'])
-      expect(c.preProbedIds.has('a#build')).toBe(true)
-      expect(c.preProbedIds.has('b#build')).toBe(true)
-      expect(c.restoreTier.has('a#build')).toBe(false)
-      expect(c.restoreTier.has('b#build')).toBe(false)
-    },
-    TIMEOUT,
-  )
-
-  it(
     '--no-cache: no short-circuit (localRead off); behavior unchanged',
     async () => {
       await addProject(fixture.root, 'nc', {

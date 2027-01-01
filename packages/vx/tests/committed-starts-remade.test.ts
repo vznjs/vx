@@ -11,38 +11,6 @@ import { git } from './helpers/workspace.js'
 
 freshEach()
 
-for (const second of ['cat src/s > out/stamp', 'cat src/s >> out/list'])
-  it(
-    `a second task over the same folder (${second}) keeps what the first made`,
-    async () => {
-      await Bun.write(at('src/s'), 's\n')
-      await adder()
-      await Bun.write(
-        at('.vx/workspace.mjs'),
-        `export default { plugins: [], run: { rules: { exclusiveOutputs: false } } }`,
-      )
-      const out = `outputs: { files: ['out/**'] }, cache: true`
-      await Bun.write(
-        at('vx.config.mjs'),
-        `export default { tasks: {
-           first: { exec: { command: 'cat src/a.txt >> out/list' }, inputs: { files: ['src/a.txt'] }, ${out} },
-           build: { dependsOn: ['first'], exec: { command: '${second}' }, inputs: { files: ['src/s'] }, ${out} } } }`,
-      )
-      expect(vxSync(root, ['lock']).code).toBe(0)
-      git(root, 'add', '-A')
-      git(root, 'commit', '-q', '-m', 'two')
-      const tail = second.includes('list') ? ' s' : ''
-      for (const v of ['a', 'b', 'a']) {
-        await Bun.write(at('src/a.txt'), `${v}\n`)
-        for (let i = 0; i < 3; i++) {
-          build()
-          expect(await list()).toBe(`base ${v}${tail}`)
-        }
-      }
-    },
-    TIMEOUT,
-  )
-
 it(
   'a page a task before it lays as git holds it is no edit of a person',
   async () => {

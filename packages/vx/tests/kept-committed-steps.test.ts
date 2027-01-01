@@ -54,22 +54,6 @@ n=$(for f in a b c; do [ ! -e $1/$f ] || echo "$f $(cat $1/$f)"; done)
 }
 
 it(
-  'a page of a last step comes back to a committed dist with its source',
-  async () => {
-    await threeSteps('')
-    await run()
-    await rm(path.join(app, 'types/b'))
-    await run()
-    expect(dist()).not.toContain('b.types')
-    await text('types/b', 'v1')
-    await text('once-types', '')
-    await run()
-    expect(holds('b.types')).toBe('v1')
-  },
-  TIMEOUT,
-)
-
-it(
   'a build that fails after the shared committed dist was deleted lays no old page beside the new ones',
   async () => {
     await threeSteps()
@@ -144,51 +128,6 @@ it(
   },
   TIMEOUT,
 )
-
-for (const at of ['files', 'workspaceFiles'] as const)
-  it(
-    `a first task that cleans the folder leaves the pages a popped record names (outputs.${at})`,
-    async () => {
-      const plain = (name: string, more: string): string =>
-        `{ ${more} inputs: { files: ['${name}/**'] }, exec: { command: 'mkdir -p dist && cp ${name}/x dist/${name}' }, outputs: { files: ['dist/**'] }, cache: true }`
-      const tasks = `{
-      first: ${plain('lib', '')},
-      kept: ${task('d', "dependsOn: ['first'], inputs: { files: ['src/**'] },").replaceAll('.rec-d', 'dist/.rec-d')},
-      build: ${plain('end', "dependsOn: ['kept'],")},
-    }`
-      await setUp(
-        at === 'files'
-          ? tasks
-          : tasks
-              .replaceAll(
-                "outputs: { files: ['dist/**'",
-                "outputs: { files: [], workspaceFiles: ['packages/app/dist/**'",
-              )
-              .replaceAll("'dist/.rec-d'", "'packages/app/dist/.rec-d'"),
-      )
-      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
-      for (const f of ['lib/x', 'end/x']) {
-        await mkdir(path.dirname(path.join(app, f)))
-        await writeFile(path.join(app, f), 'v1')
-      }
-      await run()
-      gitIn(root)('add', '-A')
-      gitIn(root)('commit', '-q', '-m', 'dist')
-      await src('three', 'v1')
-      await run()
-      gitIn(root)('stash', '-q', '-u')
-      await run()
-      gitIn(root)('stash', 'pop', '-q')
-      await writeFile(path.join(app, 'lib/x'), 'v2')
-      await run()
-      const all = ['.rec-d', 'end', 'lib', 'one.d', 'three.d', 'two.d']
-      expect(dist()).toEqual(all)
-      // Nor did the first one save them as its own, which its next clean takes.
-      expect((await vx(root, ['run', '--force', 'packages/app#build'])).code).toBe(0)
-      expect(dist()).toEqual(all)
-    },
-    TIMEOUT,
-  )
 
 it(
   'a source that went with the committed folder brings its page back',
@@ -339,43 +278,6 @@ it(
     gitIn(root)('commit', '-q', '-m', 'page')
     await run()
     expect(dist()).toEqual(all)
-  },
-  TIMEOUT,
-)
-
-it(
-  'a page of a build thrown away between a stash and its pop is not laid again',
-  async () => {
-    const over = (page: string): string => `cat dist/${page} > t && cat t > dist/${page} && rm t`
-    const plain = (name: string, more: string, then: string): string =>
-      `{ ${more} inputs: { files: ['${name}/**'] }, exec: { command: 'mkdir -p dist && cp ${name}/x dist/${name}${then}' }, outputs: { files: ['dist/**'] }, cache: true }`
-    await setUp(`{
-      first: ${plain('lib', '', '')},
-      mid: ${plain('mid', "dependsOn: ['first'],", ` && ${over('lib')}`)},
-      build: { dependsOn: ['mid'], inputs: { files: ['src/**'] }, exec: { command: 'bun inc.mjs d dist/.rec-d && ${over('mid')}' }, outputs: { files: ['dist/**'], clean: false }, cache: true },
-    }`)
-    const git = gitIn(root)
-    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
-    for (const f of ['lib/x', 'mid/x']) {
-      await mkdir(path.dirname(path.join(app, f)))
-      await writeFile(path.join(app, f), 'v1')
-    }
-    await run()
-    git('add', '-A')
-    git('commit', '-q', '-m', 'dist')
-    await src('three', 'v1')
-    git('add', '-A')
-    git('commit', '-q', '-m', 'three')
-    await run()
-    await src('two', 'v2')
-    await run()
-    git('stash', '-q', '-u')
-    await run()
-    git('checkout', '-q', '.')
-    git('clean', '-fdq', 'packages')
-    git('stash', 'pop', '-q')
-    await run()
-    expect([holds('two.d'), holds('three.d')]).toEqual(['v2', 'v1'])
   },
   TIMEOUT,
 )

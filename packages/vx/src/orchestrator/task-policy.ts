@@ -40,10 +40,10 @@ export interface TaskPolicy {
   readonly timeout: number | undefined
   /** Whose `timeout` it is: the task's `exec.timeout`, else the run's. */
   readonly timeoutFromTask: boolean
-  /** Its outputs overlap an upstream's: stamped, never cleaned by glob. */
-  readonly additive: boolean
   /** `outputs.clean: false`: the first attempt finds its last outputs. */
   readonly keepOutputs: boolean
+  /** It does, and vx notes what its runs left there: never where tasks share outputs. */
+  readonly remembers: boolean
   /** Its outputs are cleared before it runs, and no other task writes there. */
   readonly clearsAlone: boolean
   readonly sandboxed: boolean
@@ -171,7 +171,6 @@ export function taskPolicy(args: ExecuteArgs): TaskPolicy {
   // store (`@vzn/vx-dte`'s `docker()`) is no remote.
   const remoteOff = (axis: 'remoteRead' | 'remoteWrite'): boolean =>
     cache.hasRemote === true && !policy[axis]
-  const additive = (node.addsToOutputsOf?.length ?? 0) > 0
   const keepOutputs = keepsOutputs(args.node, args.run.cleanOutputs)
   const retriesSet = exec.retries !== undefined || args.run.retries !== undefined
   const maxAttempts = 1 + (exec.retries ?? args.run.retries ?? 0)
@@ -193,12 +192,12 @@ export function taskPolicy(args: ExecuteArgs): TaskPolicy {
     // `exec.timeout` beats `run.timeout` (flag, variable, workspace).
     timeout: taskTimeoutMs(exec) ?? args.run.timeout,
     timeoutFromTask: taskTimeoutMs(exec) !== undefined,
-    additive,
     // `outputs.clean: false` leaves the outputs to the first attempt's
     // command and saves whatever they hold after it: the user opted out of
     // the clean-tree guarantee.
     keepOutputs,
-    clearsAlone: !keepOutputs && !additive && (node.outputsAddedToBy?.length ?? 0) === 0,
+    remembers: keepOutputs && node.sharesOutputs === undefined,
+    clearsAlone: !keepOutputs && node.sharesOutputs === undefined,
     sandboxed: exec.sandbox !== undefined,
     retriesSet,
     maxAttempts,

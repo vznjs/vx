@@ -1031,19 +1031,12 @@ export async function othersOutputReadsNote(
     }))
   const ofRead = (paths: Set<string>, owners = known.owners) =>
     othersOutputsHint(records(paths), args.reportWithin, known.root, owners, [], 'read')
-  // One it wrote too is its own (`dist/.tsbuildinfo`), where the other task
-  // runs after it and adds to the same folder.
-  const before = known.owners.filter((o) => o.adds !== true)
-  const own = (p: string): boolean => written().has(p) && ofRead(new Set([p]), before) === undefined
   const { dependencyMade } = args
-  const adders = before.length < known.owners.length
   const others = ofRead(read)
   return [
-    others !== undefined && (adders || dependencyMade !== undefined)
+    others !== undefined && dependencyMade !== undefined
       ? // Nor one a dependency made, in a folder another task fills too.
-        ofRead(
-          new Set([...read].filter((p) => dependencyMade?.(p) !== true && !(adders && own(p)))),
-        )
+        ofRead(new Set([...read].filter((p) => dependencyMade(p) !== true)))
       : others,
     unkeyedOutputsHint(
       records(await unkeyedBy(read, args)),

@@ -661,7 +661,7 @@ describe('graph stage', () => {
       await workspace([
         pluginSource('org/unedge', `{ graph(nodes) { nodes.get('a#extra').deps = [] } }`),
       ])
-      // The addition shape loads only with `exclusiveOutputs` off (X-53).
+      // Shared outputs load only with `exclusiveOutputs` off (X-53).
       const file = path.join(root, '.vx/workspace.mjs')
       await Bun.write(
         file,
@@ -707,7 +707,7 @@ describe('graph stage', () => {
         await pkg('a', tasks)
         await workspace([inRun(`nodes.get('a#other').config.outputs.files = ['out.txt']`)])
         expect(await said()).toBe(
-          `plugin 'org/late' failed in graph: a#other and a#build both declare the output "out.txt" in outputs.files — vx cleans a task's declared outputs before it runs and before a cache-hit restore, so whichever of these runs second DELETES the other's output. Give each task its own output path, or set run.rules.exclusiveOutputs: false in .vx/workspace.ts to let a dependant add to its upstream's outputs.`,
+          `plugin 'org/late' failed in graph: a#other and a#build both declare the output "out.txt" in outputs.files — vx cleans a task's declared outputs before it runs and before a cache-hit restore, so whichever of these runs second DELETES the other's output. Give each task its own output path, or set run.rules.exclusiveOutputs: false in .vx/workspace.ts to run both each time, never saved.`,
         )
       },
       TIMEOUT,

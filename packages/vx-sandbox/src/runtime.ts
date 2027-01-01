@@ -280,7 +280,6 @@ export async function wrapSandboxedCommand(
     | 'env'
     | 'envDefine'
     | 'ownedOutputs'
-    | 'sharedOutputs'
     | 'committedOutputs'
   > &
     Pick<SandboxedRunArgs, 'baseAllowRead' | 'baseDenyRead'> & {
@@ -800,7 +799,6 @@ async function wrapIn(
     granted: args.config.allowWrite,
     linked: args.config.linkedWrites,
     owned: args.ownedOutputs ?? [],
-    shared: args.sharedOutputs === true,
     committed,
     without,
     tag,

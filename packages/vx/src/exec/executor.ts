@@ -294,8 +294,6 @@ export interface OutputOwnerOf {
    * `upstream`, one a task between leaves out.
    */
   readonly unkeyed?: 'here' | 'upstream'
-  /** It runs after the task and adds to its declared outputs. */
-  readonly adds?: true
   /** For `here`, the direct dependency to count when it is not this one (a group between). */
   readonly via?: string
 }
@@ -496,8 +494,6 @@ export interface ExecuteRequest {
     readonly workspaceFiles: readonly string[]
     /** Projects inside this one (relative to it, POSIX), which `files` never reaches. */
     readonly nestedDirs?: readonly string[]
-    /** Another task writes under them too (`exclusiveOutputs: false`): vx tells whose a file is by its change time. */
-    readonly shared?: true
   }
   readonly command: string
   /** Appended to `command`, shell-quoted, by the executor (forwarded CLI args). */

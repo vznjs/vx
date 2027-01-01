@@ -18,6 +18,10 @@ Pick the vx you run, from `vx --version`. The list keeps only the releases after
 
 <Deeper level="details" title="In the next release">
 
+### Run tasks that share an output each time
+
+With `run.rules.exclusiveOutputs: false`, tasks that share an output are not cached. Give each its own output path.
+
 ### Hold an index of each task's own entries
 
 The first run after the upgrade sets up the cache index again. For plugins only: `GitFilesCache.indexAtRest` is gone.

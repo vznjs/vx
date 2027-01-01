@@ -1312,7 +1312,6 @@ Spans, accumulated per call:
 - `miss: recheck inputs`
 - `miss: resolve outputs`
 - `miss: save`
-- `miss: stamp outputs`
 - `output glob`
 - `output stat`
 - `probe`

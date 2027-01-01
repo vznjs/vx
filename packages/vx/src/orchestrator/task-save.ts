@@ -4,7 +4,7 @@
 import { printable, span } from '../util/index.js'
 import { warnOf } from '../report/index.js'
 import type { Attempts } from './attempt.js'
-import { missingOutputs, outputsStep, type OwnOutputs } from './attempt-outputs.js'
+import { missingOutputs, outputsStep } from './attempt-outputs.js'
 import {
   backdateUnsaved,
   keyStillTrue,
@@ -15,7 +15,6 @@ import {
 } from './input-recheck.js'
 import { markUnsaved, markWrittenOutputs, saveMiss, unsavedOutputBytes } from './miss-save.js'
 import type { MissRun } from './miss-run.js'
-import { noteAddedBefore } from './pre-run.js'
 import { forgetUndeclaredWrites } from './task-process.js'
 import { noteLeft } from './watch-kept.js'
 
@@ -30,7 +29,7 @@ export type SaveVerdict =
    */
   | { kind: 'defer'; materialize?: () => Promise<void>; keyed: boolean }
   /** Passed, planned, and every check after the command held. */
-  | { kind: 'save'; own: OwnOutputs }
+  | { kind: 'save' }
   /** Ran here and saves nothing, and nothing reads after it: only its outputs' size. */
   | { kind: 'count' }
   /**
@@ -64,7 +63,6 @@ export async function saveVerdict(
 async function verdictOf(m: MissRun, ran: Attempts, check: KeyCheck): Promise<SaveVerdict> {
   const { args, policy, hash } = m
   const passed = ran.exitCode === 0
-  if (passed) m.guard.settleHit(hash)
   if (passed && policy.save && (policy.deferred || ran.result.outputs?.kind === 'deferred')) {
     const ended = nothingLeftRunning(m, ran) && nothingLacked(m, ran)
     const materialize =
@@ -91,8 +89,7 @@ async function verdictOf(m: MissRun, ran: Attempts, check: KeyCheck): Promise<Sa
     (await upstreamInputsHeld(m, check)) &&
     (await noServerDied(m))
   ) {
-    const own = await m.guard.own(hash)
-    if (own !== undefined) return { kind: 'save', own }
+    if (await m.guard.own(hash)) return { kind: 'save' }
     // What a dependant reads on disk is not what this pass built from.
     if (m.guard.editedMeanwhile) check.unkeyed = true
   }
@@ -158,7 +155,6 @@ export async function applySave(
       const theirs = result.foreignOutputs ?? []
       const { landed, gone } = await outputsStep('save', ran.exitCode, ran.spentMs, () =>
         saveMiss({
-          ...verdict.own,
           node,
           hash,
           cache: args.run.cache,
@@ -306,7 +302,6 @@ export async function applySave(
             outputs,
             wsOutputs,
           })
-          if (policy.keepOutputs) noteAddedBefore(args, marked.files)
           if (args.run.kept !== undefined) noteLeft(node, marked.files)
           if (marked.thin && outputsGone(m, ran)) check.unkeyed = true
           // What is built on it is held to the marks: git's file took one.

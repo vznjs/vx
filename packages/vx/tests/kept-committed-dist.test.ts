@@ -47,34 +47,6 @@ it(
   TIMEOUT,
 )
 
-it.each(['dist/.rec-', '.rec-'])(
-  'a committed folder two kept tasks share comes back whole each time it is deleted (record: %s)',
-  async (rec) => {
-    const kept = (ext: string, more: string): string => task(ext, more).replaceAll('.rec-', rec)
-    await setUp(`{
-      js: ${kept('js', "inputs: { files: ['src/**'] },")},
-      build: ${kept('d', "dependsOn: ['js'], inputs: { files: ['src/**', 'types/**'] },")},
-    }`)
-    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
-    await run()
-    gitIn(root)('add', '-A')
-    gitIn(root)('commit', '-q', '-m', 'dist')
-    await src('one', 'v2')
-    await run()
-    for (const _ of [1, 2, 3]) {
-      await rm(path.join(app, 'dist'), { recursive: true })
-      await run()
-      expect(dist().filter((f) => !f.startsWith('.'))).toEqual([
-        'one.d',
-        'one.js',
-        'two.d',
-        'two.js',
-      ])
-    }
-  },
-  TIMEOUT,
-)
-
 it(
   'a committed page whose source is deleted and put back is built again',
   async () => {

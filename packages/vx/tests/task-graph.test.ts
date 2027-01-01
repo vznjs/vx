@@ -1175,7 +1175,7 @@ describe('splitTaskId', () => {
   })
 })
 
-describe('checkGraph re-derives the addition marks (item 981)', () => {
+describe('checkGraph re-derives the marks on shared outputs (item 981)', () => {
   it('drops a mark whose edge and overlap a later edit took away', () => {
     const nodes = buildTaskGraph({
       projects: projects(
@@ -1200,7 +1200,7 @@ describe('checkGraph re-derives the addition marks (item 981)', () => {
       rules: { exclusiveOutputs: false },
     })
     const extra = nodes.get('a#extra')!
-    expect(extra.addsToOutputsOf).toEqual(['a#gen'])
+    expect(extra.sharesOutputs).toBe('after')
     // A `graph` plugin's edit: no edge, and outputs that no longer overlap.
     extra.deps = []
     extra.config = {
@@ -1210,10 +1210,7 @@ describe('checkGraph re-derives the addition marks (item 981)', () => {
       cache: true,
     }
     checkGraph(nodes, undefined, { exclusiveOutputs: false })
-    expect([extra.addsToOutputsOf, nodes.get('a#gen')!.outputsAddedToBy]).toEqual([
-      undefined,
-      undefined,
-    ])
+    expect([extra.sharesOutputs, nodes.get('a#gen')!.sharesOutputs]).toEqual([undefined, undefined])
   })
 })
 

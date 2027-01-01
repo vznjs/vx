@@ -10,8 +10,7 @@
 //   save      task-save.ts       the one save verdict, carried out
 //   outcome   miss-outcome.ts    what it all adds up to
 
-import { noteElsewhere, noteLaidBeside, noteStampedKey } from './added-notes.js'
-import { keepNote, noteEnded, noteDatedBack, noteKept, noteLater } from './kept-notes.js'
+import { keepNote, noteDatedBack, noteKept } from './kept-notes.js'
 import { tagged } from '../ui/index.js'
 import path from 'node:path'
 import { bothClocksNow, fsClockNow, runClockDir, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
@@ -32,16 +31,7 @@ import { OutputGuard } from './attempt-outputs.js'
 import { upstreamOutputsHere } from './attempt-request.js'
 import { GivenBack, runAttempts } from './attempt.js'
 import { forgetLaid } from './laid-rows.js'
-import {
-  laidByCleanAbove,
-  laysMoved,
-  noteAsAdder,
-  notePagesThere,
-  noteSourcesOf,
-  restoreHit,
-  sweepLanded,
-  takesFromAbove,
-} from './hit-restore.js'
+import { restoreHit } from './hit-restore.js'
 import {
   addedInputOf,
   backdateUnsaved,
@@ -64,7 +54,6 @@ import { forwardedSignal } from './signals.js'
 import {
   computeTaskHash,
   describeTaskInputs,
-  keepsOutputs,
   keyOf,
   keyOrDescribe,
   offerKeyRows,
@@ -121,13 +110,7 @@ export async function restoreOrMiss(
   hit: CacheEntry,
   cacheOpStart: number,
   taskStartNs: bigint,
-  /** Its command ran and failed: nothing runs in the hit's place. */
-  ranHere = false,
 ): Promise<TaskOutcome | null> {
-  if (!ranHere) {
-    if (takesFromAbove(args, hash, hit) || laysMoved(args, hash)) return null
-    if (await keeperMoved(args)) return null
-  }
   const describing = performance.now()
   const inputs = hit.source === 'remote' ? await remoteHitInputs(args, hash, hit) : undefined
   // The re-derivation is not the restore's time.
@@ -141,22 +124,6 @@ export async function restoreOrMiss(
     warnOf(args.log)(`[vx] ${args.node.id}: ${err.message} — running it`)
     return null
   }
-}
-
-/**
- * Whether an uncached step above that keeps its outputs built here from a source saved after
- * its key was taken, its own or of a task under it: the hit's key names the old one, and its
- * entry would lay the old page over the new one, which that step takes for made. The command
- * runs on the new pages instead, and saves nothing (`upstreamInputsHeld`).
- */
-async function keeperMoved(args: ExecuteArgs): Promise<boolean> {
-  const { node, run } = args
-  if (run.keyedTasks === undefined || !isLocalExecutor(args.executor)) return false
-  const keeps = (node.addsToOutputsOf ?? []).some((id) => {
-    const up = run.laterWriters?.node(id)
-    return up !== undefined && up.config.cache !== true && keepsOutputs(up, run.cleanOutputs)
-  })
-  return keeps && (await run.keyedTasks.moved(args)) !== undefined
 }
 
 function recordHitInputs(args: ExecuteArgs, hash: string, inputs: TaskInputComponent[]): void {
@@ -277,7 +244,7 @@ async function fetchedAfterAll(
   const opStart = performance.now()
   const entry = await cache.getGivenUp?.(hash, getContext(args.node, policy.exec.command))
   if (!entry) return null
-  const restored = await restoreOrMiss(args, hash, entry, opStart, taskStartNs, true)
+  const restored = await restoreOrMiss(args, hash, entry, opStart, taskStartNs)
   if (restored !== null)
     warnOf(args.log)(
       `[vx] ${args.node.id}: failed here, run instead of a slow download; its cached result was fetched after all`,
@@ -330,10 +297,7 @@ async function runMiss(
     stream: new AttemptStream(node, args.log),
     signal: new AttemptSignal(args, policy.timeout),
     // The one the attempts before it had: it knows what they found and changed.
-    guard:
-      (back?.soFar?.attempt ?? 0) > 0
-        ? back!.from.guard
-        : new OutputGuard(args, policy, secrets.text(policy.exec.command)),
+    guard: (back?.soFar?.attempt ?? 0) > 0 ? back!.from.guard : new OutputGuard(args, policy),
     sandbox: {
       violations: [],
       made: [],
@@ -444,7 +408,7 @@ async function runMiss(
       m.addedBefore = node.projectDir
     }
   }
-  if (isLocalExecutor(args.executor)) await noteKept(args, hash, false, laidByCleanAbove)
+  if (isLocalExecutor(args.executor)) await noteKept(args, hash)
   // Its files land after its command is over.
   const farAway = !isLocalExecutor(args.executor)
   let ran: Awaited<ReturnType<typeof runAttempts>>
@@ -455,7 +419,6 @@ async function runMiss(
     // The try here after a failed one far away starts from the same copies.
     if (!(err instanceof GivenBack)) {
       m.guard.dropFound()
-      noteLater(args, false)
       // A command that never began (no sandbox here) was not killed: with its
       // note left, the next run took every save since for that command's work.
       // Judged under the watch: what git laid meanwhile is no work of it either.
@@ -479,33 +442,19 @@ async function runMiss(
             if (farAway) m.guard.writing(false)
             return m.guard.noteLeft(passed)
           })
-          .then(() => m.guard.noteLanded(passed))
+          .then(() => m.guard.noteOwn())
           .then(() => (policy.save ? undefined : backdateUnsaved(m)))
       : undefined
   if (landed === undefined && farAway) m.guard.writing(false)
-  // In doubt it stays new here: the task before it is told apart from it no sooner.
-  if (!policy.additive || !(await m.guard.doubtFirst(passed))) noteAsAdder(args)
-  if (node.config.cache === true) noteLaidBeside(args, hash)
-  else if (farAway && node.addsToOutputsOf !== undefined)
-    noteElsewhere(args.run.workspaceRoot, node.id)
+
   if (landed === undefined) await m.guard.noteLeft(passed)
   // A throw before anything waits for it is said by its waiter, not by the process.
   landed?.catch(() => {})
-  if (landed === undefined) await m.guard.noteOwn(passed)
+  if (landed === undefined) await m.guard.noteOwn()
   // Killed mid-command (`--fail-fast`, Ctrl-C), it kept what it wrote, maybe from bytes an edit
   // has since replaced (task-save.ts). Once noted: `noteOwn` takes a new date for a write.
   if ('outcome' in ran && ran.outcome.status === 'aborted') await backdateUnsaved(m)
-  if (policy.additive && node.config.cache === true)
-    noteStampedKey(args.run.workspaceRoot, node.id, passed && !farAway ? hash : undefined)
-  if (policy.additive && node.config.cache === true && passed && !farAway)
-    notePagesThere(args, hash)
-  const facts = inputs.described ?? unsavedFacts?.described
-  await noteSourcesOf(
-    args,
-    farAway ? undefined : facts?.inputs.files.map((f) => f.path),
-    passed && !farAway,
-  )
-  noteEnded(args)
+
   // A failure saves no entry: its key's rows are kept as an uncached task's,
   // so `vx why` names what moved its key, on it and on the run after it.
   // Each run's of a task that keeps its outputs too, saved or not: they tell whether
@@ -538,39 +487,16 @@ async function runMiss(
   }
   if (ran.exitCode === 0 && (ran.result.changed?.length ?? 0) > 0)
     keyedTasks?.changedElsewhere(node, ran.result.changed!, args.run.gitFilesCache?.readerLinks)
-  // Run on another machine, its entry laid here (now, or `landed`): what
-  // that machine's tree never held goes before the save reads this disk.
-  const sweeps =
-    (node.addsToOutputsOf?.length ?? 0) > 0 &&
-    args.executor.capabilities?.remote === true &&
-    ran.exitCode === 0 &&
-    ran.result.outputs?.kind !== 'deferred'
-  // Unsaved, it sweeps as its files come, its dependants not held for them.
-  const sweepsTrailing = sweeps && landed !== undefined && !policy.save
-  if (landed !== undefined)
-    args.run.trailing?.add(node.id, sweepsTrailing ? landed.then(() => sweepLanded(args)) : landed)
+
+  if (landed !== undefined) args.run.trailing?.add(node.id, landed)
   const wallclockEndNs = process.hrtime.bigint() - args.run.runStartHrTimeNs
   const check: KeyCheck = {
     unkeyed: back !== undefined && args.belowRemoteOnly === true,
   }
   if (unsavedFrom !== undefined && ran.exitCode === 0)
     await uncachedInputHeld(m, ran.result, unsavedFacts?.described, unsavedFrom, check)
-  // Swept once its files are here; a landing that never came lays nothing.
-  const sweep = async (): Promise<void> => {
-    if (!sweeps || sweepsTrailing) return
-    if (
-      landed === undefined ||
-      (await landed.then(
-        () => true,
-        () => false,
-      ))
-    )
-      await sweepLanded(args)
-  }
-  const saveBy = async (c: KeyCheck): Promise<{ saved: boolean; unsavedBytes?: number }> => {
-    await sweep()
-    return applySave(m, ran, await saveVerdict(m, ran, c), c)
-  }
+  const saveBy = async (c: KeyCheck): Promise<{ saved: boolean; unsavedBytes?: number }> =>
+    applySave(m, ran, await saveVerdict(m, ran, c), c)
   let save: { saved: boolean; unsavedBytes?: number }
   const saves = args.run.deferredSaves
   if (
@@ -609,7 +535,6 @@ async function runMiss(
     // every check made again on them.
     await landed.catch(() => {})
     keyedTasks?.landed(node.id)
-    await sweep()
     save = await applySave(m, ran, await saveVerdict(sayOnce(m), ran, check), check)
   } else {
     // Its files are still on their way: it is done, its dependants on other

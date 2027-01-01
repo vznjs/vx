@@ -159,7 +159,7 @@ export function doubtedSinceBoot(
 }
 
 /**
- * The hashes of every entry this machine holds for `taskId`, newest first: an additive task's
+ * The hashes of every entry this machine holds for `taskId`, newest first: a task's
  * miss reads their rows to tell its own files from what it found. A layer with
  * no local index answers none.
  */

@@ -1700,19 +1700,6 @@ export async function resolveOutputs(args: {
   return (await scanOutputs(args)).files
 }
 
-/** The files, and into `emptyDirs` the empty folders (absolute), when it is given. */
-async function filesAnd(
-  root: string,
-  emptyDirs: Set<string> | undefined,
-  walk: (emptyDirs?: Set<string>) => Promise<string[]>,
-): Promise<string[]> {
-  if (emptyDirs === undefined) return walk()
-  const found = new Set<string>()
-  const files = await walk(found)
-  for (const d of containedIn(root, [...found])) emptyDirs.add(d)
-  return files
-}
-
 /** Whether `resolveOutputs` takes `rel`, decided without the walk. */
 export function outputWalkTakes(
   projectDir: string,
@@ -2450,10 +2437,8 @@ function writerAlive(pid: number): boolean {
 }
 
 /**
- * Remove exactly these paths, an ADDITIVE task's recorded rows, never a glob,
- * which would take the upstream files it adds beside. Emptied directories are
- * pruned only inside the declared outputs, stopping at one the upstream still
- * fills.
+ * Remove exactly these paths, never a glob. Emptied directories are
+ * pruned only inside the declared outputs.
  */
 export async function cleanOutputPaths(args: {
   projectDir: string
@@ -2482,7 +2467,7 @@ export async function cleanOutputPaths(args: {
 }
 
 /**
- * A file's identity for the additive diff, as `isOutputsCurrent` trusts it:
+ * A file's identity, as `isOutputsCurrent` trusts it:
  * inode and ctime, which no task sets back, beside size and mtime.
  */
 export interface OutputStamp {
@@ -2511,39 +2496,6 @@ function stateOf(file: string): string | undefined {
 }
 
 /**
- * The stamps of every file the outputs select, taken BEFORE an additive task
- * runs, so its additions and changes can be told from what it found. The empty
- * folders go into `emptyDirs`.
- */
-export async function stampOutputs(
-  args: {
-    projectDir: string
-    outputs: readonly string[]
-    nestedProjectDirs: string[]
-    inputs?: OwnInputs | undefined
-  },
-  emptyDirs?: Set<string>,
-): Promise<Map<string, OutputStamp>> {
-  const stats = new Map<string, Stats>()
-  const files = await filesAnd(
-    args.projectDir,
-    emptyDirs,
-    async (dirs) => (await scanOutputs({ ...args, stats }, dirs)).files,
-  )
-  return stampFiles(files, stats)
-}
-
-/** `stampOutputs` for root-anchored `outputs.workspaceFiles`. */
-export async function stampWorkspaceOutputs(
-  args: { workspaceRoot: string; outputs: readonly string[]; inputs?: OwnInputs | undefined },
-  emptyDirs?: Set<string>,
-): Promise<Map<string, OutputStamp>> {
-  return stampFiles(
-    await filesAnd(args.workspaceRoot, emptyDirs, (dirs) => resolveWorkspaceOutputs(args, dirs)),
-  )
-}
-
-/**
  * The stamps of the committed files among `files`. No clean deletes one, so a
  * failed attempt's change is what a retry must undo.
  */
@@ -2554,16 +2506,11 @@ export function stampCommitted(
   return stampFiles(files.filter(committed))
 }
 
-function stampFiles(
-  files: readonly string[],
-  stats?: ReadonlyMap<string, Stats>,
-): Map<string, OutputStamp> {
+function stampFiles(files: readonly string[]): Map<string, OutputStamp> {
   const out = new Map<string, OutputStamp>()
   for (const f of files) {
     // Gone between the walk and the stat: not a file the task found.
-    const st = stats?.get(f)
-    // On a disk that keeps whole seconds the bytes are read too: beside a stat of just now.
-    const stamp = st !== undefined && stampGrainMs(st.ctimeMs) === 0 ? asStamp(st) : stampFound(f)
+    const stamp = stampFound(f)
     if (stamp !== undefined) out.set(f, stamp)
   }
   return out
@@ -2597,88 +2544,6 @@ const asStamp = ({ size, mtimeMs, ino, ctimeMs }: Stats): OutputStamp => ({
   ino,
   ctimeMs,
 })
-
-/**
- * The files an additive task ADDED or CHANGED under its outputs: not in
- * `before`, or with a moved stamp, the proof the hit path already trusts. A
- * rewrite with identical bytes counts (its ctime moved). A file left as found
- * is its own too when `mine` says a save or restore of this task left it so (an
- * incremental emitter keeps unchanged files).
- *
- * Undefined when the run REMOVED a file it found: an artifact holds what a run
- * wrote, never what it took away, so no entry reproduces that run. Unless
- * `wasMine` says another entry of this task left it so: a hit takes such a
- * file away too.
- */
-export async function ownOutputsSince(
-  args: {
-    projectDir: string
-    outputs: readonly string[]
-    nestedProjectDirs: string[]
-    inputs?: OwnInputs | undefined
-  },
-  before: ReadonlyMap<string, OutputStamp>,
-  mine?: (abs: string) => boolean,
-  wasMine?: (abs: string, was: OutputStamp) => boolean,
-  emptyDirs?: Set<string>,
-): Promise<string[] | undefined> {
-  const files = await filesAnd(
-    args.projectDir,
-    emptyDirs,
-    async (dirs) => (await scanOutputs(args, dirs)).files,
-  )
-  return changedSince(files, before, mine, wasMine)
-}
-
-/** `ownOutputsSince` for root-anchored `outputs.workspaceFiles`. */
-export async function ownWorkspaceOutputsSince(
-  args: { workspaceRoot: string; outputs: readonly string[]; inputs?: OwnInputs | undefined },
-  before: ReadonlyMap<string, OutputStamp>,
-  mine?: (abs: string) => boolean,
-  wasMine?: (abs: string, was: OutputStamp) => boolean,
-  emptyDirs?: Set<string>,
-): Promise<string[] | undefined> {
-  const files = await filesAnd(args.workspaceRoot, emptyDirs, (dirs) =>
-    resolveWorkspaceOutputs(args, dirs),
-  )
-  return changedSince(files, before, mine, wasMine)
-}
-
-function changedSince(
-  after: readonly string[],
-  before: ReadonlyMap<string, OutputStamp>,
-  mine?: (abs: string) => boolean,
-  wasMine?: (abs: string, was: OutputStamp) => boolean,
-): string[] | undefined {
-  const own: string[] = []
-  const found = new Set<string>()
-  for (const f of after) {
-    const was = before.get(f)
-    if (was === undefined) {
-      own.push(f)
-      continue
-    }
-    try {
-      const st = lstatSync(f)
-      found.add(f)
-      if (
-        st.size !== was.size ||
-        st.mtimeMs !== was.mtimeMs ||
-        st.ino !== was.ino ||
-        st.ctimeMs !== was.ctimeMs ||
-        rewrittenYoung(f, was) ||
-        mine?.(f) === true
-      )
-        own.push(f)
-    } catch {
-      // Vanished since the walk: removed, as one the walk missed is.
-    }
-  }
-  if (found.size === before.size) return own
-  if (wasMine === undefined) return undefined
-  for (const [f, was] of before) if (!found.has(f) && !wasMine(f, was)) return undefined
-  return own
-}
 
 /**
  * Up to this many paths a clean removes synchronously: the pool round trip per

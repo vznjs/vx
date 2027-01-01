@@ -251,9 +251,9 @@ export interface HistorySettings {
 export interface WorkspaceRules {
   /**
    * Refuse two tasks whose declared outputs overlap even when a `dependsOn`
-   * edge orders them. Off, the dependant adds to its upstream's tree and
-   * owns only what its run added (`caching.md` § Additive outputs). Two
-   * overlapping tasks with no edge are refused either way.
+   * edge orders them. Off is an unsupported hatch: such tasks run every time
+   * and are never saved (`caching.md` § Shared outputs). Two overlapping tasks
+   * with no edge are refused either way.
    */
   exclusiveOutputs?: boolean
   /**
