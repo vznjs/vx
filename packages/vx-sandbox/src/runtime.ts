@@ -1324,8 +1324,8 @@ async function awaitAttempt(args: SandboxedRunArgs, spawned: Spawned, tag: strin
     ),
   ]).finally(() => pipes.close())
   // See runCommand: gate on child exit; a lingering grandchild pipe (timeout
-  // OR a clean exit that backgrounds a process) can't hang the run — timeout
-  // aborts at once, otherwise drainOrAbort bounds the post-exit drain.
+  // OR a clean exit that backgrounds a process) can't hang the run:
+  // drainOrAbort bounds the post-exit drain.
   await proc.exited
   const stoppedAtExit = args.signal?.aborted === true
   // As runCommand: a shell killed by a signal takes its group at once.
@@ -1333,9 +1333,9 @@ async function awaitAttempt(args: SandboxedRunArgs, spawned: Spawned, tag: strin
   const ranMs = Math.round(runTime() - armedAt)
   const looked = watch.stop()
   await timeout.settle()
-  let cut = false
-  if (timeout.timedOut()) ac.abort()
-  else cut = await drainOrAbort(streams, ac, taken, args.signal, () => pipes.writersLeft())
+  const cut =
+    (await drainOrAbort(streams, ac, taken, args.signal, () => pipes.writersLeft())) &&
+    !timeout.timedOut()
   const [stdout, streamed] = await streams
   ends.end()
   // As runCommand: a leftover of a task the run stopped is vx's doing.
