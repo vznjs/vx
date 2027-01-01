@@ -1385,7 +1385,27 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     return files.some((f) => rel === '' || f.startsWith(`${rel}/`))
   }
 
-  /** The same of any submodule, wherever it lies. */
+  /**
+   * Whether git may have written files of the checkout at `root` since the
+   * enumeration: a checkout, a restore or a stash writes its index after them,
+   * and holds the index's lock meanwhile.
+   */
+  wroteFilesSince(sinceMs: number, root: string): boolean {
+    const { listedIndex } = this
+    return (
+      (listedIndex !== undefined &&
+        (indexStampOf(listedIndex.file) !== listedIndex.stamp ||
+          this.indexLocked() !== undefined)) ||
+      this.switchedSince(sinceMs, root) ||
+      this.submoduleSwitchedSince(sinceMs) ||
+      [...this.gitlinks].some((link) => {
+        const index = path.join(gitFolderOf(link), 'index')
+        return movedLately([index, `${index}.lock`], sinceMs)
+      })
+    )
+  }
+
+  /** `switchedSince` of any submodule, wherever it lies. */
   submoduleSwitchedSince(sinceMs: number): boolean {
     for (const link of this.gitlinks) if (headMovedIn(link, sinceMs)) return true
     return false

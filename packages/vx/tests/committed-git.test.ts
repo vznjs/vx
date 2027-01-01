@@ -2,7 +2,8 @@
 // a checkout, a filter), and what a user saves at its edges, stays right.
 
 import { existsSync } from 'node:fs'
-import { chmod, readFile, readlink, rm, symlink } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { expect, it, spyOn } from 'bun:test'
 import { GitFilesCache, populateGitFilesCache } from '../src/cache/git-inputs.js'
@@ -346,4 +347,31 @@ it('a folder with nothing committed answers for its files, beside ones with a co
   // A list that names more is heeded, one of another git's included.
   cache.noteTrackedLater([dir], () => [path.join(dir, 'gen/two')])
   expect(['gen/one', 'gen/two'].map(ask)).toEqual([false, true])
+})
+
+it('git writing files is seen by its index, a submodule by its own', async () => {
+  const top = await mkdtemp(path.join(os.tmpdir(), 'vx-git-wrote-'))
+  try {
+    const sub = path.join(top, 'sub')
+    await mkdir(sub)
+    await writeFile(path.join(sub, 'f'), 'x')
+    const inSub = (...args: string[]) =>
+      expect(
+        Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: sub })
+          .exitCode,
+      ).toBe(0)
+    inSub('init', '-q')
+    inSub('add', '.')
+    inSub('commit', '-qm', 'f')
+    const cache = new GitFilesCache()
+    cache.noteGitlinks(top, [sub])
+    await Bun.sleep(50)
+    const since = Date.now()
+    await writeFile(path.join(sub, 'f'), 'longer')
+    expect(cache.wroteFilesSince(since, top)).toBe(false)
+    inSub('checkout', '-q', '--', 'f')
+    expect(cache.wroteFilesSince(since, top)).toBe(true)
+  } finally {
+    await rm(top, { recursive: true, force: true })
+  }
 })

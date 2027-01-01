@@ -76856,7 +76856,7 @@
       "kind": "correctness",
       "severity": "critical",
       "title": "A package two levels down, its build rewritten while an app bundles it, does not come back in the app",
-      "why": "A development build started in another terminal, or a checkout, can rewrite a package’s built files while an app further up bundles them. A bundler follows imports, so it also reads packages its own package never names. Stored, the app comes back later with files no build of that package made.",
+      "why": "Where a package’s built files are kept in git, a `git checkout` or a `git stash` in another terminal writes the old ones back while an app further up bundles them. A bundler follows imports, so it also reads packages its own package never names. Stored, the app comes back later with files no build of that package made.",
       "from": [
         "upstream-output-moved"
       ],
@@ -76898,7 +76898,7 @@
       "kind": "correctness",
       "severity": "critical",
       "title": "A package’s build rewritten while an app bundles it does not come back in the app",
-      "why": "A development build started in another terminal, or a checkout, can rewrite a package’s built files while an app further up bundles them. A bundler follows imports, so it also reads packages its own package never names. Stored, the app comes back later with files no build of that package made.",
+      "why": "A development build started in another terminal, or a checkout, can rewrite a package’s built files while an app bundles them. Stored, the app comes back later with files no build of that package made.",
       "from": [
         "upstream-output-moved"
       ],

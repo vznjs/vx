@@ -72,6 +72,7 @@ import {
   swappedSince,
   inStampedSecond,
   outputHeld,
+  passedDeps,
   outputPath,
   ownOutputHint,
   writesAnywhere,
@@ -689,6 +690,9 @@ export class KeyedTasks {
     setImmediate(() => ahead.forEach(listAhead))
   }
 
+  /** The tasks whose save left the look at its dependencies' outputs to one for all (`leftToOneLook`). */
+  readonly outputsLeft = new Set<string>()
+
   /** An output of task `id` changed before its save had it: the end sweep drops what was built on it. */
   lost(id: string, file: string): void {
     this.lostOutputs.set(id, file)
@@ -1172,8 +1176,8 @@ export class KeyedTasks {
 
   /**
    * The outputs under each entry this run saved, however deep and through
-   * servers, looked at once: a save checks its direct dependencies' only,
-   * and a bundler reads what those import. One that moved since its task left
+   * servers, that `movedOutputs` finds: a save checks its direct dependencies'
+   * only, and a bundler reads what those import. One that moved since its task left
    * it drops the entries built above that task, but for one with a task
    * under it that may have written it then (a step that rewrites a build's
    * files before the rest of the graph reads them).
@@ -1311,7 +1315,12 @@ export class KeyedTasks {
 
   /**
    * The outputs under `saves` that are not as their task left them, a task's
-   * first. `unread`: told each cached task whose files no row names yet.
+   * first. A save's direct dependencies are, where it left its look to this one,
+   * and all where git moved files during the run (a checkout and back, a stash: outputs kept
+   * in git go with them); otherwise only what a save found. Nothing else in
+   * contract writes there: no other task may, and another vx run waits for this
+   * one. At 60 packages a look at all took 13 ms of each edit, 33 ms of a first
+   * build. `unread`: told each cached task whose files no row names yet.
    * Beside running tasks each look over 3,000 held the thread for 80 ms, with
    * every slot whose command ended meanwhile empty: hence `breath`.
    */
@@ -1322,6 +1331,11 @@ export class KeyedTasks {
     unread?: (id: string) => void,
     breath?: () => Promise<void> | undefined,
   ): Promise<MovedOutputOf[]> {
+    const all = run.gitFilesCache?.wroteFilesSince(run.runStartedAtMs, run.workspaceRoot) === true
+    const left = all ? [] : saves.filter((s) => this.outputsLeft.has(s.args.node.id))
+    const look = new Set(left.flatMap((s) => passedDeps(s.args).map((o) => o.node.id)))
+    for (const id of this.lostOutputs.keys()) look.add(id)
+    if (!all && unread === undefined && look.size === 0) return []
     const moved: MovedOutputOf[] = []
     const asked: { id: string; hash: string; projectDir: string }[] = []
     for (const id of this.closureOf(saves, (node) => node.deps)) {
@@ -1330,6 +1344,13 @@ export class KeyedTasks {
       if (o?.hash === undefined || !isPassStatus(o.status) || o.cache?.deferred === true) continue
       // Another task writes there after it: no change of its files says anything.
       if (o.node.sharesOutputs !== undefined) continue
+      // One whose own save is under way may yet say its output was lost.
+      const unsaved =
+        unread !== undefined &&
+        o.status === 'success' &&
+        o.node.config.cache === true &&
+        run.cache.memo.stampedRowsOf?.(o.hash) === undefined
+      if (!all && !unsaved && !look.has(id)) continue
       asked.push({ id, hash: o.hash, projectDir: o.node.projectDir })
     }
     const { memo } = run.cache

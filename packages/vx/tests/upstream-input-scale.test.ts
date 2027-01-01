@@ -663,7 +663,10 @@ it('a look at the outputs under the saves lets the scheduler in between', async 
     },
   } as unknown as RunContext
   const keyed = new KeyedTasks(nodes, 0, 0)
-  keyed.saved({ node: nodes.get('top#t'), run, executor: {} } as unknown as ExecuteArgs, 'h')
+  const upstream = deps.map((id) => ({ node: nodes.get(id)!, status: 'success', hash: id }))
+  const node = nodes.get('top#t')
+  keyed.saved({ node, run, executor: {}, upstream } as unknown as ExecuteArgs, 'h')
+  keyed.outputsLeft.add('top#t')
   let over = false
   const tick = () => {
     turns++
@@ -677,6 +680,31 @@ it('a look at the outputs under the saves lets the scheduler in between', async 
   expect(keyed.pausedMs).toBeGreaterThan(0)
   expect(turnsAt.length).toBe(UNDER)
   expect(new Set(turnsAt).size).toBeGreaterThanOrEqual(UNDER - 1)
+})
+
+// Its save may yet find its output rewritten, and what was built on it must
+// still be there to drop.
+it('an entry over a build whose own save is under way waits for it', async () => {
+  root = await mkdtemp(path.join(os.tmpdir(), 'vx-scale-'))
+  const node = (id: string, deps: string[]) =>
+    ({ id, projectDir: root!, deps, config: { cache: true } }) as unknown as TaskNode
+  const nodes = new Map([node('lib#t', []), node('app#t', ['lib#t'])].map((n) => [n.id, n]))
+  let rows: [] | undefined
+  const run = {
+    workspaceRoot: root,
+    runStartedAtMs: Date.now(),
+    cache: {
+      cacheDir: root,
+      memo: { stampedRowsOf: () => rows, loadOutputFilesBatch: () => new Map() },
+    },
+  } as unknown as RunContext
+  const keyed = new KeyedTasks(nodes, 0, 0)
+  keyed.saved({ node: nodes.get('app#t'), run, executor: {} } as unknown as ExecuteArgs, 'h')
+  const outcomeOf = (id: string) =>
+    ({ node: nodes.get(id), status: 'success', hash: id }) as unknown as TaskOutcome
+  expect(await keyed.unmoved(run, () => true, outcomeOf)).toEqual([])
+  rows = []
+  expect(await keyed.unmoved(run, () => true, outcomeOf)).toEqual(['h'])
 })
 
 // The build, the checks and the tests of a package each walked the whole

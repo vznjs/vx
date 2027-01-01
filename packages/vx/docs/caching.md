@@ -1193,10 +1193,14 @@ under a save this run made, each file once and all at once on the thread
 pool (one at a time held the site's 9,603-task cold run's end ~105 ms,
 now ~75), and drops each entry built
 over one that moved, naming it. Its remote upload waited for this sweep, so
-it is dropped too. The same sweep looks at the outputs under each save,
-however deep: a bundler reads its dependency's `dist` and what that imports,
-two and three packages down, where the save checked one. A task ordered
-between, which rewrites those files in contract, moves nothing.
+it is dropped too. Where git wrote files meanwhile (its index moved: a
+checkout, a restore, a stash), the same sweep looks at the outputs under each
+save, however deep: a bundler reads its dependency's `dist` and what that
+imports, two and three packages down, where the save checked one. Nothing else
+may write there: no task may write in another's outputs, and another vx run
+waits for this one. Something outside vx that rewrites an output two packages
+down during a run is not seen; the source under it is. A task ordered between,
+which rewrites those files in contract, moves nothing.
 
 So is one a folder or link of which was swapped for another and put back:
 the files keep their times, the folder's rename and the link's own date tell.

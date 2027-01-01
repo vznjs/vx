@@ -696,7 +696,10 @@ export async function upstreamOutputsHeld(
       return false
     }
   }
-  if (!fails && leftToOneLook(m)) return true
+  if (!fails && leftToOneLook(m)) {
+    args.run.keyedTasks!.outputsLeft.add(args.node.id)
+    return true
+  }
   // An uncached step (0) may be there to add the file, as it does on every run.
   const deps = passedDeps(args)
   for (const by of deps) {
@@ -864,7 +867,7 @@ export function movedUpstreamOutput(
 }
 
 // Not one whose outputs another task writes after it: no change there says anything.
-const passedDeps = (args: ExecuteArgs): readonly TaskOutcome[] =>
+export const passedDeps = (args: ExecuteArgs): readonly TaskOutcome[] =>
   expandGroupUpstream(args.upstream).filter(
     (o) => isPassStatus(o.status) && o.hash !== undefined && o.node.sharesOutputs === undefined,
   )
