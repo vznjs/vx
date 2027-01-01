@@ -33,6 +33,7 @@ export {
   OUTPUT_DIRS_OVER_CAP,
   type OutputDirRow,
   type OutputFileRow,
+  type FoldedStamps,
   type StampProbe,
   OutputIndex,
   rowAncestors,

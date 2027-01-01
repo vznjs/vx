@@ -6,7 +6,7 @@
 // there under its key; the relay carries only orders and status.
 
 import { existsSync, lstatSync, readFileSync, realpathSync, type Stats } from 'node:fs'
-import { chmod, lstat, mkdir, readlink, rm, symlink, writeFile } from 'node:fs/promises'
+import { lstat, readlink, rm } from 'node:fs/promises'
 import os, { constants } from 'node:os'
 import path from 'node:path'
 import {
@@ -42,7 +42,6 @@ import {
   type Load,
   type WorkerInfo,
   type RunOrder,
-  type StartFile,
   type ToOrchestrator,
   type ToWorker,
   type WiredResult,
@@ -192,8 +191,6 @@ async function serve(
   const ahead = new Map<string, WiredDep[]>()
   /** Each dependency sent whole, by its task: an order after names it alone (`WiredDep`). */
   const known = new Map<string, DepOrder>()
-  /** What each order's command starts from (`ToWorker`'s `start`), until its batch comes. */
-  const starting = new Map<string, StartFile[]>()
   const work = new Set<Promise<void>>()
   let root = opts.root
   let realRoot = opts.root
@@ -600,7 +597,7 @@ async function serve(
     )
   })
   /** Runs a task the orchestrator sent: it fits what this worker has free. */
-  const start = (m: RunOrder, from: readonly StartFile[] = []): void => {
+  const start = (m: RunOrder): void => {
     const t: { startedAt: number; ranAt?: number } = { startedAt: Date.now() }
     times.set(m.task, t)
     const done = (): void => {
@@ -608,7 +605,7 @@ async function serve(
       t.ranAt = Date.now()
       ran.add(m.task)
     }
-    const p = runTask(m, from, done)
+    const p = runTask(m, done)
       .catch(async (err: unknown) => {
         // The task's own error (a sandbox this machine cannot host, an
         // `exec.sandbox` it refuses) fails it, as core fails it. Taken as a
@@ -923,7 +920,6 @@ async function serve(
 
   const runTask = async (
     m: RunOrder,
-    from: readonly StartFile[],
     free: () => void,
   ): Promise<void> => {
     const again = placed.has(m.task)
@@ -1088,12 +1084,8 @@ async function serve(
       upstreams.map((f) => path.join(opts.root, f)),
     )
     // A committed file under its outputs it deletes is gone here, not there:
-    // no restore removes one. Nor one laid below for its start alone: the run lays it too.
-    // Nor one the run's machine sent for its start.
-    const sent = from.filter((f) => f.as !== 'gone').map((f) => f.file)
-    const mine = [...new Set([...committed, ...Object.keys(m.committed ?? {}), ...sent])].map((f) =>
-      path.join(opts.root, f),
-    )
+    // no restore removes one.
+    const mine = committed.map((f) => path.join(opts.root, f))
     dropHeld([...cleared])
     for (const f of cleared) await removeLeft(path.join(opts.root, f), true)
     await pruneDirs(
@@ -1106,13 +1098,6 @@ async function serve(
       (dir) => [...upstream, ...holds.values()].some((held) => held(`${dir}/x`)),
       true,
     )
-    // This checkout holds what the last build left in a committed output: the
-    // key folds the commit's, and a command that adds to it starts from those.
-    if (m.committed !== undefined)
-      writeIndexBlobs(
-        new Map(Object.entries(m.committed).map(([f, blob]) => [path.join(opts.root, f), blob])),
-      )
-    if (from.length > 0) await layStarts(opts.root, from)
     // An entry holds its files and the rights of the folders on the way to them. Another of
     // an upstream's it removes or closes (`chmod 700 dist/keys`) is in none: saved, every hit
     // gave it back as the upstream left it (2026-12-26).
@@ -1640,8 +1625,6 @@ async function serve(
         } else if (m.type === 'absent') {
           for (const f of m.files) if (tracked.has(f)) absent.add(f)
           absentFiles = undefined
-        } else if (m.type === 'start') {
-          starting.set(m.task, [...(starting.get(m.task) ?? []), ...m.files])
         } else if (m.type === 'cancel') {
           running.get(m.task)?.abort()
         } else if (m.type === 'unserve') {
@@ -1671,8 +1654,6 @@ async function serve(
             if (t.projects !== undefined) rt.projects(t.projects)
             const sent = ahead.get(t.task)
             ahead.delete(t.task)
-            const from = starting.get(t.task)
-            starting.delete(t.task)
             // Learned in the order sent, a task run already too: the run counts them sent.
             let missing: string | undefined
             const deps = (sent === undefined ? t.deps : [...sent, ...t.deps]).map((d): DepOrder => {
@@ -1692,7 +1673,7 @@ async function serve(
               await say({ type: 'fault', task: t.task, reason }).catch(unsent('fault'))
               continue
             }
-            start({ ...t, deps }, from)
+            start({ ...t, deps })
           }
         }
       }
@@ -2090,29 +2071,6 @@ async function putBack(
   if (blobs.size === 0) return
   writeIndexBlobs(blobs)
   await unfilter(root, (f) => blobs.has(path.join(root, f)))
-}
-
-/** Lays what a task's command starts from (`ToWorker`'s `start`). */
-async function layStarts(root: string, files: readonly StartFile[]): Promise<void> {
-  const by = new Map<string, { as: StartFile['as']; bytes: Buffer[] }>()
-  for (const { file, as, bytes } of files) {
-    let f = by.get(file)
-    if (f === undefined) by.set(file, (f = { as, bytes: [] }))
-    if (bytes !== undefined) f.bytes.push(Buffer.from(bytes, 'base64'))
-  }
-  for (const [file, { as, bytes }] of by) {
-    const at = path.join(root, file)
-    await clearWay(root, file)
-    await rm(at, { force: true })
-    if (as === 'gone') continue
-    await mkdir(path.dirname(at), { recursive: true })
-    const all = Buffer.concat(bytes)
-    if (as === 'link') await symlink(all.toString(), at)
-    else {
-      await writeFile(at, all)
-      if (as === 'exec') await chmod(at, 0o777 & ~process.umask())
-    }
-  }
 }
 
 /** Takes away what keeps `file` from being written where it says: a folder in its place, a file or a link in a folder's. */

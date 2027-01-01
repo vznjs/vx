@@ -83,14 +83,14 @@ describe('a committed output', () => {
     ['under --no-cache', 'cache: true', ['--no-cache']],
     ['of an uncached task', 'cache: false', []],
   ] as const)
-    it(`is what git holds before each run, ${name}`, async () => {
+    it(`starts each run as it lies, ${name}`, async () => {
       await workspace(
         `build: { exec: { command: 'cat src/a >> out/log' },
           inputs: { files: ['src/**'] }, outputs: { files: ['out/**'] }, ${cache} }`,
         { 'src/a': '2\n', 'out/log': 'base\n' },
       )
       for (let i = 0; i < 3; i++) await go('build', ...flags)
-      expect(await read('out/log')).toBe('base\n2\n')
+      expect(await read('out/log')).toBe('base\n2\n2\n2\n')
     }, 30_000)
 })
 

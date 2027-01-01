@@ -876,9 +876,8 @@ async function copyTree(
     const goneSince = (rel: string): boolean => dated.savedOver?.(placeOf(rel)) === true
     // Every copy settles before a failure is handled, or one would write again
     // after the cleanup. A link is undated, as the extractor lays it.
-    /** Whether it wrote the file. */
-    const copyOne = async (r: OutputFileRow): Promise<boolean> => {
-      if (replaced.has(r.path) ? keptAsIs(r) : goneSince(r.path)) return false
+    const copyOne = async (r: OutputFileRow): Promise<void> => {
+      if (replaced.has(r.path) ? keptAsIs(r) : goneSince(r.path)) return
       const to = target(r.path)
       const far = networkedDir(path.dirname(to))
       const n = await copy(to, r.path, far).catch(written(r.path))
@@ -889,14 +888,13 @@ async function copyTree(
         if (mode !== plain) await chmod(to, mode)
         if (src.writesNow && dated.at === undefined) {
           dated.set(nameOf(r.path), Math.floor(lstatSync(to).mtimeMs))
-          return true
+          return
         }
         // In place, a call of microseconds: a thread-pool trip per file was
         // half an inline restore's. A network's answers in far more, so many at once.
         if (src.writesNow || (!far && networksKnown)) utimesSync(to, nowDate, nowDate)
         else await utimes(to, nowDate, nowDate)
         dated.set(nameOf(r.path), now)
-        return true
       } catch (err) {
         // The file this restore just wrote is gone: another process removed
         // it (a `git clean`). The artifact is whole; called corrupt, it was
@@ -908,10 +906,7 @@ async function copyTree(
         )
       }
     }
-    const inPlace = (rel: string): void => {
-      if (!replaced.has(rel) && !inRoot(rel)) dated.laid?.(placeOf(rel))
-    }
-    await settleEach(files, (r) => copyOne(r).then((wrote) => void (wrote && inPlace(r.path))))
+    await settleEach(files, copyOne)
     const laid = links.filter(
       ([rel]) => !keptLinks.has(rel) && (replaced.has(rel) || !goneSince(rel)),
     )
@@ -919,17 +914,9 @@ async function copyTree(
       const at = target(rel)
       return symlink(to, at)
         .catch(opened(at, () => symlink(to, at)))
-        .then(() => inPlace(rel), written(rel))
+        .catch(written(rel))
     })
     if (src.swapped()) throw new ArtifactVanishedError(hash)
-    // The caller asks of each file whether it was saved since it was laid.
-    const filesOf = dated.laid === undefined ? undefined : new Map<string, string[]>()
-    if (filesOf !== undefined)
-      for (const { path: rel } of rows) {
-        if (rel.endsWith('/') || replaced.has(rel)) continue
-        const top = topOf(rel)
-        if (top !== undefined && filesOf.get(top)?.push(rel) === undefined) filesOf.set(top, [rel])
-      }
     landing = true
     // At once, every one settled before a failure is handled, as the
     // copies; one alone is awaited, as a 1,601-restore run felt the promises.
@@ -940,7 +927,6 @@ async function copyTree(
         .catch(opened(place, () => renameNew(temp, place)))
         .catch(renamedIn(temp, rel))
       landed.push(rel)
-      for (const file of filesOf?.get(rel) ?? []) dated.laid!(placeOf(file))
     }
     if (roots.length === 1) await land(roots[0]!)
     else if (roots.length > 1) {
@@ -953,7 +939,7 @@ async function copyTree(
         [...replaced].map(([rel, temp]) =>
           (dated.savedOver?.(placeOf(rel)) === true
             ? rm(temp, { force: true })
-            : renameOver(temp, placeOf(rel)).then(() => dated.laid?.(placeOf(rel)))
+            : renameOver(temp, placeOf(rel))
           ).catch(renamedIn(temp, rel)),
         ),
       )
@@ -1234,11 +1220,7 @@ async function restoreOutputsOnce(
   // both.
   const tree = treeIno === undefined ? undefined : treePathOf(ix, hash)
   const taken = outputs === undefined ? undefined : takenAt(outputs, projectDir, workspaceRoot)
-  const savedOver =
-    taken === undefined
-      ? outputs?.savedOver
-      : (abs: string): boolean => taken(abs) || outputs?.savedOver?.(abs) === true
-  const written = new Dated(outputs?.datedAt, savedOver, outputs?.laid)
+  const written = new Dated(outputs?.datedAt, taken)
   const aside = new Map<string, string>()
   let restored = false
   const endExtract = span('restore: extract')

@@ -20,7 +20,7 @@ import {
 import { grantPrefix, normalizeBunGlob, relPosix } from '../util/index.js'
 import type { MissRun } from './miss-run.js'
 import { serverSpec } from './task-process.js'
-import { describeTaskInputs, heldBlobs } from './task-hash.js'
+import { describeTaskInputs } from './task-hash.js'
 import { hashArgsOf } from './execute-args.js'
 import { movedUpstreamOutput, upstreamMade } from './input-recheck.js'
 import { namedBeside } from './hit-restore.js'
@@ -49,13 +49,6 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
   const nestedDirs = (args.outputNestedDirs ?? args.nestedProjectDirs).map((d) =>
     relPosix(node.projectDir, d),
   )
-  // An uncached task's too: its command starts from the same bytes. The clean
-  // before this attempt laid them all here.
-  const starts = local ? undefined : m.guard.starting
-  // One whose files stay there is cleaned nothing here: its key's own.
-  const from = starts === undefined && !local ? m.inputs.described?.held : starts
-  const committed = heldBlobs(args.run.gitFilesCache, from)
-  const edited = [...(from?.keys() ?? [])].filter((f) => committed?.has(f) !== true)
   // An input or a dependency's output written since a key was taken: what the
   // command builds is not what the key names, so an executor's own record
   // keeps nothing of it either.
@@ -69,7 +62,6 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
     (m.inputs.described !== undefined && m.inputs.described.hash !== m.hash) ||
     (m.inputs.inputs?.folded !== undefined &&
       (await args.run.closure?.moved(args, m.inputs.inputs.folded, false)) !== undefined)
-  const lookAgain = local ? m.guard.lookAgain : undefined
   const beside = namedBeside(args)
   const base: ExecuteRequest = {
     taskId: node.id,
@@ -100,7 +92,6 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
           },
         }
       : {}),
-    ...(lookAgain !== undefined ? { beforeSpawn: lookAgain } : {}),
     ...(policy.timeout !== undefined ? { timeoutMs: policy.timeout } : {}),
     ...(m.inputs.inputs !== undefined ? { inputs: m.inputs.inputs } : {}),
     ...(!local && m.inputs.inputs === undefined && node.config.inputs !== undefined
@@ -108,8 +99,6 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
       : {}),
     ...(policy.cacheable ? { cacheKey: m.hash } : {}),
     ...(unsaved ? { unsaved: true } : {}),
-    ...(committed !== undefined && committed.size > 0 ? { committedOutputs: committed } : {}),
-    ...(edited.length > 0 ? { editedOutputs: edited } : {}),
     ...(local ? {} : { onKeptEdit: (file: string) => m.guard.keptEdit(file) }),
     ...(policy.keepOutputs ? { keepOutputs: true } : {}),
     ...(local
@@ -245,13 +234,11 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
     local && !policy.cacheable && node.config.inputs !== undefined
       ? async () => (await describeTaskInputs(hashArgsOf(args))).inputs.files.map((f) => f.path)
       : undefined
-  const committedOutputs = local && policy.sandboxed ? m.guard.committedOutputs : undefined
   return {
     ...base,
     sandbox: {
       ...sandbox,
       ...(inputFiles === undefined ? {} : { inputFiles }),
-      ...(committedOutputs === undefined ? {} : { committedOutputs }),
     },
     signal: m.signal.request(local),
   }

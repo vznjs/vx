@@ -53,15 +53,7 @@ export async function saveVerdict(
   ran: Attempts,
   check: KeyCheck,
 ): Promise<SaveVerdict> {
-  try {
-    return await verdictOf(m, ran, check)
-  } finally {
-    m.guard.unwatch()
-  }
-}
-
-async function verdictOf(m: MissRun, ran: Attempts, check: KeyCheck): Promise<SaveVerdict> {
-  const { args, policy, hash } = m
+  const { args, policy } = m
   const passed = ran.exitCode === 0
   if (passed && policy.save && (policy.deferred || ran.result.outputs?.kind === 'deferred')) {
     const ended = nothingLeftRunning(m, ran) && nothingLacked(m, ran)
@@ -89,7 +81,9 @@ async function verdictOf(m: MissRun, ran: Attempts, check: KeyCheck): Promise<Sa
     (await upstreamInputsHeld(m, check)) &&
     (await noServerDied(m))
   ) {
-    if (await m.guard.own(hash)) return { kind: 'save' }
+    // A hit that could not be laid: run from its own output, it made another result.
+    if (m.inputs.described?.overLast === true) return { kind: 'mark' }
+    if (m.guard.own()) return { kind: 'save' }
     // What a dependant reads on disk is not what this pass built from.
     if (m.guard.editedMeanwhile) check.unkeyed = true
   }
@@ -104,21 +98,14 @@ async function verdictOf(m: MissRun, ran: Attempts, check: KeyCheck): Promise<Sa
     (args.noDependants !== true || policy.stability.severity === 'error')
   )
     await upstreamOutputsHeld(m, ran.result, check)
-  if (
-    passed &&
-    !policy.cacheable &&
-    !check.unkeyed &&
-    args.noDependants !== true &&
-    !(await m.guard.outputsAreItsOwn(hash))
-  )
-    check.unkeyed = true
+  if (passed && !policy.cacheable && m.guard.editedMeanwhile) check.unkeyed = true
   // An input edited while it ran (its own, or a dependency's input it was
   // built over) is older than what it kept, so a tool judging by mtime
   // (`tsc -b` compares a reference's newest source with its own outputs,
   // make a target with its sources) passes next run as up to date over the
   // old bytes, and that run saves them. A re-check that found one dated
-  // them already. After the look at what git laid: a new date hides that.
-  if (!dated) await m.guard.whileDating(() => backdateUnsaved(m))
+  // them already.
+  if (!dated) await backdateUnsaved(m)
   if (!policy.cacheable || policy.remoteOnly || policy.deferred) return { kind: 'none' }
   return args.noDependants === true ? { kind: 'count' } : { kind: 'mark' }
 }
@@ -164,7 +151,6 @@ export async function applySave(
           gitFilesCache: args.run.gitFilesCache,
           outputs,
           wsOutputs,
-          writtenOver: () => m.guard.writtenOver(),
           onLost: (file) => args.run.keyedTasks?.lost(node.id, file),
           ...(result.foreignOutputs === undefined ? {} : { foreignOutputs: result.foreignOutputs }),
           captured: m.inputs.captured,
@@ -304,8 +290,6 @@ export async function applySave(
           })
           if (args.run.kept !== undefined) noteLeft(node, marked.files)
           if (marked.thin && outputsGone(m, ran)) check.unkeyed = true
-          // What is built on it is held to the marks: git's file took one.
-          if (m.guard.writtenOver() !== undefined) check.unkeyed = true
         } catch (err) {
           if (!isErrno(err)) throw err
           forgetUndeclaredWrites(

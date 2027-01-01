@@ -280,7 +280,6 @@ export async function wrapSandboxedCommand(
     | 'env'
     | 'envDefine'
     | 'ownedOutputs'
-    | 'committedOutputs'
   > &
     Pick<SandboxedRunArgs, 'baseAllowRead' | 'baseDenyRead'> & {
       /** Report the command's refused reads to descriptor TRACE_FD (Linux; `traceFor`). */
@@ -308,8 +307,6 @@ export async function wrapSandboxedCommand(
   unstage?: () => string[]
   /** The folders `withoutFolders` freed: no link once the task ended (`noLinksAt`). */
   freed: readonly string[]
-  /** `committedOutputs`, by their real paths. */
-  committed?: ReadonlyMap<string, string | undefined> | undefined
   /** The write grants staged (`stagedOutputs`): the task may remove these, no other grant. */
   staged: readonly string[]
   /** Where write grants spelled through a link were mounted (`withLinkedWrites`). */
@@ -780,18 +777,6 @@ async function wrapIn(
   }
   if (process.platform === 'linux') wrapped = withFolderModes(wrapped)
   const without = startsWithout(args.config)
-  // The stage and its binds are spelled by real paths.
-  const realDir = new Map<string, string>()
-  const real = (p: string): string => {
-    const dir = path.dirname(p)
-    const at = realDir.get(dir) ?? toRealPath(dir)
-    realDir.set(dir, at)
-    return path.join(at, path.basename(p))
-  }
-  const committed =
-    args.committedOutputs === undefined
-      ? undefined
-      : new Map([...args.committedOutputs].map(([p, oid]) => [real(p), oid]))
   const staged = stagedEverywhere(wrapped, {
     cwd: baselines.cwd,
     allowRead: filesystem.allowRead!,
@@ -799,7 +784,6 @@ async function wrapIn(
     granted: args.config.allowWrite,
     linked: args.config.linkedWrites,
     owned: args.ownedOutputs ?? [],
-    committed,
     without,
     tag,
   })
@@ -848,7 +832,6 @@ async function wrapIn(
     ...(staged.restore === undefined ? {} : { unstage: staged.restore }),
     staged: staged.dirs,
     linkMounts: writesLaid.map(([, at]) => at),
-    committed,
     freed,
     kept,
     unmasked,
@@ -1723,7 +1706,6 @@ async function runSandboxedOnce(args: SandboxedRunArgs): Promise<AttemptResult> 
       observerSocket(wrapped),
       wrapped,
     )
-    await args.beforeSpawn?.()
     started = spawnAttempt(args, prepared.wrap, takeRecords, SandboxManager, start)
     if (!('result' in started)) ended = await awaitAttempt(args, started.spawned, tag)
   } catch (err) {
@@ -1773,10 +1755,9 @@ async function runSandboxedOnce(args: SandboxedRunArgs): Promise<AttemptResult> 
   await addHints(args, ended, denials, baselines)
   afterCommand(SandboxManager)
   const { exitCode, timeout, looked, signs } = ended
-  const { observed, committed } = prepared.wrap
-  // What a server the task asks wrote there may be its own. A committed file
-  // kept over the task's version is not, and must not be saved for it.
-  const foreign = asksOutside(args.config) ? theirs.filter((p) => committed?.has(p)) : theirs
+  const { observed } = prepared.wrap
+  // What a server the task asks wrote there may be its own.
+  const foreign = asksOutside(args.config) ? [] : theirs
   const observerSaid =
     observed && exitCode === OBSERVER_FAILED
       ? (signs.observerSaid ?? OBSERVER_OWN_ERROR.exec(signs.partial)?.[1])

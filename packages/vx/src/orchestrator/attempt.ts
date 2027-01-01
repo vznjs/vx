@@ -24,7 +24,7 @@ import {
   sandboxReads,
 } from '../sandbox/index.js'
 import { isLocalExecutor } from './local-executor.js'
-import { heldOutputsUnkeyed, inputFilesOf } from './task-hash.js'
+import { inputFilesOf } from './task-hash.js'
 import { hashArgsOf } from './execute-args.js'
 import {
   asTrees,
@@ -328,7 +328,7 @@ export async function runAttempts(
     // A known flake gets the one retry its config did not ask for; a
     // timeout always fails, a program that is not there still is not, and a task whose key names nothing (no cache
     // block, or keyed on a keyless upstream) has no record to know it by.
-    // None over a found file it changed: no copy was kept to start from.
+    // None over a committed file it changed: that would save nothing.
     if (
       a.exitCode !== 0 &&
       m.attempt === (restarted ? 2 : 1) &&
@@ -353,14 +353,6 @@ export async function runAttempts(
       args.run.failFast?.aborted === true
     )
       break
-    const pulled = await m.guard.pulled()
-    if (pulled !== undefined) {
-      log.taskStderr(
-        node,
-        `${stream.nl()}vx: ${node.id} is not retried: git changed ${relPosix(args.run.workspaceRoot, pulled)}, one of its outputs, while it ran\n`,
-      )
-      break
-    }
     failedAttempts.push({
       endedAt: Date.now(),
       exitCode: a.exitCode,
@@ -429,10 +421,7 @@ async function runAttempt(
   // Its throw (a name vx cannot clear) fails the task before this attempt's
   // command: no exit of its own to name.
   await outputsStep('clean', m.attempt > 1 ? prior!.exitCode : 1, spentMs, async () => {
-    if (described === undefined && m.attempt === 1)
-      m.heldUnkeyed = await heldOutputsUnkeyed(hashArgsOf(args))
-    // It clears the outputs and lays git's versions, as a command would write
-    // them: with no window of its own, `vx watch` took a committed output gone
+    // It clears the outputs, as a command would: with no window of its own, `vx watch` took a committed output gone
     // while the sandbox started for the user's deletion, and ran for ever.
     const writes = policy.outputs.length > 0 || policy.wsOutputs.length > 0
     const closeWindow = writes
@@ -444,7 +433,7 @@ async function runAttempt(
         )
       : undefined
     try {
-      await m.guard.prepare(m.attempt, described?.held ?? m.heldUnkeyed)
+      await m.guard.prepare(m.attempt)
     } finally {
       closeWindow?.()
     }
@@ -939,7 +928,7 @@ async function outputsMissing(m: MissRun, res: ExecuteResult): Promise<string[] 
       return abs === node.projectDir || node.projectDir.startsWith(`${abs}${path.sep}`)
     })
   // What something else put there is no output of this task.
-  const theirs = m.guard.notOvertaken(res.foreignOutputs ?? [])
+  const theirs = res.foreignOutputs ?? []
   let missing: string[]
   if (elsewhere) missing = [...(res.outputsMissing ?? [])]
   else {

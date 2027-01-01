@@ -1,18 +1,5 @@
 import { lstatSync, type Stats } from 'node:fs'
 import path from 'node:path'
-import {
-  digestOf,
-  identityOf,
-  isFileOrLink,
-  keptStart,
-  leftAlone,
-  notedCommitted,
-  removedLast,
-  cameBack,
-  endedWithout,
-  wipedSince,
-  wroteLast,
-} from './committed-notes.js'
 import type { ExecConfig, InputStability, TaskConfig } from '../config.js'
 import {
   type FoldMemo,
@@ -22,6 +9,7 @@ import {
   momentNow,
   noticeClockStep,
   racyWindowMs,
+  type FoldedStamps,
   type StampProbe,
   stampGrainMs,
   WORKSPACE_OUTPUT_PREFIX,
@@ -35,8 +23,7 @@ import {
   behindLink,
   type Reached,
   workspaceSpelling,
-  committedOutputOids,
-  stagedDeletions,
+  changedCommittedOutputs,
   listInputsAhead,
   filesToken,
   foldHead,
@@ -52,7 +39,6 @@ import {
   type GitFilesCache,
   type OnProbeWait,
   type TaskInputComponent,
-  changedNames,
 } from '../cache/index.js'
 import type { InputFile, TaskInputs } from '../exec/index.js'
 import {
@@ -81,7 +67,6 @@ import {
   UserError,
   xxh3hex,
   machineParallelism,
-  staticPrefix,
 } from '../util/index.js'
 import { VERSION } from '../version.js'
 import { outputsLeft } from './run-report.js'
@@ -177,9 +162,7 @@ function unkeyedWritersOf(args: ComputeHashArgs): readonly TaskNode[] | undefine
  * them: a file an unfolded dependency wrote that git ignores moves no token.
  */
 function tokenOf(args: ComputeHashArgs): string | undefined {
-  return unkeyedWritersOf(args) === undefined && goneStarts(args) === undefined
-    ? filesToken(inputsArgs(args))
-    : undefined
+  return unkeyedWritersOf(args) === undefined ? filesToken(inputsArgs(args)) : undefined
 }
 
 /** Set once the run's settings are resolved, before any key is taken. */
@@ -336,7 +319,10 @@ async function taskHash(args: ComputeHashArgs): Promise<string> {
     const derive = async (): Promise<string> => {
       const rows: TaskInputComponent[] | undefined = sink === undefined ? undefined : []
       const a = rows === undefined ? args : { ...args, captureInto: rows }
-      const key = await args.cache.key(await knownIdentities(a, (await resolveKeyInput(a)).input))
+      const { input, starts } = await resolveKeyInput(a)
+      const key =
+        (await keyOfLast(a, input, starts))?.key ??
+        (await args.cache.key(await knownIdentities(a, input)))
       if (rows !== undefined && rows.length > 0) sink!(key, rows)
       return key
     }
@@ -558,6 +544,8 @@ export interface InputFact {
 export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
   hash: string
   inputs: TaskInputs
+  /** The key is the last build's (`keyOfLast`), whose start is not what lies there: a command run now makes another result. */
+  overLast: boolean
   facts: InputFact[]
   describedAt: number
   /** Lists `inputs.upstream` with a non-cacheable upstream's outputs on disk; before any read of it. */
@@ -568,15 +556,13 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
   added: (quick?: boolean, skip?: (abs: string) => boolean, anyMove?: boolean) => string | undefined
   /** The fold up to the files (`foldHead`), for a fold memo's probe. */
   head: () => bigint
-  /**
-   * The committed outputs keyed by what the command starts from while their
-   * bytes differ (`heldOutputs`): a miss writes it back before the command
-   * (`OutputGuard.prepare`), so the facts and the executor's inputs carry it.
-   */
-  held?: ReadonlyMap<string, string>
 }> {
   const hashedAt = args.gitFilesCache === undefined ? Date.now() : momentNow()
-  const { input, listings, held } = await resolveKeyInput(args)
+  const { input: now, listings, starts } = await resolveKeyInput(args)
+  const last = await keyOfLast(args, now, starts)
+  // Its rows are captured already.
+  const input = last === undefined ? now : withoutRows(last.input)
+  const held = last?.held
   const known = (f: string): string | undefined => input.fileHashes?.get(f)
   // Resolved files arrive in order: sorting them again was 170 ms of a
   // 9,603-task cold run's thread.
@@ -619,9 +605,16 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
   // A file gone since the enumeration is no input: the task will not read it.
   // Link targets are real paths, and the workspace may be reached through a link.
   const realRoot = behindCtimes.size === 0 ? '' : realPath(input.workspaceRoot)
+  const lies = new Map<string, string>()
+  for (const f of held?.keys() ?? []) lies.set(f, await args.cache.memo.hashFile(f).catch(absentOr))
+  const overLast =
+    last !== undefined &&
+    (input.inputFiles.length < now.inputFiles.length ||
+      [...lies].some(([f, digest]) => digest !== held!.get(f)))
   const files: InputFile[] = sorted.flatMap((f, i) => {
-    if (digests[i] === ABSENT_INPUT) return []
-    const file = { path: relPosix(input.workspaceRoot, f), digest: digests[i]! }
+    const digest = lies.get(f) ?? digests[i]!
+    if (digest === ABSENT_INPUT) return []
+    const file = { path: relPosix(input.workspaceRoot, f), digest }
     const reached = behindCtimes.get(f)
     if (reached === undefined || reached.size === 0) return [file]
     const through = [...reached.keys()].map((p) => {
@@ -715,17 +708,16 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
   let keyFiles: Set<string> | undefined
   return {
     hash,
+    overLast,
     facts,
     describedAt: hashedAt,
-    ...(held !== undefined ? { held } : {}),
     readUpstream,
     upstreamKeys: () =>
       expandGroupUpstream(args.upstream).flatMap((u) =>
         u.hash === undefined ? [] : [{ taskId: u.node.id, hash: u.hash, outputs: [] }],
       ),
     head: () => {
-      const { captureInto: _rows, ...bare } = input
-      return foldHead(bare)
+      return foldHead(withoutRows(input))
     },
     // Built once: every save sweep under the task asks again, a chain's
     // N tasks each asked by the N after it.
@@ -1153,8 +1145,7 @@ async function resolveKeyInput(
 ): Promise<{
   input: CacheKeyInput
   listings: InputListing[]
-  /** The `fileHashes` that are what git holds, not the bytes (`heldOutputs`). */
-  held?: ReadonlyMap<string, string>
+  starts?: readonly Start[]
 }> {
   const cfg = args.node.config
   if (!skipFiles) await settleBehind(args)
@@ -1181,8 +1172,7 @@ async function resolveKeyInput(
     )
     if (unlisted.length > 0) files = [...files, ...unlisted].sort()
   }
-  const gone = skipFiles ? undefined : goneStarts(args)
-  if (gone !== undefined) files = [...new Set([...files, ...gone.keys()])].sort()
+  const starts = skipFiles ? undefined : heldOutputs(args, files)
 
   const upstreamPairs = filterUpstreamHashes(
     args.upstream,
@@ -1242,458 +1232,102 @@ async function resolveKeyInput(
     ...(args.node.platform !== undefined ? { platform: args.node.platform } : {}),
     ...(args.captureInto !== undefined ? { captureInto: args.captureInto } : {}),
   }
-  const there = skipFiles ? undefined : await heldOutputs(args, files)
-  const held = gone === undefined ? there : new Map([...(there ?? []), ...gone])
-  if (held === undefined) return { input, listings: resolved.listings }
-  // One the last pass removed is laid back for the command alone: where git's
-  // file lies there still, the build is another, whose removal no hit makes.
-  const keyed = new Map(held)
-  if (gone !== undefined)
-    for (const [abs, oid] of gone)
-      if (removedLast(args.workspaceRoot, args.node.id, abs)) keyed.set(abs, `${oid}:removed`)
-  const merged = fileHashes === undefined ? keyed : layered(fileHashes, keyed)
-  return { input: { ...input, fileHashes: merged }, listings: resolved.listings, held }
+  return { input, listings: resolved.listings, ...(starts !== undefined ? { starts } : {}) }
+}
+
+const withoutRows = ({ captureInto: _rows, ...bare }: CacheKeyInput): CacheKeyInput => bare
+
+/** What the keys of `hashes`, the entries that left the task's committed outputs as they lie, folded for each. */
+interface Start {
+  readonly hashes: ReadonlySet<string>
+  readonly parts: ReadonlyMap<string, string | null>
 }
 
 /**
- * The committed outputs no input glob names whose key part is what their
- * command starts from (`committedOutputOids`), or undefined for none: each
- * whose bytes on disk a run or a restore here left (`foldedIdentities`). That
- * is what git holds, or an edit of the user's the run started from. A build that rewrites a committed
- * `dist/index.js.map` with new bytes each run then hits, and a miss first
- * writes that start back (`OutputGuard.prepare`), so the entry under that
- * key is what a clean checkout builds. A hand edit keys by its bytes, as any
- * input does, and is never written over, even once a miss saved it.
+ * The committed outputs no input glob names (`changedCommittedOutputs`), where
+ * a save or restore here left all of them as they lie: by what such an entry's
+ * key folded for each. Undefined for none.
  */
-async function heldOutputs(
-  args: ComputeHashArgs,
-  files: readonly string[],
-): Promise<ReadonlyMap<string, string> | undefined> {
+function heldOutputs(args: ComputeHashArgs, files: readonly string[]): Start[] | undefined {
   const run = args.gitFilesCache
-  if (run === undefined || run.stagedOids.size === 0) return undefined
-  const found = committedOutputOids(
-    args.node.config,
-    args.node.projectDir,
-    args.workspaceRoot,
-    files,
-    run.stagedOids,
-  )
+  if (run === undefined || run.runsAll || run.stagedOids.size === 0) return undefined
+  const { node, workspaceRoot } = args
+  const staged = run.stagedOids
+  const found = changedCommittedOutputs(node.config, node.projectDir, workspaceRoot, files, staged)
   if (found === undefined) return undefined
-  const held = heldStarts(run, args.cache.memo, args.workspaceRoot, [...found.keys()])
-  // A file beside them that no run is known to have left (popped from a stash):
-  // a tool that keeps its outputs finds all as they are, or its record names
-  // pages of another version than the ones laid.
-  let left: ReadonlySet<string> | undefined
-  const all = args.hashCache === undefined ? undefined : workspaceClean.get(args.hashCache)
-  if (keepsOutputs(args.node, all))
-    for (const abs of found.keys())
-      if (
-        !held.has(abs) &&
-        !run.isFiltered(abs) &&
-        heldStat(abs) !== undefined &&
-        // A page of theirs, which this task never writes, is no pass's of it.
-        !(left ??= leftAlone(args.workspaceRoot, args.node.id) ?? new Set()).has(
-          relPosix(args.workspaceRoot, abs),
-        )
-      ) {
-        // A page is gone and its source is not: git's version of it goes back, with
-        // the record that is of it.
-        if (goneStarts(args) !== undefined && !inputGone(args)) break
-        return undefined
-      }
-  // A person deleted a source and its page, and the source is back: git's version
-  // of a tool's record would name that page as built. It starts from what lies there.
-  if (
-    args.node.sharesOutputs === undefined &&
-    cameBack(args.workspaceRoot, args.node.id, args.gitFilesCache) &&
-    pageStaysGone(args, goneStarts(args) ?? new Map())
-  )
-    return undefined
-  return held.size > 0 ? held : undefined
-}
-
-interface Gone {
-  files: readonly string[]
-  /** The folders above them that are not there either: a hit since may have laid one again. */
-  folders: ReadonlySet<string>
-}
-const goneOf = new WeakMap<GitFilesCache, Gone>()
-
-/** The committed files that are gone, as the run first asks: vx's own clean leaves a committed file. */
-function goneFrom(run: GitFilesCache): Gone {
-  let gone = goneOf.get(run)
-  if (gone !== undefined) return gone
-  const files = changedNames(run.stagedOids).filter((abs) => heldStat(abs) === undefined)
-  const folders = new Set<string>()
-  const there = new Set<string>()
-  for (const abs of files) {
-    let dir = path.dirname(abs)
-    for (; !folders.has(dir) && !there.has(dir); dir = path.dirname(dir))
-      (heldStat(dir) === undefined ? folders : there).add(dir)
-  }
-  goneOf.set(run, (gone = { files, folders }))
-  return gone
-}
-
-/** Git's id of an empty file, SHA-1 and SHA-256. */
-const EMPTY_BLOB: ReadonlySet<string> = new Set([
-  'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391',
-  '473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813',
-])
-
-/** An empty dotfile (`dist/.gitkeep`) keeps its folder in git. Any other empty file may be a page: a compiler writes one for a module of types. */
-export const keepsFolder = (abs: string, oid: string): boolean =>
-  EMPTY_BLOB.has(oid) && path.basename(abs).startsWith('.')
-
-/**
- * The task's committed outputs that are not there (`rm -rf dist`, a clean
- * script) though its last pass wrote them, each by what git holds: the command
- * starts from that, as in a clean checkout. Keyed without them the build was
- * saved under a key no later run asks, and the next one built again.
- */
-function goneStarts(
-  args: ComputeHashArgs,
-  uncached = false,
-): ReadonlyMap<string, string> | undefined {
-  const run = args.gitFilesCache
-  const { config } = args.node
-  // Before git's index is looked at, a stat after each command: most name no outputs or are cached.
-  if (run === undefined || (config.cache !== true && !uncached)) return undefined
-  const { files = [], workspaceFiles = [] } = config.outputs ?? {}
-  if (files.length + workspaceFiles.length === 0 || config.exec === undefined) return undefined
-  if (run.stagedOids.size === 0) return undefined
-  const gone = goneFrom(run).files
-  if (gone.length === 0) return undefined
-  const { projectDir, id } = args.node
-  const root = args.workspaceRoot
-  const mine = committedOutputOids(config, projectDir, root, gone, run.stagedOids, true)
-  const wiped = wipedFolders(run, config, projectDir, root)
-  const under = (abs: string): boolean =>
-    wiped.some((dir) => abs === dir || abs.startsWith(dir + path.sep))
-  // A whole output folder is gone and an incremental tool's state file is
-  // not (`rm -rf dist`): it writes only what it thinks changed, and the save held
-  // that part. No one deletes a page of theirs that way.
-  const beside = outputFolders(config, projectDir, root).some((at) => !under(at))
-  // In a folder tasks share, nothing tells whose a missing file is, but for one
-  // this task's own pass removed.
-  const shared = args.node.sharesOutputs !== undefined
-  const keeps = keepsOutputs(
-    args.node,
-    args.hashCache === undefined ? undefined : workspaceClean.get(args.hashCache),
-  )
-  const half = keeps && wipedSince(root, id)
-  // All of it is gone (`rm -rf dist`), as a person asks for who wants a deleted
-  // source's page out: the command starts from nothing. Git's version of a part
-  // brings a tool's record back without its pages; all of it, and a page the
-  // tool had no need to write reads as one whose source is gone.
-  const fromNothing =
-    !beside && !shared && !wipedSince(root, id) && [...(mine?.keys() ?? [])].every(under)
-  // Its build after that failed: git's pages laid now would bring back the one
-  // whose source is gone, and an incremental tool removes none it does not know.
-  const again = keeps && !shared && wiped.length === 0 && wipedSince(root, id)
-  // What it wrote last is gone too, though `dist` is there: another step filled it since.
-  const partGone =
-    shared &&
-    [...(mine?.keys() ?? [])].some(
-      (abs) =>
-        heldStat(abs) === undefined && !removedLast(root, id, abs) && wroteLast(root, id, abs),
-    )
-  const stayedGone = staysGone(args)
-  const recordStands = onlyWiped(wiped, mine)
-  // A person took its page with it, as an incremental tool never does. Told by
-  // the name: any other page gone is one to lay, or the tool would leave it out.
-  const sources = new Set((shared ? [] : goneInputs(args)).map(stemOf))
-  const held = new Map<string, string>()
-  for (const [abs, oid] of mine ?? []) {
-    if (heldStat(abs) !== undefined) continue
-    if (keepsFolder(abs, oid) && under(abs) && !removedLast(root, id, abs)) {
-      if (!run.isFiltered(abs)) held.set(abs, oid)
-      continue
+  const left = found.map((abs) => startOf(run, args.cache.memo, workspaceRoot, abs))
+  // By parts: a build that left every file alone has its stamps under many keys.
+  const starts = new Map<string, { hashes: Set<string>; parts: Map<string, string | null> }>()
+  for (const hash of left[0]?.keys() ?? []) {
+    const parts = new Map<string, string | null>()
+    for (const [i, abs] of found.entries()) {
+      const part = left[i]?.get(hash)
+      if (part !== undefined) parts.set(abs, part)
     }
-    if (fromNothing || again) continue
-    const back =
-      // Not where the shared folder went with it: the tool's record stays gone, and
-      // the tool never removes a page it does not know.
-      (removedLast(root, id, abs) &&
-        !(shared && ((!beside && under(abs)) || partGone || wipedSince(root, id)))) ||
-      (beside && under(abs) && !stayedGone(abs)) ||
-      (!shared && !sources.has(stemOf(abs)) && !stayedGone(abs) && wroteLast(root, id, abs))
-    // Gone with its whole folder and not all this task's to lay: a tool's own
-    // record there would name files that are not. It starts from nothing.
-    if (!back && keeps && !beside && under(abs)) return undefined
-    // No pass since the folder was deleted: the record laid with it names each
-    // page git holds.
-    if (!back && !half) continue
-    // It may start from an edit of theirs (`git stash pop`), as this page then does.
-    const own = keeps ? keptStart(root, abs) : undefined
-    if (own !== undefined) held.set(abs, own)
-    else if (!run.isFiltered(abs)) held.set(abs, oid)
+    if (parts.size !== found.length) continue
+    const id = [...parts.values()].join('\0')
+    const same = starts.get(id)
+    if (same === undefined) starts.set(id, { hashes: new Set([hash]), parts })
+    else same.hashes.add(hash)
   }
-  // A tool's record laid without a page it names has the tool leave that page
-  // out. With neither it starts from nothing for what is gone, and writes both.
-  if (
-    !shared &&
-    [...(mine?.keys() ?? [])].some(
-      (abs) =>
-        !held.has(abs) &&
-        heldStat(abs) === undefined &&
-        !(beside && recordStands && stayedGone(abs)),
-    )
-  )
-    for (const [abs, oid] of held) if (!keepsFolder(abs, oid)) held.delete(abs)
-  return held.size > 0 ? held : undefined
+  return starts.size > 0 ? [...starts.values()] : undefined
 }
 
 /**
- * Whether the task's last pass ended without the committed `abs`: a deleted
- * source's page, say. Not once such a source is there again.
+ * The key of the last build here, where nothing but the committed outputs it
+ * wrote has changed since; undefined where something did. A build that rewrites
+ * a committed `dist/index.js.map` with new bytes each run then hits. Any other
+ * build starts from what lies there, so its key holds those bytes: keyed by
+ * what the last one started from, a fresh clone hit a result made from text it
+ * never had (2027-01-01).
  */
-function staysGone({
-  node: { id, sharesOutputs },
-  workspaceRoot: root,
-  gitFilesCache: run,
-}: Pick<ComputeHashArgs, 'node' | 'workspaceRoot' | 'gitFilesCache'>): (abs: string) => boolean {
-  if (sharesOutputs !== undefined || cameBack(root, id, run)) return () => false
-  const without = endedWithout(root, id)
-  return (abs) => without.has(relPosix(root, abs)) && !removedLast(root, id, abs)
-}
-
-/** Whether whole folders are gone (`wiped`) and nothing else of `mine`: a record beside them tells of the last pass. */
-const onlyWiped = (
-  wiped: readonly string[],
-  mine: ReadonlyMap<string, string> | undefined,
-): boolean =>
-  [...(mine?.keys() ?? [])].every(
-    (abs) => heldStat(abs) !== undefined || wiped.some((dir) => abs.startsWith(dir + path.sep)),
-  )
-
-/**
- * The task's committed outputs that were gone as the run began and still are.
- * None in a folder tasks share, where nothing tells whose a missing one is.
- */
-export function goneOutputs({
-  node: { config, projectDir, sharesOutputs },
-  workspaceRoot,
-  gitFilesCache: run,
-}: Pick<ComputeHashArgs, 'node' | 'workspaceRoot' | 'gitFilesCache'>): readonly string[] {
-  const gone = run === undefined ? [] : goneFrom(run).files
-  if (run === undefined || gone.length === 0) return []
-  if (sharesOutputs !== undefined) return []
-  const mine = committedOutputOids(config, projectDir, workspaceRoot, gone, run.stagedOids, true)
-  return [...(mine?.keys() ?? [])].filter((abs) => heldStat(abs) === undefined)
-}
-
-const stagedGoneOf = new WeakMap<GitFilesCache, readonly string[]>()
-
-/** `stagedDeletions`, asked of git once a run, and only where a task's page is gone. */
-function stagedGone(run: GitFilesCache, root: string): readonly string[] {
-  let gone = stagedGoneOf.get(run)
-  if (gone === undefined) stagedGoneOf.set(run, (gone = stagedDeletions(root)))
-  return gone
-}
-
-/** The committed files gone from the task's project, its outputs aside: with a page gone, ones whose deletion is staged too. */
-export function goneSources({
-  node,
-  workspaceRoot,
-  gitFilesCache: run,
-}: Pick<ComputeHashArgs, 'node' | 'workspaceRoot' | 'gitFilesCache'>): readonly string[] {
-  if (run === undefined) return []
-  const { config, projectDir } = node
-  const gone = goneFrom(run).files.filter((f) => f.startsWith(projectDir + path.sep))
-  if (gone.length === 0) return gone
-  const mine = committedOutputOids(config, projectDir, workspaceRoot, gone, run.stagedOids, true)
-  const sources = gone.filter((f) => mine?.has(f) !== true)
-  if (mine !== undefined && mine.size > 0) {
-    const staged = stagedGone(run, workspaceRoot).filter((f) => f.startsWith(projectDir + path.sep))
-    const outputs = committedOutputOids(
-      config,
-      projectDir,
-      workspaceRoot,
-      staged,
-      new Map(staged.map((f) => [f, ''])),
-      true,
-    )
-    sources.push(...staged.filter((f) => outputs?.has(f) !== true))
+async function keyOfLast(
+  args: ComputeHashArgs,
+  input: CacheKeyInput,
+  starts: readonly Start[] | undefined,
+): Promise<{ key: string; input: CacheKeyInput; held: ReadonlyMap<string, string> } | undefined> {
+  for (const { hashes, parts } of starts ?? []) {
+    const held = new Map<string, string>()
+    for (const [abs, part] of parts) if (part !== null) held.set(abs, part)
+    const rows: TaskInputComponent[] = []
+    const then = await knownIdentities(args, {
+      ...input,
+      inputFiles: input.inputFiles.filter((f) => parts.get(f) !== null),
+      fileHashes: input.fileHashes === undefined ? held : layered(input.fileHashes, held),
+      ...(input.captureInto !== undefined ? { captureInto: rows } : {}),
+    })
+    const key = await args.cache.key(then)
+    if (!hashes.has(key)) continue
+    for (const row of rows) input.captureInto!.push(row)
+    return { key, input: then, held }
   }
-  return sources.filter((f) => heldStat(f) === undefined)
+  return undefined
 }
 
-/** A file's name up to its first dot: `src/two.ts` makes `dist/two.js` and `dist/two.d.ts`. */
-const stemOf = (abs: string): string => path.basename(abs).split('.', 1)[0]!
+const foldedOf = new WeakMap<GitFilesCache, FoldedStamps>()
 
-/** Whether one of `goneSources` is a file the task's inputs name: a page's source. */
-export const inputGone = (args: Parameters<typeof goneSources>[0]): boolean =>
-  goneInputs(args).length > 0
-
-function goneInputs(args: Parameters<typeof goneSources>[0]): readonly string[] {
-  const { config, projectDir } = args.node
-  const files = config.inputs?.files ?? []
-  const wsFiles = config.inputs?.workspaceFiles ?? []
-  const gone = goneSources(args)
-  if (gone.length === 0) return gone
-  const inProject = outputMatcher(files)
-  const inRoot = outputMatcher(wsFiles)
-  return gone.filter(
-    (abs) => inProject(relPosix(projectDir, abs)) || inRoot(relPosix(args.workspaceRoot, abs)),
-  )
-}
-
-/** Whether a committed output of the task's is gone that `held` doesn't lay back. */
-export function pageStaysGone(
-  args: Pick<ComputeHashArgs, 'node' | 'workspaceRoot' | 'gitFilesCache'>,
-  held: ReadonlyMap<string, string>,
-  /** It is not in this run, which so lays no page of its. */
-  outside = false,
-): boolean {
-  const { node, workspaceRoot, gitFilesCache: run } = args
-  if (run === undefined) return false
-  const gone = goneFrom(run).files
-  if (gone.length === 0) return false
-  const { config, projectDir } = node
-  const mine = committedOutputOids(config, projectDir, workspaceRoot, gone, run.stagedOids, true)
-  // One a task's own pass removed has no source: a record that names it is right.
-  // An uncached one's comes back with its source, and no start of it is laid
-  // (`goneStarts`).
-  const own = config.cache === true && !outside ? [node.id] : []
-  // `rm -rf dist` after a pass that ended without it: the rest goes back, with the record.
-  const wiped = wipedFolders(run, config, projectDir, workspaceRoot)
-  const stayed = wiped.length > 0 && onlyWiped(wiped, mine) ? staysGone(args) : () => false
-  return [...(mine?.keys() ?? [])].some(
-    (abs) =>
-      !held.has(abs) &&
-      heldStat(abs) === undefined &&
-      !stayed(abs) &&
-      !own.some((id) => removedLast(workspaceRoot, id, abs)),
-  )
-}
-
-export function outputFolders(config: TaskConfig, projectDir: string, root: string): string[] {
-  const under = (globs: readonly string[] | undefined, base: string): string[] =>
-    (globs ?? [])
-      .filter((g) => !g.startsWith('!'))
-      .map(staticPrefix)
-      .map((p) => path.resolve(base, p))
-  return [
-    ...under(config.outputs?.files, projectDir),
-    ...under(config.outputs?.workspaceFiles, root),
-  ]
-}
-
-/** The folders of a task's outputs that were gone whole before any task ran. */
-export function wipedFolders(
-  run: GitFilesCache,
-  config: TaskConfig,
-  projectDir: string,
-  root: string,
-): string[] {
-  const { folders } = goneFrom(run)
-  return outputFolders(config, projectDir, root).filter((dir) => folders.has(dir))
-}
-
-/** The key part of each of `files` a run or a restore here left: what its command starts from. */
-export function heldStarts(
+/** By entry hash, what the keys of the entries that left `abs` as it lies now folded for it; undefined for none. */
+function startOf(
   run: GitFilesCache,
   memo: CacheLayer['memo'],
   workspaceRoot: string,
-  files: readonly string[],
-): Map<string, string> {
-  const proven = foldedIdentities(run, memo, workspaceRoot)
-  const held = new Map<string, string>()
-  for (const abs of files) {
-    // Asked now, not at the run's start: a task's write since is no proof.
-    const st = heldStat(abs)
-    if (st === undefined || !isFileOrLink(st)) continue
-    const rel = relPosix(workspaceRoot, abs)
-    const id = `${rel}\0${identityOf(st)}`
-    // Put back since the run looked (`git stash pop`): its bytes may be the task's.
-    if (!proven.has(id) && seenOf.get(run)?.has(id) === false) {
-      seenOf.get(run)!.add(id)
-      const oid = run.stagedOids.get(abs)
-      if (oid !== undefined) {
-        // First: a save after the proof is not what was proven.
-        noteYoung(run, id, abs, st)
-        const again = notedCommitted(
-          workspaceRoot,
-          [{ ino: st.ino, ctimeMs: st.ctimeMs, rel, oid }],
-          new Set(),
-        )
-        if (again.has(rel)) proven.set(id, again.get(rel))
-      }
+  abs: string,
+): ReadonlyMap<string, string | null> | undefined {
+  let folded = foldedOf.get(run)
+  if (folded === undefined) {
+    // One read of the stamps a run.
+    const probes: StampProbe[] = []
+    for (const f of run.stagedOids.keys()) {
+      const st = heldStat(f)
+      if (st !== undefined)
+        probes.push({ ino: st.ino, ctimeMs: st.ctimeMs, rel: relPosix(workspaceRoot, f) })
     }
-    if (!proven.has(id)) continue
-    // A save later in the same whole second keeps the stamp, not the bytes.
-    const young = youngOf.get(run)?.get(id)
-    const bytes = young === undefined ? undefined : digestOf(abs)
-    if (young !== bytes) {
-      const oid = run.stagedOids.get(abs)
-      if (oid === undefined) continue
-      // By a task of this run that has noted it since, or by a person.
-      const now = notedCommitted(
-        workspaceRoot,
-        [{ ino: st.ino, ctimeMs: st.ctimeMs, rel, oid }],
-        new Set(),
-      )
-      if (!now.has(rel)) continue
-      youngOf.get(run)!.set(id, bytes)
-      proven.set(id, now.get(rel))
-    }
-    const own = proven.get(id)
-    if (own !== undefined) held.set(abs, own)
-    else if (!run.isFiltered(abs)) held.set(abs, run.stagedOids.get(abs)!)
+    foldedOf.set(run, (folded = memo.foldedStamps?.(probes) ?? new Map()))
   }
-  return held
-}
-
-/** By run: the bytes of each changed committed file whose stamp a later save in its whole second would keep. */
-const youngOf = new WeakMap<object, Map<string, string | undefined>>()
-
-function noteYoung(run: object, id: string, abs: string, st: { ctimeMs: number }): void {
-  if (stampGrainMs(st.ctimeMs) === 0) return
-  let of = youngOf.get(run)
-  if (of === undefined) youngOf.set(run, (of = new Map()))
-  const bytes = digestOf(abs)
-  of.set(id, bytes)
-  // By its path too, as first seen: a sandbox's link moves the ctime of the id.
-  const rel = id.slice(0, id.lastIndexOf('\0'))
-  if (!of.has(rel)) of.set(rel, bytes)
-}
-
-/** Whether `abs` still holds the bytes the run first saw there, on a disk of whole seconds: whatever its times say. */
-export function asFirstSeen(run: GitFilesCache, workspaceRoot: string, abs: string): boolean {
-  const seen = youngOf.get(run)?.get(relPosix(workspaceRoot, abs))
-  return seen !== undefined && seen === digestOf(abs)
-}
-
-/**
- * The ones of `held` that start from what git holds, by the index OID an
- * executor with its own checkout writes back (`writeIndexBlobs`).
- */
-export function heldBlobs(
-  git: GitFilesCache | undefined,
-  held: ReadonlyMap<string, string> | undefined,
-): Map<string, string> | undefined {
-  if (git === undefined || held === undefined) return undefined
-  return new Map(
-    [...held].filter(([abs, id]) => git.stagedOids.get(abs) === id && !git.isFiltered(abs)),
-  )
-}
-
-/**
- * As `heldOutputs`, for a task whose inputs nothing described (uncached, or
- * under `--no-cache`): a clean before a run is the run's, not the cache's.
- */
-export async function heldOutputsUnkeyed(
-  args: ComputeHashArgs,
-): Promise<ReadonlyMap<string, string> | undefined> {
-  const staged = args.gitFilesCache?.stagedOids
-  if (staged === undefined || staged.size === 0) return undefined
-  const held = await heldOutputs(args, changedNames(staged))
-  if (args.node.config.cache === true) return held
-  // A page its last pass removed goes back with its source, and the record that names it.
-  if (!cameBack(args.workspaceRoot, args.node.id, args.gitFilesCache)) return held
-  const gone = goneStarts(args, true)
-  return gone === undefined ? held : new Map([...gone, ...(held ?? [])])
+  // Asked now, not at the run's start: a write since is no entry's.
+  const st = heldStat(abs)
+  if (st === undefined) return undefined
+  return folded.get(`${relPosix(workspaceRoot, abs)}\0${st.ino}:${Math.floor(st.ctimeMs)}`)
 }
 
 /**
@@ -1727,60 +1361,6 @@ class Layered extends Map<string, string> {
 }
 const layered = (base: ReadonlyMap<string, string>, over: ReadonlyMap<string, string>) =>
   new Layered(base, over)
-
-/** By identity, the start the task had: a user's edit (`OwnStart`), or undefined for git's. */
-type Folded = Map<string, string | undefined>
-
-const foldedOf = new WeakMap<GitFilesCache, Folded>()
-/** Each file `foldedIdentities` asked about, as it was then. */
-const seenOf = new WeakMap<GitFilesCache, Set<string>>()
-
-/**
- * The `rel\0ino:ctime` of each of the run's changed tracked files, as it first
- * asks that a run noted as a task's (`notedCommitted`), or that a stamp holds
- * under an entry whose key folded their index OID (`foldedStamps`). One read
- * of each per run.
- */
-function foldedIdentities(
-  run: GitFilesCache,
-  memo: CacheLayer['memo'],
-  workspaceRoot: string,
-): Folded {
-  let proven = foldedOf.get(run)
-  if (proven !== undefined) return proven
-  const probes: StampProbe[] = []
-  for (const [abs, oid] of run.stagedOids) {
-    const st = heldStat(abs)
-    if (st === undefined || !isFileOrLink(st)) continue
-    const rel = relPosix(workspaceRoot, abs)
-    probes.push({ ino: st.ino, ctimeMs: st.ctimeMs, rel, oid })
-    noteYoung(run, `${rel}\0${identityOf(st)}`, abs, st)
-  }
-  seenOf.set(run, new Set(probes.map((p) => `${p.rel}\0${identityOf(p)}`)))
-  const moved = new Set<string>()
-  const noted = notedCommitted(workspaceRoot, probes, moved)
-  const ids = new Map<string, string | undefined>()
-  for (const p of probes)
-    if (noted.has(p.rel)) ids.set(`${p.rel}\0${identityOf(p)}`, noted.get(p.rel))
-  const unnoted = probes.filter((p) => !noted.has(p.rel) && !moved.has(p.rel))
-  for (const id of memo.foldedStamps?.(unnoted) ?? []) ids.set(id, undefined)
-  proven = ids
-  foldedOf.set(run, proven)
-  return proven
-}
-
-/** Whether `abs` held a task's result, and no person's edit, when the run first looked: keys name what that started from. */
-export function heldAtStart(
-  run: GitFilesCache,
-  memo: CacheLayer['memo'],
-  workspaceRoot: string,
-  abs: string,
-): boolean {
-  const prefix = `${relPosix(workspaceRoot, abs)}\0`
-  for (const id of foldedIdentities(run, memo, workspaceRoot).keys())
-    if (id.startsWith(prefix)) return true
-  return false
-}
 
 /**
  * Hash the resolved task config: every config-time decision folds into the key,

@@ -355,6 +355,6 @@ export {
 export type { StreamTally } from './exec/index.js'
 export type { EmbeddedBinary } from './util/index.js'
 
-// Puts back the committed outputs a request names (`ExecuteRequest.committedOutputs`).
+// Puts back a committed file a failed attempt changed, for an executor with a checkout of its own.
 export { clearsDir, writeIndexBlobs } from './cache/index.js'
 export { fsClockNow, writtenMs } from './memo/index.js'

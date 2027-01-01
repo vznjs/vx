@@ -136,7 +136,6 @@
   "committed-git-during.test.ts": 38000,
   "committed-git-laid.test.ts": 34000,
   "committed-git.test.ts": 55000,
-  "committed-notes.test.ts": 23115,
   "committed-starts-kept.test.ts": 34500,
   "committed-starts-remade.test.ts": 37000,
   "committed-starts.test.ts": 36000,

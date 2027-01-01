@@ -378,33 +378,23 @@ export class OutputIndex {
   }
 
   /**
-   * Each of `files` (`rel\0ino:ctime`, ctime floored) a stamp holds under an
-   * entry whose key folded its `oid` at its `rel` (that entry's
-   * `entry_inputs`): bytes a save or restore here left under a key that took
-   * git's version, not a hand edit some miss saved. Flushed and pending
-   * stamps; one scan of them. An ingest writes no inputs: a remote hit that
-   * restores a committed file records the ones this machine derived its key
-   * from (`recordInputs`).
+   * By `rel\0ino:ctime` (ctime floored), what the key of each entry whose save or
+   * restore left each of `files` so folded for it, null where it folded none:
+   * bytes the task left, not a person's. Flushed and pending stamps; one scan of
+   * them. An ingest writes no inputs: a remote hit that restores a committed
+   * file records the ones this machine derived its key from (`recordInputs`).
    */
-  foldedStamps(files: readonly StampProbe[]): Set<string> {
-    const out = new Set<string>()
+  foldedStamps(files: readonly StampProbe[]): FoldedStamps {
+    const out = new Map<string, Map<string, string | null>>()
     if (files.length === 0) return out
-    const byId = new Map<string, StampProbe[]>()
-    for (const f of files) {
-      const id = `${f.ino}:${Math.floor(f.ctimeMs)}`
-      const same = byId.get(id)
-      if (same === undefined) byId.set(id, [f])
-      else same.push(f)
-    }
+    const ids = new Set(files.map(idOfProbe))
     const under = new Map<string, Set<string>>()
     const note = (id: string, hash: string): void => {
-      if (!byId.has(id)) return
+      if (!ids.has(id)) return
       let hashes = under.get(id)
       if (hashes === undefined) under.set(id, (hashes = new Set()))
       hashes.add(hash)
     }
-    for (const [hash, stamps] of this.pendingStamps)
-      for (const [ino, ctime] of stamps.values()) note(`${ino}:${ctime}`, hash)
     const rows = this.db
       .query(
         'SELECT entry_hash, ino, ctime_ms FROM output_stamps WHERE root = ? AND ino IN (SELECT value FROM json_each(?))',
@@ -415,31 +405,36 @@ export class OutputIndex {
       ctime_ms: number
     }>
     for (const r of rows) note(`${r.ino}:${r.ctime_ms}`, r.entry_hash)
+    for (const [hash, stamps] of this.pendingStamps)
+      for (const [ino, ctime] of stamps.values()) note(`${ino}:${ctime}`, hash)
     if (under.size === 0) return out
-    const hashes = new Set<string>()
-    for (const hs of under.values()) for (const h of hs) hashes.add(h)
-    const folded = new Map<string, Set<string>>()
+    const folded = new Map<string, Map<string, string>>()
     for (const r of this.db
       .query(
         'SELECT entry_hash, components, l.files AS list FROM entry_inputs LEFT JOIN file_lists l ON l.hash = entry_inputs.files WHERE entry_hash IN (SELECT value FROM json_each(?))',
       )
-      .all(JSON.stringify([...hashes])) as Array<{
+      .all(JSON.stringify([...new Set([...under.values()].flatMap((hs) => [...hs]))])) as Array<{
       entry_hash: string
       components: string
       list: Uint8Array | null
     }>) {
-      const files = new Set<string>()
+      const files = new Map<string, string>()
       for (const [kind, name, digest] of joinKeyRows(r.components, r.list))
-        if (kind === 'file') files.add(`${name}\0${digest}`)
+        if (kind === 'file') files.set(name, digest)
       folded.set(r.entry_hash, files)
     }
-    for (const [id, hs] of under)
-      for (const f of byId.get(id)!)
-        for (const h of hs)
-          if (folded.get(h)?.has(`${f.rel}\0${f.oid}`) === true) {
-            out.add(`${f.rel}\0${id}`)
-            break
-          }
+    for (const f of files) {
+      const id = idOfProbe(f)
+      // A command that left the file alone has its stamp under more than one key.
+      for (const hash of under.get(id) ?? []) {
+        const of = folded.get(hash)
+        if (of === undefined) continue
+        const key = `${f.rel}\0${id}`
+        let by = out.get(key)
+        if (by === undefined) out.set(key, (by = new Map()))
+        by.set(hash, of.get(f.rel) ?? null)
+      }
+    }
     return out
   }
 
@@ -777,9 +772,16 @@ export class OutputIndex {
     const young = new Map<string, StampedRow>()
     const now = Date.now()
     for (const e of rows) {
-      if (e.path.endsWith('/') || e.mode === LINK_MODE) continue
+      if (e.path.endsWith('/')) continue
       const abs = rowPath(e.path, projectDir, workspaceRoot)
       try {
+        // A hit proves a link by its target. Its stamp says which build left a committed one.
+        if (e.mode === LINK_MODE) {
+          const s = lstatSync(abs)
+          if (linkCurrent(abs, e) && !inItsSecond(s, now))
+            stamps.set(e.path, [s.ino, Math.floor(s.ctimeMs), Math.floor(s.mtimeMs)])
+          continue
+        }
         // lstat: a link swapped into a file's place stats as its target, and
         // a stamp vouched for it on every later hit.
         const s = seen === undefined ? lstatSync(abs) : seen.get(abs)?.st
@@ -807,7 +809,7 @@ export class OutputIndex {
       hash,
       rows.map((r): StampedRow => {
         const t = stamps.get(r.path)
-        if (t === undefined) return r
+        if (t === undefined || r.mode === LINK_MODE) return r
         const bytes = seen?.get(rowPath(r.path, projectDir, workspaceRoot))?.digest
         return {
           ...r,
@@ -1144,14 +1146,18 @@ export interface OutputFileRow {
   ctimeMs?: number
 }
 
-/** A file `foldedStamps` asks about: its inode and ctime now, and what git holds for it. */
+/** By file (`rel\0ino:ctime`) and entry hash: what that entry's key folded for the file, null for nothing. */
+export type FoldedStamps = ReadonlyMap<string, ReadonlyMap<string, string | null>>
+
+/** A file `foldedStamps` asks about: its inode and ctime now. */
 export interface StampProbe {
   ino: number
   ctimeMs: number
   /** Workspace-relative, POSIX: as an `entry_inputs` file component names it. */
   rel: string
-  oid: string
 }
+
+const idOfProbe = (f: StampProbe): string => `${f.ino}:${Math.floor(f.ctimeMs)}`
 
 /** One directory under a whole-subtree output glob, as it stood after the last save or restore on THIS machine. */
 export interface OutputDirRow {

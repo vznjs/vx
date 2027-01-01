@@ -428,25 +428,6 @@ describe('a task the far machine gives back', () => {
     expect([r.ok, attempts?.count, attempts?.failed?.length]).toEqual([false, 2, 1])
   })
 
-  it('puts back what the failed try changed, as a retry here does', async () => {
-    // No package.json on the far machine: the first try fails there.
-    const gen = task([], 'test -e package.json && echo o > out/o', ', retries: 1').replace(
-      'dist/**',
-      'out/**',
-    )
-    await workspace(
-      { a: `build: ${gen}` },
-      { files: { 'a/src/a': 'a', 'a/out/keep': 'as committed\n' } },
-    )
-    onStart = async (req) => {
-      if (req.attempt === 2) givesBack.add('a#build')
-      else await Bun.write(path.join(root, 'a/out/keep'), 'by the failed try\n')
-    }
-    const r = await vx(['a#build'])
-    expect(r.ok).toBe(true)
-    expect(read('a/out/keep')).toBe('as committed\n')
-  })
-
   it('saves nothing below a task whose outputs never come here', async () => {
     await workspace(
       {

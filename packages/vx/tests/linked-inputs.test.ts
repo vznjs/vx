@@ -574,6 +574,7 @@ describe("a link to the task's own outputs keys as the link", () => {
       await writeFile(path.join(app, 'src', 'x.txt'), 'V2\n')
       expect(statusOf(await build()), said.join('')).toBe('success')
       expect(statusOf(await build()), said.join('')).toBe('cache-hit')
+      gitIn(root)('checkout', '-q', '--', 'site')
       await writeFile(path.join(app, 'src', 'x.txt'), 'V1\n')
       expect(statusOf(await build()), said.join('')).toBe('cache-hit')
       expect(await out()).toBe('V1\n')
