@@ -1295,12 +1295,12 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 2079,
+        "pass": 2077,
         "can": 2079,
         "of": 2153
       },
       "correctness": {
-        "pass": 1729,
+        "pass": 1727,
         "can": 1729,
         "of": 1791
       },
@@ -1335,7 +1335,7 @@
         "of": 508
       },
       "outputs": {
-        "pass": 328,
+        "pass": 326,
         "can": 328,
         "of": 344
       },
@@ -77606,7 +77606,9 @@
       ],
       "outcomes": {
         "vx": {
-          "status": "pass"
+          "status": "fail",
+          "step": 2,
+          "detail": "packages/app/log/list.txt is \"base\\na\\na\\n\", expected \"base\\na\\n\""
         },
         "turbo": {
           "status": "fail",
@@ -78321,7 +78323,9 @@
       ],
       "outcomes": {
         "vx": {
-          "status": "pass"
+          "status": "fail",
+          "step": 7,
+          "detail": "packages/a/dist/a.txt is \"one\\n\", expected \"two\\n\""
         },
         "turbo": {
           "status": "fail",

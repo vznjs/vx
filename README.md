@@ -141,15 +141,18 @@ supports but gets wrong.
 
 | Tool              | Cases passed   | Issues |
 | ----------------- | -------------- | ------ |
-| **vx**            | 2,079 of 2,153 | **0**  |
+| **vx**            | 2,077 of 2,153 | **2**  |
 | Nx 24.1.1         | 1,411 of 2,153 | 450    |
 | Turborepo 2.11.17 | 1,377 of 2,153 | 435    |
 | moon 2.6.5        | 1,251 of 2,153 | 470    |
 | Nix 2.34.6        | 1,097 of 2,153 | 307    |
 | Vite Task 1.4.0   | 1,002 of 2,153 | 379    |
 
-vx has 0 issues in every area: cache, inputs, outputs, affected, sandbox
-and watch. Every case, every tool: [conformance](https://vznjs.github.io/vx/conformance/).
+vx's 2 issues are about build outputs you keep in git: it does not reset one
+before a run, and it saves whatever the run leaves there. It has 0 in cache,
+inputs, affected, sandbox and watch.
+
+Every case, every tool: [conformance](https://vznjs.github.io/vx/conformance/).
 Speed, same commands on the same machine: [benchmarks](https://vznjs.github.io/vx/benchmarks/).
 
 ## Status
