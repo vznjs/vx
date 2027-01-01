@@ -629,11 +629,13 @@ function listsVx(dir: string): boolean {
   })
 }
 
-/** The project from `cwd` up whose package.json lists vx, whether installed yet or not. */
-export function projectListing(cwd: string): ProjectInstall | undefined {
+/** The folder from `cwd` up to its workspace's root whose package.json lists vx, installed yet or not. */
+export async function projectListing(cwd: string): Promise<ProjectInstall | undefined> {
+  const root = await findWorkspaceRoot(cwd).catch(() => undefined)
+  if (root === undefined) return undefined
   for (let d = path.resolve(cwd); ; d = path.dirname(d)) {
     if (listsVx(d)) return { scope: 'project', cwd: d }
-    if (path.dirname(d) === d) return undefined
+    if (d === root || path.dirname(d) === d) return undefined
   }
 }
 
@@ -1401,7 +1403,7 @@ export async function upgradeCmd(argv: readonly string[]): Promise<number> {
     return 0
   }
   // A fresh clone has no vx of its own to hand over to yet.
-  const project = projectListing(process.cwd())
+  const project = await projectListing(process.cwd())
   if (project !== undefined) {
     await upgradeBoth(dest, dest, project, await targetVersion(tag), latest)
     return 0

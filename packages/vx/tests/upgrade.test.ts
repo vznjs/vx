@@ -1333,13 +1333,20 @@ describe('upgradeBoth: the project vx, then the global that handed off', () => {
 
 // A fresh clone has no vx to hand over to: only the global one moved, and
 // `vx lock` then wrote the locks with a version the project does not pin.
-it('projectListing finds the project that lists vx, installed or not', async () => {
-  const root = mkdtempSync(path.join(dir, 'listing-'))
+it('projectListing finds what lists vx in the workspace, installed or not', async () => {
+  const above = mkdtempSync(path.join(dir, 'listing-'))
+  const root = path.join(above, 'repo')
+  const lists = '{"devDependencies":{"@vzn/vx":"0.0.1"}}'
   await mkdir(path.join(root, 'apps/web'), { recursive: true })
   await writeFile(path.join(root, 'apps/web/package.json'), '{"name":"web"}')
-  expect(projectListing(path.join(root, 'apps/web'))).toBeUndefined()
-  await writeFile(path.join(root, 'package.json'), '{"devDependencies":{"@vzn/vx":"0.0.1"}}')
-  expect(projectListing(path.join(root, 'apps/web'))).toEqual({ scope: 'project', cwd: root })
+  // One above the workspace is another project's, and no file this reads.
+  await writeFile(path.join(above, 'package.json'), lists)
+  expect(await projectListing(above)).toBeUndefined()
+  await mkdir(path.join(root, '.vx'))
+  await writeFile(path.join(root, '.vx/workspace.ts'), 'export default {}')
+  expect(await projectListing(path.join(root, 'apps/web'))).toBeUndefined()
+  await writeFile(path.join(root, 'package.json'), lists)
+  expect(await projectListing(path.join(root, 'apps/web'))).toEqual({ scope: 'project', cwd: root })
 })
 
 describe('upgradeOnlyGlobal: `vx upgrade -g` moves only the global vx', () => {
