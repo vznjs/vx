@@ -1295,18 +1295,18 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 2084,
-        "can": 2084,
+        "pass": 2079,
+        "can": 2079,
         "of": 2153
       },
       "correctness": {
-        "pass": 1730,
-        "can": 1730,
+        "pass": 1729,
+        "can": 1729,
         "of": 1791
       },
       "efficiency": {
-        "pass": 354,
-        "can": 354,
+        "pass": 350,
+        "can": 350,
         "of": 362
       },
       "graph": {
@@ -1335,8 +1335,8 @@
         "of": 508
       },
       "outputs": {
-        "pass": 333,
-        "can": 333,
+        "pass": 328,
+        "can": 328,
         "of": 344
       },
       "config": {
@@ -16839,7 +16839,8 @@
       ],
       "outcomes": {
         "vx": {
-          "status": "pass"
+          "status": "n/a",
+          "detail": "`vx lock` refuses two tasks that write into one output; with that rule off, which is not supported, both run every time and vx keeps nothing of them."
         },
         "turbo": {
           "status": "pass"
@@ -17000,7 +17001,8 @@
       ],
       "outcomes": {
         "vx": {
-          "status": "pass"
+          "status": "n/a",
+          "detail": "`vx lock` refuses two tasks that write into one output; with that rule off, which is not supported, both run every time and vx keeps nothing of them."
         },
         "turbo": {
           "status": "pass"
@@ -21399,7 +21401,8 @@
       ],
       "outcomes": {
         "vx": {
-          "status": "pass"
+          "status": "n/a",
+          "detail": "`vx lock` refuses two tasks that write into one output; with that rule off, which is not supported, both run every time and vx keeps nothing of them."
         },
         "turbo": {
           "status": "pass"
@@ -21501,7 +21504,8 @@
       ],
       "outcomes": {
         "vx": {
-          "status": "pass"
+          "status": "n/a",
+          "detail": "`vx lock` refuses two tasks that write into one output; with that rule off, which is not supported, both run every time and vx keeps nothing of them."
         },
         "turbo": {
           "status": "pass"
@@ -77563,7 +77567,8 @@
       ],
       "outcomes": {
         "vx": {
-          "status": "pass"
+          "status": "n/a",
+          "detail": "`vx lock` refuses two tasks that write into one output; with that rule off, which is not supported, both run every time and vx keeps nothing of them."
         },
         "turbo": {
           "status": "n/a",
