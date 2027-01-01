@@ -3985,14 +3985,29 @@ it('reads a `!` of an env list as this machine does', async () => {
       inputs: { files: [], env: ['T*MP*', '!TEMP'] },
     },
   } as unknown as TaskNode
-  const h = await harness(new Map([[id, excluding]]))
+  const [dev, d] = node('dev')
+  const server = {
+    ...d,
+    config: { exec: { command: 'x', persistent: {}, env: { passThrough: ['!SHELL', '!PATH'] } } },
+  } as unknown as TaskNode
+  const h = await harness(
+    new Map([
+      [id, excluding],
+      [dev, server],
+    ]),
+  )
   try {
     const a = await h.worker(1)
     await Bun.sleep(50)
-    void h.o.execute({ ...h.req('t1'), env: { TEMP: '/orc/tmp', X: '1' } })
+    void h.o.execute({
+      ...h.req('t1'),
+      env: { TEMP: '/orc/tmp', X: '1' },
+      servers: [{ taskId: dev, command: 'x', cwd: h.req('t1').cwd, env: {} }],
+    })
     expect(await a.batches()).toEqual([['t1']])
     expect(a.orders[0]!.env).toEqual({ X: '1' })
     expect(a.orders[0]!.unset).toEqual(['HOME', 'TMPDIR', 'TMP'])
+    expect(a.orders[0]!.servers![0]!.unset).toEqual(['SHELL'])
   } finally {
     await h.stop()
   }

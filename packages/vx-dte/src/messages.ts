@@ -180,6 +180,8 @@ export interface ServerOrder {
   command: string
   cwd: string
   env: Record<string, string>
+  /** `HOST_ENV` names its `passThrough` takes back (`!SHELL`): the worker leaves them unset. */
+  unset?: string[]
   /** Its `env.secret`: masked in the output the worker quotes. */
   secret?: readonly string[]
   /** Its `env.define` sets PATH: the worker runs it as sent (`RunOrder.path`). */
