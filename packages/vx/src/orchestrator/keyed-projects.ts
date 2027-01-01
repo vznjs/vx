@@ -9,6 +9,8 @@ import { readdirSync, type Dirent } from 'node:fs'
 import path from 'node:path'
 import type { TaskConfig } from '../config.js'
 import { foldedDeps, isGroupTask, type FoldCandidate, type TaskNode } from '../graph/index.js'
+import { isKeyless } from './task-hash.js'
+import { keyedByOutputs } from './upstream.js'
 import {
   asTrees,
   grantPrefix,
@@ -33,7 +35,9 @@ import {
  *
  * Every exec task reached contributes its project, cached or not: its key
  * folds its own project's files through its `inputs`, and one with no
- * `inputs` is keyless, so a key that folds it is never stored or read.
+ * `inputs` is keyless, so a key that folds it is never stored or read,
+ * except by the outputs it left: a key that folds those holds no other file
+ * of its project.
  * `tests/keyed-projects.test.ts` holds that to the key itself.
  *
  * Lazy and memoized by task id: only a sandboxed task that executes asks,
@@ -66,7 +70,8 @@ export function keyedProjects(
       stack.pop()
       const out = new Set<string>()
       for (const { node: dep } of deps) {
-        if (!isGroupTask(dep) || dep.config.inputs !== undefined) out.add(dep.projectDir)
+        if (isKeyless(dep.config) ? !keyedByOutputs(dep) : dep.config.inputs !== undefined)
+          out.add(dep.projectDir)
         for (const dir of below.get(dep.id)!) out.add(dir)
       }
       below.set(node.id, out)

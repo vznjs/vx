@@ -23,7 +23,6 @@ export {
 export { sandboxConfigRefusal } from '../sandbox/index.js'
 export { missingOutputs } from './attempt-outputs.js'
 export { reachedFolders, wholeTreeOf } from './miss-save.js'
-export { outputsMissingFacts } from './attempt.js'
 export { affectedTaskProjects } from './affected-tasks.js'
 export { applyGraphStage } from './graph-stage.js'
 export { applyMigration } from './migration.js'
@@ -194,9 +193,11 @@ export {
 export { collectInfo, type CollectInfoOptions, type InfoFacts } from './doctor.js'
 export { localFloor, type LocalFloor } from './local-floor.js'
 export {
-  workerRuntime,
-  type PreparedTask,
-  type WorkerRuntime,
-  type WorkerSandbox,
-  type WorkerTask,
-} from './worker-runtime.js'
+  type EndedElsewhere,
+  type HostedRun,
+  type LedOrder,
+  type OtherFacts,
+  type RanHere,
+} from './hosted-run.js'
+export { hostRun, type HostRunOptions } from './host-run.js'
+export type { LedRequest } from './led-request.js'

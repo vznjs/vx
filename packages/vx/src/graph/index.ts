@@ -45,12 +45,20 @@ export {
   type OutcomeSandbox,
   type OutcomeTiming,
   type OutcomeUsage,
+  laidUnder,
   type SandboxFix,
   type SkippedOutcome,
   type SucceededOutcome,
   type TaskOutcome,
 } from './outcome.js'
-export { deadServerBehind, idleServers, runGraph } from './scheduler.js'
+export {
+  deadServerBehind,
+  idleServers,
+  runGraph,
+  type ScheduleOptions,
+  thrownLine,
+  thrownOutcome,
+} from './scheduler.js'
 export {
   type CacheSource,
   deriveCacheSource,

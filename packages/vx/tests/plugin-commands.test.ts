@@ -155,9 +155,9 @@ describe('plugin commands', () => {
   // answered nothing to a verb, so `vx dte agent` uploaded nowhere and its
   // run could not restore what it ran (2026-10-22).
   for (const ci of [true, false]) {
-    it(`a verb's cache and artifacts open the workspace's remote first (CI ${ci})`, async () => {
+    it(`a verb's cache opens the workspace's remote first (CI ${ci})`, async () => {
       const box = globalThis as unknown as { __vxWire: Map<string, Uint8Array>; __vxCmd?: unknown }
-      const seed = xxh3hex('vx-plugin\0org/saver\0seed')
+      const seed = xxh3hex('vx-plugin\0org/reader\0seed')
       box.__vxWire = new Map([[seed, new TextEncoder().encode('kept')]])
       await Bun.write(
         path.join(root, '.vx/workspace.mjs'),
@@ -175,12 +175,8 @@ describe('plugin commands', () => {
             } }`,
           ),
           pluginSource(
-            'org/saver',
-            `{ commands: { save: { description: 'saves', async run(argv, ctx) {
-               await ctx.artifacts.save('00000000000000aa', {
-                 id: 'app#build', projectDir: ctx.workspaceRoot, command: 'true',
-                 outputs: { files: [], workspaceFiles: [] },
-               }, { output: [{ text: 'ran', err: false }], durationMs: 1 })
+            'org/reader',
+            `{ commands: { read: { description: 'reads', async run(argv, ctx) {
                globalThis.__vxCmd = new TextDecoder().decode(await ctx.cache.get('seed'))
                return 0
              } } } }`,
@@ -190,110 +186,14 @@ describe('plugin commands', () => {
       const was = process.env['CI']
       process.env['CI'] = String(ci)
       try {
-        expect(await cli(['save'])).toBe(0)
+        expect(await cli(['read'])).toBe(0)
       } finally {
         if (was === undefined) delete process.env['CI']
         else process.env['CI'] = was
       }
       expect(box.__vxCmd).toBe('kept')
-      // Off CI a verb writes no remote, as a run does.
-      expect(box.__vxWire.size).toBe(ci ? 2 : 1)
     })
   }
-
-  // `VX_CACHE_POLICY` beats the workspace's `cache.policy` for a run; a
-  // verb's artifacts read only the workspace's, so `remote:r` on CI still
-  // wrote the remote.
-  it("a verb's artifacts take VX_CACHE_POLICY, as a run does", async () => {
-    const box = globalThis as unknown as { __vxWire: Map<string, Uint8Array> }
-    box.__vxWire = new Map()
-    await Bun.write(
-      path.join(root, '.vx/workspace.mjs'),
-      localWorkspaceSource([
-        pluginSource(
-          'org/wire',
-          `{ cache: () => ({
-              has: async (h) => globalThis.__vxWire.has(h),
-              get: async () => null,
-              put: async (h, b) => { globalThis.__vxWire.set(h, new Uint8Array(await b.arrayBuffer())) },
-            }) }`,
-        ),
-        pluginSource(
-          'org/saver',
-          `{ commands: { save: { description: 'saves', async run(argv, ctx) {
-             await ctx.artifacts.save('00000000000000aa', {
-               id: 'app#build', projectDir: ctx.workspaceRoot, command: 'true',
-               outputs: { files: [], workspaceFiles: [] },
-             }, { output: [{ text: 'ran', err: false }], durationMs: 1 })
-             return 0
-           } } } }`,
-        ),
-      ]),
-    )
-    const was = { CI: process.env['CI'], VX_CACHE_POLICY: process.env['VX_CACHE_POLICY'] }
-    process.env['CI'] = 'true'
-    try {
-      process.env['VX_CACHE_POLICY'] = 'remote:r'
-      expect(await cli(['save'])).toBe(0)
-      expect(box.__vxWire.size).toBe(0)
-      // Control: unset, the verb writes the remote on CI.
-      delete process.env['VX_CACHE_POLICY']
-      expect(await cli(['save'])).toBe(0)
-      expect(box.__vxWire.size).toBe(1)
-    } finally {
-      for (const [k, v] of Object.entries(was)) {
-        if (v === undefined) delete process.env[k]
-        else process.env[k] = v
-      }
-    }
-  })
-
-  // `vx dte worker` asks whether a remote took a task's upload, and sends
-  // the task's output with its end when none did (#4428). The verb's
-  // artifacts dropped `uploaded`, so a reset upload read as landed and the
-  // run failed the finished task: "no cache this machine reads gave its
-  // entry" (CI, 2026-10-29).
-  it("a verb's artifacts say whether a remote took an upload", async () => {
-    const box = globalThis as unknown as { __vxCmd?: unknown }
-    await Bun.write(
-      path.join(root, '.vx/workspace.mjs'),
-      localWorkspaceSource([
-        pluginSource(
-          'org/wire',
-          `{ cache: () => ({
-              has: async () => false,
-              get: async () => null,
-              put: async (h) => { if (h.endsWith('bb')) throw new Error('ECONNRESET') },
-            }) }`,
-        ),
-        pluginSource(
-          'org/saver',
-          `{ commands: { save: { description: 'saves', async run(argv, ctx) {
-             const said = []
-             for (const artifacts of [ctx.artifacts, ctx.artifactsFor(() => undefined)])
-               for (const key of ['00000000000000aa', '00000000000000bb']) {
-                 await artifacts.save(key, {
-                   id: 'app#build', projectDir: ctx.workspaceRoot, command: 'true',
-                   outputs: { files: [], workspaceFiles: [] },
-                 }, { output: [{ text: 'ran', err: false }], durationMs: 1 })
-                 said.push(await artifacts.uploaded?.(key))
-               }
-             globalThis.__vxCmd = said
-             return 0
-           } } } }`,
-        ),
-      ]),
-    )
-    const was = process.env['CI']
-    process.env['CI'] = 'true'
-    try {
-      expect(await cli(['save'])).toBe(0)
-    } finally {
-      if (was === undefined) delete process.env['CI']
-      else process.env['CI'] = was
-    }
-    expect(box.__vxCmd).toEqual([true, false, true, false])
-  })
 
   // `vx <verb> --help` answers from core's reference for a CORE verb only: a
   // plugin verb owns its arguments, `--help` included (docs/cli.md). The

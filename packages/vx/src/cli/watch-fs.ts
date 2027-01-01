@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { FS_CLOCK_TICK_MS } from '../memo/index.js'
 import * as ui from '../ui/index.js'
-import { limitSetting } from '../util/index.js'
+import { limitSetting, networkedDir } from '../util/index.js'
 
 /** Directories whose changes never trigger a re-run, wherever they appear. */
 export const IGNORED_SEGMENTS = ['node_modules', '.git']
@@ -747,7 +747,8 @@ export class WatcherPool {
         watchers[at] = CLOSED
       },
     }
-    if (this.forcePoll) {
+    // Unproved, a file system that reports nothing would leave the loop deaf.
+    if (this.forcePoll || (!prove && networkedDir(dir))) {
       watchers.push(this.poll(dir, recursive, onEvent))
       return handle
     }

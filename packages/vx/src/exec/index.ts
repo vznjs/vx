@@ -36,11 +36,13 @@ export {
   type OutputOwnerOf,
   type UnkeyedClaim,
   type UncoveredRead,
-  type ReadableOutputs,
   type InputFile,
   type MachineReport,
   type WorkerAdvice,
   type ServerSpec,
+  type SettledElsewhere,
+  type KeyFact,
+  type KeyDiffers,
   type TaskExecutor,
   type ExecutorCapabilities,
   type Distribution,
@@ -50,7 +52,6 @@ export {
   type TaskPlacement,
   type ResolvedSandboxConfig,
   type SandboxViolation,
-  type OutputsMissingFacts,
 } from './executor.js'
 
 export { primeSpares, warmSpares } from './warm-shell.js'

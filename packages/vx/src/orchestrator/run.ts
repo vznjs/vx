@@ -11,6 +11,7 @@ import {
   lockEntryBroken,
   startDeferredBuilds,
 } from '../workspace/index.js'
+import { ledRequest } from './led-request.js'
 import { realpathSync } from 'node:fs'
 import path from 'node:path'
 import { fsClockNow, runClockDir } from '../memo/index.js'
@@ -72,6 +73,7 @@ import {
   keyedDeps,
   markSurfacedDeps,
   runGraph,
+  type ScheduleOptions,
   taskDefinitions,
   type AbortedOutcome,
   type SucceededOutcome,
@@ -81,6 +83,7 @@ import {
   isDefaultBuild,
   isPassStatus,
 } from '../graph/index.js'
+import { serveHosted } from './hosted-run.js'
 import { graphCounts } from './graph-memo.js'
 import {
   mark,
@@ -573,6 +576,7 @@ async function runOnBus(
   takeOutput?: (claimed: { logger: Logger; owner: string }) => void,
 ): Promise<RunSummary> {
   const log = busLogger(bus)
+  const host = options.handoff?.host
   const steps = createSteps(log, showsSteps)
   const { step, stepSync } = steps
   const serverOut = serverOutputs(bus, log)
@@ -609,7 +613,14 @@ async function runOnBus(
         ? AbortSignal.any([options.signal, held])
         : (held ?? options.signal)
     // Waiting is taking turns, a status line; only a lock vx could not take warns.
-    const wait = (line: string): void => log.status(line)
+    const wait = (line: string): void => {
+      // The run that leads this one may be the very one here: each waited for the other.
+      if (host !== undefined)
+        throw new UserError(
+          `another vx run is in this checkout (${root}): a worker needs a checkout of its own`,
+        )
+      log.status(line)
+    }
     lockAskedAt = { ns: process.hrtime.bigint(), ms: wallNow() }
     const lock = await step('vx:run-lock', () =>
       acquireRunLock(root, {
@@ -693,7 +704,10 @@ async function runOnBus(
     if (tornDown) return
     tornDown = true
     unowe()
-    const plugins = prepared.plugins.filter((p) => p !== except)
+    // Of a run another machine leads, only what opened a cache here: that machine's plugins hear its end.
+    const plugins = prepared.plugins.filter(
+      (p) => p !== except && (host === undefined || p.cache !== undefined),
+    )
     await teardownPlugins(plugins, warnOf(log), report, step)
   }
   unowe = owedIfStranded(() => teardown())
@@ -789,7 +803,7 @@ async function runOnBus(
   signals.held?.arm()
   try {
     disposePlugins = await installPlugins({
-      plugins: prepared.plugins,
+      plugins: host === undefined ? prepared.plugins : [],
       bus,
       workspaceRoot: prepared.workspaceRoot,
       cacheDir: prepared.cacheDir,
@@ -847,7 +861,7 @@ async function runOnBus(
   // that never settles.
   const executors: readonly TaskExecutor[] = await abandoning(() =>
     unlessStopped(
-      resolveExecutors(prepared.plugins, {
+      resolveExecutors(host === undefined ? prepared.plugins : [], {
         workspaceRoot: prepared.workspaceRoot,
         cacheDir: prepared.cacheDir,
         warn: warnOf(log),
@@ -855,6 +869,7 @@ async function runOnBus(
         concurrency,
         artifacts: taskArtifacts(prepared.cache, prepared.workspaceRoot),
         cacheFacts: () => cacheFacts(prepared.remotes, prepared.cacheRefs),
+        led: () => ledRequest(nodes, options, prepared.workspaceRoot),
       }),
       signals.held?.signal,
     ),
@@ -862,7 +877,13 @@ async function runOnBus(
   // Placement, decided once per task before scheduling, so a remote-pooled task
   // is admitted against its pool, not a local slot. Groups and persistent tasks
   // stay off the map.
-  const placements = await abandoning(() => placeTasks(nodes, executors))
+  const placements = await abandoning(() =>
+    placeTasks(nodes, host === undefined ? executors : [host.floor]),
+  )
+  // Sent here by the run it serves, which placed each task.
+  if (host !== undefined)
+    for (const s of [placements.remoteOnlyNoop, placements.belowNoop, placements.otherPlatform])
+      s.clear()
   const holders = await abandoning(() => terminalHolders(nodes, options.tty === true))
   const holding = [...holders].find((id) => heldBefore.kept.has(id) && !keyedHeld.has(id))
   const asked =
@@ -1105,7 +1126,9 @@ async function runOnBus(
     // cache-only plugin has nothing to consult, and the record costs two git
     // spawns and a workspace-id write. A plugin with the hook that declines
     // still pays: only asking tells.
-    const hasTelemetryPlugin = prepared.plugins.some((p) => p.telemetry !== undefined)
+    // The run it serves tells the sinks of every task.
+    const hasTelemetryPlugin =
+      host === undefined && prepared.plugins.some((p) => p.telemetry !== undefined)
     if (hasTelemetryPlugin || options.telemetrySinks !== undefined) {
       runContextRecord = telemetryRunContext({
         runId,
@@ -1182,7 +1205,6 @@ async function runOnBus(
     })
     const deferredSaves = new Map<string, Promise<SaveFacts>>()
     const preparedKeys = new Map<string, Promise<PreparedKey>>()
-    const trailingSaves = new Set<string>()
     // A server held from an earlier run (`vx watch`) runs through this one
     // too, so it may write a mutable input while it is described.
     for (const id of heldBefore.kept.keys()) {
@@ -1216,7 +1238,12 @@ async function runOnBus(
     // Admission over the worker count is a plugin's (`admit`), built once into
     // the predicate the scheduler asks at each local dispatch. No plugin: count
     // only.
-    const admit = buildAdmission(prepared.plugins, nodes, concurrency, warnOf(log))
+    const admit = buildAdmission(
+      host === undefined ? prepared.plugins : [],
+      nodes,
+      concurrency,
+      warnOf(log),
+    )
 
     // Run context for the footer. The top-of-run header is gone — the
     // banner now lives in the summary, where the eye lands at the end.
@@ -1302,7 +1329,11 @@ async function runOnBus(
     }
 
     // Asked only when a plugin declares `output`: a plain run pays nothing.
-    if (takeOutput !== undefined && prepared.plugins.some((p) => p.output !== undefined)) {
+    if (
+      host === undefined &&
+      takeOutput !== undefined &&
+      prepared.plugins.some((p) => p.output !== undefined)
+    ) {
       const claimed = await claimOutput(prepared.plugins, {
         workspaceRoot,
         cacheDir,
@@ -1417,7 +1448,7 @@ async function runOnBus(
     // A remote that is read answers which tasks it holds: demand settles
     // on that answer, a failed prefetch settling it on none.
     const prefetchSettles = prepared.hasRemoteLayer && policy.remoteRead
-    if (prepared.hasRemoteLayer) {
+    if (prepared.hasRemoteLayer && host === undefined) {
       prefetchDone = steps.background('vx:prefetch', () =>
         startRemotePrefetch({
           ...(demand.any
@@ -1623,7 +1654,6 @@ async function runOnBus(
       deferredSaves,
       preparedKeys,
       ...(cache instanceof LayeredCache ? { waitsWithSlot: (id) => cache.waitsWithSlot(id) } : {}),
-      trailingSaves,
       replayHeard: (node) => replayHeard(bus, node),
       commandWindows: windows,
       ...(options.handoff?.kept !== undefined ? { kept: options.handoff.kept } : {}),
@@ -1672,15 +1702,16 @@ async function runOnBus(
       taintSeeds.add(node.id)
     }
     if (options.retries !== undefined) scope.retries = options.retries
-    scope.knownFlaky = (node, hash) => {
-      if (sharedFlaky.has(node.id)) return true
-      try {
-        return knownFlaky(indexDb(prepared.localCache), node.projectName, node.taskName, hash)
-      } catch {
-        // History is observability: an unreadable one retries nothing.
-        return false
+    if (host === undefined)
+      scope.knownFlaky = (node, hash) => {
+        if (sharedFlaky.has(node.id)) return true
+        try {
+          return knownFlaky(indexDb(prepared.localCache), node.projectName, node.taskName, hash)
+        } catch {
+          // History is observability: an unreadable one retries nothing.
+          return false
+        }
       }
-    }
     scope.keyRowsKept = rowsKept
     if (ingestRows !== undefined) scope.dropKeyRows = (hash) => void ingestRows.delete(hash)
     scope.keepKeyRows = (hash, rows) => keyRows.set(hash, rows)
@@ -1698,6 +1729,7 @@ async function runOnBus(
     if (cleanOutputs !== undefined) scope.cleanOutputs = cleanOutputs
     const sinkTrack = telemetry?.track
     scope.track = (taskId, pid) => {
+      host?.onSpawn?.(taskId, pid)
       const untrack = liveUsage.track(taskId, pid)
       const sunk = sinkTrack?.(taskId, pid)
       return () => {
@@ -1708,6 +1740,7 @@ async function runOnBus(
     if (explainMiss !== undefined) scope.explainMiss = explainMiss
     if (keepRun !== undefined) scope.keepRun = keepRun
     if (options.handoff?.watch === true) scope.watch = true
+    if (host !== undefined) scope.hosted = true
     if (sandboxArmer !== null) scope.armSandbox = () => sandboxArmer.arm()
     if (demand.any) scope.executing = demand.executing
     // Nothing trails where every task runs here.
@@ -1740,6 +1773,7 @@ async function runOnBus(
         : {}),
       dependedOn: depended,
       holders,
+      ...(host === undefined ? {} : { ledOf: (id: string) => host.led.get(id) }),
     })
     const buildExecuteArgs = (
       node: TaskNode,
@@ -1777,29 +1811,31 @@ async function runOnBus(
     let reprioritize: ((weights: ReadonlyMap<string, number>) => void) | undefined
     let refinedEarly: ReadonlyMap<string, number> | undefined
     let graphOver = false
-    const priorities = [...nodes.values()].every(
-      (n) => n.config.exec?.command === undefined || shortCircuit.restoreTier.has(n.id),
-    )
-      ? new Map<string, number>()
-      : // A stop ends the wait on a hook that never settles: a first Ctrl-C
-        // waited out the whole signal bound (7 s) for it. Unranked, the
-        // stopped graph then dispatches nothing and the run ends as stopped.
-        await Promise.race([
-          prepared.priorities({
-            step,
-            refined: (merged) => {
-              if (reprioritize !== undefined) reprioritize(merged)
-              else if (!graphOver) refinedEarly = merged
-            },
-            flaky: (ids) => {
-              for (const id of ids) if (nodes.has(id)) sharedFlaky.add(id)
-            },
-          }),
-          new Promise<ReadonlyMap<string, number>>((resolve) => {
-            if (stop.signal.aborted) resolve(new Map())
-            else stop.signal.addEventListener('abort', () => resolve(new Map()), { once: true })
-          }),
-        ])
+    const priorities =
+      host !== undefined ||
+      [...nodes.values()].every(
+        (n) => n.config.exec?.command === undefined || shortCircuit.restoreTier.has(n.id),
+      )
+        ? new Map<string, number>()
+        : // A stop ends the wait on a hook that never settles: a first Ctrl-C
+          // waited out the whole signal bound (7 s) for it. Unranked, the
+          // stopped graph then dispatches nothing and the run ends as stopped.
+          await Promise.race([
+            prepared.priorities({
+              step,
+              refined: (merged) => {
+                if (reprioritize !== undefined) reprioritize(merged)
+                else if (!graphOver) refinedEarly = merged
+              },
+              flaky: (ids) => {
+                for (const id of ids) if (nodes.has(id)) sharedFlaky.add(id)
+              },
+            }),
+            new Promise<ReadonlyMap<string, number>>((resolve) => {
+              if (stop.signal.aborted) resolve(new Map())
+              else stop.signal.addEventListener('abort', () => resolve(new Map()), { once: true })
+            }),
+          ])
     // The stats a thread took while git walked (`warmOutputs`): in by now,
     // it has had the stages since.
     await prepared.localCache.memo.warmSettled()
@@ -2007,7 +2043,7 @@ async function runOnBus(
       shortCircuit.restoreTier.size > 0 || askForServers || late !== undefined
         ? aboveUnheld(nodes)
         : new Set<string>()
-    const outcomes = await runGraph({
+    const graph: ScheduleOptions = {
       nodes,
       concurrency,
       restoreConcurrency: options.restoreConcurrency ?? 2 * concurrency,
@@ -2026,7 +2062,6 @@ async function runOnBus(
         prepareKey(argsOf(node, keyUpstream(node, upstream), true, false))
       },
       ...(cache instanceof LayeredCache ? { lends: (lend) => void (cache.lend = lend) } : {}),
-      trails: (o) => trailingSaves.has(o.node.id),
       clears: (node, slotFree) => keyedTasks.clears(node, slotFree, stop.signal),
       ...(hasPooledExecutor(executors) ? { poolOf: poolOfPlacement(placements) } : {}),
       ...(admit !== undefined ? { admit } : {}),
@@ -2053,6 +2088,7 @@ async function runOnBus(
       },
       onFinish: (o) => {
         overs.add(o.node.id)
+        if (o.hash !== undefined) keyedTasks.keys.set(o.node.id, o.hash)
         overOf(o.node.id).resolve()
         if (o.hash !== undefined && o.node.config.exec === undefined) {
           unmatchedAt.get(o.hash)?.()
@@ -2189,7 +2225,16 @@ async function runOnBus(
             ...(late === undefined ? {} : { promoted: late.promoted }),
           }
         : {}),
-    })
+    }
+    const outcomes =
+      host === undefined
+        ? await runGraph(graph)
+        : await serveHosted(host, graph, {
+            argsOf: buildExecuteArgs,
+            cache,
+            settler,
+            workspaceRoot,
+          })
     // A child of a killed task's group may outlive its leader: reaped first.
     await failFastKill
     // What is still coming to this machine is the run's too: it ends with
@@ -2449,14 +2494,15 @@ async function runOnBus(
     // A failed task's output, for `vx last` and an agent (run-failures.ts).
     // A cache directory this user cannot write keeps none of the run's
     // records: the run's one notice said so.
-    const keeps = prepared.localCache.readOnlyNotice() === null
+    // The run another machine leads is that machine's to record.
+    const keeps = host === undefined && prepared.localCache.readOnlyNotice() === null
     const recordFailures = (
       final: readonly TaskOutcome[],
       into: Cache = prepared.localCache,
     ): void => {
       if (keeps) writeRunFailures(into, runId, final, warnOf(log), workspaceRoot)
     }
-    const bundled = stop.stoppedBy === undefined && !historyAfterWait
+    const bundled = host === undefined && stop.stoppedBy === undefined && !historyAfterWait
     if (bundled) {
       stepSync('vx:history', () => {
         recordHistory(() =>
@@ -2473,7 +2519,7 @@ async function runOnBus(
         )
         recordFailures(list)
       })
-    } else if (stop.stoppedBy !== undefined) {
+    } else if (host === undefined && stop.stoppedBy !== undefined) {
       // Stopped: not a run `vx last` lists, but what finished is measured, or
       // the next run knows none of it.
       const ended = list.filter((o) => o.status !== 'aborted' && o.status !== 'skipped')
@@ -2570,6 +2616,7 @@ async function runOnBus(
     // An upload that failed after the rows went in: its row says so too.
     const lateErrors = (): void => {
       if (
+        host === undefined &&
         prepared.localCache.uploads.failed > 0 &&
         stop.stoppedBy === undefined &&
         !historyAfterWait
@@ -2582,7 +2629,9 @@ async function runOnBus(
     // A stop passes none (`VxPlugin.teardown`): the run did not reach its end.
     // Only for a teardown, its tasks built only when one reads them.
     const report =
-      stop.stoppedBy === undefined && prepared.plugins.some((p) => p.teardown !== undefined)
+      host === undefined &&
+      stop.stoppedBy === undefined &&
+      prepared.plugins.some((p) => p.teardown !== undefined)
         ? frozenReport(list, { runId, commit: head.commitSha, ciRun: ciContext, ok }, keeper)
         : undefined
     // Hand the summary to the telemetry sinks and drain them, only with a sink.

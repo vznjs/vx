@@ -933,7 +933,7 @@ export default [
     title:
       'A program a dependency built, deleted and replayed, still runs for the dependant that calls it',
     why: 'The point of restoring an executable is that it can be run. A hit that brings the file back without its executable bit, or with a broken first line, passes a file check and fails the dependant with “permission denied”. The dependant must run the replayed program as it ran the built one.',
-    from: ['dependency-outputs-there', 'artifact-roundtrip'],
+    from: ['artifact-roundtrip'],
     workspace: {
       projects: {
         lib: {
@@ -1096,7 +1096,7 @@ export default [
     title:
       'A dependency’s output edited by hand is put back before the dependant that reads it rebuilds',
     why: 'A dependant builds from what its dependency left on disk. If the dependency replays without restoring its edited output, the dependant reads the edit and bakes it into a fresh build that is then cached. The dependency’s outputs must hold the stored bytes before the dependant starts.',
-    from: ['dependency-outputs-there', 'restore-in-place'],
+    from: ['restore-in-place'],
     workspace: { projects: { lib: chainProject('lib'), app: chainProject('app', ['lib']) } },
     steps: [
       { run: 'build', expect: { exit: 0 } },

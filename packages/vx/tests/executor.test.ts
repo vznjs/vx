@@ -243,14 +243,12 @@ describe('assertExecuteResult — what a plugin executor may resolve', () => {
       refusal({ ...ok, foreignOutputs: 'dist' }),
       refusal({ ...ok, foreignOutputs: [1] }),
       refusal({ ...ok, foreignOutputs: ['dist/a'] }),
-      refusal({ ...ok, lacked: 5 }),
       refusal({ ...ok, replayed: true }),
-      refusal({ ...ok, foreignOutputs: ['/p/dist/a'], lacked: 'x', replayed: undefined }),
+      refusal({ ...ok, foreignOutputs: ['/p/dist/a'], replayed: undefined }),
     ]).toEqual([
       expect.stringContaining('foreignOutputs is'),
       expect.stringContaining('foreignOutputs is'),
       expect.stringContaining('foreignOutputs is'),
-      expect.stringContaining('lacked is'),
       expect.stringContaining('replayed is'),
       'ACCEPTED',
     ])
@@ -299,12 +297,7 @@ describe('assertExecuteResult — what a plugin executor may resolve', () => {
       says('outputs.kind is deferred without a materialize()'),
     )
     expect(refusal({ ...ok, outputs: { kind: 'remote' } })).toBe(
-      says('outputs.kind is remote (expected disk, deferred or trailing)'),
-    )
-    // Files still on their way: only where the request said nothing here
-    // reads them first, and with the promise the run waits on.
-    expect(refusal({ ...ok, outputs: { kind: 'trailing', landed: Promise.resolve() } })).toBe(
-      says('outputs.kind is trailing, which the request did not ask'),
+      says('outputs.kind is remote (expected disk or deferred)'),
     )
     expect(refusal({ ...ok, outputs: 'disk' })).toBe(says('outputs is not an object'))
     expect(refusal({ ...ok, outputs: null })).toBe(says('outputs is not an object'))
@@ -317,14 +310,31 @@ describe('assertExecuteResult — what a plugin executor may resolve', () => {
     expect(refusal({ ...ok, deadServers: [{ ...dead, output: 'up' }] })).toBe('ACCEPTED')
   })
 
-  it('a changed list that is not paths is refused', () => {
-    // Core matches each against the key's inputs to withhold a save.
-    const notPaths = says('changed is not an array of paths relative to the workspace root')
-    expect(refusal({ ...ok, changed: 'a.txt' })).toBe(notPaths)
-    // Joined onto the root, a full path named no input, and the save went on.
-    expect(refusal({ ...ok, changed: ['/w/a.txt'] })).toBe(notPaths)
-    expect(refusal({ ...ok, changed: [1] })).toBe(notPaths)
-    expect(refusal({ ...ok, changed: ['a.txt'] })).toBe('ACCEPTED')
+  it('a settled word of the wrong shape is refused by name', () => {
+    const facts = { status: 'success' }
+    const settled = (more: object) => refusal({ ...ok, settled: { facts, ...more } })
+    const notPaths = (key: string) =>
+      says(`settled.${key} is not an array of paths relative to the workspace root`)
+    expect([
+      refusal({ ...ok, settled: null }),
+      refusal({ ...ok, settled: { facts: {} } }),
+      settled({ entry: 5 }),
+      settled({ changed: 'a.txt' }),
+      settled({ changed: [1] }),
+      // Joined onto the root, either names another file.
+      settled({ changed: ['/w/a.txt'] }),
+      settled({ gone: ['a/../../b'] }),
+      settled({ entry: 'k', changed: ['a.txt'], gone: ['..a', 'b'] }),
+    ]).toEqual([
+      says('settled has no facts.status'),
+      says('settled has no facts.status'),
+      says('settled.entry is 5 (expected a string)'),
+      notPaths('changed'),
+      notPaths('changed'),
+      notPaths('changed'),
+      notPaths('gone'),
+      'ACCEPTED',
+    ])
   })
 
   // Bun reports a signal with no name (Linux's real-time ones) by number.

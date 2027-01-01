@@ -29,19 +29,21 @@ the `history` module's (history.md), and the tables `index-db`'s
   `--cache-policy=<spec>` grammar.
 - `zstd.ts` — artifact framing: the declared-size gate against a
   decompression bomb, the bounded one-call and streamed decoders.
-- `linked-inputs.ts` — the content behind a symlinked input, folded after
-  its target string: a file's identity, or every file under a linked
-  directory (caching.md § key). `filesBehind(dir)` lists what a linked
-  directory keys; `vx watch` judges a change to one by the same list.
-  `behindLink(link, hashFile)` is the digest the key folds for one; the
-  inputs re-check follows each linked input again with it. Given the task,
-  an `inputs.files` link into another project keys nothing behind it when
-  a task its key folds there (`dependsOn` as `inputs.tasks` selects) declares the target in its
-  `inputs.files` or `outputs` (a file a glob matches, a directory a
-  `dir`, `dir/**` or `dir/**/*` holds whole, as `**` and `**/*` do, with no `!` entry whose prefix and
-  depth may reach under it), and is refused (`VX_E_NESTED_INPUT`) when not, by
-  what `setLinkBounds` names. Any task of the project was enough: a link
-  to files only an undeclared one read replayed a stale hit.
+- `linked-inputs.ts` — the real files behind the links among a task's
+  inputs (caching.md § key): `linkedInputs(links, root, taskId)` lists
+  them, and each further link on the way, and core adds them to the
+  task's own list, so a file behind a link is keyed, watched for a change
+  and re-checked as any other. An `inputs.files` link into another project
+  adds nothing when a task its key folds there (`dependsOn` as
+  `inputs.tasks` selects) declares the target in its `inputs.files` or
+  `outputs`, and is refused (`VX_E_NESTED_INPUT`) when not, by what
+  `setLinkBounds` names. Any task of the project was enough: a link to
+  files only an undeclared one read replayed a stale hit. `filesBehind`
+  and `linkHops` are what `vx watch` arms.
+- `output-links.ts` — vx never writes through a link: each output glob's
+  fixed head is walked (`refuseLinkedHeads`), and `linkOnWay` asks it of a
+  file about to be written or deleted. A link on the way is refused, with the
+  real folder to declare (`linkedOutput`).
 - `checkpointer.ts` — `WalCheckpointer`: once a run's first save commits
   (`checkpointOffThread`), the index's WAL checkpoints run PASSIVE on a
   thread of their own every 100 ms, through a second connection, and the
@@ -226,10 +228,6 @@ export function hashFileSeen(
   seen: (ctimeMs: number) => void,
 ): Promise<string>
 
-// The hasher `behindLink` takes, over `memo`: a digest and its file's stamp
-// from one stat, for the link a re-check follows again.
-export function linkedHasher(memo: TaskMemo): LinkedHasher
-
 // Each of `files` by `memo.hashFile`'s answer, with one memo query for
 // them all when the memo is core's own (`hashFiles`); any other memo is
 // asked per file. A file that cannot be hashed is absent: the key's fold
@@ -240,43 +238,29 @@ export function hashFilesOf(memo: TaskMemo, files: readonly string[]): Promise<M
 // (`VX_HISTORY_RETENTION`), 30 days by default. The clean line names it.
 export function historyRetentionMs(): number
 
-// What a symlinked directory input keys (linked-inputs.ts): every regular
-// file and link under `dir`, relative and sorted, `.git`, `node_modules`,
-// `.vx/cache` and `.yarn/cache` skipped. `vx watch` judges a change behind
-// a link by the same list.
+// Every file and link under `dir` (linked-inputs.ts), relative and sorted,
+// `.git`, `node_modules`, `.vx/cache` and `.yarn/cache` skipped: what
+// `vx watch` compares behind a link.
 export function filesBehind(dir: string, linksOnly?: boolean): string[] // linksOnly: the links among them
 
-// abs (a real path) as the workspace whose run bounds link spells it, or
-// undefined outside it: what the re-check's look for another writer
-// (`inputs.stability: 'mutable'`) can place.
-export function workspaceSpelling(link: string, abs: string): string | undefined
-
-// The content behind a symlinked input as the key folds it: a file's
-// identity, or a digest of every file `filesBehind` lists, none in another
-// project. The run's re-check compares it again before a miss is saved,
-// and asks when each file and link hop `reached` collects was last written.
-export function behindLink(
-  link: string,
-  hashFile: LinkedHasher,
-  taskId?: string,
-  reached?: Reached,
-): Promise<string>
-
-// A file's digest; `seen` is told the stamp of the stat behind it.
-export type LinkedHasher = (
-  file: string,
-  seen?: (ctimeMs: number, dev: number) => void,
-) => Promise<string>
-
-// Each path behindLink read, with its stamp taken before the read.
-export type Reached = Map<string, { readonly ctimeMs: number; readonly dev: number }>
+// What the links among a task's inputs add to its list (caching.md § key).
+export interface LinkedInputs {
+  readonly files: readonly string[] // each real file, and each further link on the way
+  readonly names: ReadonlyMap<string, string> // one outside the workspace, as the key names it: `<link> -> <rest>`
+  readonly added: (since: number, anyMove?: AnyMove) => string | undefined // a file there now that the list lacks
+}
+export function linkedInputs(
+  links: readonly string[],
+  workspaceRoot: string,
+  taskId: string,
+): LinkedInputs
 
 // The links a link's target passes through, itself left out: a watch hears
 // one of them repointed.
 export function linkHops(link: string): Generator<{ at: string; target: string; st: Stats }, string>
 
 // Set as a run builds its graph: each project, and each task's projectDir
-// and deps, so `behindLink` knows a link's task and the projects its
+// and deps, so `linkedInputs` knows a link's task and the projects its
 // `dependsOn` reaches.
 export function setLinkBounds(
   workspaceRoot: string,
@@ -347,7 +331,7 @@ export interface CacheKeyInput {
   upstreamIds?: ReadonlyMap<string, string> // (Tier 3) hash → upstream task id, capture-NAMING only (not folded)
   forwardArgs?: readonly string[] // CLI args after `--`
   fileHashes?: ReadonlyMap<string, string> // (v20) abs path → git blob OID; mapped paths skip hashFile
-  linked?: ReadonlyMap<string, string> // a linked input → what lies behind it, when the caller has read it
+  fileNames?: ReadonlyMap<string, string> // a file outside the workspace → the name the key folds for it
   pluginParts?: ReadonlyArray<readonly [name: string, value: string]> // `key` stage parts; folded as `plugin:<n>`
   platform?: string // the platform a task naming `exec.platforms` runs on; folded only when set
   // (Tier 3) Pure side-channel: when set, key() pushes each component
@@ -1517,7 +1501,6 @@ export interface DirReads {
   readonly at: number // ms epoch, before the first of them
   readonly stats: Map<string, Stats | undefined>
   readonly entries: Map<string, Dirent[]>
-  readonly behind: Map<string, Promise<number>> // what a link leads to → the newest write behind it
   readonly looks: SharedLooks | undefined // the looks these leave to earlier ones; undefined: none
 }
 export function dirReads(looks?: SharedLooks): DirReads
@@ -1575,25 +1558,18 @@ export function filesToken(
 // the rest is the run's memory of git's answer, the same asked twice.
 export const readsDisk: (token: string) => boolean
 
-// `inputs`, the task's own `inputs` (`files` under `projectDir`,
-// `workspaceFiles` under `workspaceRoot`): an output directory linked into
-// them refuses the task, here and in every walk below, the workspace
-// twins too (X-55 through a link).
-export interface OwnInputs {
-  projectDir: string
-  workspaceRoot: string
-  declared: InputsConfig | undefined
-}
+// Refuses a task whose declared outputs lie behind a link that stands now:
+// `vx lock` asks it ahead of any run. Every walk below refuses the same.
+export function refuseLinkedOutputs(
+  task: { projectDir: string; config: { outputs?: TaskConfig['outputs'] } },
+  workspaceRoot: string,
+  nestedProjectDirs: readonly string[],
+): void
 export async function resolveOutputs(args: {
   projectDir: string
   outputs: readonly string[]
   nestedProjectDirs: string[]
-  inputs?: OwnInputs | undefined
 }): Promise<string[]>
-
-// Whether an entry of the task's `inputs` can match a path under `dir`: a hit
-// lays no file through a link that leads there.
-export function inputsReadBelow(dir: string, inputs: OwnInputs): boolean
 
 // Whether resolveOutputs takes `rel`, without the walk: a directory
 // snapshot's file list is held to the entry's rows through it.
@@ -1602,9 +1578,6 @@ export function outputWalkTakes(
   outputs: readonly string[],
   nestedProjectDirs: string[],
 ): (rel: string) => boolean
-
-// Whether a clean of `outputs` under `base` takes a directory it emptied.
-export function clearsDir(base: string, outputs: readonly string[]): (dir: string) => boolean
 
 // resolveOutputs, plus the empty directories the globs match: a save keeps them.
 // `special` also lists the FIFOs, sockets and devices they name (Bun's walk
@@ -1615,7 +1588,6 @@ export async function resolveOutputTree(args: {
   projectDir: string
   outputs: readonly string[]
   nestedProjectDirs: string[]
-  inputs?: OwnInputs | undefined
   special?: boolean | 'later'
   clearing?: boolean
 }): Promise<OutputTree> // { files, emptyDirs, special: string[], findSpecial?: () => string[] }
@@ -1636,26 +1608,11 @@ export async function cleanOutputs(args: {
   projectDir: string
   outputs: readonly string[]
   nestedProjectDirs: string[]
-  inputs?: OwnInputs | undefined
   committed?: (abs: string) => boolean // git tracks it: never removed (default: asks git)
   resolved?: readonly string[] | undefined // the walk's files, when the caller just walked
   beforeRun?: boolean // the command runs next: a directory the clean opened stays open
   kept?: string[] // filled with the committed files it found and left (absolute)
 }): Promise<string[]>
-
-// Set as a run builds its graph: every task of a project with its
-// outputs.files, and the lock's overlap test. An output a link in its
-// project puts inside another task's outputs is refused by name, whether
-// or not that task is in the run.
-export function setLinkedOutputClash(
-  workspaceRoot: string,
-  outputs: {
-    tasks: (projectDir: string) => readonly { id: string; files: readonly string[] }[]
-    // every task's outputs rooted at the workspace, for an outputs.workspaceFiles head link
-    everyTask: () => readonly { id: string; files: readonly string[] }[]
-    overlap: (a: string, b: string) => boolean
-  },
-): void
 
 // The same pair for `outputs.workspaceFiles`, anchored at the root with
 // no project-dir exclusion; the clean returns the root-relative paths
@@ -1664,7 +1621,6 @@ export async function resolveWorkspaceOutputs(
   args: {
     workspaceRoot: string
     outputs: readonly string[]
-    inputs?: OwnInputs | undefined
     clearing?: boolean
   },
   emptyDirs?: Set<string>, // filled with the empty directories the globs match
@@ -1674,14 +1630,12 @@ export async function resolveWorkspaceOutputs(
 export async function resolveWorkspaceOutputTree(args: {
   workspaceRoot: string
   outputs: readonly string[]
-  inputs?: OwnInputs | undefined
   special?: boolean | 'later'
   clearing?: boolean
 }): Promise<OutputTree>
 export async function cleanWorkspaceOutputs(args: {
   workspaceRoot: string
   outputs: readonly string[]
-  inputs?: OwnInputs | undefined
   committed?: (abs: string) => boolean
   resolved?: readonly string[] | undefined
   beforeRun?: boolean
@@ -1714,16 +1668,6 @@ export function committedFiles(
   cache: GitFilesCache | undefined,
   dir: string,
 ): (abs: string) => boolean
-
-// The output files git tracks only by their real path, through a linked
-// output head (`public -> static`): no key names them, so a result holding
-// one is not saved. None, with no realpath, when no head is a link.
-export function committedPastOutputLinks(
-  root: string,
-  outputs: readonly string[],
-  files: readonly string[],
-  committed: (abs: string) => boolean,
-): string[]
 
 // What an output file looked like: told apart later by its size, dates and inode.
 export interface OutputStamp {
@@ -1883,7 +1827,7 @@ other walker: a project outside a git work tree is a `UserError`
    deleted-but-tracked path; we drop entries that are not on disk so
    the hasher doesn't throw ENOENT. "On disk" is an `lstat`: a regular
    file or a symlink (to anything, or to nothing — its target string
-   folds, as in git, then what it points to: cache/linked-inputs.ts); a directory is not an input (git lists a
+   folds, as in git; the real files it leads to are added: cache/linked-inputs.ts); a directory is not an input (git lists a
    gitlink at its path and `**/*` matches it). Paths carrying a
    trusted index OID skip the probe (a clean tracked file necessarily
    exists), which is why `skip-worktree` / `assume-unchanged` entries
@@ -1951,12 +1895,10 @@ host's `process.env`):
 - Nested-project subtrees excluded (boundary isolation).
 - **No gitignore filter** — outputs like `dist/` are usually
   gitignored on purpose, and we still want to capture them.
-- **Only paths really inside the project**, after resolving each
-  output's directory: Bun 1.4.0's `Glob.scan` descends into a
-  symlinked directory, so `dist -> ../victim` yielded paths that are
-  lexically inside the project while the files are not — and the
-  caller deletes what this returns. A directory that will not resolve
-  is refused (a broken link, or a race with the producing task).
+- **No path behind a link** (`output-links.ts`): `Bun.Glob` goes through
+  one, so `dist -> ../victim` yielded paths that read as the project's
+  while the files are not, and the caller deletes what this returns. A
+  link on the way refuses the task, naming the real folder to declare.
 
 What NFS (`.nfs…`) or a libfuse disk such as sshfs (`.fuse_hidden…`)
 keeps of a removed file that a program holds open is nobody's output.
@@ -2010,11 +1952,10 @@ same way, `cannot list input directory <path>: EACCES — …`
   [`../schema.md`](../schema.md). A workspace-level `globalInputs` field is
   an owner-rejected non-goal.
 - Doesn't follow symlinks. Inputs come from git, which reports a link as
-  a link, and the key reads what it points to (`linked-inputs.ts`); the OUTPUT scan yields symlinks as outputs (cached as the
-  link, unlinked on clean) and never descends through one below
-  a glob's literal head. A link IN that head (`dist -> real-out` for
-  `dist/**`) is followed by the scan and the clean alike; one resolving
-  outside the project is a `UserError` naming it (X-88). The heads that
+  a link, and `linked-inputs.ts` adds the real files it leads to; the
+  OUTPUT scan yields symlinks as outputs (cached as the
+  link, unlinked on clean) and refuses a glob that passes through one
+  (`output-links.ts`). The heads that
   check finds absent the scan skips without asking again: a restore
   after a clean asked twice about each missing `dist` (2026-11-07).
 
@@ -2291,7 +2232,6 @@ export interface LazyGitEnumeration {
 export function lazyGitEnumeration(workspaceRoot: string): LazyGitEnumeration
 export function storedOids(files: readonly string[]): Map<string, string> // the blob OID `git add` would give each absolute path, through its filters
 export function sameNames(listed: readonly string[]): readonly string[] // the first listing of the same names in the same order: what depends on names alone is remembered by it
-export function writeIndexBlobs(files: ReadonlyMap<string, string>): void // what git holds for each (absolute path → stagedOid), through the checkout's filters, in place: an executor with its own checkout puts back what a failed attempt changed; throws when git cannot
 /** Whether no `.gitignore` over `dir`, nor its own, takes a path back (`!`). */
 export const ignoresAllIn: (dir: string) => boolean
 export function newFilesIgnoredIn(root: string, dirs: readonly string[]): Set<string> // which root-relative dirs git ignores a new file directly in, one check-ignore (`newFilesIgnored`'s probe)

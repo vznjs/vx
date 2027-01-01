@@ -35,7 +35,6 @@ export {
   type TaskInputComponent,
   type TaskInputRow,
   hashFileSeen,
-  linkedHasher,
   hashFilesOf,
   type SchemaReset,
   storedLog,
@@ -49,14 +48,12 @@ export { hollowAsMade } from './last-boot.js'
 export { historyRetentionMs } from './prune.js'
 export { ABSENT_INPUT, absentOr, CACHE_VERSION, foldHead } from './key-fold.js'
 export {
-  behindLink,
   filesBehind,
+  type LinkedInputs,
+  linkedInputs,
   linkHops,
-  type LinkedHasher,
-  type Reached,
   readLinksOnce,
   setLinkBounds,
-  workspaceSpelling,
 } from './linked-inputs.js'
 export {
   addedInput,
@@ -68,11 +65,9 @@ export {
   SharedLooks,
   throughLooks,
   cleanOutputs,
-  clearsDir,
   deferRemovals,
   keptOpen,
   committedFiles,
-  committedPastOutputLinks,
   changedNames,
   changedUnder,
   changedCommittedOutputs,
@@ -91,8 +86,8 @@ export {
   resolveInputs,
   type ResolveInputsArgs,
   resolveOutputTree,
+  refuseLinkedOutputs,
   resolveOutputs,
-  inputsReadBelow,
   outputWalkTakes,
   resolveWorkspaceOutputs,
   resolveWorkspaceOutputTree,
@@ -114,7 +109,6 @@ export {
   rewrittenYoung,
   stampFound,
   stampOf,
-  setLinkedOutputClash,
   workspaceReadsAt,
 } from './inputs.js'
 export {
@@ -137,7 +131,6 @@ export {
   type BlobSizeMemo,
   storedOids,
   sameNames,
-  writeIndexBlobs,
 } from './git-inputs.js'
 export {
   type ArtifactInfo,

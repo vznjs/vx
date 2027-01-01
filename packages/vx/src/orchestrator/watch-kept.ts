@@ -21,6 +21,7 @@ import { resolveUnsaved } from './miss-save.js'
 import { decodeOutputLog } from './output-log.js'
 import type { ExecuteArgs } from './execute-task.js'
 import { keyBlind } from './persistent.js'
+import { isKeyless } from './task-hash.js'
 import type { TaskPolicy } from './task-policy.js'
 import { expandGroupUpstream } from './upstream.js'
 
@@ -43,6 +44,7 @@ export function keepsOutcome(o: TaskOutcome): boolean {
   const outrun = o.serverOutrun === true
   if (
     o.hash === undefined ||
+    isKeyless(node.config) ||
     (o.taintedBy !== undefined && !outrun) ||
     o.attempts?.flaky !== undefined
   )
@@ -194,7 +196,17 @@ export async function keptOutcome(
       ...(last.failedOutput !== undefined ? { failedOutput: last.failedOutput } : {}),
     }
   }
-  return { node: args.node, status: 'success', exitCode: 0, durationMs: 0, hash, timing, cache }
+  const made = last.made === undefined ? {} : { made: last.made }
+  return {
+    node: args.node,
+    status: 'success',
+    exitCode: 0,
+    durationMs: 0,
+    hash,
+    ...made,
+    timing,
+    cache,
+  }
 }
 
 function outputsGone(args: ExecuteArgs, policy: TaskPolicy): boolean {

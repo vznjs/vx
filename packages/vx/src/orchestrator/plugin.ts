@@ -35,6 +35,7 @@ import { pluginThrew } from './plugin-throw.js'
 import { readOnlyViews } from './read-only.js'
 import { unlessStopped } from './signals.js'
 import type { CiContext } from './run-context.js'
+import type { LedRequest } from './led-request.js'
 import type { CacheFacts, TaskArtifacts } from './task-artifacts.js'
 import type { TelemetryContext, TelemetrySink } from './telemetry.js'
 import { askedCore } from '../workspace/index.js'
@@ -346,18 +347,6 @@ export interface CommandContext extends BaseContext {
    * workspace's cache plugins supply, under the run's scope. Opened on first use.
    */
   readonly cache: PluginCache
-  /**
-   * Task entries by key in the workspace's cache, under a run's policy and
-   * scope: what a verb running a run's tasks here saves and restores through
-   * (`TaskArtifacts`). Opened on first use.
-   */
-  readonly artifacts: TaskArtifacts
-  /**
-   * `artifacts` as another machine's run reads them: under its refs, with the
-   * access its remotes lent (`CacheFacts`, asked per request). Until `facts`
-   * answers, under this machine's own.
-   */
-  artifactsFor(facts: () => CacheFacts | undefined): TaskArtifacts
 }
 
 /** `config` runs before the cache dir is known — it may be what the hook changes. */
@@ -673,6 +662,8 @@ export interface ExecutorContext extends BaseContext {
    * now. Ask again before `expiresAt`.
    */
   cacheFacts(): Promise<CacheFacts>
+  /** What a machine that joins this run (`hostRun`) is told of it. */
+  led(): LedRequest
 }
 
 export interface PluginContext extends PluginSetupContext {

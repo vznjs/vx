@@ -9,24 +9,20 @@ import os from 'node:os'
 import path from 'node:path'
 import {
   accessSync,
-  chmodSync,
   closeSync,
   constants as fsConstants,
   existsSync,
   fstatSync,
   lstatSync,
-  mkdirSync,
   mkdtempSync,
   openSync,
   readdirSync,
   readFileSync,
   readSync,
   realpathSync,
-  lutimesSync,
   renameSync,
   rmdirSync,
   rmSync,
-  symlinkSync,
   unlinkSync,
   utimesSync,
   writeFileSync,
@@ -51,8 +47,6 @@ import {
   mayWriteIn,
   notAWorkTree,
   parseCheckAttrOutput,
-  LAID_DATE_S,
-  peekUmask,
   relPosix,
   sameDir,
   staticPrefix,
@@ -1162,7 +1156,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    * a tracked file a directory replaced. Not under a tracked symlink
    * (`dist -> real`): git tracks no file through one, and as an ancestor
    * it kept every file past it, so each miss saved the earlier runs'
-   * files. Its target's own name is asked (`committedPastLinks`). The
+   * files. The
    * lstat is fresh per clean (a task may replace the link) and only for
    * a tracked ancestor.
    */
@@ -1298,7 +1292,9 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   enumeratedAtMs: number | undefined
   private marks: GitMarks | undefined
   /** What the moves of `HEAD` up to a state of its log touched (root-relative), or `all`. */
-  private touched: { at: number | string; files: 'all' | readonly string[] } | undefined
+  private touched:
+    | { at: number | string; files: 'all' | readonly string[]; putBack: boolean }
+    | undefined
 
   /** Remember where `HEAD`'s log ends, and without one what `git switch` and `git stash` move. */
   noteGitMarks(root: string): Promise<void> | undefined {
@@ -1356,6 +1352,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    * and the key was taken of what that left.
    */
   switchedSinceKey(sinceMs: number, dir: string, keyedMs: number): boolean {
+    this.onlyPutBack = false
     const { marks } = this
     if (marks === undefined) return false
     const nested = nestedRepoOf(dir, marks.root)
@@ -1377,13 +1374,21 @@ export class GitFilesCache extends Map<string, readonly string[]> {
       const moves = marks.tables
         ? movesInTables(marks.root, marks.logged)
         : movesPast(marks.log, marks.size)
-      this.touched = { at, files: moves === undefined ? 'all' : movedBetween(marks.root, moves) }
+      this.touched = {
+        at,
+        files: moves === undefined ? 'all' : movedBetween(marks.root, moves),
+        putBack: moves?.every((m) => !wroteFiles(m) || m.before === m.after) === true,
+      }
     }
     const { files } = this.touched
+    this.onlyPutBack = this.touched.putBack
     if (files === 'all') return true
     const rel = relPosix(marks.root, dir)
     return files.some((f) => rel === '' || f.startsWith(`${rel}/`))
   }
+
+  /** Of what `switchedSinceKey` answered last: whether git only put files back (a stash, a `reset --hard`), with `HEAD` still there. */
+  onlyPutBack = false
 
   /**
    * Whether git may have written files of the checkout at `root` since the
@@ -4943,124 +4948,6 @@ function indexStampOf(file: string | undefined): string | undefined {
   if (file === undefined) return undefined
   const st = lstatOrAbsent(file)
   return st === undefined ? undefined : `${st.ino}:${st.ctimeMs}:${st.size}`
-}
-
-/**
- * Writes what git holds for each file (absolute path → its index OID, as
- * `stagedOid` answers), through the checkout's filters. Throws when git cannot
- * give them.
- */
-export function writeIndexBlobs(files: ReadonlyMap<string, string>): void {
-  // One git per repository: one per file cost 1.7 ms each on the main thread,
-  // 2 s before a task with 1,000 committed outputs.
-  const repos = new Map<string, { dir: string; blobs: IndexBlob[] }>()
-  for (const [abs, held] of files) {
-    const colon = held.indexOf(':')
-    const oid = colon === -1 ? held : held.slice(colon + 1)
-    const dir = path.dirname(abs)
-    // A failed attempt may have removed its directory: a checkout makes it.
-    mkdirSync(dir, { recursive: true })
-    const facts = repoFacts(dir)
-    if (facts === null) throw new Error(`git could not give ${abs} as committed: no repository`)
-    let repo = repos.get(facts.gitDir)
-    // Asked from the top: an output folder may go meanwhile (`rm -rf dist`).
-    const top = facts.prefix === '' ? dir : path.resolve(dir, facts.prefix.replace(/[^/]+/g, '..'))
-    if (repo === undefined) repos.set(facts.gitDir, (repo = { dir: top, blobs: [] }))
-    // `--path` is the top's, whatever the cwd: an attribute file below it
-    // names the filters.
-    repo.blobs.push({ abs, held, oid, at: `${facts.prefix}${path.basename(abs)}` })
-  }
-  for (const { dir, blobs } of repos.values()) {
-    // The batch reads a line per file, so a name holding a line end is asked alone.
-    const lines = blobs.filter((b) => !/[\n\r]/.test(b.at))
-    const batched = lines.length > 1 ? lines : []
-    if (batched.length > 0) {
-      const bytes = filteredBlobs(dir, batched)
-      for (const [i, b] of batched.entries()) writeIndexBlob(b, bytes[i]!)
-    }
-    for (const b of blobs) {
-      if (batched.includes(b)) continue
-      writeIndexBlob(b, filteredBlob(dir, b))
-    }
-  }
-}
-
-interface IndexBlob {
-  abs: string
-  held: string
-  oid: string
-  at: string
-}
-
-function filteredBlob(cwd: string, b: IndexBlob): Uint8Array {
-  const proc = Bun.spawnSync({
-    cmd: [executablePath('git'), 'cat-file', '--filters', `--path=${b.at}`, b.oid],
-    env: gitEnv(),
-    cwd,
-    stdout: 'pipe',
-    stderr: 'pipe',
-  })
-  if (proc.exitCode !== 0)
-    throw new Error(`git could not give ${b.abs} as committed: ${proc.stderr.toString().trim()}`)
-  return proc.stdout
-}
-
-/** Each blob through the checkout's filters, in `blobs`' order, by one `git cat-file --batch`. */
-function filteredBlobs(cwd: string, blobs: readonly IndexBlob[]): Uint8Array[] {
-  // Git's header states the size before the filters, so a CRLF checkout's
-  // bytes are cut at a header no content can hold.
-  const mark = `vx-${crypto.randomUUID()}`
-  const proc = Bun.spawnSync({
-    cmd: [executablePath('git'), 'cat-file', '--filters', `--batch=${mark}`],
-    env: gitEnv(),
-    cwd,
-    stdin: Buffer.from(blobs.map((b) => `${b.oid} ${b.at}\n`).join('')),
-    stdout: 'pipe',
-    stderr: 'pipe',
-  })
-  const out = proc.stdout
-  const header = Buffer.from(`${mark}\n`)
-  const found: Uint8Array[] = []
-  let at = proc.exitCode === 0 && out.subarray(0, header.length).equals(header) ? 0 : -1
-  while (at !== -1) {
-    const from = at + header.length
-    const next = out.indexOf(`\n${mark}\n`, from - 1)
-    found.push(out.subarray(from, next === -1 ? out.length - 1 : next))
-    at = next === -1 ? -1 : next + 1
-  }
-  // One missing answers `<oid> missing`, with no header: the count tells.
-  if (found.length !== blobs.length)
-    throw new Error(
-      `git could not give ${blobs[0]!.abs} and ${blobs.length - 1} more as committed: ` +
-        (proc.stderr.toString().trim() || `it answered ${found.length} of ${blobs.length}`),
-    )
-  return found
-}
-
-/**
- * Beside it and renamed over: a read-only output is replaced, not opened, and
- * a hard link's other name keeps its bytes.
- */
-function writeIndexBlob(b: IndexBlob, bytes: Uint8Array): void {
-  // The mode a checkout gives it: the index's, under the umask.
-  const want = (b.held.startsWith('100755:') ? 0o777 : 0o666) & ~peekUmask()
-  const temp = `${b.abs}.vx-${process.pid}-${Date.now().toString(36)}`
-  mkdirSync(path.dirname(b.abs), { recursive: true })
-  try {
-    // A link's blob is its target.
-    if (b.held.startsWith('120000:')) symlinkSync(new TextDecoder().decode(bytes), temp)
-    else {
-      writeFileSync(temp, bytes)
-      chmodSync(temp, want)
-    }
-    // Older than any source: dated now, make or `[ out -nt in ]` took git's
-    // bytes for the build of an input edited before the run, and they were saved.
-    lutimesSync(temp, LAID_DATE_S, LAID_DATE_S)
-    renameSync(temp, b.abs)
-  } catch (err) {
-    rmSync(temp, { force: true })
-    throw err
-  }
 }
 
 /** The partition half of `populateGitFilesCache`: store per-project slices of one enumeration. */

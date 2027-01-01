@@ -16,7 +16,7 @@
 // Hostile fixtures are still hand-built byte by byte, because a writer
 // that refuses to emit the attack cannot produce the input under test.
 
-import { existsSync, lstatSync } from 'node:fs'
+import { existsSync, lstatSync, realpathSync } from 'node:fs'
 import {
   link,
   mkdir,
@@ -807,33 +807,16 @@ describe('archive restore — mixed valid + malicious entries', () => {
     expect(await readdir(dest)).toEqual([])
   })
 
-  it('abort prunes the target a dangling link led it to create, and keeps the link', async () => {
-    // Item 748: an entry under a dangling in-project link is written
-    // through it, its target created at the link's resolved path. The
-    // abort's lexical walk from `dist/` never meets that path, so it
-    // starts from where the link leads. The destination is reached through
-    // a link of its own (macOS's /var shape), so the two walks must agree
-    // on a resolved path.
-    const via = `${dest}-via`
-    await symlink(dest, via)
-    onTestFinished(() => rm(via, { force: true }))
-    const good = new TextEncoder().encode('ok\n')
-    const entry = [
-      makeHeader({ name: 'outputs/dist/a.txt', size: 3, typeFlag: '0' }),
-      makeDataBlock(good),
-    ]
+  it('an entry behind a dangling link is refused, and nothing is made at its target', async () => {
     await symlink('real-out', path.join(dest, 'dist'))
-    await restore(concatTar([...entry, EOF_BLOCKS]), via)
-    expect(await readFile(path.join(dest, 'real-out/a.txt'), 'utf8')).toBe('ok\n')
-
-    await rm(path.join(dest, 'real-out'), { recursive: true })
-    const poisoned = concatTar([
-      ...entry,
-      makeHeader({ name: 'outputs/../evil.txt', size: 3, typeFlag: '0' }),
-      makeDataBlock(good),
+    const tar = concatTar([
+      makeHeader({ name: 'outputs/dist/a.txt', size: 3, typeFlag: '0' }),
+      makeDataBlock(new TextEncoder().encode('ok\n')),
       EOF_BLOCKS,
     ])
-    await expect(restore(poisoned, via)).rejects.toThrow(/escape|traversal|unsafe/i)
+    await expect(restore(tar, dest)).rejects.toThrow(
+      `is a symbolic link to ${path.join(realpathSync(dest), 'real-out')}`,
+    )
     expect(await readdir(dest)).toEqual(['dist'])
     expect(lstatSync(path.join(dest, 'dist')).isSymbolicLink()).toBe(true)
   })

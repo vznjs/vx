@@ -15,11 +15,9 @@ import {
   readlinkSync,
   mkdirSync,
   readdirSync,
-  realpathSync,
   renameSync,
   rmdirSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from 'node:fs'
 import { readdir, rm, rmdir, unlink } from 'node:fs/promises'
@@ -32,6 +30,7 @@ import {
   braceAlternatives,
   createTail,
   ESSENTIAL_ENV,
+  asLeadPrints,
   expandEnvNames,
   isExecutableMissing,
   isInstalledPath,
@@ -57,14 +56,11 @@ import {
   tailText,
   taskEnvSource,
   taskGlob,
-  taskGlobOf,
   testTimerMs,
   thrownMessage,
   treeRoot,
   UserError,
-  wholeSubtreePrefixes,
   withoutWorkspaceBins,
-  writableUnder,
 } from '../util/index.js'
 import {
   GitFilesCache,
@@ -82,6 +78,15 @@ import {
   startingWith,
   underHeads,
 } from './git-inputs.js'
+import {
+  type Heads,
+  isInside,
+  LEADS_NOWHERE,
+  linkedOutput,
+  linkOnWay,
+  realOr,
+  refuseLinkedHeads,
+} from './output-links.js'
 import {
   FILE_HASH_RACY_MS,
   offSourceDisk,
@@ -1005,7 +1010,9 @@ function resolveWorkspaceFiles(args: {
   const heads = headsUnder(passOnlyHeads(positive), args.workspaceRoot)
   const files = base.then((all) => {
     const oids = heads === undefined ? undefined : args.gitFilesCache?.oidsFor(args.workspaceRoot)
-    const linked = (abs: string): boolean => heads?.has(abs) !== true || dirLinkInput(abs, oids)
+    const tracked = committedFiles(args.gitFilesCache, args.workspaceRoot)
+    const linked = (abs: string): boolean =>
+      heads?.has(abs) !== true || dirLinkInput(abs, oids, tracked)
     listing.resolved = all
     listing.missing = (absentFrom.get(all) ?? []).filter(
       (abs) => !own(relPosix(args.workspaceRoot, abs)) && linked(abs),
@@ -1053,6 +1060,7 @@ async function resolveWorkspaceFilesOver(
   const candidates: string[] = []
   // A clean tracked file exists on disk.
   const oids = args.gitFilesCache?.oidsFor(args.workspaceRoot)
+  const tracked = committedFiles(args.gitFilesCache, args.workspaceRoot)
   const mayHold = mayHoldMatch(positive)
   const root = args.workspaceRoot.endsWith(path.sep)
     ? args.workspaceRoot
@@ -1062,13 +1070,13 @@ async function resolveWorkspaceFilesOver(
     const held = unnamed.has(rel)
     if (!held && !excluded(rel)) {
       const abs = path.resolve(args.workspaceRoot, rel)
-      if (!linkTakenBack(negative, excluded, rel, abs, oids)) candidates.push(abs)
+      if (!linkTakenBack(negative, excluded, rel, abs, oids, tracked)) candidates.push(abs)
     } else if (held || mayHold(rel)) {
       const abs = root + rel
       // One git vouches for needs no look (`dirLinkInput`).
       if (oids?.has(abs) !== true && args.gitFilesCache?.isPlain(abs) === true) continue
       if (excludedBeneath(excluded, rel)) continue
-      if (dirLinkInput(abs, oids)) candidates.push(abs)
+      if (dirLinkInput(abs, oids, tracked)) candidates.push(abs)
     }
   }
   const missing: string[] = []
@@ -1275,7 +1283,7 @@ async function runRuntimeCommand(
   spawned?: (pid: number) => void,
 ): Promise<string> {
   const probe = `inputs.${field} probe`
-  const source = taskEnvSource()
+  const source = taskEnvSource({ keyed: [] })
   // As a task's (exec/env.ts): a defined PATH replaces the host's, kept as
   // written; the host's drops any member's bin inherited from `npm run`.
   const ambient = definedPath ?? withoutWorkspaceBins(source['PATH'] ?? '', workspaceRoot)
@@ -1375,7 +1383,7 @@ async function runRuntimeCommand(
         `Pipe it through a hash or od.`,
     )
   }
-  return probeOutput(out, err)
+  return probeOutput(asLeadPrints(out), asLeadPrints(err))
 }
 
 /**
@@ -1684,22 +1692,39 @@ function outputExcludes(
   return (rel) => excluded(rel) || back(rel)
 }
 
-/** A task's `inputs` and the directories they anchor at, for `refuseLinkedIntoInputs`. */
-export interface OwnInputs {
-  projectDir: string
-  workspaceRoot: string
-  declared: InputsConfig | undefined
+/** Refuses a task whose declared outputs lie behind a link that stands now: said by `vx lock`, ahead of any run. */
+export function refuseLinkedOutputs(
+  task: {
+    readonly projectDir: string
+    readonly config: { readonly outputs?: TaskConfig['outputs'] }
+  },
+  workspaceRoot: string,
+  nestedProjectDirs: readonly string[],
+): void {
+  const { files = [], workspaceFiles = [] } = task.config.outputs ?? {}
+  for (const [root, globs, scope] of [
+    [task.projectDir, files, 'project'],
+    [workspaceRoot, workspaceFiles, 'workspace'],
+  ] as const) {
+    const { positive, negative } = splitNegations(globs)
+    if (positive.length > 0)
+      refuseLinkedHeads(
+        root,
+        positive,
+        outputExcludes(positive, negative, scope, root),
+        scope === 'project' ? nestedProjectDirs : [],
+      )
+  }
 }
 
 /**
- * Resolve project-relative output globs to produced files. An output directory
- * linked out of the project is refused by name, never silently saved empty.
+ * Resolve project-relative output globs to produced files. An output
+ * declared through a link is refused by name (`refuseLinkedHeads`).
  */
 export async function resolveOutputs(args: {
   projectDir: string
   outputs: readonly string[]
   nestedProjectDirs: string[]
-  inputs?: OwnInputs | undefined
   /** Given, it takes each file's stat as the scan took it. */
   stats?: Map<string, Stats> | undefined
 }): Promise<string[]> {
@@ -1725,8 +1750,6 @@ export async function resolveOutputTree(args: {
   projectDir: string
   outputs: readonly string[]
   nestedProjectDirs: string[]
-  /** The task's own inputs: an output directory linked into them is refused. */
-  inputs?: OwnInputs | undefined
   /**
    * Also list FIFOs, sockets and devices: a save refuses them, a clean removes
    * them. `'later'` hands `findSpecial` for a walk that needs them only if it
@@ -1763,10 +1786,10 @@ function treeOf(
   probe: SpecialProbe | undefined,
 ): OutputTree {
   const findSpecial = (): string[] =>
-    probe?.find === undefined ? [] : containedIn(root, probe.find()).sort()
+    probe?.find === undefined ? [] : pastNoLink(root, probe.find()).sort()
   const tree: OutputTree = {
     files,
-    emptyDirs: containedIn(root, [...emptyDirs]).sort(),
+    emptyDirs: pastNoLink(root, [...emptyDirs]).sort(),
     special: asked === true ? findSpecial() : [],
   }
   if (asked === 'later') tree.findSpecial = findSpecial
@@ -1787,7 +1810,6 @@ async function scanOutputs(
     projectDir: string
     outputs: readonly string[]
     nestedProjectDirs: string[]
-    inputs?: OwnInputs | undefined
     clearing?: boolean
     stats?: Map<string, Stats> | undefined
   },
@@ -1798,13 +1820,7 @@ async function scanOutputs(
   if (positive.length === 0) return { files: [], absent: new Set() }
   const excluded = outputExcludes(positive, negative, 'project', args.projectDir)
   const trees = asTrees(positive)
-  const absent = refuseDirLinkedOut(
-    args.projectDir,
-    trees,
-    'project',
-    args.inputs,
-    args.nestedProjectDirs,
-  )
+  const heads = refuseLinkedHeads(args.projectDir, positive, excluded, args.nestedProjectDirs)
   const scanned = [
     ...(await scanUnion(
       trees,
@@ -1813,7 +1829,7 @@ async function scanOutputs(
       inNestedProject(args.projectDir, args.nestedProjectDirs),
       emptyDirs,
       special,
-      absent,
+      heads,
       args.clearing,
       args.stats,
     )),
@@ -1821,8 +1837,10 @@ async function scanOutputs(
   // Containment enforced HERE, not only at the loader: `cleanOutputs` deletes
   // what this returns, and `Bun.Glob.scan` walks `..` out of its cwd. Any
   // caller reaching the resolver by another route is contained.
-  const contained = containedIn(args.projectDir, scanned)
-  return { files: outsideNested(args.nestedProjectDirs, contained).sort(), absent }
+  return {
+    files: pastNoLink(args.projectDir, scanned, args.nestedProjectDirs).sort(),
+    absent: heads.absent,
+  }
 }
 
 /**
@@ -1834,210 +1852,6 @@ export function committedFiles(
   dir: string,
 ): (abs: string) => boolean {
   return (cache ?? new GitFilesCache()).committedIn(dir)
-}
-
-/** One task of a project and its `outputs.files`, as the run's config declares them. */
-interface OutputOwner {
-  readonly id: string
-  readonly files: readonly string[]
-}
-
-interface LinkedOutputs {
-  readonly tasks: (projectDir: string) => readonly OutputOwner[]
-  /** Every task's outputs as root-relative globs: `files` rebased, then `workspaceFiles`. */
-  readonly everyTask: () => readonly OutputOwner[]
-  readonly overlap: (a: string, b: string) => boolean
-}
-
-const linkedOutputsByRoot = new Map<string, LinkedOutputs>()
-
-/**
- * Set as a run builds its graph: every task of each project and the lock's own
- * overlap test, so a scan that finds an output under a link in its project
- * names the task whose outputs the link reaches. The lock compares declared
- * paths only.
- */
-export function setLinkedOutputClash(workspaceRoot: string, outputs: LinkedOutputs): void {
-  linkedOutputsByRoot.set(workspaceRoot, outputs)
-}
-
-/**
- * `<task>'s "<glob>"` of another task whose outputs `through` reaches, or
- * undefined: in `root`'s project, or across the workspace rooted at `root`.
- */
-function linkedOutputClash(
-  root: string,
-  scope: 'project' | 'workspace',
-  tree: string,
-  through: string,
-): string | undefined {
-  let best: string | undefined
-  for (const r of linkedOutputsByRoot.keys())
-    if (isInside(r, root) && (best === undefined || r.length > best.length)) best = r
-  if (best === undefined) return undefined
-  const { tasks, everyTask, overlap } = linkedOutputsByRoot.get(best)!
-  for (const t of scope === 'project' ? tasks(root) : everyTask()) {
-    const positive = splitNegations(t.files).positive
-    if (asTrees(positive).includes(tree)) continue
-    const hit = positive.find((f) => overlap(f, through))
-    if (hit !== undefined) return `${t.id}'s ${JSON.stringify(hit)}`
-  }
-  return undefined
-}
-
-/**
- * The literal head of each output glob, walked: the scan follows a link there
- * (`dist -> ../elsewhere`) and only there; a link below is an output, kept as a
- * link. Refused in either scope: a head linked into `.git` or `.vx` (a clean
- * through `dist -> .git` deleted the repository), out of the root, or onto an
- * entry of the task's own `inputs` (`dist -> src` would clean every untracked
- * source), or onto a directory holding the link (`dist -> .`). In project
- * scope, also a head linked into a nested project, whose files the scan never
- * walks.
- */
-function refuseDirLinkedOut(
-  root: string,
-  trees: readonly string[],
-  scope: 'project' | 'workspace',
-  inputs?: OwnInputs,
-  nestedDirs: readonly string[] = [],
-): Set<string> {
-  // The heads found absent: the scan skips them without asking again.
-  const absent = new Set<string>()
-  let realRoot: string | undefined
-  for (const tree of trees) {
-    let at = root
-    const parts = staticPrefix(tree).split('/')
-    for (const [i, part] of parts.entries()) {
-      if (part === '' || part === '.') continue
-      at = path.join(at, part)
-      if (!isInside(root, at)) break
-      let st
-      try {
-        st = lstatOrAbsent(at)
-      } catch {
-        break
-      }
-      if (st === undefined) {
-        absent.add(at)
-        break
-      }
-      if (!st.isSymbolicLink()) continue
-      let real: string
-      try {
-        real = realpathSync(at)
-        if (!statSync(real).isDirectory()) break
-      } catch {
-        break
-      }
-      realRoot ??= realOr(root)
-      if (!isInside(realRoot, real)) {
-        throw new UserError(
-          `${at} is a symbolic link to ${real}, outside ${root} — vx never cleans, saves ` +
-            `or restores declared outputs through a link that leaves the ${scope}. Remove the ` +
-            'link and re-run, or stop declaring outputs under it.',
-        )
-      }
-      if (inMetadata(real, realRoot)) {
-        throw new UserError(
-          `${at} is a symbolic link to ${real}, Git's or vx's metadata — vx never cleans, ` +
-            'saves or restores declared outputs through a link into .git or .vx. Remove the ' +
-            'link and re-run, or stop declaring outputs under it.',
-        )
-      }
-      // `dist -> .`: the target holds the link, so dist/** is every file beside
-      // it, and a clean before a task with no inputs deleted them all.
-      if (isInside(real, realOr(path.dirname(at)))) {
-        throw new UserError(
-          `${at} is a symbolic link to ${real}, which holds the link itself — vx never cleans, ` +
-            'saves or restores declared outputs through a link that loops back, as every file ' +
-            'beside it would be an output. Remove the link and re-run, or stop declaring outputs under it.',
-        )
-      }
-      // The scan never walks a nested project's files: the outputs would be
-      // saved empty and a hit would call the task done with them missing.
-      const nested = nestedDirs.find((d) => isInside(realOr(d), real))
-      if (nested !== undefined) {
-        throw new UserError(
-          `${at} is a symbolic link to ${real}, in the nested project ${nested} — vx never ` +
-            'cleans, saves or restores declared outputs through a link into another project. ' +
-            'Remove the link and re-run, or stop declaring outputs under it.',
-        )
-      }
-      if (inputs !== undefined) refuseLinkedIntoInputs(at, real, inputs)
-      // `www -> dist` with `www/b` one task's and `dist` another's: the lock
-      // saw two paths, and each clean or restore of dist deleted www/b under
-      // a green run.
-      {
-        const rest = tree.split('/').slice(i + 1)
-        const through = [taskGlobOf(relPosix(realRoot, real)), ...rest].join('/')
-        const other = linkedOutputClash(root, scope, tree, through)
-        if (other !== undefined) {
-          throw new UserError(
-            `${at} is a symbolic link to ${real}, so the output "${tree}" lands at ` +
-              `"${through}", inside ${other} — vx cleans a task's declared outputs before it ` +
-              `runs and before a cache-hit restore, so whichever of these runs second DELETES ` +
-              `the other's output. Give each task its own output path.`,
-            'VX_E_OUTPUT_OVERLAP',
-          )
-        }
-      }
-    }
-  }
-  return absent
-}
-
-/**
- * Throws when an entry of `inputs` can match a path under the real directory
- * `real`. A link to an ancestor of the anchor holds every entry. A negation
- * taking back the whole tree (`!src/generated/**`) subtracts it, as the
- * lexical twin `outputs: ['src/generated/**']` is allowed beside it.
- */
-function refuseLinkedIntoInputs(at: string, real: string, inputs: OwnInputs): void {
-  if (!inputsReadBelow(real, inputs)) return
-  // A git-ignored build folder an input `**` reaches is no source, and the
-  // negation is the fix: the refusal named only the link and the outputs.
-  const rel = relPosix(realOr(inputs.projectDir), real)
-  const negate =
-    rel === '' ||
-    rel === '..' ||
-    rel.startsWith('../') ||
-    !globsReadBelow(real, inputs.projectDir, inputs.declared?.files)
-      ? ''
-      : `, or, if no source lives there, take it out of the inputs: '!${taskGlobOf(rel)}/**'`
-  throw new UserError(
-    `${at} is a symbolic link into ${real}, which the task's own inputs read — vx removes a ` +
-      `task's outputs before it runs, so the task would delete its own sources. Remove the ` +
-      `link and re-run, stop declaring outputs under it${negate}.`,
-    'VX_E_INPUT_IS_OUTPUT',
-  )
-}
-
-/** Whether an entry of `inputs` can match a path under the directory `dir`. */
-export function inputsReadBelow(dir: string, inputs: OwnInputs): boolean {
-  const real = realOr(dir)
-  return (
-    globsReadBelow(real, inputs.projectDir, inputs.declared?.files) ||
-    globsReadBelow(real, inputs.workspaceRoot, inputs.declared?.workspaceFiles)
-  )
-}
-
-function globsReadBelow(
-  real: string,
-  anchor: string,
-  globs: readonly string[] | undefined,
-): boolean {
-  const { positive, negative } = splitNegations(globs ?? [])
-  if (positive.length === 0) return false
-  const realAnchor = realOr(anchor)
-  const rel = relPosix(realAnchor, real)
-  if (rel === '..' || rel.startsWith('../')) return isInside(real, realAnchor)
-  const takenBack = negative
-    .flatMap((g) => wholeSubtreePrefixes([g]) ?? [])
-    .some((d) => rel === d || rel.startsWith(`${d}/`))
-  if (takenBack) return false
-  const dir = rel === '' ? [] : rel.split('/')
-  return asTrees(positive).some((g) => reachesBelow(g.split('/'), dir))
 }
 
 /**
@@ -2055,146 +1869,23 @@ function reachesBelow(segments: readonly string[], dir: readonly string[]): bool
 }
 
 /**
- * Whether `real` is in a `.git` or `.vx` under `realRoot`. Asked only where a
- * link landed: a build's own `dist/.git/**` is an output.
+ * The `paths` under `root`, refused where one lies behind a link: `Bun.Glob`
+ * goes through one at a name after a wildcard (`packages/*\/dist/**`), and the
+ * caller deletes what this returns. One syscall per distinct directory.
  */
-function inMetadata(real: string, realRoot: string): boolean {
-  if (!writableUnder(real, realRoot)) return true
-  return (
-    real
-      .slice(realRoot.length + 1)
-      .split(path.sep, 1)[0]!
-      .toLowerCase() === '.vx'
-  )
-}
-
-function realOr(p: string): string {
-  try {
-    return realpathSync(p)
-  } catch {
-    return p
-  }
-}
-
-/**
- * Keep only paths REALLY inside `root`, lexically and after resolving symlinks:
- * since Bun 1.4.0 the scan descends into linked directories, so `dist ->
- * ../victim` yields `dist/precious.txt`, lexically inside, and the caller
- * deletes what this returns.
- *
- * Directories are what matter: `rm` on a linked FILE unlinks the link. One
- * syscall per distinct directory. A directory that will not resolve is refused:
- * unresolvable means leave it alone.
- */
-function containedIn(root: string, paths: readonly string[]): string[] {
-  // One `path.dirname` per path, kept: recomputing it was the dominant cost on
-  // a wide tree.
-  const lexical: string[] = []
-  const lexDirs: string[] = []
-  for (const p of paths) {
-    if (!isInside(root, p)) continue
-    lexical.push(p)
-    lexDirs.push(path.dirname(p))
-  }
-  if (lexical.length === 0) return []
-  // Sync: a realpath is microseconds, the promise round trip was most of the
-  // cost.
-  const realRoot = realOrNull(root) ?? root
-  const uniqueDirs = [...new Set(lexDirs)]
-  const resolved = uniqueDirs.map(realOrNull)
-  const contained = new Set<string>()
-  for (const [i, dir] of uniqueDirs.entries()) {
-    const real = resolved[i]
-    if (real !== null && real !== undefined && isInside(realRoot, real)) contained.add(dir)
-  }
-  return lexical.filter((_p, i) => contained.has(lexDirs[i]!))
-}
-
-/**
- * `committed` is also asked by each path's real directory: through a followed
- * `public -> static` link, `static/logo.txt` is the only name git lists, and a
- * committed file must not be cleaned.
- */
-function committedPastLinks(
+function pastNoLink(
   root: string,
-  committed: (abs: string) => boolean,
-): (abs: string) => boolean {
-  let realRoot: string | undefined
-  const canonical = new Map<string, string | null>()
-  return (abs) => {
-    if (committed(abs)) return true
-    const dir = path.dirname(abs)
-    let canon = canonical.get(dir)
-    if (canon === undefined) {
-      const real = realOrNull(dir)
-      realRoot ??= realOrNull(root) ?? root
-      canon =
-        real === null || !isInside(realRoot, real)
-          ? null
-          : path.join(root, path.relative(realRoot, real))
-      canonical.set(dir, canon)
-    }
-    return canon !== null && canon !== dir && committed(path.join(canon, path.basename(abs)))
-  }
-}
-
-/**
- * The output files git tracks only by their real path, through a linked
- * output head (`public -> static`, `static/logo.txt` committed). A key folds a
- * committed output by the name git lists, so it finds none of these, and a
- * hit would write the saved bytes over a newer commit. None, with no
- * realpath, when no output head is a link.
- */
-export function committedPastOutputLinks(
-  root: string,
-  outputs: readonly string[],
-  files: readonly string[],
-  committed: (abs: string) => boolean,
+  paths: readonly string[],
+  nestedDirs: readonly string[] = [],
 ): string[] {
-  if (files.length === 0 || !outputHeadLinked(root, outputs)) return []
-  const past = committedPastLinks(root, committed)
-  return files.filter((f) => !committed(f) && past(f))
-}
-
-/** Whether a literal directory heading one of `outputs` is a symlink. */
-function outputHeadLinked(root: string, outputs: readonly string[]): boolean {
-  for (const tree of asTrees(splitNegations(outputs).positive)) {
-    let at = root
-    for (const part of staticPrefix(tree).split('/')) {
-      if (part === '' || part === '.') continue
-      at = path.join(at, part)
-      const st = lstatOrAbsent(at)
-      if (st?.isSymbolicLink() === true) return true
-      if (st?.isDirectory() !== true) break
-    }
+  const inside = paths.filter((p) => isInside(root, p))
+  if (inside.length === 0) return inside
+  const realRoot = realOr(root)
+  for (const dir of new Set(inside.map((p) => path.dirname(p)))) {
+    const link = linkOnWay(root, dir, realRoot)
+    if (link !== undefined) throw linkedOutput(root, link, '**', nestedDirs)
   }
-  return false
-}
-
-/**
- * Drop files whose real directory is in a nested project: a followed link may
- * land there.
- */
-function outsideNested(nestedDirs: readonly string[], files: string[]): string[] {
-  if (nestedDirs.length === 0 || files.length === 0) return files
-  const realNested = nestedDirs.map((d) => realOrNull(d) ?? d)
-  const verdict = new Map<string, boolean>()
-  return files.filter((f) => {
-    const dir = path.dirname(f)
-    let ok = verdict.get(dir)
-    if (ok === undefined) {
-      const real = realOrNull(dir) ?? dir
-      ok = !realNested.some((n) => isInside(n, real))
-      verdict.set(dir, ok)
-    }
-    return ok
-  })
-}
-
-/** Is `abs` the directory `dir` itself or something beneath it? */
-function isInside(dir: string, abs: string): boolean {
-  if (abs === dir) return true
-  return abs.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep)
+  return inside
 }
 
 /**
@@ -2207,7 +1898,6 @@ export async function cleanOutputs(args: {
   projectDir: string
   outputs: readonly string[]
   nestedProjectDirs: string[]
-  inputs?: OwnInputs | undefined
   committed?: (abs: string) => boolean
   /**
    * What `resolveOutputs` returned for the same arguments with no await since:
@@ -2233,10 +1923,7 @@ export async function cleanOutputs(args: {
       }
     | undefined
 }): Promise<string[]> {
-  const committed = committedPastLinks(
-    args.projectDir,
-    args.committed ?? committedFiles(undefined, args.projectDir),
-  )
+  const committed = args.committed ?? committedFiles(undefined, args.projectDir)
   sweepRestoreTemps(args.projectDir, args.outputs, committed)
   // An empty directory under the outputs goes too (a save keeps it), and a
   // FIFO, socket or device: writing a FIFO's path blocks forever.
@@ -2303,12 +1990,9 @@ export function sweepRestoreTemps(
     if (!isLiteralPattern(g)) continue
     dirs.add(path.dirname(path.resolve(base, stripTrailingSlash(normalizeGlob(g)))))
   }
-  // A directory resolving out of `base` is not the outputs': a delete never
-  // follows a link out.
-  let realBase: string | undefined
   for (const dir of dirs) {
-    const real = realOrNull(dir)
-    if (real === null || !isInside((realBase ??= realOrNull(base) ?? base), real)) continue
+    // A delete never follows a link.
+    if (!isInside(base, dir) || linkOnWay(base, dir) !== undefined) continue
     const now = Date.now()
     if (now - (sweptAt.get(dir) ?? 0) < SWEPT_FOR_MS) continue
     sweptAt.set(dir, now)
@@ -2456,12 +2140,7 @@ export async function cleanOutputPaths(args: {
   /** Empty directories to remove too (project-relative). */
   emptyDirs?: readonly string[]
 }): Promise<void> {
-  // Past links as `cleanOutputs` asks: a hit's stale file under `public ->
-  // static` is git's as `static/…`, and was deleted when asked as `public/…`.
-  const committed = committedPastLinks(
-    args.projectDir,
-    args.committed ?? committedFiles(undefined, args.projectDir),
-  )
+  const committed = args.committed ?? committedFiles(undefined, args.projectDir)
   const files = args.rels.map((r) => path.resolve(args.projectDir, r)).filter((f) => !committed(f))
   await pruneEmptiedDirs(
     args.projectDir,
@@ -2730,33 +2409,19 @@ function giveBack(reopened: Reopened): void {
   }
 }
 
-/**
- * The paths whose directory resolves inside `root`. A link inside the project
- * is followed, as the save follows it (turborepo#13042); one leaving the
- * project, or into `.git` or `.vx`, is never deleted through.
- */
+/** The paths under `root` with no link on the way: one a task put there since is never deleted through. */
 function insideRoot(files: readonly string[], root: string): string[] {
-  // Resolved only once a directory exists to compare: after a clean (the common
-  // restore) none does.
   let realRoot: string | undefined
   const own = new Map<string, boolean>()
   return files.filter((f) => {
     const dir = path.dirname(f)
     let ok = own.get(dir)
-    if (ok === undefined) {
-      // A directory already gone has nothing to delete through; its path stays
-      // so the prune reaches its parents.
-      const r = realOrNull(dir)
-      if (r === null) ok = true
-      else {
-        realRoot ??= realOrNull(root) ?? root
-        // Where no link moved it, a `.git` is the build's own (inMetadata).
-        ok =
-          isInside(realRoot, r) &&
-          (path.relative(realRoot, r) === path.relative(root, dir) || !inMetadata(r, realRoot))
-      }
-      own.set(dir, ok)
-    }
+    if (ok === undefined)
+      own.set(
+        dir,
+        (ok =
+          isInside(root, dir) && linkOnWay(root, dir, (realRoot ??= realOr(root))) === undefined),
+      )
     return ok
   })
 }
@@ -2867,15 +2532,6 @@ function pruneScope(base: string, outputs: readonly string[]): PruneScope {
   return scope
 }
 
-/**
- * Whether a clean of `outputs` under `base` (both absolute) takes a directory
- * it emptied: `dist` itself, only what is below it for `dist/**`.
- */
-export function clearsDir(base: string, outputs: readonly string[]): (dir: string) => boolean {
-  const scope = pruneScope(base, outputs)
-  return (dir) => dir !== path.resolve(base) && inScope(dir, scope)
-}
-
 function inScope(dir: string, scope: PruneScope): boolean {
   return (
     scope.below.some((r) => dir.startsWith(r + path.sep)) ||
@@ -2893,7 +2549,6 @@ export async function resolveWorkspaceOutputs(
   args: {
     workspaceRoot: string
     outputs: readonly string[]
-    inputs?: OwnInputs | undefined
     clearing?: boolean
   },
   emptyDirs?: Set<string>,
@@ -2903,7 +2558,7 @@ export async function resolveWorkspaceOutputs(
   if (positive.length === 0) return []
   const excluded = outputExcludes(positive, negative, 'workspace', args.workspaceRoot)
   const trees = asTrees(positive)
-  const absent = refuseDirLinkedOut(args.workspaceRoot, trees, 'workspace', args.inputs)
+  const heads = refuseLinkedHeads(args.workspaceRoot, positive, excluded)
   const scanned = [
     ...(await scanUnion(
       trees,
@@ -2912,22 +2567,20 @@ export async function resolveWorkspaceOutputs(
       undefined,
       emptyDirs,
       special,
-      absent,
+      heads,
       args.clearing,
     )),
   ]
   // Same containment as the project twin, one level out: these globs may cross
   // projects, never the workspace, and `cleanWorkspaceOutputs` deletes what
   // this returns.
-  return containedIn(args.workspaceRoot, scanned).sort()
+  return pastNoLink(args.workspaceRoot, scanned).sort()
 }
 
 /** `resolveOutputTree` for `outputs.workspaceFiles`: the files and the empty directories. */
 export async function resolveWorkspaceOutputTree(args: {
   workspaceRoot: string
   outputs: readonly string[]
-  /** As `resolveOutputTree`'s. */
-  inputs?: OwnInputs | undefined
   /** As `resolveOutputTree`'s. */
   special?: boolean | 'later'
   clearing?: boolean
@@ -2946,7 +2599,6 @@ export async function resolveWorkspaceOutputTree(args: {
 export async function cleanWorkspaceOutputs(args: {
   workspaceRoot: string
   outputs: readonly string[]
-  inputs?: OwnInputs | undefined
   committed?: (abs: string) => boolean
   /** `cleanOutputs`'s `resolved`, from `resolveWorkspaceOutputs`. */
   resolved?: readonly string[] | undefined
@@ -2957,10 +2609,7 @@ export async function cleanWorkspaceOutputs(args: {
   /** As `cleanOutputs`'s. */
   written?: Parameters<typeof cleanOutputs>[0]['written']
 }): Promise<string[]> {
-  const committed = committedPastLinks(
-    args.workspaceRoot,
-    args.committed ?? committedFiles(undefined, args.workspaceRoot),
-  )
+  const committed = args.committed ?? committedFiles(undefined, args.workspaceRoot)
   sweepRestoreTemps(args.workspaceRoot, args.outputs, committed)
   const tree =
     args.resolved === undefined
@@ -2996,37 +2645,6 @@ function keptCommitted(
 function notThere(err: unknown): false {
   if (LEADS_NOWHERE.has((err as NodeJS.ErrnoException).code ?? '')) return false
   throw err
-}
-
-const LEADS_NOWHERE = new Set(['ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES', 'ENAMETOOLONG'])
-
-/**
- * The real path of `p`, null when it leads nowhere. Any other failure throws:
- * read as "leads outside", one ESTALE on a network share dropped a folder's
- * files from the saved entry.
- */
-function realOrNull(p: string): string | null {
-  try {
-    return realpathOf(p)
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code ?? ''
-    // macOS refuses a folder this user may not read, which Linux names: its
-    // parent and its own name say the same, for a folder that is no link.
-    if (code === 'EACCES' && isDirectory(p)) {
-      const parent = realOrNull(path.dirname(p))
-      return parent === null ? null : path.join(parent, path.basename(p))
-    }
-    if (LEADS_NOWHERE.has(code)) return null
-    throw err
-  }
-}
-
-function isDirectory(p: string): boolean {
-  try {
-    return lstatOrAbsent(p)?.isDirectory() === true
-  } catch {
-    return false
-  }
 }
 
 const sortedLists = new WeakMap<readonly string[], boolean>()
@@ -3561,7 +3179,11 @@ function excludedBeneath(isExcluded: (rel: string) => boolean, rel: string): boo
  * Whether `abs` is a link to a directory. A trusted OID answers for a tracked
  * file with no syscall.
  */
-function dirLinkInput(abs: string, oids: ReadonlyMap<string, string> | undefined): boolean {
+function dirLinkInput(
+  abs: string,
+  oids: ReadonlyMap<string, string> | undefined,
+  tracked?: (abs: string) => boolean,
+): boolean {
   const oid = oids?.get(abs)
   if (oid !== undefined && !oid.startsWith('120000:')) return false
   try {
@@ -3573,7 +3195,7 @@ function dirLinkInput(abs: string, oids: ReadonlyMap<string, string> | undefined
     // One git holds that leads nowhere yet may lead to a folder once a task made
     // it: dropped, a clean checkout's key named no file and replayed its first
     // build. An untracked one is an editor's lock.
-    return statOrAbsent(abs)?.isDirectory() ?? oid !== undefined
+    return statOrAbsent(abs)?.isDirectory() ?? (oid !== undefined || tracked?.(abs) === true)
   } catch {
     // A loop.
     return false
@@ -3741,12 +3363,13 @@ function linkTakenBack(
   rel: string,
   abs: string,
   oids?: ReadonlyMap<string, string>,
+  tracked?: (abs: string) => boolean,
 ): boolean {
   if (negative.length === 0) return false
   // A trusted OID that is no link's answers with no match and no syscall.
   const oid = oids?.get(abs)
   if (oid !== undefined && !oid.startsWith('120000:')) return false
-  return excludedBeneath(isExcluded, rel) && dirLinkInput(abs, oids)
+  return excludedBeneath(isExcluded, rel) && dirLinkInput(abs, oids, tracked)
 }
 
 /**
@@ -3956,7 +3579,7 @@ async function resolveFiles(
         plan.mayHold(rel) &&
         !excludedBeneath(isExcluded, rel) &&
         !ownOutput(rel) &&
-        dirLinkInput(abs, oids)
+        dirLinkInput(abs, oids, committed)
       ) {
         candidates.push(paths === undefined ? abs : (paths[i] = abs))
       }
@@ -3974,7 +3597,7 @@ async function resolveFiles(
   const missing: string[] = []
   const resolved = candidates.filter((abs) => {
     const oid = oids?.get(abs)
-    if (heads?.has(abs) === true && !dirLinkInput(abs, oids)) return false
+    if (heads?.has(abs) === true && !dirLinkInput(abs, oids, committed)) return false
     if (oid !== undefined && !oid.startsWith('120000:')) return true
     if (oid === undefined && !inputOnDisk(abs, args.gitFilesCache)) {
       // Git's status saw it there as the snapshot was taken: gone since.
@@ -3982,7 +3605,7 @@ async function resolveFiles(
       return false
     }
     const rel = relPosix(args.projectDir, abs)
-    return !(takenBeneath(plan, rel) && dirLinkInput(abs, oids))
+    return !(takenBeneath(plan, rel) && dirLinkInput(abs, oids, committed))
   })
   // Git's slice comes sorted and a common prefix keeps it so: one pass proves
   // it.
@@ -4192,6 +3815,7 @@ export interface InputListing {
         | 'noteNew'
         | 'switchedSince'
         | 'switchedSinceKey'
+        | 'onlyPutBack'
         | 'submoduleSwitchedSince'
       >
     | undefined
@@ -4394,7 +4018,7 @@ function addedTo(
     if (existsOnDisk(path.resolve(l.root, lit))) candidates.push(lit)
   }
   const known = listedDirs(l.listed)
-  const movedDirs: string[] = []
+  const movedDirs: { abs: string; madeLast: () => boolean }[] = []
   /** With `anyMove`: a folder a file may just have gone from. */
   let goneFrom: string | undefined
   // Git is no command: once it switched, no earlier look answers for another task.
@@ -4418,10 +4042,13 @@ function addedTo(
       const st = dirStat(abs)
       if (st === undefined) continue
       moved = !before(st.ctimeMs, listedAt)
-      if (moved && reached) movedDirs.push(abs)
       if (quick && !moved) continue
       // Unmoved, only its folders are asked: the same ones while its ctime holds.
       entries = moved ? dirEntries(abs) : subdirsOf(abs, st.ctimeMs)
+      if (moved && reached) {
+        const there = entries
+        movedDirs.push({ abs, madeLast: () => madeLast(l, dir, abs, st, there, true) })
+      }
       if (anyMove !== false && moved && reached && goneFrom === undefined) {
         const counts =
           anyMove === true
@@ -4481,8 +4108,15 @@ function addedTo(
   }
   // A name that came and went: a tool's own temp file as a rule, but a file
   // of the other branch when git switched there and back.
+  // A stash or a `reset --hard` names no file: a folder whose last change was
+  // a new output (a first build's `dist`) is not taken for one it wrote in.
   const cameAndWent = (): string | undefined =>
-    goneFrom ?? movedDirs.find((dir) => l.git?.switchedSinceKey(listedAt, dir, keyedAt) === true)
+    goneFrom ??
+    movedDirs.find(
+      ({ abs, madeLast }) =>
+        l.git?.switchedSinceKey(listedAt, abs, keyedAt) === true &&
+        !(l.git.onlyPutBack && madeLast()),
+    )?.abs
   if (!candidates.some((c) => mayHoldNew(l, c, keyFiles, skip))) return cameAndWent()
   const added = (rel: string): string | undefined => {
     if (isInstalledPath(rel) || l.nested(rel)) return undefined
@@ -4540,11 +4174,14 @@ function madeLast(
   abs: string,
   st: { mtimeMs: number; ctimeMs: number },
   entries: readonly Dirent[],
+  // A glob for every file names `dist` too: take a folder as well.
+  folders = false,
 ): boolean {
   const there = new Set(entries.map((e) => e.name))
   for (const name of listedNames(l.listed, dir)) if (!there.has(name)) return false
   return entries.some((e) => {
-    if (l.isInput(dir === '' ? e.name : `${dir}/${e.name}`)) return false
+    if (!(folders && e.isDirectory()) && l.isInput(dir === '' ? e.name : `${dir}/${e.name}`))
+      return false
     const made = lstatOrAbsent(path.join(abs, e.name))?.birthtimeMs ?? 0
     // Linux stamps the new name by its last clock tick, and a folder looked at
     // since its last change by the exact time: up to a tick (10 ms) later.
@@ -4748,8 +4385,6 @@ export interface DirReads {
   readonly at: number
   readonly stats: Map<string, Stats | undefined>
   readonly entries: Map<string, Dirent[]>
-  /** What a link leads to → the newest write behind it (`behindSince`). */
-  readonly behind: Map<string, Promise<number>>
   /** The looks these leave to earlier ones; left out: none. */
   readonly looks: SharedLooks | undefined
 }
@@ -4759,7 +4394,6 @@ export const dirReads = (looks?: SharedLooks): DirReads => ({
   at: Date.now(),
   stats: new Map(),
   entries: new Map(),
-  behind: new Map(),
 })
 
 let sweepReads: DirReads | undefined
@@ -4910,16 +4544,11 @@ async function scanUnion(
   nested: (rel: string) => boolean = () => false,
   emptyDirs?: Set<string>,
   special?: SpecialProbe,
-  absent?: ReadonlySet<string>,
+  heads?: Heads,
   clearing = false,
   stats?: Map<string, Stats>,
 ): Promise<Set<string>> {
   const matches = new Set<string>()
-  const links: string[] = []
-  // The paths literals named, and the directories a pattern's static head
-  // walked (`scanRoot` stat'd each).
-  const literals = new Set<string>()
-  const walkedHeads = new Set<string>()
   // Bun's scan skips FIFOs, sockets and devices, so `special` lists the
   // directories the walk entered. Derived only when asked.
   const roots = special === undefined ? undefined : new Set<string>()
@@ -4931,7 +4560,6 @@ async function scanUnion(
     if (st !== undefined && (st.isFile() || st.isSymbolicLink())) {
       matches.add(abs)
       stats?.set(abs, st)
-      if (st.isSymbolicLink()) links.push(abs)
     } else if (st?.isDirectory() === true) {
       dirs?.add(abs)
       // A directory whose content a `!` leaves to another task is that task's.
@@ -4940,7 +4568,7 @@ async function scanUnion(
     } else if (st === undefined && rel.includes('\ufffd')) refuseUndecodableOutput(abs, clearing)
   }
   // A `<dir>/**` walk never yields its root, so an empty one would not be
-  // saved. Not a link: its tree is the link's.
+  // saved.
   const takeRoot = (rel: string): void => {
     if (emptyDirs === undefined || nested(rel) || excluded(rel)) return
     const abs = path.resolve(cwd, rel)
@@ -4982,7 +4610,7 @@ async function scanUnion(
       const named = literalSpecials(patterns, cwd, excluded, nested)
       if (named !== undefined) return named
       const walked = new Set(roots)
-      for (const f of [...matches, ...links]) walked.add(path.dirname(f))
+      for (const f of matches) walked.add(path.dirname(f))
       for (const d of dirs!) walked.add(d).add(path.dirname(d))
       const into = new Set<string>()
       findSpecial(walked, cwd, anyTaskGlob(patterns), excluded, nested, into)
@@ -4991,11 +4619,7 @@ async function scanUnion(
   }
   // A leading `**` walks the whole project anyway, so the list is one walk. Not
   // through a static head that is a link: the one walk does not follow links.
-  if (
-    patterns.length > 1 &&
-    patterns.some((p) => p.startsWith('**')) &&
-    !patterns.some((p) => headLinked(cwd, p))
-  ) {
+  if (patterns.length > 1 && patterns.some((p) => p.startsWith('**')) && !heads?.links.size) {
     const any = anyTaskGlob(patterns)
     // A root with a child yielded is not empty: no second listing of it.
     const treeRoots = emptyDirs === undefined ? [] : patterns.flatMap((p) => treeRoot(p) ?? [])
@@ -5016,14 +4640,19 @@ async function scanUnion(
   }
   try {
     for (const pattern of patterns) {
-      if (absentPrefix(cwd, pattern, absent)) continue
+      if (absentPrefix(cwd, pattern, heads?.absent)) continue
       // `Bun.Glob` finds no literal whose link leaves `cwd` or dangles, which
       // a glob over its directory yields: one lstat names it either way.
       if (isLiteralPattern(pattern) && !pattern.split('/').includes('..')) {
         const lit = normalizeGlob(pattern)
         roots?.add(path.dirname(path.resolve(cwd, lit)))
         take(lit)
-        literals.add(path.resolve(cwd, lit))
+        continue
+      }
+      // The link is the output itself: `refuseLinkedHeads` let no other glob through one.
+      const head = staticPrefix(pattern)
+      if (heads?.links.has(path.join(cwd, head))) {
+        take(head)
         continue
       }
       const from = scanRoot(cwd, pattern)
@@ -5031,67 +4660,18 @@ async function scanUnion(
       roots?.add(from === undefined ? cwd : from.dir)
       if (from === undefined) walk(globFor(pattern), cwd, take)
       else {
-        walkedHeads.add(from.dir)
         let found = false
         walk(globFor(from.rest), from.dir, (rel) => {
           found = true
           take(`${from.prefix}/${rel}`)
         })
         if (!found && from.rest === '**') takeRoot(from.prefix)
-        // `current/**` names all the link reaches, as `current` does.
-        if (from.rest === '**' && lstatOrAbsent(from.dir)?.isSymbolicLink() === true) {
-          take(from.prefix)
-          literals.add(from.dir)
-        }
       }
     }
   } finally {
     giveBack(reopened)
   }
-  // A literal names the path and its tree, walked through a directory link at
-  // its head; otherwise one artifact would hold `dist` as a file and a
-  // directory. A literal's own link, walked, is its tree even with nothing
-  // under it: taken as a file, the clean unlinked `dist -> out` while `out`
-  // was empty.
-  if (links.length > 0) {
-    const sorted = [...matches].sort()
-    const holdsUnder = (dir: string): boolean =>
-      sorted[lowerBoundOf(sorted, `${dir}/`)]?.startsWith(`${dir}/`) === true
-    for (const link of links) {
-      if (!(literals.has(link) && walkedHeads.has(link)) && !holdsUnder(link)) continue
-      const target = linkTarget(link)
-      if (target === undefined || !(holdsUnder(target) || emptyDirs?.has(target) === true)) {
-        matches.delete(link)
-        continue
-      }
-      const through = `${link}/`
-      // `rel/*.txt` names only some of what the link reaches: followed, then.
-      let whole = true
-      for (const m of matches)
-        if (m.startsWith(through) && !matches.has(`${target}/${m.slice(through.length)}`)) {
-          whole = false
-          break
-        }
-      if (!whole) {
-        matches.delete(link)
-        continue
-      }
-      // `current -> rel/2` beside `rel/**`: the files are outputs by their own
-      // names, so the link is one too. Followed, a hit wrote through it into
-      // another version's folder.
-      for (const set of [matches, dirs, emptyDirs])
-        for (const m of set ?? []) if (m.startsWith(through)) set!.delete(m)
-    }
-  }
   return matches
-}
-
-/** Where the link `abs` leads, spelled from its folder as `abs` spells it; undefined where nothing is. */
-export function linkTarget(abs: string): string | undefined {
-  const real = realOrNull(abs)
-  const dir = realOrNull(path.dirname(abs))
-  if (real === null || dir === null) return undefined
-  return path.resolve(path.dirname(abs), path.relative(dir, real))
 }
 
 /** The refusal of an output directory this user cannot list, by its path from `cwd`. */
@@ -5160,19 +4740,6 @@ function findSpecial(
       if (any(rel) && !nested(rel) && !excluded(rel)) into.add(abs)
     }
   }
-}
-
-/** `pattern`'s static directory passes through a symlink under `cwd`. */
-function headLinked(cwd: string, pattern: string): boolean {
-  const prefix = staticPrefix(pattern)
-  if (prefix === '.' || path.isAbsolute(prefix)) return false
-  let at = cwd
-  for (const part of prefix.split('/')) {
-    at = path.join(at, part)
-    const st = lstatOrAbsent(at)
-    if (st === undefined || !st.isDirectory()) return st?.isSymbolicLink() === true
-  }
-  return false
 }
 
 /**

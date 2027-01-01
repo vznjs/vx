@@ -4,7 +4,15 @@
 // built it, not from git or Bun.Glob. Both routes into `resolveFiles` are
 // driven, the run's populated partition and the per-project git spawn.
 
-import { lstatSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  statSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -73,12 +81,23 @@ interface Fixture {
    * untracked and neither ignored nor under a `node_modules` (an install).
    */
   entries: Map<string, boolean>
+  /** The tracked links that lead nowhere: each may lead to a folder once a task made it. */
+  nowhere: Set<string>
 }
 
 const roots: string[] = []
 afterAll(async () => {
   for (const r of roots) await rm(r, { recursive: true, force: true })
 })
+
+/** Not a loop (`a.ts` linked to itself): no task makes that one a folder. */
+function leadsNowhere(abs: string): boolean {
+  try {
+    return statSync(abs, { throwIfNoEntry: false }) === undefined
+  } catch {
+    return false
+  }
+}
 
 async function build(rand: () => number): Promise<Fixture> {
   const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rand() * xs.length)]!
@@ -97,6 +116,7 @@ async function build(rand: () => number): Promise<Fixture> {
   const nested = rand() < 0.5 ? path.join(pkg, 'sub') : undefined
   const entries = new Map<string, boolean>()
   const tracked: string[] = []
+  const links: string[] = []
   const add = (rel: string, link: string | undefined): void => {
     const abs = path.join(pkg, rel)
     if (lstatSync(abs, { throwIfNoEntry: false }) !== undefined) return
@@ -107,6 +127,7 @@ async function build(rand: () => number): Promise<Fixture> {
     const installed = segs(rel).includes('node_modules')
     const track = rand() < 0.5
     if (track) tracked.push(rel)
+    if (track && link !== undefined) links.push(rel)
     entries.set(rel, track || (!ignored && !installed))
   }
   add('package.json', undefined)
@@ -131,7 +152,8 @@ async function build(rand: () => number): Promise<Fixture> {
   // Literal: `*.ts` is a pathspec glob, and CI's git 2.55 force-added every
   // ignored `.ts` it matched (2.43 took the exact name alone).
   for (const rel of tracked) git(pkg, '--literal-pathspecs', 'add', '-f', '--', rel)
-  return { root, pkg, nested, entries }
+  const nowhere = new Set(links.filter((rel) => leadsNowhere(path.join(pkg, rel))))
+  return { root, pkg, nested, entries, nowhere }
 }
 
 /** Paths a glob could reach below a linked directory, one per glob shape in the menu. */
@@ -149,6 +171,13 @@ function oracle(
   for (const [rel, visible] of fx.entries) {
     if (!visible && !hidden.some((n) => tree(n)(rel))) continue
     if (fx.nested !== undefined && rel.startsWith('sub/')) continue
+    // Asked of what it may hold, as a link to a folder is.
+    if (fx.nowhere.has(rel)) {
+      const taken = [`${rel}/\0`, `${rel}/\0/\0`].every((f) => neg.some((p) => p(f)))
+      const named = pos.some((p) => p(rel) || LINKED_SAMPLES.some((f) => p(`${rel}/${f}`)))
+      if (named && !taken) out.push(rel)
+      continue
+    }
     if (neg.some((p) => p(rel))) continue
     // `linkdir` links to `src`: when that is a directory, an input once a
     // glob reaches below it (the task reads through it), not only when its

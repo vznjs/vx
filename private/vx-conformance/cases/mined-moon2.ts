@@ -1090,7 +1090,7 @@ export default [
     kind: 'correctness',
     title: 'A dependency’s deleted optional output is back before a rebuilding dependant reads it',
     why: 'lib wrote its optional type declarations, so they are part of its stored result. app changed and rebuilds, reading those declarations; lib did not change and replays. A replay that skips optional outputs, or a dependant that starts before the restore, reads a missing file and fails or builds wrong.',
-    from: ['dependency-outputs-there', 'missing-outputs'],
+    from: ['missing-outputs'],
     needs: ['optional-outputs'],
     workspace: {
       projects: {

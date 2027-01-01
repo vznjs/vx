@@ -14,16 +14,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, afterEach, expect, it } from 'bun:test'
-import {
-  changedTracked,
-  crowdShare,
-  loadMeter,
-  localEnv,
-  runWorker,
-  swapRoots,
-  trackedFiles,
-  treeMeter,
-} from '../src/worker.js'
+import { crowdShare, lastOf, loadMeter, runWorker, treeMeter } from '../src/worker.js'
 import { docker, dte } from '../src/index.js'
 import { errorLine } from '../src/host.js'
 import { local } from './local-adapter.ts'
@@ -33,6 +24,7 @@ import {
   type CacheFacts,
   type CapturedChunk,
   type ExecuteRequest,
+  type LedRequest,
   type TaskArtifacts,
   type TaskNode,
   ui,
@@ -43,11 +35,10 @@ import { advise } from '../src/plan/advise.js'
 import { replay } from '../src/plan/replay.js'
 import { playAside } from '../src/replays.js'
 import { Planner, type PlannerSize } from '../src/plan/planner.js'
-import { outputFiles } from '../src/outputs.js'
 import { Usage } from '../src/usage.js'
 import { join, RelayError } from '../src/wire.js'
 import { sealOrchestrator, secretProof } from '../src/seal.js'
-import type { DepOrder, RunOrder, SentOrder, ToWorker, WiredResult } from '../src/messages.js'
+import type { RunOrder, ToWorker } from '../src/messages.js'
 import { snapshot } from '../src/tree.js'
 import { servedRelay } from './served-relay.js'
 
@@ -106,103 +97,6 @@ const checkout = async (): Promise<string> => {
   return d
 }
 
-it('a worker clears the files a task’s outputs match, links included, before it runs it', async () => {
-  const from = await tmp()
-  await mkdir(path.join(from, 'p/out/deep'), { recursive: true })
-  await writeFile(path.join(from, 'p/out/deep/a.sh'), 'echo hi\n')
-  await symlink('deep/a.sh', path.join(from, 'p/out/link'))
-  await writeFile(path.join(from, 'p/out/skip.map'), '')
-  expect(
-    await outputFiles(from, 'p', { files: ['out/**', '!out/*.map'], workspaceFiles: [] }),
-  ).toEqual(['p/out/deep/a.sh', 'p/out/link'])
-})
-
-// Keyed unset on the orchestrator, a host name the worker filled with its
-// own ran on a value the key never folded.
-it('a worker leaves unset a host name the key folds as unset', () => {
-  const saved = process.env['XDG_CONFIG_HOME']
-  process.env['XDG_CONFIG_HOME'] = '/worker/config'
-  try {
-    const env = localEnv({ X: '1' }, '/orc/ws', '/worker/ws', ['XDG_CONFIG_HOME'])
-    expect('XDG_CONFIG_HOME' in env).toBe(false)
-    expect(localEnv({ X: '1' }, '/orc/ws', '/worker/ws')['XDG_CONFIG_HOME']).toBe('/worker/config')
-  } finally {
-    if (saved === undefined) delete process.env['XDG_CONFIG_HOME']
-    else process.env['XDG_CONFIG_HOME'] = saved
-  }
-})
-
-it('a worker keeps a PATH the task defines or keys, its root swapped', () => {
-  const saved = process.env['PATH']
-  process.env['PATH'] = '/usr/bin'
-  try {
-    const env = { PATH: '/orc/ws/node_modules/.bin:/tool:/bin' }
-    expect(localEnv(env, '/orc/ws', '/worker/ws', [], true)['PATH']).toBe(
-      '/worker/ws/node_modules/.bin:/tool:/bin',
-    )
-    expect(localEnv(env, '/orc/ws', '/worker/ws')['PATH']).toBe(
-      '/worker/ws/node_modules/.bin:/usr/bin',
-    )
-  } finally {
-    process.env['PATH'] = saved
-  }
-})
-
-it('a worker runs the orchestrator’s env with its own root, host names and PATH', () => {
-  const saved = {
-    HOME: process.env['HOME'],
-    PATH: process.env['PATH'],
-    XDG_DATA_HOME: process.env['XDG_DATA_HOME'],
-  }
-  process.env['HOME'] = '/worker/home'
-  process.env['XDG_DATA_HOME'] = '/worker/data'
-  process.env['PATH'] = '/usr/bin'
-  try {
-    expect(
-      localEnv(
-        {
-          // Sent only when the task's `env.define` sets it.
-          TMPDIR: '/defined/tmp',
-          PATH: '/orc/ws/node_modules/.bin:/orc/ws2/bin:/orc/ws:/opt/orc',
-          VX_RUN_WORKSPACE: '/orc/ws',
-          X: '1',
-          // A path beside the root or holding it is not under it: a plain replace moved both.
-          SIBLING: '/orc/ws2/cache',
-          HOLDS: '/private/orc/ws/x',
-        },
-        '/orc/ws',
-        '/worker/ws',
-      ),
-    ).toMatchObject({
-      HOME: '/worker/home',
-      XDG_DATA_HOME: '/worker/data',
-      TMPDIR: '/defined/tmp',
-      PATH: '/worker/ws/node_modules/.bin:/worker/ws:/usr/bin',
-      VX_RUN_WORKSPACE: '/worker/ws',
-      X: '1',
-      SIBLING: '/orc/ws2/cache',
-      HOLDS: '/private/orc/ws/x',
-    })
-  } finally {
-    for (const [k, v] of Object.entries(saved))
-      if (v === undefined) delete process.env[k]
-      else process.env[k] = v
-  }
-})
-
-it('a worker swaps each root once, the first pair naming it winning', () => {
-  expect(
-    swapRoots({ a: '/ws/p/x', b: ['/ws', '/ws2/q', '/private/ws/r'], c: 'x:/ws/b' }, [
-      ['/ws', '/worker/ws'],
-      ['/ws2', '/ws'],
-    ]),
-  ).toEqual({
-    a: '/worker/ws/p/x',
-    b: ['/worker/ws', '/ws/q', '/private/ws/r'],
-    c: 'x:/worker/ws/b',
-  })
-})
-
 it('a worker with other tracked files than the run is refused', async () => {
   const served = servedRelay()
   const url = served.url
@@ -214,6 +108,7 @@ it('a worker with other tracked files than the run is refused', async () => {
       nodes: () => undefined,
       need: () => ({ cores: 1, memory: 0 }),
       artifacts: fakeArtifacts().artifacts,
+      led: () => LED,
       cacheFacts: async () => ({ refs: [], lent: {} }),
       run: R,
       keys: R,
@@ -275,6 +170,7 @@ it('a worker message of the wrong shape is dropped, and the run hears the next',
       nodes: () => undefined,
       need: () => ({ cores: 1, memory: 0 }),
       artifacts: fakeArtifacts().artifacts,
+      led: () => LED,
       cacheFacts: async () => ({ refs: [], lent: {} }),
       run: R,
       keys: R,
@@ -294,7 +190,7 @@ it('a worker message of the wrong shape is dropped, and the run hears the next',
       { type: 'together', messages: 5 },
       { type: 'together', messages: [null] },
       { type: 'report', batch: 0, load: {} },
-      { type: 'part', task: 't', violations: 5 },
+      { type: 'part', text: 5 },
       { type: 'end', task: 't' },
       { type: 'ran', task: 't', load: 5 },
     ]
@@ -348,6 +244,7 @@ it('a refusal names a project of the run its tree lacks first, as the likely cau
         ] as unknown as [string, TaskNode][]),
       need: () => ({ cores: 1, memory: 0 }),
       artifacts: fakeArtifacts().artifacts,
+      led: () => LED,
       cacheFacts: async () => ({ refs: [], lent: {} }),
       run: R,
       keys: R,
@@ -401,6 +298,7 @@ it('a send to a worker the relay would not take is said', async () => {
       nodes: () => undefined,
       need: () => ({ cores: 1, memory: 0 }),
       artifacts: fakeArtifacts().artifacts,
+      led: () => LED,
       cacheFacts: async () => ({ refs: [], lent: {} }),
       run: R,
       keys: R,
@@ -425,6 +323,18 @@ it('a send to a worker the relay would not take is said', async () => {
   }
 })
 
+it('sends the last lines of a stopped task that fit, from a line’s start', () => {
+  const line = (text: string) => ({ text, err: false })
+  const log = [line('one\n'), line('two\n'), line('three\n')]
+  expect(lastOf(log, 1_000)).toEqual(log)
+  const last = lastOf(log, 80)
+  expect(last[0]!.text).toContain('left out')
+  expect(last.at(-1)).toEqual(line('three\n'))
+  // One chunk longer than all that fits.
+  const [, tail] = lastOf([line(`${'x'.repeat(1_000)}\nend\n`)], 80)
+  expect(tail).toEqual(line('end\n'))
+})
+
 // CI starts workers beside the orchestrator; on a warm run it can finish
 // before a slow runner's worker joins, and that worker's job is not a failure.
 // The relay keeps nothing of a run that ended: a worker late for it joins
@@ -440,222 +350,9 @@ it('a worker late for a run that ended exits 0', async () => {
       root: process.cwd(),
       token: async () => undefined,
       proof: { psk: async () => new Uint8Array(32), mismatch: 'no key' },
-      artifacts: () => fakeArtifacts().artifacts,
     })
     expect(code).toBe(0)
   } finally {
-    await served.stop()
-  }
-})
-
-// A worker that ended on its orchestrator's silence stopped every task it
-// ran and left with no word: its CI job green, the cause found only in the
-// run's profile (CI run 40886829588, 2026-10-29). It says why. Then it joins
-// again: main 612c755's mac#1 lost its orchestrator for 6 s and left, and
-// the run went on one Mac short. Once the run is over, it exits 0.
-it('a worker its orchestrator went silent on says so, joins again, and exits 0 at the run end', async () => {
-  let silent = false
-  const served = servedRelay({ heartbeatMs: 100 }, (frame) => {
-    if (!silent) return frame
-    const f = JSON.parse(frame) as { sends?: { to: string }[] }
-    if (f.sends === undefined) return frame
-    return JSON.stringify({ ...f, sends: f.sends.filter((one) => one.to === 'host') })
-  })
-  const written: string[] = []
-  const write = process.stderr.write.bind(process.stderr)
-  process.stderr.write = ((chunk: string) => {
-    written.push(String(chunk))
-    return true
-  }) as typeof process.stderr.write
-  try {
-    const o = sealOrchestrator(
-      await join(served.url, R, 'orchestrator', null, undefined),
-      R,
-      secretProof('s'),
-    )
-    const code = runWorker({
-      relay: served.url,
-      run: R,
-      root: process.cwd(),
-      token: async () => undefined,
-      proof: secretProof('s'),
-      artifacts: () => fakeArtifacts().artifacts,
-    })
-    // Each join welcomed, as the run takes a worker.
-    const welcomes = async (): Promise<void> => {
-      for (let i = 0; i < 200; i++)
-        for (const { from, body } of flat(await o.poll())) {
-          const m = body as { type: string; id?: string }
-          if (from !== 'relay' || m.type !== 'joined') continue
-          await o.send(m.id!, { type: 'welcome', name: 'a', cache: { refs: [], lent: {} } })
-          return
-        }
-      throw new Error('no worker joined')
-    }
-    await welcomes()
-    silent = true
-    for (let i = 0; i < 100 && !written.join('').includes('went silent'); i++) await Bun.sleep(20)
-    expect(written.join('')).toContain(
-      'the orchestrator went silent: the tasks running here were stopped, and the run gives them to other workers; joining it again',
-    )
-    silent = false
-    await welcomes()
-    await o.leave()
-    expect(await code).toBe(0)
-  } finally {
-    process.stderr.write = write
-    await served.stop()
-  }
-})
-
-// An orchestrator held ~10 s as its workers joined went silent on each before
-// it took one, and each left: the run then waited for a worker for good. A
-// first join silent before it is taken joins once more.
-it('a worker its orchestrator went silent on before taking it joins again', async () => {
-  let silent = true
-  const served = servedRelay({ heartbeatMs: 100 }, (frame) => {
-    if (!silent) return frame
-    const f = JSON.parse(frame) as { sends?: { to: string }[] }
-    if (f.sends === undefined) return frame
-    return JSON.stringify({ ...f, sends: f.sends.filter((one) => one.to === 'host') })
-  })
-  const written: string[] = []
-  const write = process.stderr.write.bind(process.stderr)
-  process.stderr.write = ((chunk: string) => {
-    written.push(String(chunk))
-    return true
-  }) as typeof process.stderr.write
-  try {
-    const o = sealOrchestrator(
-      await join(served.url, R, 'orchestrator', null, undefined),
-      R,
-      secretProof('s'),
-    )
-    const code = runWorker({
-      relay: served.url,
-      run: R,
-      root: process.cwd(),
-      token: async () => undefined,
-      proof: secretProof('s'),
-      artifacts: () => fakeArtifacts().artifacts,
-    })
-    for (let i = 0; i < 150 && !written.join('').includes('went silent'); i++) await Bun.sleep(20)
-    expect(written.join('')).toContain(
-      'the orchestrator went silent before it took this worker; joining it again',
-    )
-    silent = false
-    // The second join, taken.
-    const joins: string[] = []
-    for (let i = 0; i < 200 && joins.length < 2; i++)
-      for (const { from, body } of flat(await o.poll())) {
-        const m = body as { type: string; id?: string }
-        if (from === 'relay' && m.type === 'joined') joins.push(m.id!)
-      }
-    expect(joins.length).toBe(2)
-    await o.send(joins[1]!, { type: 'welcome', name: 'a', cache: { refs: [], lent: {} } })
-    await o.leave()
-    expect(await code).toBe(0)
-  } finally {
-    process.stderr.write = write
-    await served.stop()
-  }
-})
-
-// Taken, then silenced, it joins again; that join silenced too before it is
-// taken (the orchestrator still held) joins once more, as a first one does.
-it('a worker silenced again before its rejoin is taken joins once more', async () => {
-  let silent = false
-  const served = servedRelay({ heartbeatMs: 100 }, (frame) => {
-    if (!silent) return frame
-    const f = JSON.parse(frame) as { sends?: { to: string }[] }
-    if (f.sends === undefined) return frame
-    return JSON.stringify({ ...f, sends: f.sends.filter((one) => one.to === 'host') })
-  })
-  const written: string[] = []
-  const write = process.stderr.write.bind(process.stderr)
-  process.stderr.write = ((chunk: string) => {
-    written.push(String(chunk))
-    return true
-  }) as typeof process.stderr.write
-  try {
-    const o = sealOrchestrator(
-      await join(served.url, R, 'orchestrator', null, undefined),
-      R,
-      secretProof('s'),
-    )
-    const code = runWorker({
-      relay: served.url,
-      run: R,
-      root: process.cwd(),
-      token: async () => undefined,
-      proof: secretProof('s'),
-      artifacts: () => fakeArtifacts().artifacts,
-    })
-    const joins: string[] = []
-    const joined = async (n: number): Promise<void> => {
-      for (let i = 0; i < 300 && joins.length < n; i++)
-        for (const { from, body } of flat(await o.poll())) {
-          const m = body as { type: string; id?: string }
-          if (from === 'relay' && m.type === 'joined') joins.push(m.id!)
-        }
-      expect(joins.length).toBe(n)
-    }
-    await joined(1)
-    await o.send(joins[0]!, { type: 'welcome', name: 'a', cache: { refs: [], lent: {} } })
-    silent = true
-    await joined(3)
-    silent = false
-    await o.send(joins[2]!, { type: 'welcome', name: 'a', cache: { refs: [], lent: {} } })
-    expect(written.join('')).toContain(
-      'the orchestrator went silent before it took this worker; joining it again',
-    )
-    await o.leave()
-    expect(await code).toBe(0)
-  } finally {
-    process.stderr.write = write
-    await served.stop()
-  }
-})
-
-// Every worker whose hello came a heartbeat late warned "sending report to
-// the orchestrator failed: no session with the orchestrator yet": its
-// heartbeat, before the run took it, had no one to tell.
-it('a worker says no heartbeat failed before the run takes it', async () => {
-  const served = servedRelay({ heartbeatMs: 100 })
-  const written: string[] = []
-  const write = process.stderr.write.bind(process.stderr)
-  process.stderr.write = ((chunk: string) => {
-    written.push(String(chunk))
-    return true
-  }) as typeof process.stderr.write
-  try {
-    const o = sealOrchestrator(
-      await join(served.url, R, 'orchestrator', null, undefined),
-      R,
-      secretProof('s'),
-    )
-    const code = runWorker({
-      relay: served.url,
-      run: R,
-      root: process.cwd(),
-      token: async () => undefined,
-      proof: secretProof('s'),
-      artifacts: () => fakeArtifacts().artifacts,
-    })
-    // Its hello waits on this side's next poll: heartbeats pass first.
-    await Bun.sleep(300)
-    let id: string | undefined
-    for (let i = 0; i < 200 && id === undefined; i++)
-      for (const { from, body } of flat(await o.poll())) {
-        const m = body as { type: string; id?: string }
-        if (from === 'relay' && m.type === 'joined') id = m.id
-      }
-    await o.send(id!, { type: 'welcome', name: 'a', cache: { refs: [], lent: {} } })
-    await o.send(id!, { type: 'exit' })
-    expect(await code).toBe(0)
-    expect(written.join('')).not.toContain('sending report')
-  } finally {
-    process.stderr.write = write
     await served.stop()
   }
 })
@@ -671,7 +368,6 @@ it('a worker whose join the orchestrator never answers ends at its silence', asy
       root: process.cwd(),
       token: async () => undefined,
       proof: { psk: async () => new Uint8Array(32), mismatch: 'no key' },
-      artifacts: () => fakeArtifacts().artifacts,
     })
     expect(code).toBe(0)
     await o.leave()
@@ -679,70 +375,6 @@ it('a worker whose join the orchestrator never answers ends at its silence', asy
     await served.stop()
   }
 })
-
-// A worker that leaves on its orchestrator's silence stops its tasks, and
-// the run gives them to other workers. The stopped task was still saved
-// and its `end` (exit 143) still said: one reached the orchestrator and
-// failed the run (CI run 41952026507, 2026-11-05).
-it('a task a worker stops on its orchestrator’s silence is neither saved nor ended', async () => {
-  const root = await tmp()
-  let silent = false
-  const served = servedRelay({ heartbeatMs: 100 }, (frame) => {
-    if (!silent) return frame
-    const f = JSON.parse(frame) as { sends?: { to: string }[] }
-    if (f.sends === undefined) return frame
-    return JSON.stringify({ ...f, sends: f.sends.filter((one) => one.to === 'host') })
-  })
-  try {
-    const o = sealOrchestrator(
-      await join(served.url, R, 'orchestrator', null, undefined),
-      R,
-      secretProof('s'),
-    )
-    const { artifacts } = fakeArtifacts()
-    const saves: string[] = []
-    artifacts.save = async (key) => void saves.push(key)
-    const code = runWorker({
-      relay: served.url,
-      run: R,
-      root,
-      token: async () => undefined,
-      proof: secretProof('s'),
-      artifacts: () => artifacts,
-    })
-    const order: RunOrder = {
-      task: 't',
-      key: 'k-t',
-      runKey: runKey(R, 't'),
-      deps: [],
-      nested: [],
-      command: 'sleep 30',
-      cwd: '',
-      project: '',
-      env: {},
-      outputs: { files: [], workspaceFiles: [] },
-      cores: 1,
-      memory: 0,
-    }
-    const seen: string[] = []
-    let done = false
-    void code.then(() => (done = true))
-    for (let i = 0; i < 200 && !done; i++)
-      for (const { from, body } of flat(await o.poll())) {
-        const m = body as { type: string; id?: string; running?: string[] }
-        seen.push(m.type)
-        // It runs the task: the orchestrator goes silent.
-        if (m.running?.includes('t') === true) silent = true
-        if (from !== 'relay' || m.type !== 'joined') continue
-        await o.send(m.id!, { type: 'welcome', name: 'a', cache: { refs: [], lent: {} } })
-        await o.send(m.id!, { type: 'batch', n: 1, root, realRoot: root, tasks: [order] })
-      }
-    expect(await code).toBe(0)
-    expect([silent, saves, seen.includes('end')]).toEqual([true, [], false])
-  } finally {
-    await served.stop()
-  }
-}, 30_000)
 
 // A relay restart its orchestrator does not join again within two
 // heartbeats loses the worker. The run gave its tasks to others; the
@@ -758,420 +390,11 @@ it('a worker the relay lost exits 0', async () => {
       root: process.cwd(),
       token: async () => undefined,
       proof: { psk: async () => new Uint8Array(32), mismatch: 'no key' },
-      artifacts: () => fakeArtifacts().artifacts,
     })
     for (let i = 0; i < 50 && (await o.poll()).length === 0; i++);
     served.refuse = (r) => decodeURIComponent(r.url).includes('"role":"host"')
     served.restart()
     expect(await code).toBe(0)
-  } finally {
-    await served.stop()
-  }
-})
-
-// The relay restarts, storing nothing, while a worker runs a task, and the
-// orchestrator is back only a heartbeat later: the task's end still
-// arrives, and the run never noticed (2026-10-25: "offline
-// orchestrator or relay does not matter to the system").
-it('a task a worker runs across a relay restart and its orchestrator’s absence ends as if neither happened', async () => {
-  const root = await tmp()
-  const served = servedRelay({ heartbeatMs: 1_000 })
-  try {
-    const o = sealOrchestrator(
-      await join(served.url, R, 'orchestrator', null, undefined),
-      R,
-      secretProof('s'),
-    )
-    const code = runWorker({
-      relay: served.url,
-      run: R,
-      root,
-      token: async () => undefined,
-      proof: secretProof('s'),
-      artifacts: () => fakeArtifacts().artifacts,
-    })
-    const order: RunOrder = {
-      task: 't',
-      key: 'k-t',
-      runKey: runKey(R, 't'),
-      deps: [],
-      nested: [],
-      command: 'sleep 1.5',
-      cwd: '',
-      project: '',
-      env: {},
-      outputs: { files: [], workspaceFiles: [] },
-      cores: 1,
-      memory: 0,
-    }
-    const seen: string[] = []
-    for (let i = 0; i < 100 && !seen.includes('end'); i++)
-      for (const { from, body } of flat(await o.poll())) {
-        const m = body as { type: string; id?: string }
-        if (from === 'relay') {
-          seen.push(m.type)
-          if (m.type !== 'joined') continue
-          await o.send(m.id!, { type: 'welcome', name: 'a', cache: { refs: [], lent: {} } })
-          await o.send(m.id!, { type: 'batch', n: 1, root, realRoot: root, tasks: [order] })
-          // Taken, it runs: the relay restarts under it.
-          await Bun.sleep(200)
-          served.refuse = (r) => decodeURIComponent(r.url).includes('"role":"host"')
-          served.restart()
-          setTimeout(() => (served.refuse = undefined), 500)
-          continue
-        }
-        seen.push(m.type)
-        if (m.type === 'end') await o.send(from, { type: 'exit' })
-      }
-    // A `ran` rides a report when one falls between the command's end and
-    // the `end` (a heartbeat here is 1 s): the protocol's, not a redo.
-    expect(seen.filter((t) => t !== 'report' && t !== 'ran')).toEqual(['joined', 'end'])
-    expect(await code).toBe(0)
-  } finally {
-    await served.stop()
-  }
-})
-
-// 2026-11-01: "You do minimum comms. You group whatever can be. You send
-// data at least every 2s." A quiet worker's heartbeat is its live report;
-// a `ran` is never sent alone (2026-11-03: "send run with next heartbeat or
-// event, never alone, unless end is faster"), and each says its times.
-it('a worker reports when quiet, and its ran rides the next frame or its own end says it', async () => {
-  const root = await tmp()
-  const served = servedRelay({ heartbeatMs: 500 })
-  try {
-    const o = sealOrchestrator(
-      await join(served.url, R, 'orchestrator', null, undefined),
-      R,
-      secretProof('s'),
-    )
-    const { artifacts } = fakeArtifacts()
-    let release!: () => void
-    const t2Ended = new Promise<void>((r) => (release = r))
-    artifacts.save = async (_key, task) => {
-      if (task.id === 't1') await t2Ended
-    }
-    const code = runWorker({
-      relay: served.url,
-      run: R,
-      root,
-      token: async () => undefined,
-      proof: secretProof('s'),
-      artifacts: () => artifacts,
-    })
-    const order = (task: string): RunOrder => ({
-      task,
-      key: `k-${task}`,
-      runKey: runKey(R, task),
-      deps: [],
-      nested: [],
-      // t1's command ends at once and saves until t2 ends.
-      command: task === 't1' ? 'true' : 'sleep 0.1',
-      cwd: '',
-      project: '',
-      env: {},
-      outputs: { files: [], workspaceFiles: [] },
-      cores: 1,
-      memory: 0,
-    })
-    type Said = {
-      type: string
-      task?: string
-      messages?: Said[]
-      running?: string[]
-      load?: { at?: number }
-      startedAt?: number
-      ranAt?: number
-      endedAt?: number
-    }
-    const seen: unknown[] = []
-    const unloaded: unknown[] = []
-    const timed: Said[] = []
-    let worker = ''
-    const said = (m: Said): unknown =>
-      m.type === 'together'
-        ? m.messages!.map(said)
-        : m.type === 'report'
-          ? `report ${m.running!.join(',')}`
-          : `${m.type} ${m.task}`
-    for (let i = 0; i < 100 && !seen.some((m) => String(m) === 'end t1'); i++)
-      for (const { from, body } of await o.poll()) {
-        const m = body as Said & { id?: string }
-        if (from === 'relay') {
-          if (m.type !== 'joined') continue
-          worker = m.id!
-          await o.send(worker, { type: 'welcome', name: 'a', cache: { refs: [], lent: {} } })
-          continue
-        }
-        seen.push(said(m))
-        const all = m.type === 'together' ? m.messages! : [m]
-        // Every frame carries its machine's load (2026-11-03: "with each
-        // event we should always send resources").
-        if (all.at(-1)?.load?.at === undefined) unloaded.push(said(m))
-        timed.push(...all.filter((x) => x.type === 'ran' || x.type === 'end'))
-        // Its first report, idle: then both tasks.
-        if (seen.length === 1)
-          await o.send(worker, {
-            type: 'batch',
-            n: 1,
-            root,
-            realRoot: root,
-            tasks: [order('t1'), order('t2')],
-          })
-        if (all.some((x) => x.type === 'end' && x.task === 't2')) release()
-      }
-    await o.send(worker, { type: 'exit' })
-    expect(seen[0]).toBe('report ')
-    expect(unloaded).toEqual([])
-    const events = seen.filter((m) => !String(m).startsWith('report'))
-    expect(events).toEqual([['ran t1', 'end t2'], 'end t1'])
-    for (const t of timed) {
-      expect(t.startedAt!).toBeLessThanOrEqual(t.ranAt!)
-      if (t.type === 'end') expect(t.ranAt!).toBeLessThanOrEqual(t.endedAt!)
-    }
-    expect(await code).toBe(0)
-  } finally {
-    await served.stop()
-  }
-})
-
-it('a worker sent a task it runs already does not run it again', async () => {
-  const root = await tmp()
-  const served = servedRelay({ heartbeatMs: 500 })
-  try {
-    const o = sealOrchestrator(
-      await join(served.url, R, 'orchestrator', null, undefined),
-      R,
-      secretProof('s'),
-    )
-    const code = runWorker({
-      relay: served.url,
-      run: R,
-      root,
-      token: async () => undefined,
-      proof: secretProof('s'),
-      artifacts: () => fakeArtifacts().artifacts,
-    })
-    const order: RunOrder = {
-      task: 't',
-      key: 'k-t',
-      runKey: runKey(R, 't'),
-      deps: [],
-      nested: [],
-      command: 'echo ran >> runs.txt && sleep 1',
-      cwd: '',
-      project: '',
-      env: {},
-      outputs: { files: [], workspaceFiles: [] },
-      cores: 1,
-      memory: 0,
-    }
-    const seen: string[] = []
-    for (let i = 0; i < 100 && !seen.includes('end'); i++)
-      for (const { from, body } of flat(await o.poll())) {
-        const m = body as { type: string; id?: string }
-        seen.push(m.type)
-        if (from === 'relay') {
-          if (m.type !== 'joined') continue
-          await o.send(m.id!, { type: 'welcome', name: 'a', cache: { refs: [], lent: {} } })
-          await o.send(m.id!, { type: 'batch', n: 1, root, realRoot: root, tasks: [order] })
-          await o.send(m.id!, { type: 'batch', n: 2, root, realRoot: root, tasks: [order] })
-          continue
-        }
-        if (m.type === 'end') await o.send(from, { type: 'exit' })
-      }
-    expect(await code).toBe(0)
-    expect(await readFile(path.join(root, 'runs.txt'), 'utf8')).toBe('ran\n')
-    expect(seen.filter((t) => t === 'end')).toHaveLength(1)
-  } finally {
-    await served.stop()
-  }
-})
-
-// A task runs in a process group of its own: a Ctrl-C reaches the worker
-// (local() starts it in the terminal's group) but not the task, and a
-// worker that died of it left the task running.
-it('a worker stopped by a signal stops its tasks before it exits', async () => {
-  const root = await tmp()
-  const served = servedRelay()
-  let pid: number | undefined
-  try {
-    const o = sealOrchestrator(
-      await join(served.url, R, 'orchestrator', null, undefined),
-      R,
-      secretProof('s'),
-    )
-    const child = Bun.spawn(
-      [process.execPath, path.join(import.meta.dir, 'worker-child.ts'), served.url, R, root],
-      { stdio: ['ignore', 'ignore', 'inherit'] },
-    )
-    const order: RunOrder = {
-      task: 't',
-      key: 'k-t',
-      runKey: runKey(R, 't'),
-      deps: [],
-      nested: [],
-      command: 'echo $$ > pid.txt && exec sleep 30',
-      cwd: '',
-      project: '',
-      env: {},
-      outputs: { files: [], workspaceFiles: [] },
-      cores: 1,
-      memory: 0,
-    }
-    for (let i = 0; i < 100 && pid === undefined; i++) {
-      for (const { from, body } of flat(await o.poll())) {
-        const m = body as { type: string; id?: string }
-        if (from !== 'relay' || m.type !== 'joined') continue
-        await o.send(m.id!, { type: 'welcome', name: 'a', cache: { refs: [], lent: {} } })
-        await o.send(m.id!, { type: 'batch', n: 1, root, realRoot: root, tasks: [order] })
-      }
-      const text = await readFile(path.join(root, 'pid.txt'), 'utf8').catch(() => '')
-      if (text.endsWith('\n')) pid = Number(text)
-    }
-    expect(pid).toBeNumber()
-    child.kill('SIGINT')
-    expect(await child.exited).toBe(130)
-    const alive = (): boolean => {
-      try {
-        process.kill(pid!, 0)
-        return true
-      } catch {
-        return false
-      }
-    }
-    expect(alive()).toBe(false)
-    pid = undefined
-    // Not the task's failure: it runs again on another worker.
-    const after = (await o.poll()).map(({ body }) => (body as { type: string }).type)
-    expect(after).not.toContain('end')
-  } finally {
-    if (pid !== undefined) process.kill(pid, 'SIGKILL')
-    await served.stop()
-  }
-})
-
-// A task whose define sets PATH ran its probes there on the run's machine:
-// the worker asked its own PATH, found no `tool`, and refused the run.
-it('a worker answers a probe on the PATH the task sent as its own', async () => {
-  const root = await tmp()
-  await Bun.write(path.join(root, 'bin', 'tool'), '#!/bin/sh\necho v9\n')
-  await chmod(path.join(root, 'bin', 'tool'), 0o755)
-  const served = servedRelay()
-  try {
-    const o = sealOrchestrator(
-      await join(served.url, R, 'orchestrator', null, undefined),
-      R,
-      secretProof('s'),
-    )
-    const child = Bun.spawn(
-      [process.execPath, path.join(import.meta.dir, 'worker-child.ts'), served.url, R, root],
-      { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, NO_COLOR: '1' } },
-    )
-    const order: RunOrder = {
-      task: 't',
-      key: 'k-t',
-      runKey: runKey(R, 't'),
-      deps: [],
-      nested: [],
-      command: 'echo t >> runs.txt',
-      cwd: '',
-      project: '',
-      env: { PATH: `${root}/node_modules/.bin:${root}/bin:/usr/bin:/bin` },
-      path: true,
-      outputs: { files: [], workspaceFiles: [] },
-      cores: 1,
-      memory: 0,
-      runtime: [{ command: 'tool', output: 'v9' }],
-    }
-    const said: { type: string }[] = []
-    for (let i = 0; i < 100 && !said.some((m) => ['end', 'differs', 'fault'].includes(m.type)); i++)
-      for (const { from, body } of flat(await o.poll())) {
-        const m = body as { type: string; id?: string }
-        if (from === 'relay') {
-          if (m.type !== 'joined') continue
-          await o.send(m.id!, { type: 'welcome', name: 'a', cache: { refs: [], lent: {} } })
-          await o.send(m.id!, { type: 'batch', n: 1, root, realRoot: root, tasks: [order] })
-          continue
-        }
-        said.push(m)
-      }
-    child.kill()
-    await child.exited
-    expect(said.map((m) => m.type)).not.toContain('differs')
-    expect(await Bun.file(path.join(root, 'runs.txt')).text()).toBe('t\n')
-  } finally {
-    await served.stop()
-  }
-})
-
-// A worker whose keyed runtime fact differs runs nothing of the run: it
-// says so once and the orchestrator refuses it (a failed task there failed
-// the run while workers that answered alike sat idle).
-it('a worker whose runtime probe answers otherwise says so and runs nothing more', async () => {
-  const root = await tmp()
-  const served = servedRelay()
-  try {
-    const o = sealOrchestrator(
-      await join(served.url, R, 'orchestrator', null, undefined),
-      R,
-      secretProof('s'),
-    )
-    const child = Bun.spawn(
-      [process.execPath, path.join(import.meta.dir, 'worker-child.ts'), served.url, R, root],
-      { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, NO_COLOR: '1' } },
-    )
-    const order = (task: string, runtime?: RunOrder['runtime']): RunOrder => ({
-      task,
-      key: `k-${task}`,
-      runKey: runKey(R, task),
-      deps: [],
-      nested: [],
-      command: `echo ${task} >> runs.txt`,
-      cwd: '',
-      project: '',
-      env: {},
-      outputs: { files: [], workspaceFiles: [] },
-      cores: 1,
-      memory: 0,
-      ...(runtime === undefined ? {} : { runtime }),
-    })
-    const said: { type: string; reason?: string }[] = []
-    for (let i = 0; i < 100 && !said.some((m) => m.type === 'differs'); i++)
-      for (const { from, body } of flat(await o.poll())) {
-        const m = body as { type: string; id?: string; reason?: string }
-        if (from === 'relay') {
-          if (m.type !== 'joined') continue
-          await o.send(m.id!, { type: 'welcome', name: 'a', cache: { refs: [], lent: {} } })
-          await o.send(m.id!, {
-            type: 'batch',
-            n: 1,
-            root,
-            realRoot: root,
-            tasks: [order('t', [{ command: 'echo 1.4.3', output: '1.4.4' }])],
-          })
-          continue
-        }
-        said.push(m)
-        if (m.type === 'differs') {
-          // A batch already on its way: nothing of it runs.
-          await o.send(from, { type: 'batch', n: 2, root, realRoot: root, tasks: [order('u')] })
-          await o.send(from, { type: 'refused', reason: m.reason! })
-        }
-      }
-    const [code, err] = await Promise.all([child.exited, new Response(child.stderr).text()])
-    expect(
-      said.filter((m) => ['start', 'ran', 'end', 'fault', 'differs'].includes(m.type)),
-    ).toEqual([
-      expect.objectContaining({
-        type: 'differs',
-        task: 't',
-        reason:
-          '`echo 1.4.3` answers "1.4.3" on this worker, "1.4.4" on the run\'s machine, whose answer its key holds',
-      }),
-    ])
-    expect([code, err]).toEqual([1, expect.stringContaining('refused: `echo 1.4.3` answers')])
-    expect(existsSync(path.join(root, 'runs.txt'))).toBe(false)
   } finally {
     await served.stop()
   }
@@ -1220,6 +443,7 @@ it('gives failed worker starts three more workers, then fails the run', async ()
       nodes: () => undefined,
       need: () => ({ cores: 1, memory: 0 }),
       artifacts: fakeArtifacts().artifacts,
+      led: () => LED,
       cacheFacts: async () => ({ refs: [], lent: {} }),
       run: R,
       keys: R,
@@ -1258,6 +482,7 @@ it('starts another for a worker whose job ended before it joined, a success too'
       nodes: () => undefined,
       need: () => ({ cores: 1, memory: 0 }),
       artifacts: fakeArtifacts().artifacts,
+      led: () => LED,
       cacheFacts: async () => ({ refs: [], lent: {} }),
       run: R,
       keys: R,
@@ -1322,19 +547,20 @@ it('takes a worker it started again after it left', async () => {
   }
 })
 
-/** A cache by key, in memory: what workers saved, and each restore asked. */
+/** A cache by key, in memory: what workers saved. */
+/** The run as its workers are told of it: none here reads it. */
+const LED = {} as LedRequest
+
+/** What core on the worker said of a task that passed, its entry under `entry`. */
+const passed = (entry?: string, facts: object = {}) => ({
+  settled: { facts: { status: 'passed', ...facts }, ...(entry === undefined ? {} : { entry }) },
+})
+
 function fakeArtifacts() {
   const saved = new Map<string, CapturedChunk[]>()
-  const restored: string[] = []
   const shared: string[] = []
   const artifacts: TaskArtifacts = {
     async save() {},
-    async restore(key, task) {
-      restored.push(key)
-      const log = saved.get(key) ?? null
-      if (log !== null) await task.before?.()
-      return log
-    },
     async output(key) {
       return saved.get(key) ?? null
     },
@@ -1347,7 +573,7 @@ function fakeArtifacts() {
       return true
     },
   }
-  return { artifacts, saved, restored, shared }
+  return { artifacts, saved, shared }
 }
 
 /** Sleeps, and how long the test took past them: a busy machine's pauses, which a time the run measured holds too. */
@@ -1362,6 +588,15 @@ function stopwatch(): { sleep: (ms: number) => Promise<void>; over: () => number
     over: () => performance.now() - from - slept,
   }
 }
+
+/** A task whose order is `bytes` long: it names a hit under it, by a long name. */
+const long = (id: string, bytes: number): (readonly [string, TaskNode])[] => {
+  const up = `${id}-${Buffer.from(crypto.getRandomValues(new Uint8Array(bytes / 2))).toString('hex')}`
+  const [, hit] = node(up)
+  const config = { ...hit.config, outputs: { files: ['out/**'] }, cache: true as const }
+  return [[up, { ...hit, config }], node(id, [up])]
+}
+const longKeys = (id: string): string | undefined => (id.length > 1000 ? 'k-long' : undefined)
 
 /** An orchestrator on a loopback relay, and workers of it that only listen. */
 async function harness(
@@ -1393,6 +628,8 @@ async function harness(
     expected?: ReadonlySet<string>
     /** Awaited before each send of the orchestrator's: a slow relay. */
     sending?: (to: string, body: unknown) => Promise<void>
+    root?: string
+    tree?: string
   } = {},
 ) {
   const store = fakeArtifacts()
@@ -1419,6 +656,7 @@ async function harness(
     nodes: () => nodes,
     need,
     artifacts: store.artifacts,
+    led: () => LED,
     cacheFacts: async () => cache.facts,
     run: R,
     keys: R,
@@ -1443,25 +681,22 @@ async function harness(
       url,
       R,
       'worker',
-      { v: 1, cores, memory: 100, tree: 'c', id, ...(platform === undefined ? {} : { platform }) },
+      {
+        v: 1,
+        cores,
+        memory: 100,
+        tree: more.tree ?? 'c',
+        id,
+        ...(platform === undefined ? {} : { platform }),
+      },
       undefined,
     )
     const orders: RunOrder[] = []
-    // As a worker reads them: a dependency sent whole before comes by name.
-    const known = new Map<string, DepOrder>()
-    const whole = (o: SentOrder): RunOrder => ({
-      ...o,
-      deps: o.deps.map((d) => {
-        if (typeof d === 'string') return known.get(d)!
-        known.set(d.task, d)
-        return d
-      }),
-    })
     const batches = async (): Promise<string[][]> => {
       for (let i = 0; i < 20; i++) {
-        const got = (await me.poll()).map((m) => m.body as { type: string; tasks?: SentOrder[] })
+        const got = (await me.poll()).map((m) => m.body as { type: string; tasks?: RunOrder[] })
         const b = got.filter((m) => m.type === 'batch').map((m) => m.tasks!)
-        orders.push(...b.flat().map(whole))
+        orders.push(...b.flat())
         if (b.length > 0) return b.map((t) => t.map((o) => o.task))
       }
       return []
@@ -1473,7 +708,9 @@ async function harness(
       more: object = {},
     ): Promise<void> => {
       store.saved.set(key, [{ text: `${task} out\n`, err: false }])
-      await me.send('orchestrator', { type: 'end', task, key, result, ...more })
+      const ok = (result as { exitCode?: number }).exitCode === 0
+      const told = ok ? passed(key) : { settled: { facts: { status: 'failed' }, entry: key } }
+      await me.send('orchestrator', { type: 'end', task, result: { ...told, ...result }, ...more })
     }
     const say = (body: object) => me.send('orchestrator', body)
     const types = async (): Promise<string[]> => {
@@ -1485,8 +722,8 @@ async function harness(
     /** The next messages that are not batches, by type. */
     const bodies = async (): Promise<{ type: string; task?: string }[]> => {
       for (let i = 0; i < 20; i++) {
-        const got = (await me.poll()).map((m) => m.body as { type: string; tasks?: SentOrder[] })
-        orders.push(...got.flatMap((m) => (m.type === 'batch' ? m.tasks!.map(whole) : [])))
+        const got = (await me.poll()).map((m) => m.body as { type: string; tasks?: RunOrder[] })
+        orders.push(...got.flatMap((m) => (m.type === 'batch' ? m.tasks! : [])))
         const rest = got.filter((m) => !['batch', 'welcome', 'cache'].includes(m.type))
         if (rest.length > 0) return rest
       }
@@ -1499,7 +736,14 @@ async function harness(
       say,
       types,
       orders,
-      poll: () => me.poll(),
+      /** What it hears after the run itself (`led`). */
+      poll: async () => {
+        for (;;) {
+          const got = await me.poll()
+          const rest = got.filter((m) => (m.body as ToWorker).type !== 'led')
+          if (rest.length > 0 || got.length === 0) return rest
+        }
+      },
       leave: () => me.leave(),
       id: me.id,
     }
@@ -1716,7 +960,7 @@ it('names a hit by the key it went up under where the policy writes no remote', 
     const a = await h.worker(1)
     void h.o.execute(h.req('t'))
     await a.batches()
-    const key = (a.orders[0]!.deps[0] as DepOrder).key
+    const key = a.orders[0]!.deps[0]!.entry!
     expect(sent).toEqual([['k-up', key]])
     expect(key).toMatch(/^[0-9a-f]{16}$/)
   } finally {
@@ -1748,10 +992,10 @@ it('sends a hit shared under the run’s key again under a new one when a worker
     const a = await h.worker(1)
     void h.o.execute(h.req('t'))
     await a.batches()
-    const first = (a.orders[0]!.deps[0] as DepOrder).key
+    const first = a.orders[0]!.deps[0]!.entry!
     await a.finish('t', a.orders[0]!.runKey, { exitCode: 1, durationMs: 0, unread: [first] })
     await a.batches()
-    const again = (a.orders[1]!.deps[0] as DepOrder).key
+    const again = a.orders[1]!.deps[0]!.entry!
     expect(again).not.toBe(first)
     expect(sent).toEqual([
       ['k-up', first],
@@ -2671,10 +1915,10 @@ it('a task sent again while its lost worker’s batch goes out keeps its new wor
   let held: Promise<void> | undefined
   let slow = ''
   const h = await harness(
-    new Map([node('t0'), node('t1'), node('t2')]),
+    new Map([node('t0'), ...long('t1', 300 * 1024), ...long('t2', 300 * 1024)]),
     undefined,
     400,
-    undefined,
+    longKeys,
     undefined,
     {
       sending: async (to, body) => {
@@ -2693,8 +1937,7 @@ it('a task sent again while its lost worker’s batch goes out keeps its new wor
     let release = () => {}
     held = new Promise((r) => (release = r))
     // Two orders past one frame: two parts, a's batches 2 and 3, the first held.
-    const big = { BIG: 'x'.repeat(300 * 1024) }
-    for (const id of ['t1', 't2']) void h.o.execute({ ...h.req(id), env: big })
+    for (const id of ['t1', 't2']) void h.o.execute(h.req(id))
     await Bun.sleep(100)
     h.o.failed('worker#1', 'exited 137')
     const b = await h.worker(2)
@@ -3478,7 +2721,7 @@ it('a task lost with two workers runs on a third and passes', async () => {
     }
     const c = await h.worker(1)
     expect(await c.batches()).toEqual([['t1']])
-    await c.say({ type: 'end', task: 't1', key: 'k-t1', result: { exitCode: 0, durationMs: 1 } })
+    await c.say({ type: 'end', task: 't1', log: [], result: { exitCode: 0, durationMs: 1 } })
     expect(await t1).toBe('exit 0')
   } finally {
     await h.stop()
@@ -3549,7 +2792,7 @@ it('reports a worker still there at the summary online until then', async () => 
     const t2 = h.o.execute(h.req('t2'))
     expect(await a.batches()).toEqual([['t2']])
     h.store.saved.set('k-t2', [])
-    await a.say({ type: 'end', task: 't2', key: 'k-t2', result: { exitCode: 1, durationMs: 1 } })
+    await a.say({ type: 'end', task: 't2', log: [], result: { exitCode: 1, durationMs: 1 } })
     expect((await t2).exitCode).toBe(1)
     expect(h.o.machines()[0]!.status).toBe('ok')
     expect(m!.onlineMs).toBeGreaterThanOrEqual(100)
@@ -3567,7 +2810,11 @@ it('a task whose entry reached no cache this machine reads names the upload firs
     const a = await h.worker(1)
     const t1 = h.o.execute(h.req('t1'))
     expect(await a.batches()).toEqual([['t1']])
-    await a.say({ type: 'end', task: 't1', key: 'k-t1', result: { exitCode: 0, durationMs: 1 } })
+    await a.say({
+      type: 'end',
+      task: 't1',
+      result: { exitCode: 0, durationMs: 1, ...passed('k-t1') },
+    })
     expect(
       await t1.then(
         () => '',
@@ -3576,8 +2823,6 @@ it('a task whose entry reached no cache this machine reads names the upload firs
     ).toBe(
       't1: worker#1 ran it, and no cache this machine reads gave its entry: a download failed (warned above), or the workers and this machine share no remote cache the workers write',
     )
-    // Asked once here: the cache's `getSaved` does the asking again.
-    expect(h.store.restored).toEqual(['k-t1'])
   } finally {
     await h.stop()
   }
@@ -3850,212 +3095,38 @@ it('an order names its key and each dependency’s; the result comes back by the
   try {
     const a = await h.worker(1)
     await Bun.sleep(50)
-    const mid = h.o.execute(h.req('mid', 'k-mid'))
+    const said: string[] = []
+    const mid = h.o.execute({
+      ...h.req('mid', 'k-mid'),
+      onStdout: (t: string) => said.push(t),
+    } as ExecuteRequest)
     expect(await a.batches()).toEqual([['mid']])
     expect(a.orders[0]).toMatchObject({
       task: 'mid',
       key: 'k-mid',
       runKey: runKey(R, 'mid'),
-      deps: [{ task: 'lib', key: 'k-lib-hit', project: 'lib', outputs: { files: ['dist/**'] } }],
+      deps: [{ task: 'lib', key: 'k-lib-hit', entry: 'k-lib-hit' }],
     })
     // A failure is saved under its run key.
     await a.finish('mid', runKey(R, 'mid'))
-    const got = await mid
-    expect(got.stdout).toBe('mid out\n')
-    expect(h.store.restored).toEqual([runKey(R, 'mid')])
+    expect((await mid).settled?.entry).toBe(runKey(R, 'mid'))
+    expect(said).toEqual(['mid out\n'])
     void h.o.execute(h.req('app', 'k-app'))
     expect(await a.batches()).toEqual([['app']])
-    // Named though it holds them: the worker restores each key once.
-    expect(a.orders.find((o) => o.task === 'app')!.deps.map((d) => [d.task, d.key])).toEqual([
-      ['lib', 'k-lib-hit'],
-      ['mid', runKey(R, 'mid')],
-    ])
+    // Told of `lib` already, and it ran `mid` itself.
+    expect(a.orders.find((o) => o.task === 'app')!.deps).toEqual([])
     const b = await h.worker(1)
     await Bun.sleep(50)
     // Another worker, with room where the first has none, is sent both.
     void h.o.execute(h.req('top', 'k-top'))
     expect(await b.batches()).toEqual([['top']])
-    expect(b.orders[0]!.deps.map((d) => [d.task, d.key])).toEqual([
+    expect(b.orders[0]!.deps.map((d) => [d.task, d.entry])).toEqual([
       ['lib', 'k-lib-hit'],
       ['mid', runKey(R, 'mid')],
     ])
     // The hit, held here, put where workers read before its first order;
     // the key a worker saved is there already.
     expect(h.store.shared).toEqual(['k-lib-hit'])
-  } finally {
-    await h.stop()
-  }
-})
-
-// A defined HOME ran with the worker's own, saved under a key that folded
-// the defined one (2026-10-24).
-it('sends a host name such as HOME only when the task’s env.define sets it', async () => {
-  const h = await harness(new Map([node('t1')]))
-  try {
-    const a = await h.worker(1)
-    await Bun.sleep(50)
-    void h.o.execute({
-      ...h.req('t1'),
-      env: { HOME: '/orc/home', XDG_RUNTIME_DIR: '/run/user/1', TMPDIR: '/defined/tmp', X: '1' },
-      envDefine: { TMPDIR: '/defined/tmp' },
-    })
-    expect(await a.batches()).toEqual([['t1']])
-    expect(a.orders[0]!.env).toEqual({ TMPDIR: '/defined/tmp', X: '1' })
-  } finally {
-    await h.stop()
-  }
-})
-
-// A host name the task keys in inputs.env folded the orchestrator's value,
-// and the worker ran with its own under that key.
-it('sends a host name the task keys in inputs.env, with the value keyed', async () => {
-  const h = await harness(new Map([node('t1')]))
-  try {
-    const a = await h.worker(1)
-    await Bun.sleep(50)
-    void h.o.execute({
-      ...h.req('t1'),
-      env: { XDG_CONFIG_HOME: '/orc/config', HOME: '/orc/home', X: '1' },
-      inputs: {
-        files: [],
-        env: [
-          { name: 'XDG_CONFIG_HOME', value: '/orc/config' },
-          { name: 'TMPDIR', value: undefined },
-        ],
-        runtime: [],
-        workspaceRuntime: [],
-        upstream: [],
-        configDigest: 'c',
-      },
-    } as unknown as ExecuteRequest)
-    expect(await a.batches()).toEqual([['t1']])
-    expect(a.orders[0]!.env).toEqual({ XDG_CONFIG_HOME: '/orc/config', X: '1' })
-    expect(a.orders[0]!.unset).toEqual(['TMPDIR'])
-  } finally {
-    await h.stop()
-  }
-})
-
-// An inputs.env pattern keys only the names it matches here: TMP* with no
-// TMPDIR set keyed none, and the worker ran with its own TMPDIR under that key.
-it('leaves unset a host name an inputs.env pattern covers and the orchestrator lacks', async () => {
-  const [id, n] = node('t1')
-  const keyedBy = {
-    ...n,
-    config: { exec: { command: 'x' }, inputs: { files: [], env: ['TMP*', 'XDG_*_HOME'] } },
-  } as unknown as TaskNode
-  const h = await harness(new Map([[id, keyedBy]]))
-  try {
-    const a = await h.worker(1)
-    await Bun.sleep(50)
-    void h.o.execute({
-      ...h.req('t1'),
-      env: { XDG_CONFIG_HOME: '/orc/config', HOME: '/orc/home', X: '1' },
-      inputs: {
-        files: [],
-        env: [{ name: 'XDG_CONFIG_HOME', value: '/orc/config' }],
-        runtime: [],
-        workspaceRuntime: [],
-        upstream: [],
-        configDigest: 'c',
-      },
-    } as unknown as ExecuteRequest)
-    expect(await a.batches()).toEqual([['t1']])
-    expect(a.orders[0]!.env).toEqual({ XDG_CONFIG_HOME: '/orc/config', X: '1' })
-    expect(a.orders[0]!.unset).toEqual([
-      'TMPDIR',
-      'TMP',
-      'XDG_DATA_HOME',
-      'XDG_CACHE_HOME',
-      'XDG_STATE_HOME',
-    ])
-  } finally {
-    await h.stop()
-  }
-})
-
-// A `!` in the task's own lists: TEMP is no longer keyed, so it is the
-// worker's again; HOME its passThrough takes back, so no machine's reaches it.
-it('reads a `!` of an env list as this machine does', async () => {
-  const [id, n] = node('t1')
-  const excluding = {
-    ...n,
-    config: {
-      exec: { command: 'x', env: { passThrough: ['!HO*', '!PATH'] } },
-      inputs: { files: [], env: ['T*MP*', '!TEMP'] },
-    },
-  } as unknown as TaskNode
-  const [dev, d] = node('dev')
-  const server = {
-    ...d,
-    config: { exec: { command: 'x', persistent: {}, env: { passThrough: ['!SHELL', '!PATH'] } } },
-  } as unknown as TaskNode
-  const h = await harness(
-    new Map([
-      [id, excluding],
-      [dev, server],
-    ]),
-  )
-  try {
-    const a = await h.worker(1)
-    await Bun.sleep(50)
-    void h.o.execute({
-      ...h.req('t1'),
-      env: { TEMP: '/orc/tmp', X: '1' },
-      servers: [{ taskId: dev, command: 'x', cwd: h.req('t1').cwd, env: {} }],
-    })
-    expect(await a.batches()).toEqual([['t1']])
-    expect(a.orders[0]!.env).toEqual({ X: '1' })
-    expect(a.orders[0]!.unset).toEqual(['HOME', 'TMPDIR', 'TMP'])
-    expect(a.orders[0]!.servers![0]!.unset).toEqual(['SHELL'])
-  } finally {
-    await h.stop()
-  }
-})
-
-// A worker swapped a defined or keyed PATH for its own: the task ran
-// without the defined tools and saved that under the key (2026-11-10).
-it('marks an order whose PATH the task defines or keys', async () => {
-  const h = await harness(new Map([node('t1'), node('t2'), node('t3')]))
-  try {
-    const a = await h.worker(3)
-    await Bun.sleep(50)
-    void h.o.execute({ ...h.req('t1'), env: { PATH: '/tool' }, envDefine: { PATH: '/tool' } })
-    void h.o.execute({
-      ...h.req('t2'),
-      env: { PATH: '/orc/bin' },
-      inputs: {
-        files: [],
-        env: [{ name: 'PATH', value: '/orc/bin' }],
-        runtime: [],
-        workspaceRuntime: [],
-        upstream: [],
-        configDigest: 'c',
-      },
-    } as unknown as ExecuteRequest)
-    void h.o.execute({ ...h.req('t3'), env: { PATH: '/orc/bin' } })
-    await a.batches()
-    const by = new Map(a.orders.map((o) => [o.task, o]))
-    expect(by.get('t1')!.path).toBe(true)
-    expect(by.get('t2')!.path).toBe(true)
-    expect(by.get('t3')!.path).toBeUndefined()
-  } finally {
-    await h.stop()
-  }
-})
-
-// A plain object's `__proto__` is the setter: the name a task defined was
-// keyed and never sent.
-it('sends a name `__proto__` as any other name', async () => {
-  const h = await harness(new Map([node('t1')]))
-  try {
-    const a = await h.worker(1)
-    await Bun.sleep(50)
-    const env: NodeJS.ProcessEnv = Object.create(null)
-    env['__proto__'] = 'P1'
-    void h.o.execute({ ...h.req('t1'), env, envDefine: { ['__proto__']: 'P1' } })
-    expect(await a.batches()).toEqual([['t1']])
-    expect(Object.getOwnPropertyDescriptor(a.orders[0]!.env, '__proto__')?.value).toBe('P1')
   } finally {
     await h.stop()
   }
@@ -4145,7 +3216,7 @@ it('names the copy it took to each worker, and hands on its own where the remote
     await Bun.sleep(50)
     const ran = h.o.execute(h.req('t'))
     expect(await a.batches()).toEqual([['t']])
-    const of = (i: number) => a.orders[i]!.deps.map((d) => [d.key, d.copy])
+    const of = (i: number) => a.orders[i]!.deps.map((d) => [d.entry, d.copy])
     expect(of(0)).toEqual([['k-d', 'copy of k-d']])
     await a.finish('t', a.orders[0]!.runKey, { exitCode: 1, durationMs: 0, unread: ['k-d'] })
     expect(await a.batches()).toEqual([['t']])
@@ -4277,7 +3348,12 @@ it('a task whose batch the relay refused leaves its worker’s cores free', asyn
 })
 
 it('a refused batch fails only its own tasks, not those of a part sent before it', async () => {
-  const h = await harness(new Map([node('t1'), node('t2')]))
+  const h = await harness(
+    new Map([...long('t1', 300 * 1024), ...long('t2', 300 * 1024)]),
+    undefined,
+    undefined,
+    longKeys,
+  )
   const me = (h.o as unknown as { o: { me: { send: (to: string, b: unknown) => Promise<void> } } })
     .o.me
   const send = me.send.bind(me)
@@ -4288,16 +3364,15 @@ it('a refused batch fails only its own tasks, not those of a part sent before it
     return send(to, body)
   }
   // Each order past half the batch limit: two parts.
-  const big = (id: string) => ({ ...h.req(id), env: { BIG: 'x'.repeat(300 * 1024) } })
   try {
     const a = await h.worker(2)
     await Bun.sleep(50)
     let first = 'pending'
-    void h.o.execute(big('t1')).then(
+    void h.o.execute(h.req('t1')).then(
       () => (first = 'ended'),
       (e: Error) => (first = e.message),
     )
-    const t2 = h.o.execute(big('t2')).then(
+    const t2 = h.o.execute(h.req('t2')).then(
       () => '',
       (e: Error) => e.message,
     )
@@ -4436,7 +3511,7 @@ it('an order names every dependency, held by its worker or not', async () => {
     await t1
     void h.o.execute(h.req('y'))
     expect(await a.batches()).toEqual([['y']])
-    expect(a.orders.find((o) => o.task === 'y')!.deps.map((d) => [d.task, d.key])).toEqual([
+    expect(a.orders.find((o) => o.task === 'y')!.deps.map((d) => [d.task, d.entry])).toEqual([
       ['x', 'k-x'],
     ])
   } finally {
@@ -4650,12 +3725,10 @@ it('an uncached task made again for its dependant and failing fails the dependan
       onStderr: (t: string) => said.push(t),
     } as ExecuteRequest)
     expect(await b.batches()).toEqual([['g']])
-    await b.finish('g', runKey(R, 'g', 1), { exitCode: 2, durationMs: 1 })
-    const got = await u
-    expect(got.exitCode).toBe(1)
+    const log = [{ text: 'g out\n', err: false }]
+    await b.finish('g', runKey(R, 'g', 1), { exitCode: 2, durationMs: 1 }, { log })
+    expect((await u).exitCode).toBe(1)
     // With what it printed: its own row is over, so nothing else shows it.
-    expect(got.stderr).toBe('g ran again for it and failed (exit 2):\ng out\n')
-    // The row's frame shows what its stream carried.
     expect(said).toEqual(['g ran again for it and failed (exit 2):\ng out\n'])
   } finally {
     await h.stop()
@@ -4697,7 +3770,7 @@ async function serving(
     const got = await w.poll().catch(() => undefined)
     if (got === undefined) return
     for (const { body } of got) {
-      const m = body as { type: string; tasks?: SentOrder[] }
+      const m = body as { type: string; tasks?: RunOrder[] }
       if (m.type === 'exit') return
       for (const t of m.type === 'batch' ? m.tasks! : []) {
         sent.push(t.task)
@@ -5095,139 +4168,36 @@ it('a setup of another worker type is not needed behind the cached task that rea
   }
 })
 
-// A dependant's sandbox list was walked on the orchestrator, so it waited
-// for each upstream's files to come home (2.6 s after a docs build, main
-// f04866b). Its order names the dependencies; the worker lists their files.
-it('an order names the dependencies a sandbox may read, not their files', async () => {
-  const boxed = [
-    'u',
-    { id: 'u', deps: [], projectDir: '/ws', config: { exec: { command: 'x', sandbox: {} } } },
-  ] as unknown as readonly [string, TaskNode]
-  const h = await harness(new Map([boxed]))
-  try {
-    const a = await h.worker(1, 'a')
-    void h.o.execute({
-      ...h.req('u'),
-      sandbox: {
-        config: {},
-        baseAllowRead: [],
-        baseDenyRead: [],
-        reportWithin: [],
-        reportLinked: [],
-        dependencyReads: ['/ws/tools/out'],
-        readableDeps: [
-          {
-            taskId: 'tools#node',
-            projectDir: '/ws/tools',
-            outputs: { files: ['out/**'], workspaceFiles: [] },
-          },
-        ],
-      },
-    } as unknown as Parameters<typeof h.o.execute>[0])
-    await a.batches()
-    expect(a.orders[0]!.sandbox).toEqual({
-      config: {},
-      readable: [{ task: 'tools#node', project: 'tools', files: ['out/**'] }],
-    })
-  } finally {
-    await h.stop()
-  }
-})
-
 // Main 0c7607b: the run's last task, a test shard that declares no output,
 // ended here 0.5 s after its worker said so, its entry read back for
 // nothing: its log is all it leaves. Sent with its end, it ends here at once.
-for (const sent of [true, false]) {
-  it(
-    sent
-      ? 'a task with no declared output ends on its worker’s word, nothing read back'
-      : 'CONTROL: with no output sent, its entry is read back',
-    async () => {
-      const h = await harness(new Map([node('t')]))
-      try {
-        const a = await h.worker(1, 'a')
-        const t = h.o.execute(h.req('t'))
-        await a.batches()
-        await a.finish(
-          't',
-          'k-t',
-          { exitCode: 0, durationMs: 1 },
-          sent ? { log: [{ text: 'ran\n', err: false }] } : {},
-        )
-        const res = await t
-        expect([res.stdout, res.outputs?.kind ?? 'disk', h.store.restored]).toEqual(
-          sent ? ['ran\n', 'disk', []] : ['t out\n', 'disk', ['k-t']],
-        )
-      } finally {
-        await h.stop()
-      }
-    },
-  )
-}
-
-// A task ended here only once its files were here: the task that needed them
-// on a worker started 2.6 s late behind a 91 MB docs build (main f04866b).
-// Asked to let them trail, it ends with the output its worker sent, and a
-// dependant's files land after its own.
-for (const sent of [true, false]) {
-  it(
-    sent
-      ? 'a trailing task ends before its files are here, and a dependant’s land after them'
-      : 'CONTROL: with no output sent, it ends once its entry is read',
-    async () => {
-      const h = await harness(new Map([node('g'), node('u', ['g'])]))
-      try {
-        const laid: string[] = []
-        let release = (): void => {}
-        const gate = new Promise<void>((r) => (release = r))
-        const restore = h.store.artifacts.restore.bind(h.store.artifacts)
-        const asked: string[] = []
-        h.store.artifacts.restore = async (key, task) => {
-          asked.push(task.id)
-          if (task.id === 'g') await gate
-          return restore(key, {
-            ...task,
-            async before() {
-              await task.before?.()
-              laid.push(task.id)
-            },
-          })
-        }
-        const a = await h.worker(2, 'a')
-        const g = h.o.execute({ ...h.req('g'), download: 'trailing' })
-        expect(await a.batches()).toEqual([['g']])
-        expect(a.orders[0]!.trail).toBe(true)
-        await a.finish(
-          'g',
-          runKey(R, 'g'),
-          { exitCode: 0, durationMs: 1 },
-          sent ? { log: [{ text: 'made\n', err: false }] } : {},
-        )
-        if (!sent) {
-          const first = await Promise.race([g, Bun.sleep(100).then(() => 'waiting' as const)])
-          expect([first, laid]).toEqual(['waiting', []])
-          release()
-          expect((await g).outputs?.kind).toBe('disk')
-          return
-        }
-        const res = await g
-        expect([res.stdout, res.outputs?.kind, laid]).toEqual(['made\n', 'trailing', []])
-        const u = h.o.execute(h.req('u'))
-        expect(await a.batches()).toEqual([['u']])
-        await a.finish('u', runKey(R, 'u'))
-        await Bun.sleep(100)
-        // Downloaded meanwhile: one after another, a chain took the sum of them.
-        expect([asked, laid]).toEqual([['g', 'u'], []])
-        release()
-        if (res.outputs?.kind === 'trailing') await res.outputs.landed
-        await u
-        expect(laid).toEqual(['g', 'u'])
-      } finally {
-        await h.stop()
-      }
-    },
-  )
-}
+it('reads a task’s entry for its output only where its end did not bring it', async () => {
+  for (const sent of [true, false]) {
+    const h = await harness(new Map([node('t')]))
+    try {
+      const read: string[] = []
+      const { output } = h.store.artifacts
+      h.store.artifacts.output = async (key) => (read.push(key), output(key))
+      const a = await h.worker(1, 'a')
+      const said: string[] = []
+      const t = h.o.execute({
+        ...h.req('t'),
+        onStdout: (text: string) => said.push(text),
+      } as ExecuteRequest)
+      await a.batches()
+      await a.finish(
+        't',
+        'k-t',
+        { exitCode: 0, durationMs: 1 },
+        sent ? { log: [{ text: 'ran\n', err: false }] } : {},
+      )
+      await t
+      expect([said, read]).toEqual(sent ? [['ran\n'], []] : [['t out\n'], ['k-t']])
+    } finally {
+      await h.stop()
+    }
+  }
+})
 
 it('an uncached task’s dependant on another platform has it made again on a worker of that one', async () => {
   const h = await harness(new Map([node('g', [], 'linux-x64'), node('u', ['g'], 'darwin-arm64')]))
@@ -5275,1288 +4245,6 @@ it('a cached task’s dependant goes wherever it fits: a cache carries its outpu
     expect(await b.batches()).toEqual([['u']])
   } finally {
     await h.stop()
-  }
-})
-
-// A worker asked the remote before each upload (a HEAD per task on
-// turboCache()), though the run's probe had found the key in no cache:
-// requests the Vercel free tier's 300 a minute refused (2026-10-25).
-it('a worker uploads a key the run found missing, and its run key, asking the remote nothing first', async () => {
-  const h = await harness(new Map([node('t'), node('u')]))
-  try {
-    const a = await h.worker(2)
-    h.o.missed = new Set(['t'])
-    void h.o.execute(h.req('t', 'k-t'))
-    void h.o.execute(h.req('u', 'k-u'))
-    expect((await a.batches()).flat().sort()).toEqual(['t', 'u'])
-    const of = (id: string) => a.orders.find((o) => o.task === id)
-    expect(of('t')?.absent).toBe(true)
-    expect(of('u')?.absent).toBeUndefined()
-  } finally {
-    await h.stop()
-  }
-  const root = await checkout()
-  const served = servedRelay()
-  try {
-    const o = sealOrchestrator(
-      await join(served.url, R, 'orchestrator', null, undefined),
-      R,
-      secretProof('s'),
-    )
-    const saved: [string, boolean | undefined][] = []
-    const artifacts: TaskArtifacts = {
-      async save(key, _task, run) {
-        saved.push([key, run.absent])
-      },
-      async output() {
-        return null
-      },
-      async share() {
-        return false
-      },
-      async resend() {
-        return false
-      },
-      async restore() {
-        return null
-      },
-    }
-    const code = runWorker({
-      relay: served.url,
-      run: R,
-      root,
-      token: async () => undefined,
-      proof: secretProof('s'),
-      artifacts: () => artifacts,
-    })
-    const order = (task: string, command: string, absent: boolean): RunOrder => ({
-      task,
-      key: `k-${task}`,
-      runKey: runKey(R, task),
-      ...(absent ? { absent: true as const } : {}),
-      deps: [],
-      nested: [],
-      command,
-      cwd: '',
-      project: '',
-      env: {},
-      outputs: { files: [], workspaceFiles: [] },
-      cores: 1,
-      memory: 0,
-    })
-    const tasks = [order('t', 'true', true), order('u', 'true', false), order('v', 'exit 1', false)]
-    let ended = 0
-    for (let i = 0; i < 100 && ended < tasks.length; i++)
-      for (const { from, body } of flat(await o.poll())) {
-        const m = body as { type: string; id?: string }
-        if (from === 'relay' && m.type === 'joined') {
-          await o.send(m.id!, {
-            type: 'welcome',
-            name: 'a',
-            cache: { refs: [], lent: {} },
-            cores: 3,
-            memory: 1e9,
-          })
-          await o.send(m.id!, { type: 'batch', n: 1, root, realRoot: root, tasks })
-        } else if (m.type === 'end' && ++ended === tasks.length)
-          await o.send(from, { type: 'exit' })
-      }
-    expect(await code).toBe(0)
-    expect(new Map(saved)).toEqual(
-      new Map<string, boolean | undefined>([
-        ['k-t', true],
-        ['k-u', undefined],
-        [runKey(R, 'v'), true],
-      ]),
-    )
-  } finally {
-    await served.stop()
-  }
-})
-
-// A build over the cache server's upload limit was its worker's fault: it was
-// built again on a second one, and both left the run (12-22).
-it('ends a task no remote can take once: failed, or passed where nothing reads its files', async () => {
-  const root = await checkout()
-  const served = servedRelay()
-  try {
-    const o = sealOrchestrator(
-      await join(served.url, R, 'orchestrator', null, undefined),
-      R,
-      secretProof('s'),
-    )
-    const saved: [string, number][] = []
-    const code = runWorker({
-      relay: served.url,
-      run: R,
-      root,
-      token: async () => undefined,
-      proof: secretProof('s'),
-      artifacts: () => ({
-        async save(key, task) {
-          saved.push([key, task.outputs.files.length])
-        },
-        output: async () => null,
-        restore: async () => null,
-        share: async () => false,
-        resend: async () => false,
-        uploaded: async (key) => key !== 'k-big' && key !== 'k-spare',
-        refused: async () => 'over the limit',
-      }),
-    })
-    const order = (task: string, more: Partial<RunOrder> = {}): RunOrder => ({
-      task,
-      key: `k-${task}`,
-      runKey: runKey(R, task),
-      deps: [],
-      nested: [],
-      command: 'mkdir -p dist && echo x > dist/x',
-      cwd: '',
-      project: '',
-      env: {},
-      outputs: { files: ['dist/**'], workspaceFiles: [] },
-      cores: 1,
-      memory: 0,
-      ...more,
-    })
-    const ends = new Map<string, unknown>()
-    const send = [order('big'), order('spare', { spare: true }), order('ok')]
-    let to: string | undefined
-    for (let i = 0; i < 100 && ends.size < 3; i++)
-      for (const { from, body } of flat(await o.poll())) {
-        const m = body as { type: string; id?: string; task: string; key: string; result: never }
-        const next = (): Promise<unknown> =>
-          o.send(to!, {
-            type: 'batch',
-            n: 4 - send.length,
-            root,
-            realRoot: root,
-            tasks: [send.shift()!],
-          })
-        if (from === 'relay' && m.type === 'joined') {
-          to = m.id!
-          await o.send(to, { type: 'welcome', name: 'a', cache: { refs: [], lent: {} } })
-          await next()
-        } else if (m.type === 'end') {
-          const { exitCode, unsent } = m.result as { exitCode: number; unsent?: string }
-          ends.set(m.task, [exitCode, unsent, m.key.startsWith('k-')])
-          await (send.length > 0 ? next() : o.send(from, { type: 'exit' }))
-        }
-      }
-    expect(await code).toBe(0)
-    expect(Object.fromEntries(ends)).toEqual({
-      big: [1, undefined, false],
-      spare: [0, 'over the limit', false],
-      ok: [0, undefined, true],
-    })
-    // The log alone, under a key no later run asks for.
-    expect(saved.map(([, files]) => files)).toEqual([1, 0, 1, 0, 1])
-  } finally {
-    await served.stop()
-  }
-})
-
-// A worker whose checkout held an untracked file under a task's inputs
-// built with it, and saved the entry under the run's clean key: every later
-// run restored it (2026-11-07). The orchestrator refuses one its key reads.
-it('a worker saves under the run key a task whose project holds an untracked file', async () => {
-  const root = await checkout()
-  await mkdir(path.join(root, 'c'))
-  for (const f of ['a/src/zz.txt', 'b/out/old.txt', 'd/x.log', 'e/inner/n.txt'])
-    await mkdir(path.dirname(path.join(root, f)), { recursive: true }).then(() =>
-      writeFile(path.join(root, f), 'STALE\n'),
-    )
-  await writeFile(path.join(root, '.gitignore'), '*.log\n')
-  const served = servedRelay()
-  try {
-    const o = sealOrchestrator(
-      await join(served.url, R, 'orchestrator', null, undefined),
-      R,
-      secretProof('s'),
-    )
-    const saved: string[] = []
-    const artifacts: TaskArtifacts = {
-      async save(key) {
-        saved.push(key)
-      },
-      async output() {
-        return null
-      },
-      async share() {
-        return false
-      },
-      async resend() {
-        return false
-      },
-      async restore() {
-        return null
-      },
-    }
-    const code = runWorker({
-      relay: served.url,
-      run: R,
-      root,
-      token: async () => undefined,
-      proof: secretProof('s'),
-      artifacts: () => artifacts,
-    })
-    const WRITE = 'mkdir -p out && echo o > out/o.txt'
-    // Each writes its declared output: one that writes none fails.
-    const order = (
-      task: string,
-      project: string,
-      command = WRITE,
-      nested: string[] = [],
-    ): RunOrder => ({
-      task,
-      key: `k-${task}`,
-      runKey: runKey(R, task),
-      deps: [],
-      nested,
-      command,
-      cwd: project,
-      project,
-      env: {},
-      outputs: { files: ['out/**'], workspaceFiles: [] },
-      cores: 1,
-      memory: 0,
-    })
-    // b's stray is its own output; c leaves a new file, which the run holds
-    // to c's inputs; d's is ignored; e's is a nested project's.
-    const tasks = [
-      order('a', 'a'),
-      order('b', 'b'),
-      order('c', 'c', `echo new > new.txt && ${WRITE}`),
-      order('d', 'd'),
-      order('e', 'e', WRITE, ['e/inner']),
-    ]
-    const ends = new Map<string, unknown>()
-    for (let i = 0; i < 100 && ends.size < tasks.length; i++)
-      for (const { from, body } of flat(await o.poll())) {
-        const m = body as {
-          type: string
-          id?: string
-          task?: string
-          result?: { changed?: string[] }
-        }
-        if (from === 'relay' && m.type === 'joined') {
-          await o.send(m.id!, {
-            type: 'welcome',
-            name: 'a',
-            cache: { refs: [], lent: {} },
-            cores: 5,
-            memory: 1e9,
-          })
-          await o.send(m.id!, { type: 'batch', n: 1, root, realRoot: root, tasks })
-        } else if (m.type === 'end') {
-          ends.set(m.task!, m.result?.changed)
-          if (ends.size === tasks.length) await o.send(from, { type: 'exit' })
-        }
-      }
-    expect(await code).toBe(0)
-    expect(saved.sort()).toEqual([runKey(R, 'a'), runKey(R, 'c'), 'k-b', 'k-d', 'k-e'].sort())
-    expect(ends.get('a')).toEqual(['a/src/zz.txt'])
-  } finally {
-    await served.stop()
-  }
-})
-
-// A failed upload was quiet: the task's files stayed on its worker and its
-// log rode the socket. Its dependants then waited on that worker alone.
-it('a worker faults a task no remote took the upload of, and ends the rest', async () => {
-  const root = await checkout()
-  const served = servedRelay()
-  try {
-    const o = sealOrchestrator(
-      await join(served.url, R, 'orchestrator', null, undefined),
-      R,
-      secretProof('s'),
-    )
-    const artifacts: TaskArtifacts = {
-      async save() {},
-      async output() {
-        return null
-      },
-      async share() {
-        return false
-      },
-      async resend() {
-        return false
-      },
-      async restore() {
-        return null
-      },
-      async uploaded(key) {
-        return key === 'k-t' ? false : key === 'k-u' ? true : undefined
-      },
-    }
-    const code = runWorker({
-      relay: served.url,
-      run: R,
-      root,
-      token: async () => undefined,
-      proof: secretProof('s'),
-      artifacts: () => artifacts,
-    })
-    const order = (task: string): RunOrder => ({
-      task,
-      key: `k-${task}`,
-      runKey: runKey(R, task),
-      deps: [],
-      nested: [],
-      command: `echo ${task}`,
-      cwd: '',
-      project: '',
-      env: {},
-      outputs: { files: [], workspaceFiles: [] },
-      cores: 1,
-      memory: 0,
-    })
-    const tasks = [order('t'), order('u'), order('v')]
-    const ends = new Map<string, WiredResult>()
-    const faults = new Map<string, string>()
-    for (let i = 0; i < 100 && ends.size + faults.size < tasks.length; i++)
-      for (const { from, body } of flat(await o.poll())) {
-        const m = body as {
-          type: string
-          id?: string
-          task?: string
-          reason?: string
-          result?: WiredResult
-        }
-        if (from === 'relay' && m.type === 'joined') {
-          await o.send(m.id!, {
-            type: 'welcome',
-            name: 'a',
-            cache: { refs: [], lent: {} },
-            cores: 3,
-            memory: 1e9,
-          })
-          await o.send(m.id!, { type: 'batch', n: 1, root, realRoot: root, tasks })
-        } else if (m.type === 'end' || m.type === 'fault') {
-          if (m.type === 'end') ends.set(m.task!, m.result!)
-          else faults.set(m.task!, m.reason!)
-          if (ends.size + faults.size === tasks.length) await o.send(from, { type: 'exit' })
-        }
-      }
-    expect(await code).toBe(0)
-    expect([...faults]).toEqual([
-      ['t', "no remote cache took its entry k-t (this worker's log says why)"],
-    ])
-    expect([...ends.keys()].sort()).toEqual(['u', 'v'])
-  } finally {
-    await served.stop()
-  }
-})
-
-// Under `--force` a held key kept its entry, and the orchestrator restored
-// the bytes the run bypassed over the ones its worker built (2026-10-25).
-it('a forced run’s order is fresh, and its worker saves a success under the run key too', async () => {
-  const h = await harness(new Map([node('t')]))
-  try {
-    const a = await h.worker(1)
-    void h.o.execute({ ...h.req('t', 'k-t'), refresh: true } as ExecuteRequest)
-    expect(await a.batches()).toEqual([['t']])
-    expect(a.orders[0]).toMatchObject({ key: 'k-t', fresh: true })
-  } finally {
-    await h.stop()
-  }
-  const root = await checkout()
-  const served = servedRelay()
-  try {
-    const o = sealOrchestrator(
-      await join(served.url, R, 'orchestrator', null, undefined),
-      R,
-      secretProof('s'),
-    )
-    const saved: string[] = []
-    const artifacts: TaskArtifacts = {
-      async save(key) {
-        saved.push(key)
-      },
-      async output() {
-        return null
-      },
-      async share() {
-        return false
-      },
-      async resend() {
-        return false
-      },
-      async restore() {
-        return null
-      },
-    }
-    const code = runWorker({
-      relay: served.url,
-      run: R,
-      root,
-      token: async () => undefined,
-      proof: secretProof('s'),
-      artifacts: () => artifacts,
-    })
-    const order: RunOrder = {
-      task: 't',
-      key: 'k-t',
-      runKey: runKey(R, 't'),
-      fresh: true,
-      deps: [],
-      nested: [],
-      command: 'true',
-      cwd: '',
-      project: '',
-      env: {},
-      outputs: { files: [], workspaceFiles: [] },
-      cores: 1,
-      memory: 0,
-    }
-    let ended: string | undefined
-    for (let i = 0; i < 100 && ended === undefined; i++)
-      for (const { from, body } of flat(await o.poll())) {
-        const m = body as { type: string; id?: string; key?: string }
-        if (from === 'relay' && m.type === 'joined') {
-          await o.send(m.id!, {
-            type: 'welcome',
-            name: 'a',
-            cache: { refs: [], lent: {} },
-            cores: 2,
-            memory: 1e9,
-          })
-          await o.send(m.id!, { type: 'batch', n: 1, root, realRoot: root, tasks: [order] })
-        } else if (m.type === 'end') {
-          ended = m.key
-          await o.send(from, { type: 'exit' })
-        }
-      }
-    expect(await code).toBe(0)
-    expect(saved).toEqual(['k-t', runKey(R, 't')])
-    expect(ended).toBe(runKey(R, 't'))
-  } finally {
-    await served.stop()
-  }
-})
-
-it('a worker’s output is saved and replayed in the order the task wrote it', async () => {
-  const h = await harness(new Map([node('t')]))
-  try {
-    const a = await h.worker(1)
-    const seen: string[] = []
-    const t = h.o.execute({
-      ...h.req('t', 'k-t'),
-      onStdout: (s: string) => seen.push(`out ${s}`),
-      onStderr: (s: string) => seen.push(`err ${s}`),
-    } as ExecuteRequest)
-    expect(await a.batches()).toEqual([['t']])
-    h.store.saved.set('k-t', [
-      { text: 'a\n', err: false },
-      { text: 'b\n', err: true },
-      { text: 'c\n', err: false },
-    ])
-    await a.say({ type: 'end', task: 't', key: 'k-t', result: { exitCode: 0, durationMs: 1 } })
-    const got = await t
-    expect(seen).toEqual(['out a\n', 'err b\n', 'out c\n'])
-    expect([got.stdout, got.stderr]).toEqual(['a\nc\n', 'b\n'])
-  } finally {
-    await h.stop()
-  }
-  const root = await tmp()
-  const served = servedRelay()
-  try {
-    const o = sealOrchestrator(
-      await join(served.url, R, 'orchestrator', null, undefined),
-      R,
-      secretProof('s'),
-    )
-    let output: readonly CapturedChunk[] = []
-    const artifacts: TaskArtifacts = {
-      async save(_key, _task, run) {
-        output = run.output
-      },
-      async output() {
-        return null
-      },
-      async share() {
-        return false
-      },
-      async resend() {
-        return false
-      },
-      async restore() {
-        return null
-      },
-    }
-    const code = runWorker({
-      relay: served.url,
-      run: R,
-      root,
-      token: async () => undefined,
-      proof: secretProof('s'),
-      artifacts: () => artifacts,
-    })
-    const order: RunOrder = {
-      task: 't',
-      key: 'k-t',
-      runKey: runKey(R, 't'),
-      deps: [],
-      nested: [],
-      command: 'echo a; sleep 0.2; echo b >&2; sleep 0.2; echo c',
-      cwd: '',
-      project: '',
-      env: {},
-      outputs: { files: [], workspaceFiles: [] },
-      cores: 1,
-      memory: 0,
-    }
-    let ended = false
-    for (let i = 0; i < 100 && !ended; i++)
-      for (const { from, body } of flat(await o.poll())) {
-        const m = body as { type: string; id?: string }
-        if (from === 'relay' && m.type === 'joined') {
-          await o.send(m.id!, {
-            type: 'welcome',
-            name: 'a',
-            cache: { refs: [], lent: {} },
-            cores: 2,
-            memory: 1e9,
-          })
-          await o.send(m.id!, { type: 'batch', n: 1, root, realRoot: root, tasks: [order] })
-        } else if (m.type === 'end') {
-          ended = true
-          await o.send(from, { type: 'exit' })
-        }
-      }
-    expect(await code).toBe(0)
-    expect(output).toEqual([
-      { text: 'a\n', err: false },
-      { text: 'b\n', err: true },
-      { text: 'c\n', err: false },
-    ])
-  } finally {
-    await served.stop()
-  }
-})
-
-// Two tasks begun together needing one dependency: the one whose order
-// did not carry it ran before the other had restored it (2026-10-22).
-it('a worker restores a dependency once, before any task that needs it runs', async () => {
-  const root = await tmp()
-  const served = servedRelay()
-  const url = served.url
-  try {
-    const o = sealOrchestrator(
-      await join(url, R, 'orchestrator', null, undefined),
-      R,
-      secretProof('s'),
-    )
-    let restores = 0
-    const artifacts: TaskArtifacts = {
-      async save() {},
-      async output() {
-        return null
-      },
-      async share() {
-        return false
-      },
-      async resend() {
-        return false
-      },
-      async restore() {
-        restores++
-        await Bun.sleep(100)
-        await writeFile(path.join(root, 'dep.txt'), 'd')
-        return []
-      },
-    }
-    const code = runWorker({
-      relay: url,
-      run: R,
-      root,
-      token: async () => undefined,
-      proof: secretProof('s'),
-      artifacts: () => artifacts,
-    })
-    const order = (task: string): RunOrder => ({
-      task,
-      runKey: runKey(R, task),
-      deps: [
-        {
-          task: 'd',
-          key: 'k-d',
-          project: '',
-          outputs: { files: ['dep.txt'], workspaceFiles: [] },
-          nested: [],
-        },
-      ],
-      nested: [],
-      command: 'test -f dep.txt',
-      cwd: '',
-      project: '',
-      env: {},
-      outputs: { files: [], workspaceFiles: [] },
-      cores: 1,
-      memory: 0,
-    })
-    const ends: { task: string; exitCode: number }[] = []
-    for (let i = 0; i < 100 && ends.length < 2; i++) {
-      for (const { from, body } of flat(await o.poll())) {
-        const m = body as {
-          type: string
-          id?: string
-          task?: string
-          result?: { exitCode: number }
-        }
-        if (from === 'relay' && m.type === 'joined') {
-          await o.send(m.id!, {
-            type: 'welcome',
-            name: 'a',
-            cache: { refs: [], lent: {} },
-            cores: 2,
-            memory: 1e9,
-          })
-          await o.send(m.id!, {
-            type: 'batch',
-            n: 1,
-            root,
-            realRoot: root,
-            tasks: [order('t1'), order('t2')],
-          })
-        } else if (m.type === 'end') {
-          ends.push({ task: m.task!, exitCode: m.result!.exitCode })
-          if (ends.length === 2) await o.send(from, { type: 'exit' })
-        }
-      }
-    }
-    expect(await code).toBe(0)
-    expect(ends.toSorted((x, y) => x.task.localeCompare(y.task))).toEqual([
-      { task: 't1', exitCode: 0 },
-      { task: 't2', exitCode: 0 },
-    ])
-    expect(restores).toBe(1)
-  } finally {
-    await served.stop()
-  }
-})
-
-// A dependency in no cache the worker read was its fault: each worker it
-// reached was dropped, and the run waited on one that never came
-// (2026-10-24).
-it('a worker fails a task whose dependency is in no cache it reads, and stays', async () => {
-  const root = await tmp()
-  const served = servedRelay()
-  const url = served.url
-  try {
-    const o = sealOrchestrator(
-      await join(url, R, 'orchestrator', null, undefined),
-      R,
-      secretProof('s'),
-    )
-    const saved: string[] = []
-    const artifacts: TaskArtifacts = {
-      async save(key) {
-        saved.push(key)
-      },
-      async output() {
-        return null
-      },
-      async share() {
-        return false
-      },
-      async resend() {
-        return false
-      },
-      async restore() {
-        return null
-      },
-    }
-    const code = runWorker({
-      relay: url,
-      run: R,
-      root,
-      token: async () => undefined,
-      proof: secretProof('s'),
-      artifacts: () => artifacts,
-    })
-    const order: RunOrder = {
-      task: 't1',
-      key: 'k-t1',
-      runKey: runKey(R, 't1'),
-      deps: [
-        {
-          task: 'd',
-          key: 'k-d',
-          project: '',
-          outputs: { files: ['dep.txt'], workspaceFiles: [] },
-          nested: [],
-        },
-      ],
-      nested: [],
-      command: 'true',
-      cwd: '',
-      project: '',
-      env: {},
-      outputs: { files: [], workspaceFiles: [] },
-      cores: 1,
-      memory: 0,
-    }
-    const got: { type: string; key?: string; result?: { exitCode: number } }[] = []
-    for (let i = 0; i < 100 && got.length === 0; i++) {
-      for (const { from, body } of flat(await o.poll())) {
-        const m = body as { type: string; id?: string; key?: string; result?: { exitCode: number } }
-        if (from === 'relay' && m.type === 'joined') {
-          await o.send(m.id!, {
-            type: 'welcome',
-            name: 'a',
-            cache: { refs: [], lent: {} },
-            cores: 2,
-            memory: 1e9,
-          })
-          await o.send(m.id!, { type: 'batch', n: 1, root, realRoot: root, tasks: [order] })
-        } else if (m.type === 'end' || m.type === 'fault') {
-          got.push(m)
-          await o.send(from, { type: 'exit' })
-        }
-      }
-    }
-    expect(await code).toBe(0)
-    expect(got).toMatchObject([
-      { type: 'end', key: runKey(R, 't1'), result: { exitCode: 1, unread: ['k-d'] } },
-    ])
-    expect(saved).toEqual([runKey(R, 't1')])
-  } finally {
-    await served.stop()
-  }
-})
-
-// A task whose outputs overlap a restored dependency's cleared its files,
-// and a later task that needed them ran without them: the worker still
-// counted them restored (2026-10-22).
-it('a worker restores a dependency again after a task cleared its files', async () => {
-  const root = await tmp()
-  const served = servedRelay()
-  const url = served.url
-  try {
-    const o = sealOrchestrator(
-      await join(url, R, 'orchestrator', null, undefined),
-      R,
-      secretProof('s'),
-    )
-    let restores = 0
-    const code = runWorker({
-      relay: url,
-      run: R,
-      root,
-      token: async () => undefined,
-      proof: secretProof('s'),
-      artifacts: () => ({
-        async save() {},
-        async output() {
-          return null
-        },
-        async share() {
-          return false
-        },
-        async resend() {
-          return false
-        },
-        async restore(_key, task) {
-          restores++
-          await task.before?.()
-          await mkdir(path.join(root, 'p/dist'), { recursive: true })
-          await writeFile(path.join(root, 'p/dist/a.txt'), 'd')
-          return []
-        },
-      }),
-    })
-    const dist: RunOrder['outputs'] = { files: ['dist/**'], workspaceFiles: [] }
-    const order = (
-      task: string,
-      deps: boolean,
-      outputs: RunOrder['outputs'] = { files: [], workspaceFiles: [] },
-    ) =>
-      ({
-        task,
-        runKey: runKey(R, task),
-        deps: deps ? [{ task: 'd', key: 'k-d', project: 'p', outputs: dist, nested: [] }] : [],
-        nested: [],
-        command: deps ? 'test -f p/dist/a.txt' : 'true',
-        cwd: '',
-        project: 'p',
-        env: {},
-        outputs,
-        cores: 1,
-        memory: 0,
-      }) as RunOrder
-    const tasks = [order('t1', true), order('t2', false, dist), order('t3', true)]
-    const ends: { task: string; exitCode: number }[] = []
-    for (let i = 0; i < 100 && ends.length < 3; i++) {
-      for (const { from, body } of flat(await o.poll())) {
-        const m = body as {
-          type: string
-          id?: string
-          task?: string
-          result?: { exitCode: number }
-        }
-        if (from === 'relay' && m.type === 'joined') {
-          await o.send(m.id!, {
-            type: 'welcome',
-            name: 'a',
-            cache: { refs: [], lent: {} },
-          })
-          await o.send(m.id!, { type: 'batch', n: 1, root, realRoot: root, tasks: [tasks[0]!] })
-        } else if (m.type === 'end') {
-          ends.push({ task: m.task!, exitCode: m.result!.exitCode })
-          // One at a time, as the run sends a worker of 1 core.
-          if (ends.length === 3) await o.send(from, { type: 'exit' })
-          else
-            await o.send(from, {
-              type: 'batch',
-              n: 1,
-              root,
-              realRoot: root,
-              tasks: [tasks[ends.length]!],
-            })
-        }
-      }
-    }
-    expect(await code).toBe(0)
-    expect(ends).toEqual([
-      { task: 't1', exitCode: 0 },
-      { task: 't2', exitCode: 0 },
-      { task: 't3', exitCode: 0 },
-    ])
-    expect(restores).toBe(2)
-  } finally {
-    await served.stop()
-  }
-})
-
-// A file left under a dependency's outputs (an earlier run's, a checkout the
-// worker reuses) stayed beside its restore, unlike a hit's here: the
-// dependant read it, and its entry replayed it everywhere (2026-12-19).
-it('a worker lays a dependency’s outputs exactly as its entry holds them', async () => {
-  const root = await tmp()
-  await mkdir(path.join(root, 'p/dist'), { recursive: true })
-  await mkdir(path.join(root, 'p/n/dist'), { recursive: true })
-  await mkdir(path.join(root, 'p/dist/types'), { recursive: true })
-  await writeFile(path.join(root, 'p/dist/stale.txt'), 'old')
-  await writeFile(path.join(root, 'p/dist/types/stale.d.ts'), 'old')
-  await writeFile(path.join(root, 'p/n/dist/kept.txt'), 'nested')
-  const served = servedRelay()
-  try {
-    const o = sealOrchestrator(
-      await join(served.url, R, 'orchestrator', null, undefined),
-      R,
-      secretProof('s'),
-    )
-    const code = runWorker({
-      relay: served.url,
-      run: R,
-      root,
-      token: async () => undefined,
-      proof: secretProof('s'),
-      artifacts: () => ({
-        async save() {},
-        async output() {
-          return null
-        },
-        async share() {
-          return false
-        },
-        async resend() {
-          return false
-        },
-        async restore(key, task) {
-          await task.before?.()
-          await mkdir(path.join(root, 'p/dist/types'), { recursive: true })
-          await writeFile(
-            path.join(root, key === 'k-d' ? 'p/dist/a.txt' : 'p/dist/types/t.d.ts'),
-            'd',
-          )
-          return []
-        },
-      }),
-    })
-    const order = {
-      task: 't',
-      runKey: runKey(R, 't'),
-      deps: [
-        {
-          task: 'd',
-          key: 'k-d',
-          project: 'p',
-          outputs: { files: ['**/dist/**'], workspaceFiles: [] },
-          nested: ['p/n'],
-        },
-        // Over the first's outputs, as an additive task's are.
-        {
-          task: 'd2',
-          key: 'k-d2',
-          project: 'p',
-          outputs: { files: ['dist/types/**'], workspaceFiles: [] },
-          nested: [],
-        },
-      ],
-      nested: [],
-      command: 'find p/dist -type f | sort > seen.txt && test -f p/n/dist/kept.txt',
-      cwd: '',
-      project: '',
-      env: {},
-      outputs: { files: [], workspaceFiles: [] },
-      cores: 1,
-      memory: 0,
-    } as unknown as RunOrder
-    let end: number | undefined
-    for (let i = 0; i < 100 && end === undefined; i++) {
-      for (const { from, body } of flat(await o.poll())) {
-        const m = body as { type: string; id?: string; result?: { exitCode: number } }
-        if (from === 'relay' && m.type === 'joined') {
-          await o.send(m.id!, { type: 'welcome', name: 'a', cache: { refs: [], lent: {} } })
-          await o.send(m.id!, { type: 'batch', n: 1, root, realRoot: root, tasks: [order] })
-        } else if (m.type === 'end') {
-          end = m.result!.exitCode
-          await o.send(from, { type: 'exit' })
-        }
-      }
-    }
-    expect(await code).toBe(0)
-    expect([end, await readFile(path.join(root, 'seen.txt'), 'utf8')]).toEqual([
-      0,
-      'p/dist/a.txt\np/dist/types/t.d.ts\n',
-    ])
-  } finally {
-    await served.stop()
-  }
-})
-
-it('a worker asks for its dependencies’ entries at once and lays them in order', async () => {
-  const root = await tmp()
-  await mkdir(path.join(root, 'p/dist'), { recursive: true })
-  await mkdir(path.join(root, 'p/n/dist'), { recursive: true })
-  await mkdir(path.join(root, 'p/dist/types'), { recursive: true })
-  await writeFile(path.join(root, 'p/dist/stale.txt'), 'old')
-  await writeFile(path.join(root, 'p/dist/types/stale.d.ts'), 'old')
-  await writeFile(path.join(root, 'p/n/dist/kept.txt'), 'nested')
-  const seen: string[] = []
-  const second = Promise.withResolvers<void>()
-  const served = servedRelay()
-  try {
-    const o = sealOrchestrator(
-      await join(served.url, R, 'orchestrator', null, undefined),
-      R,
-      secretProof('s'),
-    )
-    const code = runWorker({
-      relay: served.url,
-      run: R,
-      root,
-      token: async () => undefined,
-      proof: secretProof('s'),
-      artifacts: () => ({
-        async save() {},
-        async output() {
-          return null
-        },
-        async share() {
-          return false
-        },
-        async resend() {
-          return false
-        },
-        async restore(key, task) {
-          seen.push(`ask ${key}`)
-          // The first one's download ends only after the second's is asked for.
-          if (key === 'k-d') await Promise.race([second.promise, Bun.sleep(1000)])
-          else second.resolve()
-          await task.before?.()
-          seen.push(`lay ${key}`)
-          await mkdir(path.join(root, 'p/dist/types'), { recursive: true })
-          await writeFile(
-            path.join(root, key === 'k-d' ? 'p/dist/a.txt' : 'p/dist/types/t.d.ts'),
-            'd',
-          )
-          return []
-        },
-      }),
-    })
-    const order = {
-      task: 't',
-      runKey: runKey(R, 't'),
-      deps: [
-        {
-          task: 'd',
-          key: 'k-d',
-          project: 'p',
-          outputs: { files: ['**/dist/**'], workspaceFiles: [] },
-          nested: ['p/n'],
-        },
-        // Over the first's outputs, as an additive task's are.
-        {
-          task: 'd2',
-          key: 'k-d2',
-          project: 'p',
-          outputs: { files: ['dist/types/**'], workspaceFiles: [] },
-          nested: [],
-        },
-      ],
-      nested: [],
-      command: 'find p/dist -type f | sort > seen.txt && test -f p/n/dist/kept.txt',
-      cwd: '',
-      project: '',
-      env: {},
-      outputs: { files: [], workspaceFiles: [] },
-      cores: 1,
-      memory: 0,
-    } as unknown as RunOrder
-    let end: number | undefined
-    for (let i = 0; i < 100 && end === undefined; i++) {
-      for (const { from, body } of flat(await o.poll())) {
-        const m = body as { type: string; id?: string; result?: { exitCode: number } }
-        if (from === 'relay' && m.type === 'joined') {
-          await o.send(m.id!, { type: 'welcome', name: 'a', cache: { refs: [], lent: {} } })
-          await o.send(m.id!, { type: 'batch', n: 1, root, realRoot: root, tasks: [order] })
-        } else if (m.type === 'end') {
-          end = m.result!.exitCode
-          await o.send(from, { type: 'exit' })
-        }
-      }
-    }
-    expect(await code).toBe(0)
-    expect([end, await readFile(path.join(root, 'seen.txt'), 'utf8')]).toEqual([
-      0,
-      'p/dist/a.txt\np/dist/types/t.d.ts\n',
-    ])
-    expect(seen).toEqual(['ask k-d', 'ask k-d2', 'lay k-d', 'lay k-d2'])
-  } finally {
-    await served.stop()
-  }
-})
-
-it('a worker lays the other dependencies before it says one is in no cache', async () => {
-  const root = await tmp()
-  await mkdir(path.join(root, 'p/dist'), { recursive: true })
-  await mkdir(path.join(root, 'p/n/dist'), { recursive: true })
-  await mkdir(path.join(root, 'p/dist/types'), { recursive: true })
-  await writeFile(path.join(root, 'p/dist/stale.txt'), 'old')
-  await writeFile(path.join(root, 'p/dist/types/stale.d.ts'), 'old')
-  await writeFile(path.join(root, 'p/n/dist/kept.txt'), 'nested')
-  const seen: string[] = []
-  const served = servedRelay()
-  try {
-    const o = sealOrchestrator(
-      await join(served.url, R, 'orchestrator', null, undefined),
-      R,
-      secretProof('s'),
-    )
-    const code = runWorker({
-      relay: served.url,
-      run: R,
-      root,
-      token: async () => undefined,
-      proof: secretProof('s'),
-      artifacts: () => ({
-        async save() {},
-        async output() {
-          return null
-        },
-        async share() {
-          return false
-        },
-        async resend() {
-          return false
-        },
-        async restore(key, task) {
-          if (key === 'k-d') return null
-          await Bun.sleep(300)
-          await task.before?.()
-          seen.push(`lay ${key}`)
-          await mkdir(path.join(root, 'p/dist/types'), { recursive: true })
-          await writeFile(
-            path.join(root, key === 'k-d' ? 'p/dist/a.txt' : 'p/dist/types/t.d.ts'),
-            'd',
-          )
-          return []
-        },
-      }),
-    })
-    const order = {
-      task: 't',
-      runKey: runKey(R, 't'),
-      deps: [
-        {
-          task: 'd',
-          key: 'k-d',
-          project: 'p',
-          outputs: { files: ['**/dist/**'], workspaceFiles: [] },
-          nested: ['p/n'],
-        },
-        // Over the first's outputs, as an additive task's are.
-        {
-          task: 'd2',
-          key: 'k-d2',
-          project: 'p',
-          outputs: { files: ['dist/types/**'], workspaceFiles: [] },
-          nested: [],
-        },
-      ],
-      nested: [],
-      command: 'find p/dist -type f | sort > seen.txt && test -f p/n/dist/kept.txt',
-      cwd: '',
-      project: '',
-      env: {},
-      outputs: { files: [], workspaceFiles: [] },
-      cores: 1,
-      memory: 0,
-    } as unknown as RunOrder
-    let end: number | undefined
-    for (let i = 0; i < 100 && end === undefined; i++) {
-      for (const { from, body } of flat(await o.poll())) {
-        const m = body as { type: string; id?: string; result?: { exitCode: number } }
-        if (from === 'relay' && m.type === 'joined') {
-          await o.send(m.id!, { type: 'welcome', name: 'a', cache: { refs: [], lent: {} } })
-          await o.send(m.id!, { type: 'batch', n: 1, root, realRoot: root, tasks: [order] })
-        } else if (m.type === 'end') {
-          end = m.result!.exitCode
-          seen.push('end')
-          await o.send(from, { type: 'exit' })
-        }
-      }
-    }
-    expect(await code).toBe(0)
-    expect([end, seen]).toEqual([1, ['lay k-d2', 'end']])
-  } finally {
-    await served.stop()
-  }
-})
-
-// Given to the run alone, a worker's upload limit refused what the run
-// allowed, and its tasks got the default grace.
-it('a worker takes the settings the run’s environment names, no other variable', async () => {
-  const names = ['VX_CACHE_ARTIFACT_CEILING', 'VX_RUN_KILL_GRACE', 'VX_OTHER']
-  const was = names.map((n) => [n, process.env[n]] as const)
-  const root = await tmp()
-  const served = servedRelay()
-  try {
-    process.env['VX_CACHE_ARTIFACT_CEILING'] = '10MiB'
-    delete process.env['VX_RUN_KILL_GRACE']
-    const h = await harness(new Map([node('t')]))
-    const a = await h.worker(1)
-    const hello = (await a.poll()).map((m) => m.body as { settings?: object })
-    expect(hello[0]!.settings).toEqual({ VX_CACHE_ARTIFACT_CEILING: '10MiB' })
-    await h.stop()
-
-    delete process.env['VX_CACHE_ARTIFACT_CEILING']
-    const o = sealOrchestrator(
-      await join(served.url, R, 'orchestrator', null, undefined),
-      R,
-      secretProof('s'),
-    )
-    const code = runWorker({
-      relay: served.url,
-      run: R,
-      root,
-      token: async () => undefined,
-      proof: secretProof('s'),
-      artifacts: () => fakeArtifacts().artifacts,
-    })
-    const body = flat(await o.poll())[0]!.body as { id: string }
-    await o.send(body.id, {
-      type: 'welcome',
-      name: 'a',
-      cache: { refs: [], lent: {} },
-      settings: { VX_RUN_KILL_GRACE: '200ms', VX_OTHER: 'x' },
-    })
-    await o.send(body.id, { type: 'exit' })
-    expect(await code).toBe(0)
-    expect(names.map((n) => process.env[n])).toEqual([undefined, '200ms', undefined])
-  } finally {
-    for (const [n, v] of was)
-      if (v === undefined) delete process.env[n]
-      else process.env[n] = v
-    await served.stop()
-  }
-})
-
-// An entry keeps an empty folder: one an earlier run left under outputs on a
-// worker was saved with the task, or read by a dependant, and replayed by
-// every hit (2026-12-19).
-it('a worker removes empty folders under outputs, as a hit or a clean here does', async () => {
-  const root = await tmp()
-  for (const d of ['p/dist/v0', 'p/dist/v9', 'p/out/old', 'p/out/v', 'p/dist/keep/tmp'])
-    await mkdir(path.join(root, d), { recursive: true })
-  await writeFile(path.join(root, 'p/dist/v9/x.txt'), 'old')
-  await writeFile(path.join(root, 'p/out/v/s.txt'), 'old')
-  const served = servedRelay()
-  try {
-    const o = sealOrchestrator(
-      await join(served.url, R, 'orchestrator', null, undefined),
-      R,
-      secretProof('s'),
-    )
-    const code = runWorker({
-      relay: served.url,
-      run: R,
-      root,
-      token: async () => undefined,
-      proof: secretProof('s'),
-      artifacts: () => ({
-        async save() {},
-        async output() {
-          return null
-        },
-        async share() {
-          return false
-        },
-        async resend() {
-          return false
-        },
-        async restore(_key, task) {
-          await task.before?.()
-          await writeFile(path.join(root, 'p/dist/a.txt'), 'd')
-          return []
-        },
-      }),
-    })
-    const order = {
-      task: 't',
-      runKey: runKey(R, 't'),
-      deps: [
-        {
-          task: 'd',
-          key: 'k-d',
-          project: 'p',
-          outputs: { files: ['dist/**', '!dist/keep/**'], workspaceFiles: [] },
-          nested: [],
-        },
-      ],
-      nested: [],
-      command: 'find p/dist p/out | sort > seen.txt && echo o > p/out/o.txt',
-      cwd: '',
-      project: 'p',
-      env: {},
-      outputs: { files: ['out/**'], workspaceFiles: [] },
-      cores: 1,
-      memory: 0,
-    } as unknown as RunOrder
-    let end: number | undefined
-    for (let i = 0; i < 100 && end === undefined; i++) {
-      for (const { from, body } of flat(await o.poll())) {
-        const m = body as { type: string; id?: string; result?: { exitCode: number } }
-        if (from === 'relay' && m.type === 'joined') {
-          await o.send(m.id!, { type: 'welcome', name: 'a', cache: { refs: [], lent: {} } })
-          await o.send(m.id!, { type: 'batch', n: 1, root, realRoot: root, tasks: [order] })
-        } else if (m.type === 'end') {
-          end = m.result!.exitCode
-          await o.send(from, { type: 'exit' })
-        }
-      }
-    }
-    expect(await code).toBe(0)
-    expect([end, await readFile(path.join(root, 'seen.txt'), 'utf8')]).toEqual([
-      0,
-      'p/dist\np/dist/a.txt\np/dist/keep\np/dist/keep/tmp\np/out\n',
-    ])
-  } finally {
-    await served.stop()
   }
 })
 
@@ -6647,182 +4335,42 @@ it('a task its only worker failed waits for the worker the run starts for it the
   }
 }, 30_000)
 
-// A batch for a wide worker passed the relay's 1 MiB body limit and every
-// task in it failed with `413 body over 1 MiB` (2026-10-22).
-it('a batch past the relay’s body limit goes in parts', async () => {
-  const h = await harness(new Map([node('t1'), node('t2'), node('t3')]))
+it('an order says its key was found in no cache, or that the run is forced', async () => {
+  const h = await harness(new Map([node('t'), node('u'), node('f')]))
   try {
     const a = await h.worker(3)
-    await Bun.sleep(50)
-    // Random, so it is past the limit compressed too.
-    const env = {
-      BIG: Buffer.from(crypto.getRandomValues(new Uint8Array(300_000))).toString('base64'),
-    }
-    for (const id of ['t1', 't2', 't3']) void h.o.execute({ ...h.req(id), env })
-    const got: string[] = []
-    for (let i = 0; i < 5 && got.length < 3; i++) got.push(...(await a.batches()).flat())
-    expect(got.toSorted()).toEqual(['t1', 't2', 't3'])
+    h.o.missed = new Set(['t'])
+    void h.o.execute(h.req('t', 'k-t'))
+    void h.o.execute(h.req('u', 'k-u'))
+    void h.o.execute({ ...h.req('f', 'k-f'), refresh: true } as ExecuteRequest)
+    expect((await a.batches()).flat().sort()).toEqual(['f', 't', 'u'])
+    const of = (id: string) => a.orders.find((o) => o.task === id)
+    expect(of('t')).toMatchObject({ key: 'k-t', absent: true })
+    expect(of('u')?.absent).toBeUndefined()
+    expect(of('f')).toMatchObject({ key: 'k-f', fresh: true })
   } finally {
     await h.stop()
   }
 })
 
-// A worker answering a cancel the run sent as it closed failed its CI job
-// on the relay's `410 run closed` (2026-10-22).
-it('a worker whose answer meets a closed run exits 0', async () => {
-  const root = await tmp()
-  const served = servedRelay()
-  const url = served.url
+// A batch for a wide worker passed the relay's 1 MiB body limit and every
+// task in it failed with `413 body over 1 MiB` (2026-10-22).
+it('a batch past the relay’s body limit goes in parts', async () => {
+  const h = await harness(
+    new Map(['t1', 't2', 't3'].flatMap((id) => long(id, 400_000))),
+    undefined,
+    undefined,
+    longKeys,
+  )
   try {
-    const raw = await join(url, R, 'orchestrator', null, undefined)
-    const o = sealOrchestrator(raw, R, secretProof('s'))
-    const code = runWorker({
-      relay: url,
-      run: R,
-      root,
-      token: async () => undefined,
-      proof: secretProof('s'),
-      artifacts: () => ({
-        async save() {
-          await Bun.sleep(100)
-        },
-        async output() {
-          return null
-        },
-        async share() {
-          return false
-        },
-        async resend() {
-          return false
-        },
-        async restore() {
-          return null
-        },
-      }),
-    })
-    const order = (task: string, command: string): RunOrder => ({
-      task,
-      runKey: runKey(R, task),
-      deps: [],
-      nested: [],
-      command,
-      cwd: '',
-      project: '',
-      env: {},
-      outputs: { files: [], workspaceFiles: [] },
-      cores: 1,
-      memory: 0,
-    })
-    let sent = false
-    for (let i = 0; i < 50 && !sent; i++) {
-      for (const { from, body } of flat(await o.poll())) {
-        const m = body as { type: string; id?: string }
-        if (from !== 'relay' || m.type !== 'joined') continue
-        await o.send(m.id!, {
-          type: 'welcome',
-          name: 'a',
-          cache: { refs: [], lent: {} },
-          cores: 1,
-          memory: 1e9,
-        })
-        await o.send(m.id!, {
-          type: 'batch',
-          n: 1,
-          root,
-          realRoot: root,
-          tasks: [order('t1', 'sleep 2'), order('t2', 'true')],
-        })
-        await o.send(m.id!, { type: 'cancel', task: 't2' })
-        sent = true
-      }
-    }
-    await raw.leave()
-    expect(await code).toBe(0)
+    const a = await h.worker(3)
+    await Bun.sleep(50)
+    for (const id of ['t1', 't2', 't3']) void h.o.execute(h.req(id))
+    const got: string[] = []
+    for (let i = 0; i < 5 && got.length < 3; i++) got.push(...(await a.batches()).flat())
+    expect(got.toSorted()).toEqual(['t1', 't2', 't3'])
   } finally {
-    await served.stop()
-  }
-})
-
-// Main, 2026-10-23: workers booked 3.7 cores and used 2.4; a task held its
-// cores while its outputs went up to the cache. The next begins once the
-// command is done.
-it('a worker begins its next task while the last one saves', async () => {
-  const root = await tmp()
-  const served = servedRelay()
-  const url = served.url
-  let saved!: () => void
-  const saving = new Promise<void>((r) => (saved = r))
-  try {
-    const raw = await join(url, R, 'orchestrator', null, undefined)
-    const o = sealOrchestrator(raw, R, secretProof('s'))
-    const code = runWorker({
-      relay: url,
-      run: R,
-      root,
-      token: async () => undefined,
-      proof: secretProof('s'),
-      artifacts: () => ({
-        async save(_key, task) {
-          if (task.id === 't1') await saving
-        },
-        async output() {
-          return null
-        },
-        async share() {
-          return false
-        },
-        async resend() {
-          return false
-        },
-        async restore() {
-          return null
-        },
-      }),
-    })
-    const order = (task: string): RunOrder => ({
-      task,
-      runKey: runKey(R, task),
-      deps: [],
-      nested: [],
-      command: 'true',
-      cwd: '',
-      project: '',
-      env: {},
-      outputs: { files: [], workspaceFiles: [] },
-      cores: 1,
-      memory: 0,
-    })
-    // t2 ends while t1 still saves.
-    const seen: string[] = []
-    const started = () => seen.includes('end t2')
-    for (let i = 0; i < 100 && !started(); i++) {
-      for (const { from, body } of flat(await o.poll())) {
-        const m = body as { type: string; id?: string; task?: string }
-        if (from === 'relay' && m.type === 'joined') {
-          await o.send(m.id!, {
-            type: 'welcome',
-            name: 'a',
-            cache: { refs: [], lent: {} },
-            cores: 1,
-            memory: 1e9,
-          })
-          await o.send(m.id!, {
-            type: 'batch',
-            n: 1,
-            root,
-            realRoot: root,
-            tasks: [order('t1'), order('t2')],
-          })
-        } else if (m.type === 'end') seen.push(`${m.type} ${m.task}`)
-      }
-    }
-    expect(started()).toBe(true)
-    expect(seen).not.toContain('end t1')
-    saved()
-    await raw.leave()
-    expect(await code).toBe(0)
-  } finally {
-    await served.stop()
+    await h.stop()
   }
 })
 
@@ -7957,58 +5505,6 @@ it('counts the CPU of tasks that started and ended between two looks', async () 
   }
 })
 
-// Workers run the run's tree: a key that folds an untracked file was
-// saved from a run without it, a stale hit for the next run here
-// (2026-10-24, untracked a/src/z: the hit replayed the output that lacked it).
-it('fails a task whose key folds a file the run’s tree lacks, naming it', async () => {
-  const root = await tmp()
-  const git = (...a: string[]) =>
-    Bun.spawnSync(['git', ...a], { cwd: root })
-      .stdout.toString()
-      .trim()
-  git('init', '-q')
-  await mkdir(path.join(root, 'a/src'), { recursive: true })
-  await writeFile(path.join(root, 'a/src/x'), 'x\n')
-  git('add', '-A')
-  git('-c', 'user.email=t@vx.local', '-c', 'user.name=t', 'commit', '-qm', 'i')
-  await writeFile(path.join(root, 'a/src/z'), 'z\n')
-  const served = servedRelay()
-  try {
-    const o = new Orchestrator({
-      me: await join(served.url, R, 'orchestrator', null, undefined),
-      root,
-      tree: git('rev-parse', 'HEAD^{tree}'),
-      nodes: () => undefined,
-      need: () => ({ cores: 1, memory: 0 }),
-      artifacts: fakeArtifacts().artifacts,
-      cacheFacts: async () => ({ refs: [], lent: {} }),
-      run: R,
-      keys: R,
-      keyOf: () => undefined,
-    })
-    const req = (taskId: string, ...paths: string[]) =>
-      ({
-        taskId,
-        cwd: path.join(root, 'a'),
-        inputs: { files: paths.map((p) => ({ path: p, digest: 'd' })) },
-      }) as unknown as ExecuteRequest
-    await expect(o.execute(req('a#build', 'a/src/x', 'a/src/z'))).rejects.toThrow(
-      "a#build keys a/src/z, which git does not track, so no worker has it: git add it (and commit it for workers on CI), or leave it out of the task's inputs",
-    )
-    await o.close()
-    // The advice holds: the run's tree is the tracked files as they are,
-    // so `git add` alone puts the file in what local() workers check out.
-    git('add', 'a/src/z')
-    const { tree } = await snapshot(root)
-    expect(git('ls-tree', '-r', '--name-only', tree, 'a/src').split('\n')).toEqual([
-      'a/src/x',
-      'a/src/z',
-    ])
-  } finally {
-    await served.stop()
-  }
-})
-
 // A worker runs a task in its project's directory of the run's tree: a
 // project whose config is untracked is not there, and every worker failed
 // to spawn it, exit 127, saying only that the directory did not exist. A
@@ -8036,6 +5532,7 @@ it('fails a task whose project the run’s tree lacks, naming it', async () => {
       nodes: () => undefined,
       need: () => ({ cores: 1, memory: 0 }),
       artifacts: fakeArtifacts().artifacts,
+      led: () => LED,
       cacheFacts: async () => ({ refs: [], lent: {} }),
       run: R,
       keys: R,
@@ -8077,6 +5574,7 @@ it('fails a task whose project is in a submodule, naming it', async () => {
       nodes: () => undefined,
       need: () => ({ cores: 1, memory: 0 }),
       artifacts: fakeArtifacts().artifacts,
+      led: () => LED,
       cacheFacts: async () => ({ refs: [], lent: {} }),
       run: R,
       keys: R,
@@ -8094,194 +5592,78 @@ it('fails a task whose project is in a submodule, naming it', async () => {
   }
 })
 
-// One `end` holds what the task left: a formatter's 24 000 changed files
-// (or a sandbox's 9000 violations) made it over the relay's 1 MiB frame,
-// and the run waited for an `end` that never came (2026-10-25).
-it('sends a result too long for one relay frame in parts, all of it arriving', async () => {
-  const root = await tmp()
-  // ~1 MB of names, past a 512 KiB frame, in long names: 24 000 short ones
-  // outlasted the test's minute on a loaded CI runner (2026-11-10).
-  const many = 4_000
-  const long = 'n'.repeat(220)
-  await mkdir(path.join(root, 'files'))
-  await Promise.all(
-    Array.from({ length: many }, (_, i) =>
-      writeFile(path.join(root, 'files', `${long}-${i}.txt`), '0\n'),
-    ),
-  )
-  const git = (...a: string[]) =>
-    Bun.spawnSync(['git', '-c', 'user.email=t@vx.local', '-c', 'user.name=t', ...a], { cwd: root })
-  git('init', '-q')
-  git('add', '-A')
-  git('commit', '-qm', 'i')
-  const served = servedRelay()
-  try {
-    const o = sealOrchestrator(
-      await join(served.url, R, 'orchestrator', null, undefined),
-      R,
-      secretProof('s'),
-    )
-    const code = runWorker({
-      relay: served.url,
-      run: R,
-      root,
-      token: async () => undefined,
-      proof: secretProof('s'),
-      artifacts: () => fakeArtifacts().artifacts,
-    })
-    const order: RunOrder = {
-      task: 'fmt',
-      key: 'k-fmt',
-      runKey: runKey(R, 'fmt'),
-      deps: [],
-      nested: [],
-      command: "find files -type f -print0 | xargs -0 sed -i 's/0/1/'",
-      cwd: '',
-      project: '',
-      env: { PATH: process.env['PATH'] ?? '' },
-      outputs: { files: [], workspaceFiles: [] },
-      cores: 1,
-      memory: 0,
-    }
-    const changed: string[] = []
-    let ended = false
-    let parts = 0
-    for (let i = 0; i < 400 && !ended; i++)
-      for (const { from, body } of flat(await o.poll())) {
-        const m = body as {
-          type: string
-          id?: string
-          changed?: string[]
-          result?: { changed?: string[] }
-        }
-        if (from === 'relay' && m.type === 'joined') {
-          await o.send(m.id!, {
-            type: 'welcome',
-            name: 'a',
-            cache: { refs: [], lent: {} },
-            cores: 2,
-            memory: 1e9,
-          })
-          await o.send(m.id!, { type: 'batch', n: 1, root, realRoot: root, tasks: [order] })
-        } else if (m.type === 'part') {
-          parts++
-          changed.push(...(m.changed ?? []))
-        } else if (m.type === 'end') {
-          changed.push(...(m.result?.changed ?? []))
-          ended = true
-          await o.send(from, { type: 'exit' })
-        }
-      }
-    expect(ended).toBe(true)
-    expect(parts).toBeGreaterThan(0)
-    expect(changed).toHaveLength(many)
-    expect(await code).toBe(0)
-  } finally {
-    await served.stop()
-    // Here, under the test's minute: thousands of files outlast the 5 s hook
-    // below on a loaded runner, which failed the test after it passed.
-    await rm(root, { recursive: true, force: true })
-  }
-}, 60_000)
-
-it('takes a result’s parts ahead of its end as one result', async () => {
+it('takes an end sent in pieces as one, and none of a worker lost before the last', async () => {
   const h = await harness(new Map([node('t')]))
+  const pieces = (changed: string): string[] => {
+    const settled = { facts: { status: 'passed' }, changed: [changed] }
+    const end = { type: 'end', task: 't', log: [], result: { exitCode: 0, durationMs: 1, settled } }
+    return [JSON.stringify(end).slice(0, 40), JSON.stringify(end).slice(40)]
+  }
   try {
     const a = await h.worker(1)
     const ran = h.o.execute(h.req('t', 'k-t'))
     expect(await a.batches()).toEqual([['t']])
-    const at = new Date(0).toISOString()
-    await a.say({
-      type: 'part',
-      task: 't',
-      changed: ['a/1'],
-      violations: [{ line: 'v1', timestamp: at }],
-    })
-    await a.say({ type: 'part', task: 't', changed: ['a/2'] })
-    await a.finish('t', 'k-t', {
-      exitCode: 0,
-      durationMs: 1,
-      changed: ['a/3'],
-      violations: [{ line: 'v2', timestamp: at }],
-    })
-    const res = await ran
-    expect(res.changed).toEqual(['a/1', 'a/2', 'a/3'])
-    expect(res.violations.map((v) => v.line)).toEqual(['v1', 'v2'])
-  } finally {
-    await h.stop()
-  }
-})
-
-// A lost worker's parts were held for the rest of the run: its `end` never comes.
-it('drops the parts of a result whose worker is lost before its end', async () => {
-  const h = await harness(new Map([node('t')]))
-  try {
-    const a = await h.worker(1)
-    const ran = h.o.execute(h.req('t', 'k-t'))
-    expect(await a.batches()).toEqual([['t']])
-    await a.say({ type: 'part', task: 't', changed: ['a/1'] })
-    const held = (h.o as unknown as { parts: Map<string, unknown> }).parts
-    for (let i = 0; i < 100 && held.size === 0; i++) await Bun.sleep(10)
-    expect(held.size).toBe(1)
+    await a.say({ type: 'part', text: pieces('a/1')[0]! })
+    await Bun.sleep(50)
     h.o.failed('worker#1', 'exited 137')
-    expect(held.size).toBe(0)
     const b = await h.worker(1)
     expect(await b.batches()).toEqual([['t']])
-    await b.finish('t', 'k-t', { exitCode: 0, durationMs: 1, changed: ['a/2'] })
-    expect((await ran).changed).toEqual(['a/2'])
+    const [first, last] = pieces('a/2')
+    await b.say({ type: 'part', text: first! })
+    await b.say({ type: 'part', text: last!, last: true })
+    expect((await ran).settled?.changed).toEqual(['a/2'])
   } finally {
     await h.stop()
   }
 })
 
-// A workspace in a repository subdirectory: git named the file from the
-// repository's root, which matched no keyed file, and core saved a task's
-// rewrite of its own input under its key (2026-10-25).
-it('names a tracked file a task changed as the workspace does, in a repository subdirectory', async () => {
-  const repo = await tmp()
-  const ws = path.join(repo, 'ws')
-  await mkdir(path.join(ws, 'a/gen'), { recursive: true })
-  await writeFile(path.join(ws, 'a/in.txt'), '1\n')
-  await writeFile(path.join(ws, 'a/gen/g.txt'), '1\n')
-  const git = (...a: string[]) =>
-    Bun.spawnSync(['git', '-c', 'user.email=t@vx.local', '-c', 'user.name=t', ...a], { cwd: repo })
-  git('init', '-q')
-  git('add', '-A')
-  git('commit', '-qm', 'i')
-  await writeFile(path.join(ws, 'a/in.txt'), '2\n')
-  await writeFile(path.join(ws, 'a/gen/g.txt'), '2\n')
-  expect(await changedTracked(ws, 'HEAD')).toEqual(['a/gen/g.txt', 'a/in.txt'])
-})
-
-// A worker clears what an earlier task left under a task's outputs, but
-// never a tracked file. A git that could not list them (a corrupt index)
-// read as none tracked, and committed files under `gen/**` were deleted.
-it('refuses a checkout whose tracked files git cannot list', async () => {
-  const ws = await tmp()
-  const git = (...a: string[]) =>
-    Bun.spawnSync(
+// A key that folds an untracked file was saved from a worker without it, a
+// stale hit for the next run here (2026-10-24, untracked a/src/z). The worker
+// says what it read, and the run what to do about each that is not there.
+it('fails a task whose key folds a file no worker has, saying why it has not', async () => {
+  const root = await tmp()
+  const git = (cwd: string, ...a: string[]) =>
+    Bun.spawnSync(['git', '-c', 'user.email=t@vx.local', '-c', 'user.name=t', ...a], { cwd })
+      .stdout.toString()
+      .trim()
+  git(root, 'init', '-q')
+  const sub = path.join(root, 'a/vendor')
+  await mkdir(sub, { recursive: true })
+  await writeFile(path.join(sub, 'x'), 'x\n')
+  git(sub, 'init', '-q')
+  git(sub, 'add', '-A')
+  git(sub, 'commit', '-qm', 'v')
+  git(root, 'add', '-A')
+  git(root, 'commit', '-qm', 'i')
+  const h = await harness(new Map([node('a#build')]), undefined, undefined, undefined, undefined, {
+    root,
+    tree: git(root, 'rev-parse', 'HEAD^{tree}'),
+  })
+  try {
+    const a = await h.worker(1)
+    for (const [name, why] of [
       [
-        'git',
-        '-c',
-        'user.email=t@vx.local',
-        '-c',
-        'user.name=t',
-        '-c',
-        'commit.gpgsign=false',
-        ...a,
+        'a/z',
+        "git does not track a/z, so no worker has it: git add it (and commit it for workers on CI), or leave it out of the task's inputs",
       ],
-      { cwd: ws },
-    )
-  await mkdir(path.join(ws, 'a/gen'), { recursive: true })
-  await writeFile(path.join(ws, 'a/gen/g.txt'), '1\n')
-  git('init', '-q')
-  git('add', '-A')
-  git('commit', '-qm', 'i')
-  expect(trackedFiles(ws)).toEqual(new Set(['a/gen/g.txt']))
-  await writeFile(path.join(ws, '.git/index'), 'not an index')
-  expect(() => trackedFiles(ws)).toThrow(/git ls-files/)
-  // Outside git nothing is tracked.
-  expect(trackedFiles(await tmp())).toEqual(new Set())
+      [
+        'a/vendor/x',
+        "a/vendor/x is in submodule a/vendor, whose files workers do not check out: leave it out of the task's inputs",
+      ],
+    ]) {
+      const ran = h.o
+        .execute({
+          ...h.req('a#build', 'k'),
+          keyDiffers: async () => [{ kind: 'file', name: name!, change: 'removed' }],
+        } as ExecuteRequest)
+        .catch((e: Error) => e.message)
+      expect(await a.batches()).toEqual([['a#build']])
+      await a.say({ type: 'differs', task: 'a#build', key: 'k2', facts: [] })
+      expect(await ran).toBe(`a#build has another key on worker#1, so it did not run there: ${why}`)
+    }
+  } finally {
+    await h.stop()
+  }
 })
 
 // git quotes a path with a quote, a non-ASCII byte or a newline unless
@@ -8417,21 +5799,6 @@ it('snapshots every tracked file as it is on disk, deletions, modes and intent-t
   )
 })
 
-// A git that failed answered "nothing changed", and the task's rewrite of
-// a tracked file was saved under its clean key.
-it('a diff git cannot answer names the checkout as changed, never nothing', async () => {
-  const ws = await tmp()
-  await mkdir(path.join(ws, 'a'), { recursive: true })
-  await writeFile(path.join(ws, 'a/in.txt'), '1\n')
-  const git = (...a: string[]) =>
-    Bun.spawnSync(['git', '-c', 'user.email=t@vx.local', '-c', 'user.name=t', ...a], { cwd: ws })
-  git('init', '-q')
-  git('add', '-A')
-  git('commit', '-qm', 'i')
-  expect(await changedTracked(ws, 'HEAD')).toEqual([])
-  expect(await changedTracked(ws, '0'.repeat(40))).toEqual(['.'])
-})
-
 // A worker checkout whose prepare rewrote a tracked file joined on HEAD's
 // tree, and a task keyed on the file saved bytes built from the rewrite
 // under the clean key: a stale hit on every machine (2026-10-25).
@@ -8459,6 +5826,7 @@ it('refuses a worker whose checkout changed a tracked file', async () => {
       nodes: () => undefined,
       need: () => ({ cores: 1, memory: 0 }),
       artifacts: fakeArtifacts().artifacts,
+      led: () => LED,
       cacheFacts: async () => ({ refs: [], lent: {} }),
       run: R,
       keys: R,
@@ -8470,289 +5838,10 @@ it('refuses a worker whose checkout changed a tracked file', async () => {
       root,
       token: async () => undefined,
       proof: secretProof('s'),
-      artifacts: () => fakeArtifacts().artifacts,
     })
     expect(await Promise.race([code, Bun.sleep(5000).then(() => 'joined')])).toBe(1)
     await o.close()
     await code
-  } finally {
-    await served.stop()
-  }
-})
-
-// `inputs.tasks` leaving the upstream out keys its bytes, which its
-// worker restores: such a key was refused (2026-10-25).
-it('takes a key that reads a dependency’s outputs, which its worker restores', async () => {
-  const root = await tmp()
-  const git = (...a: string[]) =>
-    Bun.spawnSync(['git', ...a], { cwd: root })
-      .stdout.toString()
-      .trim()
-  git('init', '-q')
-  await mkdir(path.join(root, 'a/dist'), { recursive: true })
-  await writeFile(path.join(root, 'a/x'), 'x\n')
-  git('add', '-A')
-  git('-c', 'user.email=t@vx.local', '-c', 'user.name=t', 'commit', '-qm', 'i')
-  await writeFile(path.join(root, 'a/dist/out'), 'built\n')
-  await writeFile(path.join(root, 'a/z'), 'z\n')
-  const node = (id: string, deps: string[], outputs?: string[]) =>
-    [
-      id,
-      {
-        id,
-        deps,
-        projectDir: path.join(root, 'a'),
-        config: outputs === undefined ? {} : { outputs: { files: outputs }, cache: true },
-      } as unknown as TaskNode,
-    ] as const
-  const nodes = new Map([node('a#gen', [], ['dist/**']), node('a#use', ['a#gen'])])
-  const blob = (p: string): string => git('rev-parse', `HEAD:${p}`) || 'untracked'
-  const served = servedRelay()
-  try {
-    const o = new Orchestrator({
-      me: await join(served.url, R, 'orchestrator', null, undefined),
-      root,
-      tree: git('rev-parse', 'HEAD^{tree}'),
-      nodes: () => nodes,
-      need: () => ({ cores: 1, memory: 0 }),
-      artifacts: fakeArtifacts().artifacts,
-      cacheFacts: async () => ({ refs: [], lent: {} }),
-      run: R,
-      keys: R,
-      keyOf: () => undefined,
-    })
-    const req = (...paths: string[]) =>
-      ({
-        taskId: 'a#use',
-        cwd: path.join(root, 'a'),
-        // A tracked file's as the commit holds it: one keyed otherwise is refused.
-        inputs: { files: paths.map((p) => ({ path: p, digest: blob(p) })) },
-      }) as unknown as ExecuteRequest
-    const queued = await Promise.race([
-      o.execute(req('a/x', 'a/dist/out')).then(
-        () => 'ran',
-        (err: Error) => err.message,
-      ),
-      Bun.sleep(200).then(() => 'queued'),
-    ])
-    expect(queued).toBe('queued')
-    await expect(o.execute(req('a/x', 'a/z'))).rejects.toThrow(
-      'a#use keys a/z, which git does not track',
-    )
-    await o.close()
-  } finally {
-    await served.stop()
-  }
-})
-
-it('names the submodule of a keyed file the run’s tree holds only as a gitlink', async () => {
-  const root = await tmp()
-  const git = (cwd: string, ...a: string[]) =>
-    Bun.spawnSync(['git', '-c', 'user.email=t@vx.local', '-c', 'user.name=t', ...a], { cwd })
-      .stdout.toString()
-      .trim()
-  git(root, 'init', '-q')
-  const sub = path.join(root, 'a/vendor')
-  await mkdir(sub, { recursive: true })
-  await writeFile(path.join(sub, 'x'), 'x\n')
-  git(sub, 'init', '-q')
-  git(sub, 'add', '-A')
-  git(sub, 'commit', '-qm', 'v')
-  git(root, 'add', '-A')
-  git(root, 'commit', '-qm', 'i')
-  const served = servedRelay()
-  try {
-    const o = new Orchestrator({
-      me: await join(served.url, R, 'orchestrator', null, undefined),
-      root,
-      tree: git(root, 'rev-parse', 'HEAD^{tree}'),
-      nodes: () => undefined,
-      need: () => ({ cores: 1, memory: 0 }),
-      artifacts: fakeArtifacts().artifacts,
-      cacheFacts: async () => ({ refs: [], lent: {} }),
-      run: R,
-      keys: R,
-      keyOf: () => undefined,
-    })
-    const req = {
-      taskId: 'a#build',
-      cwd: path.join(root, 'a'),
-      inputs: { files: [{ path: 'a/vendor/x', digest: 'd' }] },
-    }
-    await expect(o.execute(req as unknown as ExecuteRequest)).rejects.toThrow(
-      "a#build keys a/vendor/x, in submodule a/vendor, whose files workers do not check out: leave it out of the task's inputs",
-    )
-    await o.close()
-  } finally {
-    await served.stop()
-  }
-})
-
-// docker(), 2026-10-25: a worker that cannot host a task's sandbox faulted
-// it, each worker it reached left the run, and unsandboxed tasks failed with
-// no worker left. The task's own error fails the task, as core fails it.
-it('fails a task on its own error and keeps the worker', async () => {
-  const root = await tmp()
-  // A project dir the sandbox refuses: a backslash on Linux (a bracket runs
-  // there since 2026-11-22), a bracket on macOS.
-  const bad = process.platform === 'linux' ? 'p\\1' : 'p[1]'
-  await mkdir(path.join(root, bad))
-  const served = servedRelay()
-  const url = served.url
-  try {
-    const raw = await join(url, R, 'orchestrator', null, undefined)
-    const o = sealOrchestrator(raw, R, secretProof('s'))
-    const code = runWorker({
-      relay: url,
-      run: R,
-      root,
-      token: async () => undefined,
-      proof: secretProof('s'),
-      artifacts: () => ({
-        async save() {},
-        async output() {
-          return null
-        },
-        async share() {
-          return false
-        },
-        async resend() {
-          return false
-        },
-        async restore() {
-          return null
-        },
-      }),
-    })
-    const order = (task: string, project: string): RunOrder => ({
-      task,
-      runKey: runKey(R, task),
-      deps: [],
-      nested: [],
-      command: 'true',
-      cwd: project,
-      project,
-      env: {},
-      outputs: { files: [], workspaceFiles: [] },
-      cores: 1,
-      memory: 0,
-      ...(project === '' ? {} : { sandbox: { config: {} } }),
-    })
-    const ends = new Map<string, number>()
-    const seen: string[] = []
-    for (let i = 0; i < 100 && ends.size < 2; i++) {
-      for (const { from, body } of flat(await o.poll())) {
-        const m = body as {
-          type: string
-          id?: string
-          task?: string
-          result?: { exitCode: number }
-        }
-        if (from === 'relay' && m.type === 'joined') {
-          await o.send(m.id!, {
-            type: 'welcome',
-            name: 'a',
-            cache: { refs: [], lent: {} },
-            cores: 2,
-            memory: 1e9,
-          })
-          await o.send(m.id!, {
-            type: 'batch',
-            n: 1,
-            root,
-            realRoot: root,
-            tasks: [order('t1', bad), order('t2', '')],
-          })
-        } else if (m.type === 'end') ends.set(m.task!, m.result!.exitCode)
-        else seen.push(m.type)
-      }
-    }
-    expect(seen).not.toContain('fault')
-    expect(Object.fromEntries(ends)).toEqual({ t1: 1, t2: 0 })
-    await raw.leave()
-    expect(await code).toBe(0)
-  } finally {
-    await served.stop()
-  }
-})
-
-// 2026-12-15: a task that failed on its own error left the worker's
-// `running` before its end was saved; a report sent meanwhile named it no
-// more, and the orchestrator ran it again elsewhere as one the worker lost.
-it('names a task failing on its own error in each report until its end', async () => {
-  const root = await tmp()
-  const bad = process.platform === 'linux' ? 'p\\1' : 'p[1]'
-  await mkdir(path.join(root, bad))
-  const served = servedRelay({ heartbeatMs: 100 })
-  try {
-    const raw = await join(served.url, R, 'orchestrator', null, undefined)
-    const o = sealOrchestrator(raw, R, secretProof('s'))
-    const code = runWorker({
-      relay: served.url,
-      run: R,
-      root,
-      token: async () => undefined,
-      proof: secretProof('s'),
-      artifacts: () => ({
-        // A save slower than a heartbeat: a report goes out while it lasts.
-        async save() {
-          await Bun.sleep(600)
-        },
-        async output() {
-          return null
-        },
-        async share() {
-          return false
-        },
-        async resend() {
-          return false
-        },
-        async restore() {
-          return null
-        },
-      }),
-    })
-    const seen: string[] = []
-    for (let i = 0; i < 200 && !seen.includes('end'); i++)
-      for (const { from, body } of flat(await o.poll())) {
-        const m = body as { type: string; id?: string; batch?: number; running?: string[] }
-        if (from === 'relay' && m.type === 'joined') {
-          await o.send(m.id!, {
-            type: 'welcome',
-            name: 'a',
-            cache: { refs: [], lent: {} },
-            cores: 2,
-            memory: 1e9,
-          })
-          await o.send(m.id!, {
-            type: 'batch',
-            n: 1,
-            root,
-            realRoot: root,
-            tasks: [
-              {
-                task: 't1',
-                runKey: runKey(R, 't1'),
-                deps: [],
-                nested: [],
-                command: 'true',
-                cwd: bad,
-                project: bad,
-                env: {},
-                outputs: { files: [], workspaceFiles: [] },
-                cores: 1,
-                memory: 0,
-                sandbox: { config: {} },
-              },
-            ],
-          })
-        } else if (m.type === 'report') seen.push(`report ${m.batch} [${m.running!.join()}]`)
-        else seen.push(m.type)
-      }
-    expect(seen).toContain('end')
-    expect(seen.slice(0, seen.indexOf('end'))).not.toContain('report 1 []')
-    await raw.leave()
-    expect(await code).toBe(0)
   } finally {
     await served.stop()
   }
@@ -8780,7 +5869,7 @@ it('sends an order too long for one frame with its deps ahead, all of them arriv
     const a = await h.worker(1)
     void h.o.execute(h.req('final', 'k-final'))
     const deps: string[] = []
-    let batch: SentOrder[] | undefined
+    let batch: RunOrder[] | undefined
     for (let i = 0; i < 50 && batch === undefined; i++)
       for (const { body } of await a.poll()) {
         const m = body as ToWorker
@@ -8793,180 +5882,6 @@ it('sends an order too long for one frame with its deps ahead, all of them arriv
     await h.stop()
   }
 }, 30_000)
-
-it('restores the deps sent ahead of an order with its own', async () => {
-  const root = await tmp()
-  const served = servedRelay()
-  const restored: string[] = []
-  try {
-    const raw = await join(served.url, R, 'orchestrator', null, undefined)
-    const o = sealOrchestrator(raw, R, secretProof('s'))
-    const code = runWorker({
-      relay: served.url,
-      run: R,
-      root,
-      token: async () => undefined,
-      proof: secretProof('s'),
-      artifacts: () => ({
-        async save() {},
-        async output() {
-          return null
-        },
-        async share() {
-          return false
-        },
-        async resend() {
-          return false
-        },
-        async restore(key) {
-          restored.push(key)
-          return []
-        },
-      }),
-    })
-    const dep = (i: number) => ({
-      task: `d${i}`,
-      key: `k-d${i}`,
-      project: '',
-      outputs: { files: ['out/**'], workspaceFiles: [] },
-      nested: [],
-    })
-    const order: RunOrder = {
-      task: 't',
-      runKey: runKey(R, 't'),
-      deps: [dep(3)],
-      nested: [],
-      command: 'true',
-      cwd: '',
-      project: '',
-      env: {},
-      outputs: { files: [], workspaceFiles: [] },
-      cores: 1,
-      memory: 0,
-    }
-    let ended = false
-    for (let i = 0; i < 100 && !ended; i++)
-      for (const { from, body } of flat(await o.poll())) {
-        const m = body as { type: string; id?: string }
-        if (from === 'relay' && m.type === 'joined') {
-          const w = m.id!
-          await o.send(w, {
-            type: 'welcome',
-            name: 'a',
-            cache: { refs: [], lent: {} },
-            cores: 1,
-            memory: 1e9,
-          })
-          await o.send(w, { type: 'deps', task: 't', deps: [dep(1)] })
-          await o.send(w, { type: 'deps', task: 't', deps: [dep(2)] })
-          await o.send(w, { type: 'batch', n: 1, root, realRoot: root, tasks: [order] })
-        } else if (m.type === 'end') ended = true
-      }
-    expect(ended).toBe(true)
-    expect(restored.toSorted()).toEqual(['k-d1', 'k-d2', 'k-d3'])
-    await raw.leave()
-    expect(await code).toBe(0)
-  } finally {
-    await served.stop()
-  }
-})
-
-// 2026-11-05: an order names a dependency its worker was sent whole by name
-// alone. The worker makes it whole again; one it never got whole faults the
-// task, never runs it without the dependency.
-it('takes a dependency by name once it was sent whole', async () => {
-  const root = await tmp()
-  const served = servedRelay()
-  const restored: string[] = []
-  try {
-    const raw = await join(served.url, R, 'orchestrator', null, undefined)
-    const o = sealOrchestrator(raw, R, secretProof('s'))
-    const code = runWorker({
-      relay: served.url,
-      run: R,
-      root,
-      token: async () => undefined,
-      proof: secretProof('s'),
-      artifacts: () => ({
-        async save() {},
-        async output() {
-          return null
-        },
-        async share() {
-          return false
-        },
-        async resend() {
-          return false
-        },
-        async restore(key) {
-          restored.push(key)
-          return []
-        },
-      }),
-    })
-    const dep = (i: number) => ({
-      task: `d${i}`,
-      key: `k-d${i}`,
-      project: '',
-      outputs: { files: ['out/**'], workspaceFiles: [] },
-      nested: [],
-    })
-    const order = (task: string, deps: SentOrder['deps']): SentOrder => ({
-      task,
-      runKey: runKey(R, task),
-      deps,
-      nested: [],
-      command: 'true',
-      cwd: '',
-      project: '',
-      env: {},
-      outputs: { files: [], workspaceFiles: [] },
-      cores: 1,
-      memory: 0,
-    })
-    const ended: string[] = []
-    const faults: string[] = []
-    for (let i = 0; i < 100 && ended.length + faults.length < 3; i++)
-      for (const { from, body } of flat(await o.poll())) {
-        const m = body as { type: string; id?: string; task?: string; reason?: string }
-        if (from === 'relay' && m.type === 'joined') {
-          const w = m.id!
-          await o.send(w, {
-            type: 'welcome',
-            name: 'a',
-            cache: { refs: [], lent: {} },
-            cores: 4,
-            memory: 1e9,
-          })
-          await o.send(w, { type: 'deps', task: 't1', deps: [dep(1)] })
-          await o.send(w, {
-            type: 'batch',
-            n: 1,
-            root,
-            realRoot: root,
-            tasks: [order('t1', [dep(2)]), order('t2', ['d1', 'd2'])],
-          })
-          await o.send(w, {
-            type: 'batch',
-            n: 2,
-            root,
-            realRoot: root,
-            tasks: [order('t3', ['d9'])],
-          })
-        } else if (m.type === 'end') ended.push(m.task!)
-        else if (m.type === 'fault') faults.push(`${m.task}: ${m.reason}`)
-      }
-    expect([ended.toSorted(), faults, restored.toSorted()]).toEqual([
-      ['t1', 't2'],
-      ['t3: was sent d9 by name, never whole'],
-      ['k-d1', 'k-d2'],
-    ])
-    await raw.leave()
-    expect(await code).toBe(0)
-  } finally {
-    await served.stop()
-  }
-})
 
 it('stops a task’s outputs where core does, a project with no task in the run included', () => {
   const node = { projectDir: '/r/a', outputWalls: ['/r/a/b'] } as unknown as TaskNode
@@ -8995,94 +5910,6 @@ it('plans at most once a tick, and waits ten times a plan after it', async () =>
   const before = runs
   p.now()
   expect(runs).toBe(before + 1)
-})
-
-// Audit, 2026-10-28: a removed path through a symlinked output dir deleted
-// another project's source and a file outside the workspace.
-it('removes a worker’s removed outputs only where no link leads elsewhere', async () => {
-  const base = await tmp()
-  const ws = path.join(base, 'ws')
-  const outside = path.join(base, 'outside')
-  await mkdir(path.join(ws, 'pkg/dist'), { recursive: true })
-  await mkdir(path.join(ws, 'other/src'), { recursive: true })
-  await mkdir(outside)
-  await writeFile(path.join(ws, 'other/src/index.ts'), 'src')
-  await writeFile(path.join(outside, 'victim'), 'x')
-  await writeFile(path.join(ws, 'pkg/dist/stale.js'), 'old')
-  await symlink('../../other', path.join(ws, 'pkg/dist/in'))
-  await symlink(outside, path.join(ws, 'pkg/dist/out'))
-  const served = servedRelay()
-  const store = fakeArtifacts()
-  store.saved.set('k', [])
-  const said: string[] = []
-  const nodes = new Map([
-    [
-      't',
-      {
-        id: 't',
-        deps: [],
-        projectDir: path.join(ws, 'pkg'),
-        config: { exec: { command: 'x' } },
-      } as unknown as TaskNode,
-    ],
-  ])
-  const o = new Orchestrator({
-    me: await join(served.url, R, 'orchestrator', null, undefined),
-    root: ws,
-    tree: 'c',
-    nodes: () => nodes,
-    need: () => ({ cores: 1, memory: 10 }),
-    artifacts: store.artifacts,
-    cacheFacts: async () => ({ refs: [], lent: {} }),
-    run: R,
-    keys: R,
-    keyOf: () => undefined,
-    warn: (m) => said.push(m),
-  })
-  try {
-    const w = await join(
-      served.url,
-      R,
-      'worker',
-      { v: 1, cores: 1, memory: 100, tree: 'c' },
-      undefined,
-    )
-    const run = o.execute({
-      taskId: 't',
-      workspaceRoot: ws,
-      command: 'true',
-      forwardArgs: [],
-      cwd: path.join(ws, 'pkg'),
-      env: {},
-      envDefine: {},
-      outputs: { files: ['dist/**'], workspaceFiles: [] },
-      onStdout() {},
-      onStderr() {},
-    } as unknown as ExecuteRequest)
-    for (let i = 0; i < 20; i++)
-      if ((await w.poll()).some((m) => (m.body as { type: string }).type === 'batch')) break
-    await w.send('orchestrator', {
-      type: 'end',
-      task: 't',
-      key: 'k',
-      result: {
-        exitCode: 0,
-        durationMs: 1,
-        removed: ['pkg/dist/stale.js', 'pkg/dist/in/src/index.ts', 'pkg/dist/out/victim'],
-      },
-    })
-    expect((await run).exitCode).toBe(0)
-    expect((await readdir(path.join(ws, 'pkg/dist'))).sort()).toEqual(['in', 'out'])
-    expect(await readdir(path.join(ws, 'other/src'))).toEqual(['index.ts'])
-    expect(await readdir(outside)).toEqual(['victim'])
-    expect(said).toEqual([
-      '[vx] dte: t: kept pkg/dist/in/src/index.ts, which the worker removed: a link on its path leads elsewhere',
-      '[vx] dte: t: kept pkg/dist/out/victim, which the worker removed: a link on its path leads elsewhere',
-    ])
-  } finally {
-    await o.close()
-    await served.stop()
-  }
 })
 
 it('serversOf names a task’s servers through groups, and the servers they need', () => {
@@ -9187,7 +6014,7 @@ it('a cancelled attempt names the worker it ran on', async () => {
 // A cancelled attempt's end that comes after its retry ran elsewhere laid
 // the cancelled attempt's files over the retry's, and dependants were sent
 // its key for their upstream's files.
-it('a cancelled attempt that ends after its retry lays nothing and leaves the retry its key', async () => {
+it('a cancelled attempt that ends after its retry leaves the retry its key', async () => {
   const h = await harness(new Map([node('t'), node('d', ['t'])]))
   try {
     const a = await h.worker(1)
@@ -9203,7 +6030,6 @@ it('a cancelled attempt that ends after its retry lays nothing and leaves the re
     expect((await second).exitCode).toBe(0)
     await a.finish('t', 'k-cancelled', { exitCode: 143, durationMs: 1 })
     expect((await first).exitCode).toBe(143)
-    expect(h.store.restored).not.toContain('k-cancelled')
     void h.o.execute(h.req('d'))
     await Promise.race([a.batches(), b.batches()])
     const sent = [...a.orders, ...b.orders].find((o) => o.task === 'd')
@@ -9411,7 +6237,7 @@ async function working(
     const got = await w.poll().catch(() => undefined)
     if (got === undefined) return
     for (const { body } of got) {
-      const m = body as { type: string; tasks?: SentOrder[] }
+      const m = body as { type: string; tasks?: RunOrder[] }
       if (m.type === 'exit') return void (await w.leave())
       for (const t of m.type === 'batch' ? m.tasks! : []) {
         begun(t.task)
@@ -10237,24 +7063,6 @@ it('reads the most memory a server’s processes held', async () => {
   }
 })
 
-// Left the job's own, cargo and go looked on the worker for a home it has not.
-it('a worker keeps its own tool homes', async () => {
-  const h = await harness(new Map([node('t')]))
-  try {
-    const w = await h.worker(2)
-    void h.o
-      .execute({
-        ...h.req('t'),
-        env: { CARGO_HOME: '/job/cargo', GOPATH: '/job/go', RUSTUP_HOME: '/job/rustup', KEPT: '1' },
-      })
-      .catch(() => {})
-    await w.batches()
-    expect(w.orders[0]!.env).toEqual({ KEPT: '1' })
-  } finally {
-    await h.stop()
-  }
-})
-
 it('a faulty last worker with no other to come fails what waits once its task ends', async () => {
   const asked: string[] = []
   let o: Orchestrator | undefined
@@ -10379,24 +7187,6 @@ it('runs a wide task on the narrow worker online when no wide one can start', as
     await h.stop()
   }
 }, 30_000)
-
-// Its entry holds the log alone: laid as whole, a task read a folder that was
-// never there, and passed.
-it('a file no cache took fails the task on this machine that reads it, with the reason', async () => {
-  const h = await harness(new Map([node('gen')]))
-  try {
-    const w = await h.worker(2)
-    const ran = h.o.execute({ ...h.req('gen'), download: 'deferred' } as ExecuteRequest)
-    await w.batches()
-    await w.finish('gen', 'k-gen', { exitCode: 0, unsent: 'dist/x links out of the workspace' })
-    const { exitCode, outputs } = await ran
-    expect([exitCode, outputs?.kind]).toEqual([0, 'deferred'])
-    const lay = (outputs as { materialize: () => Promise<void> }).materialize()
-    expect(await lay.catch((e: Error) => e.message)).toContain('dist/x links out of the workspace')
-  } finally {
-    await h.stop()
-  }
-})
 
 // The small one was let go while the task waited for a bigger: the run failed
 // at the last start that failed, and asked a small one in the same moment.

@@ -36,7 +36,8 @@ import {
 } from '../src/memo/output-index.js'
 import { run } from './helpers/orchestrator.js'
 import { defaultLogger } from '../src/report/logger.js'
-import { outputDirPrefixes, wholeSubtreePrefixes } from '../src/util/index.js'
+import { wholeSubtreePrefixes } from '../src/util/index.js'
+import { outputDirPrefixes } from '../src/util/paths.js'
 import { localWorkspaceSource } from './helpers/local-workspace.js'
 
 describe('wholeSubtreePrefixes (eligibility)', () => {

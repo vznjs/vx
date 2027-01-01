@@ -734,7 +734,6 @@ export function fixedStart(glob: string): string
 export function mayWriteIn(glob: string, rel: string): boolean // may output `glob` leave a file in folder `rel`, both from the root
 export function grantPrefix(glob: string): string
 export function wholeSubtreePrefixes(globs: readonly string[]): string[] | null
-export function outputDirPrefixes(globs: readonly string[]): string[] | null
 export function outputTreePrefixes(
   outputs: readonly string[],
   wsOutputs: readonly string[],
@@ -754,9 +753,6 @@ export function outputMatcher(globs: readonly string[]): (rel: string) => boolea
 export function setProjectRels(workspaceRoot: string, rels: readonly string[]): void
 // The git worktrees inside this checkout: no `outputs.workspaceFiles` from outside reaches into one.
 export function setNestedWorktrees(workspaceRoot: string, rels: readonly string[]): void
-// The folders root globs start in that hold a project: what a distributed run
-// sends its workers, which load no projects
-export function projectFoldersOf(globs: readonly string[]): string[]
 export function outputExcluded(
   globs: readonly string[],
   scope: 'project' | 'workspace',
@@ -2663,7 +2659,6 @@ call.
 ### Public surface
 
 ```ts
-export const LAID_DATE_S: number // 1980-01-02 in seconds: the date `writeIndexBlobs` gives a file, older than any source and new enough for a zip
 // The umask now, never set to read it on Linux.
 export function peekUmask(): number
 export function readUmask(): void

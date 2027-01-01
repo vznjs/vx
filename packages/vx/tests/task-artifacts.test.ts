@@ -4,23 +4,19 @@
 // again is not uploaded twice.
 
 import { randomBytes } from 'node:crypto'
-import {
-  mkdir,
-  mkdtemp,
-  readFile,
-  readlink,
-  rm,
-  stat,
-  symlink,
-  utimes,
-  writeFile,
-} from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
 import { Cache, type RemoteCacheLayer } from '../src/cache/index.js'
 import { BoundedCapture } from '../src/exec/index.js'
-import { cacheFacts, resolveCache, taskArtifacts } from '../src/orchestrator/index.js'
+import {
+  type ArtifactTask,
+  cacheFacts,
+  resolveCache,
+  taskArtifacts,
+} from '../src/orchestrator/index.js'
+import { decodeOutputLog } from '../src/orchestrator/output-log.js'
 import { layeredOver } from './helpers/layered.js'
 
 let dir: string
@@ -58,7 +54,24 @@ async function machine(name: string, remote: RemoteCacheLayer) {
   await mkdir(path.join(root, 'app'), { recursive: true })
   const local = new Cache(path.join(root, '.vx', 'cache'), { read: true, write: true }, root)
   caches.push(local)
-  return { root, local, artifacts: taskArtifacts(layeredOver(local, remote), root) }
+  const cache = layeredOver(local, remote)
+  return { root, local, cache, artifacts: taskArtifacts(cache, root) }
+}
+
+/** Entry `key` laid as another machine of the run lays it. */
+async function lay(
+  { root, cache }: Pick<Awaited<ReturnType<typeof machine>>, 'root' | 'cache'>,
+  key: string,
+  task: ArtifactTask,
+) {
+  const entry = await cache.getSaved(key, {
+    taskId: task.id,
+    command: task.command,
+    outputs: task.outputs,
+  })
+  if (entry === null) return null
+  await cache.restoreOutputs(key, task.projectDir, root, task.outputs)
+  return decodeOutputLog(entry.stdout)
 }
 
 const KEY = '0123456789abcdef'
@@ -84,8 +97,8 @@ it('restores a task another machine saved by its key: its files and its output, 
   expect(remote.puts()).toBe(1)
 
   const here = await machine('here', remote.layer)
-  expect(await here.artifacts.restore('fedcba9876543210', task(here.root))).toBeNull()
-  expect(await here.artifacts.restore(KEY, task(here.root))).toEqual(output)
+  expect(await lay(here, 'fedcba9876543210', task(here.root))).toBeNull()
+  expect(await lay(here, KEY, task(here.root))).toEqual(output)
   expect(await readFile(path.join(here.root, 'app', 'dist', 'out.js'), 'utf8')).toBe('built')
   await here.artifacts.save(KEY, task(here.root), { output: [], durationMs: 12 })
   expect(remote.puts()).toBe(1)
@@ -121,7 +134,7 @@ it('a restore asks again past a download that stalled, and lays the files', asyn
   const here = await machine('here', stalling)
   process.env['VX_RUN_PLUGIN_TIMEOUT'] = '20ms'
   try {
-    expect(await here.artifacts.restore(KEY, task(here.root))).toEqual(output)
+    expect(await lay(here, KEY, task(here.root))).toEqual(output)
   } finally {
     delete process.env['VX_RUN_PLUGIN_TIMEOUT']
   }
@@ -145,7 +158,7 @@ it('masks a secret of the task env out of the stored output', async () => {
     env: { DEPLOY_TOKEN: secret },
   })
   const here = await machine('here', remote.layer)
-  const got = await here.artifacts.restore(KEY, {
+  const got = await lay(here, KEY, {
     ...task,
     projectDir: path.join(here.root, 'app'),
   })
@@ -335,44 +348,13 @@ it('a restore from a remote keeps the task as the entry and refuses a file it do
   await agent.artifacts.save(KEY, task(agent.root, ['dist/**']), { output: [], durationMs: 1 })
 
   const narrow = await machine('narrow', remote.layer)
-  expect(await narrow.artifacts.restore(KEY, task(narrow.root, ['lib/**']))).toBeNull()
+  expect(await lay(narrow, KEY, task(narrow.root, ['lib/**']))).toBeNull()
   expect(await Bun.file(path.join(narrow.root, 'app', 'dist', 'out.js')).exists()).toBe(false)
 
-  // The row's command is masked as a save's is.
   const here = await machine('here', remote.layer)
-  process.env['VX_RESTORE_TOKEN'] = 'restore-secret-value'
-  try {
-    const named = { ...task(here.root, ['dist/**']), command: 'build restore-secret-value' }
-    expect(await here.artifacts.restore(KEY, named)).toEqual([])
-  } finally {
-    delete process.env['VX_RESTORE_TOKEN']
-  }
+  expect(await lay(here, KEY, task(here.root, ['dist/**']))).toEqual([])
   const row = await here.local.getIngested(KEY)
-  expect([row?.taskId, row?.command]).toEqual(['app#build', 'build ***'])
-})
-
-// A run restoring what a worker ran (DTE) stored the row's command masked by
-// vx's own environment only: a value the task's define or env.secret marks
-// was kept whole in cache.db, though the worker's save masked it.
-it("a restore masks the row's command by the task's define and env.secret", async () => {
-  const remote = memoryRemote()
-  const agent = await machine('agent', remote.layer)
-  const task = (root: string) => ({
-    id: 'app#build',
-    projectDir: path.join(root, 'app'),
-    command: 'build define-secret-value pat-secret-value',
-    outputs: { files: [], workspaceFiles: [] },
-  })
-  await agent.artifacts.save(KEY, task(agent.root), { output: [], durationMs: 1 })
-  const here = await machine('here', remote.layer)
-  const restored = await here.artifacts.restore(KEY, {
-    ...task(here.root),
-    env: { API_KEY: 'define-secret-value', GH_PAT: 'pat-secret-value' },
-    secret: ['GH_PAT'],
-  })
-  expect(restored).toEqual([])
-  const row = await here.local.getIngested(KEY)
-  expect(row?.command).toBe('build *** ***')
+  expect([row?.taskId, row?.command]).toEqual(['app#build', 'build'])
 })
 
 it('output keeps what it read, so a later restore downloads nothing', async () => {
@@ -400,7 +382,7 @@ it('output keeps what it read, so a later restore downloads nothing', async () =
   }
   const here = await machine('here', counted)
   expect(await here.artifacts.output(KEY)).toEqual(output)
-  expect(await here.artifacts.restore(KEY, task(here.root))).toEqual(output)
+  expect(await lay(here, KEY, task(here.root))).toEqual(output)
   expect(await readFile(path.join(here.root, 'app', 'dist', 'out.js'), 'utf8')).toBe('built')
   expect(gets).toBe(1)
 })
@@ -424,7 +406,7 @@ it('restores the empty directories under both output namespaces, as a miss save 
   await agent.artifacts.save(KEY, task(agent.root), { output: [], durationMs: 1 })
 
   const here = await machine('here', remote.layer)
-  expect(await here.artifacts.restore(KEY, task(here.root))).toEqual([])
+  expect(await lay(here, KEY, task(here.root))).toEqual([])
   expect((await stat(path.join(here.root, 'app', 'dist', 'empty'))).isDirectory()).toBe(true)
   expect(await readFile(path.join(here.root, 'out', 'b.js'), 'utf8')).toBe('b')
   expect((await stat(path.join(here.root, 'out', 'empty'))).isDirectory()).toBe(true)
@@ -461,36 +443,33 @@ it("a save waits for its own entry's upload, not one still going beside it", asy
   expect(remote.store.has(slow)).toBe(true)
 })
 
-it('leaves the files a task names as others out of its entry', async () => {
+it('leaves what another program put under the outputs out of its entry', async () => {
   const remote = memoryRemote()
   const agent = await machine('agent', remote.layer)
-  const task = (root: string, others?: Set<string>) => ({
+  const task = (root: string) => ({
     id: 'app#add',
     projectDir: path.join(root, 'app'),
     command: 'add',
     outputs: { files: ['dist/**'], workspaceFiles: [] },
-    ...(others === undefined ? {} : { others }),
   })
   const dist = path.join(agent.root, 'app', 'dist')
   await mkdir(dist, { recursive: true })
-  await writeFile(path.join(dist, 'up.js'), 'upstream')
   await writeFile(path.join(dist, 'mine.js'), 'mine')
   await mkdir(path.join(dist, 'theirs'))
   await writeFile(path.join(dist, 'theirs', 'x'), 'x')
   const foreign = [path.join(dist, 'theirs')]
-  const own = { ...task(agent.root, new Set([path.join(dist, 'up.js')])), foreign }
+  const own = { ...task(agent.root), foreign }
   await agent.artifacts.save(KEY, own, {
     output: [],
     durationMs: 1,
   })
   const here = await machine('here', remote.layer)
-  await here.artifacts.restore(KEY, task(here.root))
+  await lay(here, KEY, task(here.root))
   const there = path.join(here.root, 'app', 'dist')
   expect([
     await Bun.file(path.join(there, 'mine.js')).exists(),
-    await Bun.file(path.join(there, 'up.js')).exists(),
     await Bun.file(path.join(there, 'theirs', 'x')).exists(),
-  ]).toEqual([true, false, false])
+  ]).toEqual([true, false])
 })
 
 // A DTE worker restores a dependency from the remotes alone: a hit only
@@ -520,15 +499,59 @@ it('share uploads an entry only this machine holds, and only that one', async ()
   expect(await later.share('fedcba9876543210')).toBe(false)
 
   const worker = await machine('worker', remote.layer)
-  expect(await worker.artifacts.restore(KEY, task(worker.root))).toEqual([
-    { text: 'ok\n', err: false },
-  ])
+  expect(await lay(worker, KEY, task(worker.root))).toEqual([{ text: 'ok\n', err: false }])
+})
+
+it('share sends to a remote the run writes but does not read', async () => {
+  const remote = memoryRemote()
+  const root = path.join(dir, 'w')
+  await mkdir(path.join(root, 'app'), { recursive: true })
+  const task = {
+    id: 'app#build',
+    projectDir: path.join(root, 'app'),
+    command: 'build',
+    outputs: { files: [], workspaceFiles: [] },
+  }
+  const local = new Cache(path.join(root, '.vx', 'cache'), { read: true, write: true }, root)
+  caches.push(local)
+  const policy = { localRead: true, localWrite: true, remoteRead: false, remoteWrite: true }
+  await taskArtifacts(local, root).save(KEY, task, { output: [], durationMs: 1 })
+  expect(await taskArtifacts(layeredOver(local, remote.layer, { policy }), root).share(KEY)).toBe(
+    true,
+  )
+  expect([...remote.store.keys()]).toEqual([KEY])
+})
+
+it('share uploads nothing to a remote the run does not write', async () => {
+  const remote = memoryRemote()
+  const root = path.join(dir, 'ro')
+  await mkdir(path.join(root, 'app'), { recursive: true })
+  const local = new Cache(path.join(root, '.vx', 'cache'), { read: true, write: true }, root)
+  caches.push(local)
+  const ro = taskArtifacts(
+    layeredOver(local, remote.layer, {
+      policy: { localRead: true, localWrite: true, remoteRead: true, remoteWrite: false },
+    }),
+    root,
+  )
+  await ro.save(
+    KEY,
+    {
+      id: 'app#t',
+      projectDir: path.join(root, 'app'),
+      command: 't',
+      outputs: { files: [], workspaceFiles: [] },
+    },
+    { output: [], durationMs: 1 },
+  )
+  expect(await ro.share(KEY)).toBe(false)
+  expect(remote.puts()).toBe(0)
 })
 
 // A remote copy that does not read back failed the dependant on every
 // worker, and every run after: the remote said it held the key, so
 // nothing sent this machine's good copy over it.
-it('share sends the entry over a remote copy another machine found corrupt', async () => {
+it('resend sends the entry over a remote copy another machine found corrupt', async () => {
   const remote = memoryRemote()
   const here = await machine('here', remote.layer)
   const task = (root: string) => ({
@@ -543,15 +566,12 @@ it('share sends the entry over a remote copy another machine found corrupt', asy
     output: [{ text: 'ok\n', err: false }],
     durationMs: 12,
   })
-  expect(await here.artifacts.share(KEY)).toBe(true)
   remote.store.set(KEY, remote.store.get(KEY)!.slice(0, 40))
   const worker = await machine('worker', remote.layer)
-  expect(await worker.artifacts.restore(KEY, task(worker.root))).toBeNull()
+  expect(await lay(worker, KEY, task(worker.root))).toBeNull()
   expect(await here.artifacts.resend(KEY)).toBe(true)
   const again = await machine('worker2', remote.layer)
-  expect(await again.artifacts.restore(KEY, task(again.root))).toEqual([
-    { text: 'ok\n', err: false },
-  ])
+  expect(await lay(again, KEY, task(again.root))).toEqual([{ text: 'ok\n', err: false }])
 })
 
 // `vx run build`, then `vx run test`, under a policy that writes no remote:
@@ -585,7 +605,7 @@ it.each([
   expect(await here.shareAs!(KEY, 'aaaabbbbccccdddd')).toBe(true)
   expect([...remote.store.keys()]).toEqual(['aaaabbbbccccdddd'])
   const worker = await machine('worker', remote.layer)
-  expect(await worker.artifacts.restore('aaaabbbbccccdddd', task(worker.root))).toEqual([
+  expect(await lay(worker, 'aaaabbbbccccdddd', task(worker.root))).toEqual([
     { text: 'ok\n', err: false },
   ])
   const at = path.join(worker.root, 'app', 'dist')
@@ -593,63 +613,6 @@ it.each([
   expect((await stat(path.join(at, 'out.js'))).mode & 0o111).toBe(0o111)
   expect(await readlink(path.join(at, 'link.js'))).toBe('out.js')
   expect(await worker.artifacts.copyOf!('aaaabbbbccccdddd')).toBe((await here.copyOf!(KEY))!)
-})
-
-// A self-hosted worker keeps its cache folder: it held the library's build of
-// last week, the run took this week's of the same key off the remote, and the
-// app was built on the old one beside the new.
-it('a restore told which copy the run took lays no other build of the key', async () => {
-  const task = (root: string) => ({
-    id: 'app#build',
-    projectDir: path.join(root, 'app'),
-    command: 'build',
-    outputs: { files: ['dist/**'], workspaceFiles: [] },
-  })
-  const build = async (m: Awaited<ReturnType<typeof machine>>, bytes: string, at: number) => {
-    const out = path.join(m.root, 'app', 'dist', 'out.js')
-    await mkdir(path.dirname(out), { recursive: true })
-    await writeFile(out, bytes)
-    await utimes(out, at, at)
-    await m.artifacts.save(KEY, task(m.root), { output: [], durationMs: 1 })
-    return (await m.artifacts.copyOf!(KEY))!
-  }
-  const remote = memoryRemote()
-  const kept = await machine('kept', memoryRemote().layer)
-  const old = await build(kept, 'one', 1_790_000_000.1234)
-  const theirs = await build(await machine('other', remote.layer), 'two', 1_790_000_009.5678)
-  expect(theirs).not.toBe(old)
-
-  const worker = {
-    root: kept.root,
-    artifacts: taskArtifacts(layeredOver(kept.local, remote.layer), kept.root),
-  }
-  const lies = () => readFile(path.join(kept.root, 'app', 'dist', 'out.js'), 'utf8')
-  expect(await worker.artifacts.restore(KEY, { ...task(kept.root), copy: old })).toEqual([])
-  expect(await lies()).toBe('one')
-  expect(await worker.artifacts.restore(KEY, { ...task(kept.root), copy: theirs })).toEqual([])
-  expect(await lies()).toBe('two')
-  expect(await worker.artifacts.copyOf!(KEY)).toBe(theirs)
-  expect(await worker.artifacts.restore(KEY, { ...task(kept.root), copy: 'neither' })).toBeNull()
-})
-
-it('share sends to a remote the run writes but does not read', async () => {
-  const remote = memoryRemote()
-  const root = path.join(dir, 'w')
-  await mkdir(path.join(root, 'app'), { recursive: true })
-  const task = {
-    id: 'app#build',
-    projectDir: path.join(root, 'app'),
-    command: 'build',
-    outputs: { files: [], workspaceFiles: [] },
-  }
-  const local = new Cache(path.join(root, '.vx', 'cache'), { read: true, write: true }, root)
-  caches.push(local)
-  const policy = { localRead: true, localWrite: true, remoteRead: false, remoteWrite: true }
-  await taskArtifacts(local, root).save(KEY, task, { output: [], durationMs: 1 })
-  expect(await taskArtifacts(layeredOver(local, remote.layer, { policy }), root).share(KEY)).toBe(
-    true,
-  )
-  expect([...remote.store.keys()]).toEqual([KEY])
 })
 
 // A build over the server's upload limit failed two workers and the run:
@@ -675,150 +638,4 @@ it('says why no remote can take an entry, and nothing for one that only failed',
   await down.artifacts.save(KEY, task(down.root), { output: [], durationMs: 1 })
   expect(await down.artifacts.uploaded!(KEY)).toBe(false)
   expect(await down.artifacts.refused!(KEY)).toBeUndefined()
-})
-
-it('share uploads nothing to a remote the run does not write', async () => {
-  const remote = memoryRemote()
-  const root = path.join(dir, 'ro')
-  await mkdir(path.join(root, 'app'), { recursive: true })
-  const local = new Cache(path.join(root, '.vx', 'cache'), { read: true, write: true }, root)
-  caches.push(local)
-  const ro = taskArtifacts(
-    layeredOver(local, remote.layer, {
-      policy: { localRead: true, localWrite: true, remoteRead: true, remoteWrite: false },
-    }),
-    root,
-  )
-  await ro.save(
-    KEY,
-    {
-      id: 'app#t',
-      projectDir: path.join(root, 'app'),
-      command: 't',
-      outputs: { files: [], workspaceFiles: [] },
-    },
-    { output: [], durationMs: 1 },
-  )
-  expect(await ro.share(KEY)).toBe(false)
-  expect(remote.puts()).toBe(0)
-})
-
-// A DTE run of an additive task (its upstream's glob covers its folder)
-// whose files shrank: the run's machine laid the new entry beside the old
-// file, and saved it there with it (2026-12-03).
-it('a restore takes away a file another entry of the task left that this one does not hold', async () => {
-  const remote = memoryRemote()
-  const agent = await machine('agent', remote.layer)
-  const task = (root: string) => ({
-    id: 'app#post',
-    projectDir: path.join(root, 'app'),
-    command: 'post',
-    outputs: { files: ['dist/post/**'], workspaceFiles: [] },
-  })
-  const out = path.join(agent.root, 'app', 'dist', 'post')
-  await mkdir(out, { recursive: true })
-  await writeFile(path.join(out, 'x'), 'x')
-  await writeFile(path.join(out, 'y'), 'y1')
-  await agent.artifacts.save(KEY, task(agent.root), { output: [], durationMs: 1 })
-  await rm(path.join(out, 'x'))
-  await writeFile(path.join(out, 'y'), 'y2')
-  const K2 = 'fedcba9876543210'
-  await agent.artifacts.save(K2, task(agent.root), { output: [], durationMs: 1 })
-
-  const here = await machine('here', remote.layer)
-  const app = path.join(here.root, 'app')
-  await here.artifacts.restore(KEY, task(here.root))
-  // As the run's save of the task here stamps it.
-  void here.local.memo.recordOutputStamps(KEY, app, here.root)
-  await writeFile(path.join(app, 'dist', 'post', 'z'), 'not an entry file')
-  await here.artifacts.restore(K2, task(here.root))
-  expect(await readFile(path.join(app, 'dist', 'post', 'y'), 'utf8')).toBe('y2')
-  expect(await stat(path.join(app, 'dist', 'post', 'x')).catch(() => null)).toBeNull()
-  expect(await readFile(path.join(app, 'dist', 'post', 'z'), 'utf8')).toBe('not an entry file')
-})
-
-it('a restore leaves a file another entry of the task held where a dependency holds it too', async () => {
-  const remote = memoryRemote()
-  const agent = await machine('agent', remote.layer)
-  const task = (root: string) => ({
-    id: 'app#post',
-    projectDir: path.join(root, 'app'),
-    command: 'post',
-    outputs: { files: ['dist/post/**'], workspaceFiles: [] },
-  })
-  const out = path.join(agent.root, 'app', 'dist', 'post')
-  await mkdir(out, { recursive: true })
-  await writeFile(path.join(out, 'x'), 'x')
-  await writeFile(path.join(out, 'y'), 'y1')
-  await agent.artifacts.save(KEY, task(agent.root), { output: [], durationMs: 1 })
-  await rm(path.join(out, 'x'))
-  await writeFile(path.join(out, 'y'), 'y2')
-  const K2 = 'fedcba9876543210'
-  await agent.artifacts.save(K2, task(agent.root), { output: [], durationMs: 1 })
-
-  const here = await machine('here', remote.layer)
-  const app = path.join(here.root, 'app')
-  await here.artifacts.restore(KEY, task(here.root))
-  // As the run's save of the task here stamps it.
-  void here.local.memo.recordOutputStamps(KEY, app, here.root)
-  await here.artifacts.restore(K2, {
-    ...task(here.root),
-    upstreamHolds: (abs) => abs === path.join(app, 'dist', 'post', 'x'),
-  })
-  expect(await readFile(path.join(app, 'dist', 'post', 'y'), 'utf8')).toBe('y2')
-  expect(await readFile(path.join(app, 'dist', 'post', 'x'), 'utf8')).toBe('x')
-})
-
-// A landing left a file it found current as it lay, and only the stamp says
-// whose it is: unstamped, the run's save of an additive task here kept only
-// what the landing changed, over the worker's whole entry (2026-12-03).
-it('a restore stamps the files it lays, as a hit does', async () => {
-  const remote = memoryRemote()
-  const agent = await machine('agent', remote.layer)
-  const task = (root: string) => ({
-    id: 'app#post',
-    projectDir: path.join(root, 'app'),
-    command: 'post',
-    outputs: { files: ['dist/post/**'], workspaceFiles: [] },
-  })
-  const out = path.join(agent.root, 'app', 'dist', 'post')
-  await mkdir(out, { recursive: true })
-  await writeFile(path.join(out, 'x'), 'x')
-  await agent.artifacts.save(KEY, task(agent.root), { output: [], durationMs: 1 })
-
-  const here = await machine('here', remote.layer)
-  const app = path.join(here.root, 'app')
-  await here.artifacts.restore(KEY, task(here.root))
-  const rows = here.local.memo.loadOutputFilesBatch([KEY]).get(KEY) ?? []
-  expect(rows.map((r) => [r.path, r.ino !== undefined])).toEqual([['dist/post/x', true]])
-  expect(here.local.memo.isOutputsCurrent(app, rows)).toBe(true)
-})
-
-// A run looks at what lies under its saves once more at its end, and until
-// then answers no other run. A worker is of the run: it was told the key.
-it('a worker on the run’s own store reads an entry the run has not looked at yet', async () => {
-  const root = path.join(dir, 'shared')
-  await mkdir(path.join(root, 'app'), { recursive: true })
-  await writeFile(path.join(root, 'app', 'out.js'), 'built')
-  const open = (): Cache => {
-    const c = new Cache(path.join(root, '.vx', 'cache'), { read: true, write: true }, root)
-    caches.push(c)
-    return c
-  }
-  const task = {
-    id: 'app#build',
-    projectDir: path.join(root, 'app'),
-    command: 'build',
-    outputs: { files: ['out.js'], workspaceFiles: [] },
-  }
-  const run = open()
-  run.runId = 'run'
-  run.sweepsFor(root, Date.now())
-  await taskArtifacts(run, root).save(KEY, task, { output: [], durationMs: 1 })
-  const other = open()
-  other.runId = 'other'
-  expect(await taskArtifacts(other, root).restore(KEY, task)).toBeNull()
-  const worker = open()
-  worker.readsUnswept()
-  expect(await taskArtifacts(worker, root).restore(KEY, task)).toEqual([])
 })

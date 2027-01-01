@@ -467,7 +467,7 @@ it('runs a task on the bytes its key read, not those a git filter checks out', a
   expect([crlf.exitCode, crlf.stdout.toString() + crlf.stderr.toString()]).toEqual([
     1,
     expect.stringContaining(
-      'e#copy keys e/src/t.txt, which is on disk other than the commit workers check out holds it',
+      'e/src/t.txt is on disk other than the commit workers check out holds it',
     ),
   ])
 }, 60_000)

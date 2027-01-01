@@ -46,33 +46,35 @@ it('lays on a hit what the worker made, not what a kept folder held beside it', 
 }, 60_000)
 
 for (const clean of [true, false])
-  it(`keeps what a person wrote in an output folder while a worker filled it, clean: ${clean}`, async () => {
+  it(`lays nothing over a committed output a person edited while a worker filled its folder, clean: ${clean}`, async () => {
     await workspace({
       'app/in': '1',
       'app/sdk/client': 'old',
       'app/sdk/readme': 'by hand\n',
-      'app/vx.config.mjs': `export default { name: 'app', tasks: { gen: { exec: { command: 'touch "$BEGAN"; sleep 2; cp in sdk/client', env: { passThrough: ['BEGAN'] } }, inputs: { files: ['in'] }, outputs: { files: ['sdk/**'], clean: ${clean} }, cache: true } } }`,
+      'app/vx.config.mjs': `export default { name: 'app', tasks: { gen: { exec: { command: '[ -z "$BEGAN" ] || { touch "$BEGAN"; sleep 2; }; cp in sdk/client', env: { passThrough: ['BEGAN'] } }, inputs: { files: ['in'] }, outputs: { files: ['sdk/**'], clean: ${clean} }, cache: true } } }`,
     })
     const began = path.join(os.tmpdir(), `vx-began-${crypto.randomUUID()}`)
-    const run = sh([CORE_BIN, 'run', 'app#gen'], { VX_DTE_RUN: crypto.randomUUID(), BEGAN: began })
+    const run = failed(
+      sh([CORE_BIN, 'run', 'app#gen'], { VX_DTE_RUN: crypto.randomUUID(), BEGAN: began }),
+    )
     await made(began)
     await write('app/sdk/readme', 'by hand\nand more\n')
     await write('app/sdk/note', 'new\n')
-    const said = await run
-    expect(await read('app/sdk/client')).toBe('1')
+    expect(await run).toContain(
+      "app#gen ran, and its files did not come back to this machine: app/sdk/readme, a committed output, was changed since the task's key was taken",
+    )
     expect(await read('app/sdk/readme')).toBe('by hand\nand more\n')
     expect(await read('app/sdk/note')).toBe('new\n')
-    // Nor is it anyone's hit.
-    expect(said).toContain('that change is kept')
     // Theirs still in the next run, here or on a worker.
     for (const next of [dte, here]) {
       await write('app/in', next === dte ? '2' : '3')
       await next('app#gen')
+      expect(await read('app/sdk/client')).toBe(next === dte ? '2' : '3')
       expect(await read('app/sdk/readme')).toBe('by hand\nand more\n')
     }
   }, 60_000)
 
-it('saves no check keyed on an older file of a kept folder that no worker has', async () => {
+it('leaves an older file of a kept folder in no build of a worker, which has not got it', async () => {
   await workspace({
     '.gitignore': 'dist\ngen\n.vx/cache\n',
     'app/name': 'one',
@@ -83,10 +85,11 @@ it('saves no check keyed on an older file of a kept folder that no worker has', 
   await dte('app#build')
   await write('app/name', 'two')
   await commit()
-  expect(await dte('app#build')).toContain('app#build: app/gen/one was left here by an earlier run')
+  await dte('app#build')
+  expect(await read('app/dist/o')).toBe('two\n')
   await here('app#build')
-  expect((await readdir(path.join(root, 'app/gen'))).sort()).toEqual(['one', 'two'])
-  expect(await read('app/dist/o')).toBe('one\ntwo\n')
+  const gen = (await readdir(path.join(root, 'app/gen'))).sort()
+  expect(await read('app/dist/o')).toBe(`${gen.join('\n')}\n`)
 }, 60_000)
 
 for (const [name, end, cache] of [
@@ -181,7 +184,6 @@ for (const [which, out, clean] of [
       [`app/${out}/linked`]: '1',
       [`app/${out}/moded`]: '1',
       [`app/${out}/saved`]: '1',
-      [`app/${out}/typed`]: '1',
       'app/vx.config.mjs': `export default { name: 'app', tasks: { build: { exec: { command: 'touch "$BEGAN"; sleep 2; mkdir -p ${out}; for f in linked moded saved; do cp in ${out}/$f; done', env: { passThrough: ['BEGAN'] } }, inputs: { files: ['in'] }, outputs: { files: ['${out}/**'], clean: ${clean} }, cache: true } } }`,
     })
     await write('app/in', '2')
@@ -197,12 +199,8 @@ for (const [which, out, clean] of [
     await link(path.join(root, `app/${out}/linked`), path.join(root, 'hard'))
     await chmod(path.join(root, `app/${out}/moded`), 0o600)
     await write(`app/${out}/saved`, '1')
-    await write(`app/${out}/typed`, '3')
-    const said = await run
+    await run
     for (const f of ['linked', 'moded', 'saved']) expect(await read(`app/${out}/${f}`)).toBe('2')
-    expect(await read(`app/${out}/typed`)).toBe('3')
-    // A kept folder's own file is in no entry, so the build is saved.
-    if (clean) expect(said).toContain(`app/${out}/typed was changed`)
   }, 60_000)
 
 it('says why a build that left a process running is not saved, its files not fetched', async () => {

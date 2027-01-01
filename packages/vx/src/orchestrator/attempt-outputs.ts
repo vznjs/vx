@@ -98,30 +98,21 @@ export class OutputGuard {
   private committedKept: string[] = []
   /** A failed attempt changed, made or removed a committed file: the next one started from that. */
   private failedTouchedFound = false
-  /** What someone wrote here while the command ran elsewhere: no work of the task's. */
-  private late: string | undefined
 
   constructor(
     private readonly args: ExecuteArgs,
     private readonly policy: TaskPolicy,
   ) {
     const { node } = args
-    const ownInputs = {
-      projectDir: node.projectDir,
-      workspaceRoot: args.run.workspaceRoot,
-      declared: node.config.inputs,
-    }
     this.cleanArgs = {
       projectDir: node.projectDir,
       outputs: policy.outputs,
       nestedProjectDirs: args.outputNestedDirs ?? args.nestedProjectDirs,
-      inputs: ownInputs,
       committed: committedFiles(args.run.gitFilesCache, node.projectDir),
     }
     this.wsCleanArgs = {
       workspaceRoot: args.run.workspaceRoot,
       outputs: policy.wsOutputs,
-      inputs: ownInputs,
       committed: committedFiles(args.run.gitFilesCache, args.run.workspaceRoot),
     }
   }
@@ -488,8 +479,6 @@ export class OutputGuard {
    */
   own(): boolean {
     const at = (f: string): string => relPosix(this.args.run.workspaceRoot, f)
-    if (this.late !== undefined)
-      return this.unsaved(`${at(this.late)} was changed while it ran: that change is kept`)
     if (this.failedTouchedFound)
       return this.unsaved(
         'a failed attempt changed a committed file under its outputs, and the next one started from that',
@@ -500,11 +489,6 @@ export class OutputGuard {
         `it removed ${at(gone)}, a committed file under its outputs, which no hit puts back`,
       )
     return true
-  }
-
-  /** Whether someone wrote here while the command ran elsewhere: a dependant reads that. */
-  get editedMeanwhile(): boolean {
-    return this.late !== undefined
   }
 
   /**
@@ -519,11 +503,6 @@ export class OutputGuard {
       went.map((f) => relPosix(workspaceRoot, f)),
     )
     return went
-  }
-
-  /** `file` is what someone wrote here while the command ran elsewhere, not what it made. */
-  keptEdit(file: string): void {
-    this.late ??= file
   }
 
   /** The footer counted it `not saved` and nothing said why; `vx why` reads this line back. */

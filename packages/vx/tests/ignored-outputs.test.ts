@@ -7,7 +7,7 @@
 // an overlap.
 
 import { statSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'bun:test'
@@ -32,6 +32,9 @@ const config = `export default { tasks: {
   },
 } }`
 
+/** A reader that does not depend on the writer: nothing says which comes first. */
+const loose = config.replace("dependsOn: ['build'],", '')
+
 /** Its deep output is asked of git, and read by a task that does not name it. */
 const OLD = `export default { tasks: {
   build: {
@@ -45,9 +48,12 @@ const OLD = `export default { tasks: {
 } }`
 
 /** The workspace with `app`, `ignore` written as `{ rel: lines }` from the root. */
-async function fixture(ignore: Record<string, string>): Promise<{ root: string; app: string }> {
+async function fixture(
+  ignore: Record<string, string>,
+  text = config,
+): Promise<{ root: string; app: string }> {
   const root = await makeWorkspace({ prefix: 'vx-ignored-out-' })
-  const app = await addProject(root, 'app', { files: { 'src/a.txt': 'A1' }, config })
+  const app = await addProject(root, 'app', { files: { 'src/a.txt': 'A1' }, config: text })
   for (const [rel, lines] of Object.entries(ignore)) {
     await mkdir(path.dirname(path.join(root, rel)), { recursive: true })
     await writeFile(path.join(root, rel), lines)
@@ -87,8 +93,8 @@ const refusal =
 
 // Only the outer repository was asked, whose rules say nothing of a submodule.
 describe('a project in a repository of its own', () => {
-  const nested = async (lines: string, tracked: readonly string[] = []) => {
-    const { root, app } = await fixture({ 'packages/app/.gitignore': lines })
+  const nested = async (lines: string, tracked: readonly string[] = [], text = config) => {
+    const { root, app } = await fixture({ 'packages/app/.gitignore': lines }, text)
     gitInit(app)
     for (const f of tracked) {
       await mkdir(path.dirname(path.join(app, f)), { recursive: true })
@@ -143,7 +149,7 @@ describe('a project in a repository of its own', () => {
   ])(
     'CONTROL: %s is still an overlap',
     async (_, lines, tracked) => {
-      const root = await nested(lines, tracked)
+      const root = await nested(lines, tracked, loose)
       try {
         await expect(run({ cwd: root, tasks: ['test'], log: silent })).rejects.toThrow(refusal)
       } finally {
@@ -152,26 +158,6 @@ describe('a project in a repository of its own', () => {
     },
     30_000,
   )
-})
-
-it('an unread output git refuses to answer for leaves the others keyed up front', async () => {
-  const { root, app } = await fixture({ '.gitignore': 'dist\n' })
-  await mkdir(path.join(root, 'real'), { recursive: true })
-  await addProject(root, 'b', {
-    files: { 'src/a.txt': 'B' },
-    config: `export default { tasks: { gen: {
-      exec: { command: 'true' }, inputs: { files: ['src/**'] },
-      outputs: { files: ['lnk/dist/**'] }, cache: false,
-    } } }`,
-  })
-  await symlink(path.join(root, 'real'), path.join(root, 'packages/b/lnk'))
-  await writeFile(
-    path.join(app, 'vx.config.mjs'),
-    config.replace("dependsOn: ['build']", "dependsOn: ['build', 'b#gen']"),
-  )
-  // git: "'packages/b/lnk/dist/…' is beyond a symbolic link".
-  expect(await upfrontKey(root)).not.toBeNull()
-  await rm(root, { recursive: true, force: true })
 })
 
 describe('an output git ignores is no overlap', () => {
@@ -219,7 +205,7 @@ describe('an output git ignores is no overlap', () => {
   )
 
   it('CONTROL: with nothing ignored the rule refuses the reader', async () => {
-    const { root } = await fixture({})
+    const { root } = await fixture({}, loose)
     try {
       await expect(upfrontKey(root)).rejects.toThrow(refusal)
     } finally {
@@ -229,7 +215,7 @@ describe('an output git ignores is no overlap', () => {
 
   it('CONTROL: a rule only one nested directory holds leaves the rest of **/dist/** read', async () => {
     // `sub/.gitignore` ignores sub/dist; a `dist` anywhere else is listed.
-    const { root } = await fixture({ 'packages/app/sub/.gitignore': 'dist/\n' })
+    const { root } = await fixture({ 'packages/app/sub/.gitignore': 'dist/\n' }, loose)
     try {
       await expect(upfrontKey(root)).rejects.toThrow(refusal)
     } finally {
@@ -238,7 +224,7 @@ describe('an output git ignores is no overlap', () => {
   }, 30_000)
 
   it('CONTROL: a tracked file under an ignored output is still an overlap', async () => {
-    const { root, app } = await fixture({ '.gitignore': 'dist/\n' })
+    const { root, app } = await fixture({ '.gitignore': 'dist/\n' }, loose)
     try {
       await mkdir(path.join(app, 'dist'), { recursive: true })
       await writeFile(path.join(app, 'dist/kept.txt'), 'k')
@@ -250,7 +236,7 @@ describe('an output git ignores is no overlap', () => {
   }, 30_000)
 
   it('CONTROL: a tracked file deeper under the glob is still an overlap', async () => {
-    const { root, app } = await fixture({ '.gitignore': 'dist/\n' })
+    const { root, app } = await fixture({ '.gitignore': 'dist/\n' }, loose)
     try {
       await mkdir(path.join(app, 'deep/er/dist'), { recursive: true })
       await writeFile(path.join(app, 'deep/er/dist/kept.txt'), 'k')
@@ -262,7 +248,10 @@ describe('an output git ignores is no overlap', () => {
   }, 30_000)
 
   it('CONTROL: a directory a ! line takes back from the rule is still an overlap', async () => {
-    const { root, app } = await fixture({ '.gitignore': 'dist/\n!packages/app/deep/dist/\n' })
+    const { root, app } = await fixture(
+      { '.gitignore': 'dist/\n!packages/app/deep/dist/\n' },
+      loose,
+    )
     try {
       await mkdir(path.join(app, 'deep/dist'), { recursive: true })
       await writeFile(path.join(app, 'deep/dist/x.txt'), 'x')
@@ -321,13 +310,16 @@ describe('a glob naming an ignored output keeps its key waiting, per brace alter
 // even with the glob itself in .gitignore. Git now names the rule that
 // ignores a probe; only the glob's own name pattern speaks for every name.
 describe('a root output glob with no literal directory', () => {
-  const rootConfig = (out: string): string => `export default { tasks: {
+  const rootConfig = (
+    out: string,
+    deps = `dependsOn: ['pack'],`,
+  ): string => `export default { tasks: {
   pack: {
     exec: { command: '${out.startsWith('**') ? 'mkdir -p d && touch a.tgz d/b.tgz' : 'touch a.tgz'}' },
     inputs: { files: ['src/**'] }, outputs: { files: [${JSON.stringify(out)}] }, cache: true,
   },
   test: {
-    dependsOn: ['pack'],
+    ${deps}
     exec: { command: 'true' },
     inputs: { files: ['**'] }, outputs: { files: [] }, cache: true,
   },
@@ -353,9 +345,10 @@ describe('a root output glob with no literal directory', () => {
     out: string,
     ignore: string,
     files: Record<string, string> = {},
+    deps?: string,
   ): Promise<string> => {
     const root = await makeWorkspace({ prefix: 'vx-ignored-rootglob-' })
-    await writeFile(path.join(root, 'vx.config.mjs'), rootConfig(out))
+    await writeFile(path.join(root, 'vx.config.mjs'), rootConfig(out, deps))
     await writeFile(path.join(root, '.gitignore'), ignore)
     for (const [rel, text] of Object.entries({ 'src/a.txt': 'A', ...files })) {
       await mkdir(path.dirname(path.join(root, rel)), { recursive: true })
@@ -398,7 +391,7 @@ describe('a root output glob with no literal directory', () => {
     ['a brace one alternative of which is not ignored', '{*.tgz,*.zip}', '*.tgz\n', {}],
   ] as const) {
     it(`CONTROL: ${why} is still an overlap`, async () => {
-      const root = await at(out, ignore, files)
+      const root = await at(out, ignore, files, '')
       try {
         await expect(rootKey(root)).rejects.toThrow(refused(out))
       } finally {
@@ -539,9 +532,9 @@ for (const [what, app, reader] of [
 // A rule `dist/` ignores folders alone, and git cannot know that a `dist` not
 // there is one: `vx lock` passed on the laptop and was refused on CI.
 it('an output named outright is ignored by a folder rule before it is built, as after', async () => {
-  const { root, app } = await fixture({ '.gitignore': 'dist/\nout/\nlinked/\n' })
+  const { root, app } = await fixture({ '.gitignore': 'dist/\nout/\n' })
   const outputs = async (list: string): Promise<void> =>
-    writeFile(path.join(app, 'vx.config.mjs'), config.replace("['**/dist/**']", list))
+    writeFile(path.join(app, 'vx.config.mjs'), loose.replace("['**/dist/**']", list))
   await outputs("['dist']")
   const locks = async (): Promise<string> =>
     prepareRun({ cwd: root, tasks: ['test'], log: silent }, silent).then(
@@ -551,17 +544,11 @@ it('an output named outright is ignored by a folder rule before it is built, as 
   expect(await locks()).toBe('accepted')
   await mkdir(path.join(app, 'dist'))
   expect(await locks()).toBe('accepted')
-  // A file or a link there is no folder. Past a link git answers nothing at
-  // all, so asked as a folder `linked` undid `dist` too.
-  await mkdir(path.join(app, 'src', 'real'))
-  await symlink('src/real', path.join(app, 'linked'))
   await writeFile(path.join(app, 'out'), 'a file')
-  for (const name of ['linked', 'out']) {
-    await outputs(`['dist', '${name}']`)
-    const said = await locks()
-    expect(said).toContain(`output "${name}"`)
-    expect(said).not.toContain('output "dist"')
-  }
+  await outputs("['dist', 'out']")
+  const said = await locks()
+  expect(said).toContain('output "out"')
+  expect(said).not.toContain('output "dist"')
   // Below a file there is nothing yet: `out` may become a folder.
   await outputs("['dist', 'out/x']")
   expect(await locks()).toBe('accepted')
@@ -570,7 +557,7 @@ it('an output named outright is ignored by a folder rule before it is built, as 
 for (const rules of ['packages/app/dist/*\n!packages/app/dist/keep.js\n', 'packages/app/dist/*/\n'])
   it(`a rule for what lies in a folder may leave a file of the output that names it: ${rules}`, async () => {
     const { root, app } = await fixture({ '.gitignore': rules })
-    await writeFile(path.join(app, 'vx.config.mjs'), config.replace("['**/dist/**']", "['dist']"))
+    await writeFile(path.join(app, 'vx.config.mjs'), loose.replace("['**/dist/**']", "['dist']"))
     for (const built of [false, true]) {
       if (built) await mkdir(path.join(app, 'dist'))
       await expect(prepareRun({ cwd: root, tasks: ['test'], log: silent }, silent)).rejects.toThrow(
@@ -583,7 +570,7 @@ it("another reader's own path does not make a file output a folder", async () =>
   const { root, app } = await fixture({ '.gitignore': 'out/\n' })
   await writeFile(
     path.join(app, 'vx.config.mjs'),
-    config
+    loose
       .replace("['**/dist/**']", "['out']")
       .replace(
         'test: {',

@@ -15,7 +15,6 @@ import {
   restorableOutput,
   setNestedWorktrees,
   setProjectRels,
-  rootedGlob,
   type SecretBroker,
   thrownMessage,
   UserError,
@@ -46,7 +45,6 @@ import {
   lazyGitEnumeration,
   DEFAULT_STORE,
   setLinkBounds,
-  setLinkedOutputClash,
 } from '../cache/index.js'
 import { clockDir, measureFsClockLag } from '../memo/index.js'
 import {
@@ -73,7 +71,6 @@ import {
   isDefaultBuild,
   isGroupTask,
   markSharedOutside,
-  outputsOverlap,
   refuseFiltersThroughGroups,
   type TaskNode,
   type TaskOutcome,
@@ -298,7 +295,11 @@ export async function prepareRunLocked(
       cache,
       localCache,
       hasRemoteLayer: layer.hasRemoteLayer,
-      cachePolicy: policy,
+      // It runs what it is asked to run: the leader read the cache.
+      cachePolicy:
+        options.handoff?.host === undefined
+          ? policy
+          : { ...policy, localRead: false, remoteRead: false },
       cacheScope: ws.cacheScope,
       remotes: layer.remotes,
       cacheRefs: layer.refs,
@@ -354,7 +355,7 @@ export async function prepareRunLocked(
         defaultBuild: isDefaultBuild(node.config),
       }
     })
-    // A root link may land a workspaceFiles output in a project this run left
+    // A workspaceFiles output may land in a project this run left
     // unloaded: only a run that writes there loads them all.
     const everyLoaded =
       asked.partialLoad &&
@@ -363,30 +364,6 @@ export async function prepareRunLocked(
         : load.projects
     const projectRels = [...everyLoaded.values()].map((p) => relPosix(workspaceRoot, p.dir))
     setProjectRels(workspaceRoot, projectRels)
-    setLinkedOutputClash(workspaceRoot, {
-      tasks: (projectDir) => {
-        for (const p of load.projects.values()) {
-          if (p.dir !== projectDir) continue
-          return Object.entries(p.config.tasks ?? {}).map(([t, c]) => ({
-            id: `${p.name}#${t}`,
-            files: c.outputs?.files ?? [],
-          }))
-        }
-        return []
-      },
-      everyTask: () =>
-        [...everyLoaded.values()].flatMap((p) => {
-          const rel = relPosix(workspaceRoot, p.dir)
-          return Object.entries(p.config.tasks ?? {}).map(([t, c]) => ({
-            id: `${p.name}#${t}`,
-            files: [
-              ...(c.outputs?.files ?? []).map((g) => rootedGlob(rel, g)),
-              ...(c.outputs?.workspaceFiles ?? []),
-            ],
-          }))
-        }),
-      overlap: outputsOverlap,
-    })
     setUnkeyedWriters(hashCache, unkeyedWriters(nodes, workspaceRoot))
     const git = await enumerateGit(options, ws, store, asked, graph, hashCache, countDependents)
     const kept = committedPackages(
@@ -584,10 +561,17 @@ async function openStore(
   // A laptop reads the shared cache but writes it only when a policy names the
   // remote: a key holds only declared inputs, so a laptop's write could be
   // replayed on CI.
+  const host = options.handoff?.host
   const readOnly =
     options.handoff?.remoteReadOnlyByDefault === true &&
     !(options.cache === undefined && namesRemote(workspaceConfig?.cache?.policy))
-  const wanted: CachePolicy = readOnly ? { ...asked, remoteWrite: false } : asked
+  // A run another machine leads takes and hands back files through the remote,
+  // whatever the policy here says: that machine's says what a later run may read.
+  const wanted: CachePolicy = readOnly
+    ? { ...asked, remoteWrite: false }
+    : host === undefined
+      ? asked
+      : { ...asked, remoteRead: true, remoteWrite: true }
   const resolvedStore = await ws.storeRoot
   // A cache directory with no store may be another workspace's too: the
   // run holds it shared (`holdCacheDir`).
@@ -842,9 +826,10 @@ async function openLayer(options: CoreRunOptions, log: Logger, ws: Workspace, st
     })
   }
   // An injected remote is no plugin's: nothing reads refs for it.
+  const lead = options.handoff?.host?.facts
   const refs = options.remoteCache
     ? []
-    : cacheRefs(workspaceRoot, ws.baseBranch, ws.branchFacts.refs)
+    : (lead?.()?.refs ?? cacheRefs(workspaceRoot, ws.baseBranch, ws.branchFacts.refs))
   // A factory that hangs strands the run, or a signal ends it: the
   // factories that ran are owed their teardown.
   const unowe = owedIfStranded(() => teardownPlugins(plugins, warnOf(log)))
@@ -867,6 +852,7 @@ async function openLayer(options: CoreRunOptions, log: Logger, ws: Workspace, st
           policy,
           remotes,
           ...(uploadConcurrency !== undefined ? { uploadConcurrency } : {}),
+          ...(lead === undefined ? {} : { lentBy: () => lead()?.lent }),
         })
   } catch (err) {
     // A cache plugin that throws or breaks the contract is refused by name,
@@ -1086,7 +1072,8 @@ async function enumerateGit(
   const { nodes } = graph
   const gitFilesCache = new GitFilesCache()
   gitFilesCache.vxDirs = withinRoot(workspaceRoot, cacheDir)
-  gitFilesCache.runsAll = !store.policy.localRead && !store.policy.remoteRead
+  gitFilesCache.runsAll =
+    options.handoff?.host !== undefined || (!store.policy.localRead && !store.policy.remoteRead)
   // One `git ls-files` at the root, partitioned by project: a spawn per project
   // is the dominant cold-start cost. `inputs.workspaceFiles` makes it unscoped,
   // with a workspace-wide partition. Only over projects that own a task: a

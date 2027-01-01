@@ -429,8 +429,6 @@ export class StoreIndex {
   runId: string | undefined
   /** Set while a run saves that looks at the inputs under them again (`unswept.ts`). */
   sweeps: Sweeps | undefined
-  /** Whether any run's entries answer (`Cache.readsUnswept`). */
-  readsUnswept = false
   readonly folds: IndexFoldMemo
   /** What the remotes said they hold, across runs (remote-hits.ts). */
   readonly remoteHits: RemoteHits

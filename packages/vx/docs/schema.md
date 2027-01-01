@@ -1359,12 +1359,13 @@ Default: none. A task without `inputs` has no key, and `cache` needs one.
 
 - `cache: true` with no `inputs` is refused: the key is the task's inputs.
 - A task with `inputs` has a key whether it caches or not. A task that depends on it includes that key.
-- `codegen` (uncached) → `build` (cached): an edit to `codegen`'s inputs re-runs `build`.
-- A command task with no `inputs` has no key. A key that includes it is this run's alone.
+- `codegen` (uncached, with `outputs`) → `build` (cached): the files `codegen` wrote are in `build`'s key.
+- So `build` is a hit while `codegen` writes the same, and runs when it writes something else. `codegen` needs no `inputs` for it.
+- With `inputs` too, an edit to them re-runs `build` whatever `codegen` wrote.
+- A command task with no `inputs` and no `outputs` has no key. A key that includes it is this run's alone.
 - So every task behind it misses and saves nothing, never a stale hit, even with a keyed task, a server included, between them.
-- Declare `inputs` on an uncached task a cached one depends on: all that
-  decides what it writes.
-- For something outside the workspace, such as an API it fetches, use
+- Declare what it writes as `outputs`, or what decides it as `inputs`.
+- For something outside the workspace, such as an API it calls, use
   `inputs.runtime`: a command that prints its version.
 - `inputs: { files: [] }` is a declaration: it keys the task on its config and its dependencies' keys, so a task behind it can hit.
 - An absent `inputs` and an empty one differ.
@@ -1521,17 +1522,21 @@ Paths start at the project folder. vx always leaves out what git ignores, its ow
 
 - `outputs: { files: ['dist/**'] }` is never an input of the same task: a task never invalidates itself.
 - `outputs: { files: ['dist/**', '!dist/keep.txt'] }`: `dist/keep.txt` is no output, so it stays an input.
-- `['**/*']` that can match another task's outputs is refused. Write `['**/*', '!dist/**']`, or ignore `dist/` in git.
-- That refusal holds unless git ignores the outputs whole, or the producer is a dependency whose key this task leaves out (see Inputs over outputs under Settings).
+- `['**/*']` beside a dependency that writes `dist/**`: `vx lock` leaves `dist/**` out of the list, since that task answers for it.
+- `['**/*']` that can match the outputs of a task it does not depend on is refused, unless git ignores them whole (see Inputs over outputs under Settings).
 - `src/**` as both the input and the output of one task is refused: vx removes outputs before a run, so the task would delete its sources.
-- A task that rewrites files in place, such as a formatter, sets `clean: false` and leaves `cache` out. `src/**` may then be both.
+- A task that rewrites files in place, such as a formatter, sets `clean: false` and leaves `cache` out. `src/**` may then be both. A task its key folds may not read those files.
 - Cached, it is still refused: a hit would put back a `src/` without a file you added since.
 - Other tasks may read what it rewrites: their key holds the files as they find them. Give them a `dependsOn` on it, or one that runs at the same time fails.
 - That holds for an output its own inputs name. An output outside them is refused in another task's inputs, as any other output is.
 - `inputs.files: ['src/**']` beside `outputs.workspaceFiles: ['app/src/**']` is the same refusal: the two are compared from the root.
-- `dist -> src`, an output folder linked into a folder `src/**` or `**/*.ts` reaches, is refused when a run finds it, committed or not.
-- `src/www -> ../dist`, an input link to outputs in its project (the task's own, or those of a task its key folds), keys its target string alone, built or not.
-- No write there moves the key or starts a `vx watch` cycle. Under outputs that fill it only in part (`dist/*.js`), its other files key; holding none, it keys as unbuilt.
+- `src/www -> ../dist`, an input link to outputs in its project (the task's own, or those of a task its key folds), adds none of them: the key holds what builds them.
+
+**Links**
+
+- `src/l -> ../shared`: a link is an input, and so is each real file it leads to, in the workspace or outside it.
+- An edit to one is a change like any other, and `vx why` names the real file.
+- `vx` skips `.git`, `node_modules`, `.vx/cache` and `.yarn/cache` there.
 
 **Nested projects**
 
@@ -1542,7 +1547,7 @@ Paths start at the project folder. vx always leaves out what git ignores, its ow
 - The refusal names every nested project the pattern reaches, with the `!` entry for each, so one edit clears it.
 - A leading `**`, a sibling folder and a `!` entry over a nested project are fine.
 - `src/a -> ../../a/dist`, an input link into another project, is refused when a run finds it, unless a task its key folds there (`dependsOn`, as `inputs.tasks` selects) declares the target.
-- That task declares it in `inputs.files` or `outputs` (`dist` or `dist/**`). Then the link keys its target string alone.
+- That task declares it in `inputs.files` or `outputs` (`dist` or `dist/**`). Then the link adds no file of that project: the key holds that task.
 - A linked folder counts as declared only whole: a `!` entry there that may take back a file under it (`!**/*.test.ts`) leaves it refused.
 - A declaring task that `dependsOn` reaches but `inputs.tasks` leaves out does not count: the refusal names it, to count in `inputs.tasks`.
 
@@ -1871,10 +1876,11 @@ git ignores them.
 - `inputs.stability` on a task with no `exec` is refused: no command runs that could write its inputs.
 - `'immutable'`: any write counts. An edit undone mid-run, or another task changing the file and putting it back, cannot be told from no edit.
 - `'mutable'`: a file rewritten to the bytes the key read counts as unchanged, for a task that rewrites its own input identically (tsdown's `package.json`).
+- `'mutable'` covers the inputs of the tasks it depends on as well.
 - `'mutable'` still counts different bytes.
 - `'mutable'` still counts any write while another task that may write the file was running: it may have changed the file and put it back.
 - Such a task is one of the same project, one whose sandbox grants writes elsewhere in the workspace, or a server `vx watch` keeps from an earlier run.
-- The status line names that task: order the two with `dependsOn` to save.
+- The status line names that task.
 - `'unchecked'`: no write counts. The entry is saved under the key taken before the command, whatever the command did; `severity` is ignored.
 - `'unchecked'` still withholds the save when the key no longer held before the command started.
 - After an `'unchecked'` task, a later task that reads the rewritten file reads its new bytes.
@@ -2126,15 +2132,13 @@ each path.
 - `libu.so -> libu.so.1`, `App -> Versions/Current/App`: a link may lead to or
   through another output link, as long as it lands inside the workspace.
 - A link that loops, or leads through more than 8 others, fails the save.
-- `dist -> real-out`: an output folder that is a link is followed; its
-  target is cleaned, saved and restored.
-- An output folder link that resolves outside the project refuses the
-  task, naming the link.
-- `www -> dist`, with `www/b` one task's output and `dist` another's,
-  refuses the task when it cleans, saves or restores, naming both: each
-  clean of `dist` would delete `www/b`, even in a run without that task.
-- An `outputs.workspaceFiles` entry behind a link at the root
-  (`qlink -> q/dist`) that lands in any project's outputs is refused the same way.
+- `dist/**` where `dist -> real-out`: vx never cleans, saves or restores
+  through a link. `vx lock` refuses it and names the folder to declare:
+  `real-out/**`.
+- A link a task makes in that place fails the task with the same line, and so
+  does one that leads out of the project.
+- `current -> rel/2` beside `rel/**`: an entry that names the link itself keeps
+  it as a link.
 
 **The clean.**
 
@@ -2218,8 +2222,7 @@ Default: `[]`.
   untracked files.
 - `!packages/b/vx.config.ts` takes the config back. Do it only if the rest
   of `packages/b` is truly the task's.
-- A folder on a glob's literal head that is a link out of the workspace
-  refuses the task, as it does for `files`.
+- A folder on the way that is a link is refused, as it is for `files`.
 
 **Two tasks, one path.** vx cleans outputs before a run and a restore, so
 two tasks that provably overlap are refused at graph build: the second
@@ -3074,8 +3077,7 @@ pack: {
   runs, and the line names the grant to add.
 - So `inputs: ['src/**', 'cfg.json']` beside `read: ['src/']` is
   refused, and so is `outputs: ['dist/**']` with no `write: ['dist/']`.
-- A write grant covers an output at or under it, also through a link
-  (`write: ['build/']` covers `dist/**` over `dist -> build`).
+- A write grant covers an output at or under it.
 - Why: oxlint without its config passes on defaults, and a build missing
   a root `tsconfig.base.json` emits other code, saved under a key that
   says it saw the file.
@@ -3652,17 +3654,17 @@ interface CacheSettings {
 <summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">Inputs over outputs: always checked</span></summary>
 <div class="vx-deeper-body">
 
-- `inputs: { files: ['dist/**'] }` beside a same-project `outputs: { files: ['dist/**'] }` is refused by `vx lock`. No setting turns this off.
+- `inputs: { files: ['dist/**'] }` beside a same-project `outputs: { files: ['dist/**'] }` is refused by `vx lock` when the reader does not depend on that task. No setting turns this off.
+- When it does, its key has that task's, so the lock holds the reader's list without what the task writes: `['**/*']` becomes `['**/*', '!dist/**']`. You write nothing.
 - The same holds for `inputs.workspaceFiles` matching any task's `outputs.workspaceFiles` or another project's `outputs.files` read from the root.
 - It holds for `inputs.files` matching another task's `outputs.workspaceFiles` that land in the project.
 - The refusal:
 
   ```text
-  <reader> reads "<glob>" in inputs.<field>, which matches <writer>'s output "<glob>" … Exclude it: add "!<glob>" to <reader>'s inputs.<field>, or depend on <writer> and leave it out of <reader>'s inputs.tasks, so its key hashes those bytes instead.
+  <reader> reads "<glob>" in inputs.<field>, which matches <writer>'s output "<glob>" … Exclude it: add "!<glob>" to <reader>'s inputs.<field>, or depend on <writer>.
   ```
 
-- A reader that already depends on the writer is told so, and only to leave it out of `inputs.tasks`.
-- A take-back that would remove the whole input entry (`dist/**` read, `dist/**` written) is not named: only the `inputs.tasks` way out is.
+- Where no `!` entry can say what the writer's outputs are, a reader that depends on it is refused too, and told to leave it out of `inputs.tasks`.
 - With `{src,lib}/**` read and `lib/**` written, the way out named is to drop `lib` from the braces.
 - A name that is a file on disk (`src/index.ts`) clashes only with an output that can write that file, not with a `src/**/*.gen.ts` beside it.
 - A missing name with a dot (`.env`, which git ignores, on CI) counts as a file too, unless the output names it as a folder (`.next/**`). Any other (`gen`) may be a folder.

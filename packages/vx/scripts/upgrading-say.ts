@@ -4,6 +4,8 @@
 // history and cannot be edited. tests/site-upgrading.unsafe.test.ts holds every
 // paragraph of the release list to the site's readability rules.
 export const SAY: Readonly<Record<string, string>> = {
+  'feat!: run each task one way, on real paths and keyed generators':
+    "vx does not clean, save or restore outputs through a link. `vx lock` names the folder to declare, such as `real-dist/**` for `dist/**` over `dist -> real-dist`.\n\nA task that reads another task's outputs needs a `dependsOn` on it. An uncached generator counts by the files it wrote.\n\n`vx why` names the real file behind a linked input. The `linked` kind is gone.",
   'feat!: fail a task whose inputs changed while it ran':
     "A task fails when one of its `inputs` changed while it ran. `vx watch` builds it again instead.\n\nA task that edits its own sources, such as a formatter, declares them: `outputs: { files: ['src/**'], clean: false }`.\n\nTo only warn, set `inputs.stability: { severity: 'warn' }` on the task or in `.vx/workspace.ts`.",
   'feat(cache)!: keep the store in the platform cache folder':
@@ -252,6 +254,8 @@ export const AUTHORS: ReadonlySet<string> = new Set([
  * list puts it under the same heading, in the block for plugin authors.
  */
 export const API: Readonly<Record<string, string>> = {
+  'feat!: run each task one way, on real paths and keyed generators':
+    '`workerRuntime()` is now `hostRun()`.\n\nRemoved:\n\n- `ctx.artifacts` and `ctx.artifactsFor()` of plugin commands\n- `ExecuteRequest`: `describeInputs`, `keepOutputs`, `upstreamHolds`, `rewrites`, `onKeptEdit`\n- `ExecuteResult`: `changed`, `changedBefore`, `lacked`, `outputsMissingFacts`, and `outputs` of kind `trailing`\n- `InputFile.behind`: the real files are entries of `TaskInputs.files`',
   'feat!: affected per task, three task kinds, env patterns, hardening':
     "`defineProject` types require `exec` beside a literal empty `inputs` list. `Cache.orphanStats()` also returns `missing` and `missingBytes`. `AffectedReason.kind` gains `'always'`.",
   'feat(cache)!: make the artifact ceiling a setting, 1 GiB by default':

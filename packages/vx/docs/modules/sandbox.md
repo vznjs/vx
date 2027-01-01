@@ -2078,19 +2078,19 @@ export function mayWriteFingerprint(
   each one costs every such task again.
   `reported` is each head walked, added to the request's `reportLinked`:
   a refused read there is a file beside the outputs. A link is bound only
-  inside a directory bound whole (alone, its target would be bound),
-  save a glob's head linked to a directory in the dependency's project
-  (`out -> real` under `out/**`), walked as one. A link alone is bound too
+  inside a directory bound whole (alone, its target would be bound). A
+  link no output list names (`out -> real` under `real/**`) is refused:
+  the dependant reads `real/`. A link alone is bound too
   when each hop, spelled as the outputs are, is an output and it ends at a
   file in the project that is an output too (a hop through `lib/sub ->
-../src` spells an output and reaches a source), at its real folder (`linkAt`: spelled through a
-  linked head, its bind made the head a folder and the head's link failed
-  the task unrun). cJSON's `build/libcjson.so.1 -> libcjson.so.1.7.19`
+../src` spells an output and reaches a source), at its real folder (`linkAt`: spelled below a
+  project that is itself a link, its bind made that link a folder and
+  failed the task unrun). cJSON's `build/libcjson.so.1 -> libcjson.so.1.7.19`
   was hidden beside a non-output, and its tests' loader met ENOENT
   (2026-12-10). Held on Linux only: CI's Macs differed on the lookup. Each link the reads are
   spelled through in the workspace is laid as a link
-  (`dependencyReadLinks`, through `readGrantLinks`): SRT bound `real`
-  alone, and the dependant met ENOENT at `out/`. On macOS seatbelt
+  (`dependencyReadLinks`, through `readGrantLinks`): SRT binds the real
+  folder alone, and the dependant met ENOENT at the spelling. On macOS seatbelt
   still refuses the lookup through such a link. Off Linux, past
   `DEPENDENCY_BIND_BYTES` (64 KiB) of binds it throws a `UserError`
   naming the dependencies: the wrap is one argument to `sh -c`. On Linux

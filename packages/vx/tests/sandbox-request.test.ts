@@ -1684,14 +1684,10 @@ describe('dependencyReads binds only what the outputs take', () => {
     expect((await reads(['gen/**/*.js'])).reads).toEqual(['gen/js', 'gen/out.js', 'gen/sub/a.js'])
   })
 
-  // `out -> gen` under `out/**`: every file in `gen` is an output, and the
-  // dependant reads it as `out/...`. Out of the project, the link grants nothing.
-  it('a head linked to a directory in the project is walked; one leading out is not', async () => {
+  // No output lies behind a link: the run refuses the task that declares one.
+  it('a head that is a link grants nothing', async () => {
     await symlink('gen', path.join(dir, 'out'))
-    expect(await reads(['out/**/*.js'])).toEqual({
-      reads: ['out/js', 'out/out.js', 'out/sub/a.js'],
-      reported: ['out'],
-    })
+    expect(await reads(['out/**/*.js'])).toEqual({ reads: [], reported: [] })
     await symlink(path.dirname(dir), path.join(dir, 'up'))
     expect(await reads(['up/**'])).toEqual({ reads: [], reported: [] })
   })

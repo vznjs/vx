@@ -11,7 +11,6 @@ import {
   type ExecuteRequest,
   type ExecuteResult,
   isExecutorFallback,
-  type OutputsMissingFacts,
   maskCaptured,
   type SandboxViolation,
   signalExitCode,
@@ -26,6 +25,7 @@ import {
 import { isLocalExecutor } from './local-executor.js'
 import { inputFilesOf } from './task-hash.js'
 import { hashArgsOf } from './execute-args.js'
+import { stopOf } from './task-process.js'
 import {
   asTrees,
   outputMatcher,
@@ -74,7 +74,7 @@ import { sandboxFix } from '../sandbox/index.js'
 import { programMissing, shellVerdict, unpassedEnv } from './shell-verdict.js'
 import { forgetReach, forgetUndeclaredWrites, taskBinDirs, timeoutOwner } from './task-process.js'
 import { failServer } from './persistent.js'
-import type { OutcomeTiming, TaskOutcome } from '../graph/index.js'
+import type { OutcomeSandbox, OutcomeTiming, TaskOutcome } from '../graph/index.js'
 import { encodeOutputLog, failedOutputLog } from './output-log.js'
 import { expandGroupUpstream } from './upstream.js'
 import { mayWriteFingerprint } from '../sandbox/index.js'
@@ -156,6 +156,7 @@ export async function runAttempts(
   const { node, log } = args
   // Pass or fail, the command may have written where its project's run-start
   // facts describe; a remote executor wrote on its own disk.
+  const settles = args.executor.capabilities?.settles === true
   const writeReach =
     args.executor.capabilities?.remote === true
       ? 'none'
@@ -213,6 +214,7 @@ export async function runAttempts(
             : { node, status: 'skipped', durationMs: 0, hash, timing: timing() },
       }
     const result = a.result
+    if (args.led !== undefined) args.led.result = a.unserved ?? result
     // A server carried to the machine that ran it died there: its row fails,
     // a dependant it left unbegun is skipped behind it, and one that ran
     // against it is not saved, nor what builds on it, as here.
@@ -224,8 +226,8 @@ export async function runAttempts(
       for (const d of served.deadServers) {
         const output = failCarried(args.upstream, d)
         args.run.carriedDied?.(d.taskId)
-        // A pass shows no frame: said as a server here says it.
-        if (d.began)
+        // A pass shows no frame: said as a server here says it, once.
+        if (d.began && !settles)
           warnOf(log)(
             `[vx] ${d.taskId}, which ${node.id} depends on, exited with code ${d.exitCode} while it ran${output === '' ? '' : `; its output:\n${output}`}`,
           )
@@ -285,7 +287,7 @@ export async function runAttempts(
     // A command that exited before `--fail-fast`'s stop landed ended on its
     // own: its exit is judged as any other, never the stop's abort.
     const stopped = (): boolean =>
-      args.run.stopSignal?.aborted === true &&
+      stopOf(args)?.aborted === true &&
       !(args.run.failFast?.aborted === true && result.exitedBeforeStop === true)
     let shutdown = stopped()
     if (
@@ -345,6 +347,7 @@ export async function runAttempts(
     if (
       a.exitCode === 0 ||
       m.refusedUnrun === true ||
+      deniedThere(result) ||
       // A violation is a missing grant, not a flake: a tool that reads
       // differently each time (Next's own `src/package.json`) passed its
       // retry and was cached green, the grant never named.
@@ -398,6 +401,12 @@ export async function runAttempts(
   }
 }
 
+/** A denial where it ran is a missing grant, not a flake, as one here. */
+function deniedThere(res: ExecuteResult): boolean {
+  const sandbox = res.settled?.facts['sandbox'] as OutcomeSandbox | undefined
+  return (sandbox?.violations ?? 0) > 0
+}
+
 export interface AttemptResult {
   readonly result: ExecuteResult
   readonly exitCode: number
@@ -420,24 +429,26 @@ async function runAttempt(
   const described = m.inputs.described
   // Its throw (a name vx cannot clear) fails the task before this attempt's
   // command: no exit of its own to name.
-  await outputsStep('clean', m.attempt > 1 ? prior!.exitCode : 1, spentMs, async () => {
-    // It clears the outputs, as a command would: with no window of its own, `vx watch` took a committed output gone
-    // while the sandbox started for the user's deletion, and ran for ever.
-    const writes = policy.outputs.length > 0 || policy.wsOutputs.length > 0
-    const closeWindow = writes
-      ? args.run.commandWindows?.open(
-          node.id,
-          node.projectDir,
-          policy.outputs.length > 0 ? 'project' : 'none',
-          rootOutputDirs(args.run.workspaceRoot, cfg.outputs?.workspaceFiles),
-        )
-      : undefined
-    try {
-      await m.guard.prepare(m.attempt)
-    } finally {
-      closeWindow?.()
-    }
-  })
+  const settles = args.executor.capabilities?.settles === true
+  if (!settles)
+    await outputsStep('clean', m.attempt > 1 ? prior!.exitCode : 1, spentMs, async () => {
+      // It clears the outputs, as a command would: with no window of its own, `vx watch` took a committed output gone
+      // while the sandbox started for the user's deletion, and ran for ever.
+      const writes = policy.outputs.length > 0 || policy.wsOutputs.length > 0
+      const closeWindow = writes
+        ? args.run.commandWindows?.open(
+            node.id,
+            node.projectDir,
+            policy.outputs.length > 0 ? 'project' : 'none',
+            rootOutputDirs(args.run.workspaceRoot, cfg.outputs?.workspaceFiles),
+          )
+        : undefined
+      try {
+        await m.guard.prepare(m.attempt)
+      } finally {
+        closeWindow?.()
+      }
+    })
   // What the attempt before this one left, put back if this one is
   // withdrawn: it stands, with its output and its refusals.
   const standing = { stream: stream.snapshot(), violations: sandbox.violations }
@@ -554,7 +565,7 @@ async function runAttempt(
   let res = await signal
     .bound(running, req.signal, (line) => log.taskStderr(node, `${stream.nl()}${line}`))
     .then((r: unknown) => {
-      assertExecuteResult(args.executor.name, node.id, r, req.download)
+      assertExecuteResult(args.executor.name, node.id, r)
       return r
     })
     .catch(async (thrown: unknown) => {
@@ -632,6 +643,10 @@ async function runAttempt(
   if (m.attempt > 1 && res.deadServers?.some((d) => !d.began) === true) {
     sweepMade(m)
     return { ...withdrawn(), unserved: res }
+  }
+  if (res.settled !== undefined) {
+    for (const line of res.settled.said ?? []) warnOf(log)(line)
+    return { result: res, exitCode: res.exitCode }
   }
   if (secrets.mask !== null)
     res = {
@@ -731,7 +746,7 @@ async function classifyExit(
     if (code === 0) code = signalExitCode('SIGTERM')
   }
   m.outputsMissing = undefined
-  if (code === 0 && m.refusedUnrun !== true && args.run.stopSignal?.aborted !== true) {
+  if (code === 0 && m.refusedUnrun !== true && stopOf(args)?.aborted !== true) {
     // One still lacking runs again from clean outputs (`runAttempts`): none is missed yet.
     const lacks =
       policy.keepOutputs &&
@@ -751,11 +766,11 @@ async function classifyExit(
   if (
     !res.timedOut &&
     (res.signal === 'SIGINT' || res.signal === 'SIGTERM') &&
-    args.run.stopSignal?.aborted !== true
+    stopOf(args)?.aborted !== true
   )
     await new Promise((resolve) => setTimeout(resolve, 0))
   m.unstarted = res.spawnFailed === true ? true : undefined
-  if (!res.timedOut && res.spawnFailed !== true && args.run.stopSignal?.aborted !== true) {
+  if (!res.timedOut && res.spawnFailed !== true && stopOf(args)?.aborted !== true) {
     const shell = {
       code,
       command: policy.exec.command,
@@ -943,12 +958,11 @@ async function outputsMissing(m: MissRun, res: ExecuteResult): Promise<string[] 
     ])
   }
   if (missing.length === 0) return undefined
-  // Read where the files are: an executor that ran the command elsewhere
-  // says what its disk showed, as this one lacks what the command wrote.
-  // One that says nothing keeps the hint this disk can give: a bracketed
-  // path is most often a source folder, checked out here too.
+  // Run elsewhere, this disk lacks what the command wrote, and keeps the one
+  // hint it can give: a bracketed path is most often a source folder,
+  // checked out here too.
   const facts: OutputsMissingFacts = elsewhere
-    ? (res.outputsMissingFacts ?? bracketOnly(policy, node.projectDir, args.run.workspaceRoot))
+    ? bracketOnly(policy, node.projectDir, args.run.workspaceRoot)
     : outputsMissingFacts(missing, [
         { base: node.projectDir, globs: policy.outputs },
         { base: args.run.workspaceRoot, globs: policy.wsOutputs },
@@ -1098,6 +1112,16 @@ function nestedClause(
   )
 }
 
+/** What a disk shows about outputs that matched nothing: the reasons the refusal names. */
+interface OutputsMissingFacts {
+  /** No positive output's top folder is there: the command wrote nowhere near them. */
+  readonly wroteNone?: true
+  /** Trailing-slash outputs that name a file, not the folder they declare. */
+  readonly folderAsFile?: readonly string[]
+  /** A `[` that starts a character class where that literal path exists (the hint text). */
+  readonly bracket?: string
+}
+
 function bracketOnly(
   policy: MissRun['policy'],
   projectDir: string,
@@ -1115,10 +1139,9 @@ function bracketOnly(
 
 /**
  * Why outputs `missing` matched nothing, as this disk shows it: what a
- * refusal names beside them. An executor that ran the command elsewhere
- * asks it where the files are (`ExecuteResult.outputsMissingFacts`).
+ * refusal names beside them.
  */
-export function outputsMissingFacts(
+function outputsMissingFacts(
   missing: readonly string[],
   sets: readonly { readonly base: string; readonly globs: readonly string[] }[],
 ): OutputsMissingFacts {

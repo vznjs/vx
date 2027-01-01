@@ -11,8 +11,6 @@ import { existsSync, readdirSync, type Stats } from 'node:fs'
 import path from 'node:path'
 import {
   type CacheLayer,
-  committedFiles,
-  committedPastOutputLinks,
   type GitFilesCache,
   keptOpen,
   OutputMovedError,
@@ -48,7 +46,6 @@ import {
 import { type Logger, warnOf } from '../report/index.js'
 import { atOrUnder } from '../sandbox/index.js'
 import type { OutputSet } from './attempt-outputs.js'
-import { laidRows } from './laid-rows.js'
 import { forgetGroupVerdicts } from './task-policy.js'
 
 /** A snapshot request for `recordOutputDirs`, taken at run end. */
@@ -216,7 +213,9 @@ export interface SaveMissArgs {
    */
   deferSave?: ((save: () => Promise<void>, taskId: string) => Promise<boolean>) | undefined
   /** Another machine ran it: its files here may be the ones the cache's own entry laid. */
-  ranElsewhere?: boolean | undefined
+  ranElsewhere?: boolean
+  /** No remote held its key when the run asked: its upload asks none first. */
+  absent?: boolean | undefined
   /** `outputs.clean: false`, its own or the workspace's (`TaskPolicy.keepOutputs`). */
   keepsOutputs?: boolean | undefined
   /** Time the save and size its artifact, for a telemetry sink: one stat. */
@@ -283,19 +282,18 @@ export function withSaveFacts(o: TaskOutcome, f: SaveFacts): TaskOutcome {
 }
 
 /**
- * `tree` without what lies at or under `foreign`. With `folders`, one the task
- * made and only others filled is an empty one of its own.
+ * `tree` without what lies at or under `foreign`: a folder the task made and
+ * only others filled is an empty one of its own.
  */
 export function without<T extends { files: string[]; emptyDirs: string[]; special?: string[] }>(
   foreign: readonly string[] | undefined,
   tree: T,
-  folders: boolean,
 ): T {
   if (foreign === undefined || foreign.length === 0) return tree
   const theirs = (f: string): boolean => foreign.some((d) => atOrUnder(stripTrailingSlash(f), d))
   const files = tree.files.filter((f) => !theirs(f))
   const emptyDirs = new Set(tree.emptyDirs.filter((f) => !theirs(f)))
-  if (folders && files.length > 0)
+  if (files.length > 0)
     for (const d of new Set(tree.files.filter(theirs).map(path.dirname)))
       if (!theirs(d) && !files.some((f) => atOrUnder(f, d))) emptyDirs.add(d)
   return {
@@ -315,40 +313,23 @@ export async function saveMiss(
 ): Promise<{ landed: Promise<SaveFacts>; gone?: true }> {
   const { node, cache, log } = a
   const endResolve = span('miss: resolve outputs')
-  const own = laidOnly(a)
-  const tree = own.project(
-    without(
-      a.foreignOutputs,
-      await resolveOutputTree({
-        projectDir: node.projectDir,
-        outputs: a.outputs,
-        nestedProjectDirs: a.nestedProjectDirs,
-        inputs: {
-          projectDir: node.projectDir,
-          workspaceRoot: a.workspaceRoot,
-          declared: node.config.inputs,
-        },
-        special: true,
-      }),
-      true,
-    ),
+  const tree = without(
+    a.foreignOutputs,
+    await resolveOutputTree({
+      projectDir: node.projectDir,
+      outputs: a.outputs,
+      nestedProjectDirs: a.nestedProjectDirs,
+      special: true,
+    }),
   )
   const outputFiles = tree.files
-  const wsTree = own.workspace(
-    without(
-      a.foreignOutputs,
-      await resolveWorkspaceOutputTree({
-        workspaceRoot: a.workspaceRoot,
-        outputs: a.wsOutputs,
-        inputs: {
-          projectDir: node.projectDir,
-          workspaceRoot: a.workspaceRoot,
-          declared: node.config.inputs,
-        },
-        special: true,
-      }),
-      true,
-    ),
+  const wsTree = without(
+    a.foreignOutputs,
+    await resolveWorkspaceOutputTree({
+      workspaceRoot: a.workspaceRoot,
+      outputs: a.wsOutputs,
+      special: true,
+    }),
   )
   const wsOutputFiles = wsTree.files
   endResolve()
@@ -365,27 +346,6 @@ export async function saveMiss(
         `(a FIFO, socket or device): vx does not cache ${special.length === 1 ? 'it' : 'them'}, so a hit restores the outputs without ${special.length === 1 ? 'it' : 'them'} ` +
         `— emit a file there, or take ${special.length === 1 ? 'it' : 'them'} back with a '!' entry`,
     )
-  }
-  // A committed file reached through a linked output head is keyed by no
-  // name: saved, a hit would write these bytes over a newer commit of it.
-  const pastLinks = [
-    ...committedPastOutputLinks(
-      node.projectDir,
-      a.outputs,
-      outputFiles,
-      committedFiles(a.gitFilesCache, node.projectDir),
-    ).map((f) => relPosix(node.projectDir, f)),
-    ...committedPastOutputLinks(
-      a.workspaceRoot,
-      a.wsOutputs,
-      wsOutputFiles,
-      committedFiles(a.gitFilesCache, a.workspaceRoot),
-    ).map((f) => relPosix(a.workspaceRoot, f)),
-  ]
-  if (pastLinks.length > 0) {
-    warnOf(log)(pastLinksLine(node.id, pastLinks))
-    markWritten(a, outputFiles, wsOutputFiles)
-    return { landed: Promise.resolve({}) }
   }
   // `dist/*` takes `dist/assets` only while empty: a pass that saved the
   // page alone restored no assets elsewhere under a green run.
@@ -515,6 +475,7 @@ export async function saveMiss(
       // The root an output symlink's target must stay inside, outputs.workspaceFiles or not.
       workspaceRoot: a.workspaceRoot,
       ...(held ? { held } : {}),
+      ...(a.absent === true ? { absent: true } : {}),
       ...(wsOutputFiles.length > 0 ? { workspaceOutputFiles: wsOutputFiles } : {}),
       ...(wsTree.emptyDirs.length > 0 ? { workspaceOutputDirs: wsTree.emptyDirs } : {}),
       inputComponents: a.captured.map((c) => ({ entryHash: a.hash, ...c })),
@@ -613,31 +574,6 @@ export async function saveMiss(
   }
   await save()
   return { landed: Promise.resolve({ ...facts, saved: true }) }
-}
-
-type Tree = { files: string[]; emptyDirs: string[]; special: string[] }
-
-/**
- * What of the output folders a save of `a` takes. A task that keeps its
- * outputs (`clean: false`) and ran elsewhere landed beside what lay here:
- * its entry is what that machine made, so one key holds one content.
- */
-function laidOnly(a: SaveMissArgs): {
-  project: (tree: Tree) => Tree
-  workspace: (tree: Tree) => Tree
-} {
-  const rows =
-    a.ranElsewhere === true && a.keepsOutputs === true ? laidRows(a.cache, a.node.id) : undefined
-  if (rows === undefined) return { project: (t) => t, workspace: (t) => t }
-  const names = new Set(rows.map((r) => r.path.replace(/\/$/, '')))
-  const only = (base: string, prefix: string) => (tree: Tree) => {
-    const laid = (abs: string): boolean => names.has(prefix + relPosix(base, abs))
-    return { ...tree, files: tree.files.filter(laid), emptyDirs: tree.emptyDirs.filter(laid) }
-  }
-  return {
-    project: only(a.node.projectDir, ''),
-    workspace: only(a.workspaceRoot, WORKSPACE_OUTPUT_PREFIX),
-  }
 }
 
 /** Whether `files` and `wsFiles` are what the store's entry under this key laid, each as it laid it. */
@@ -753,21 +689,11 @@ export async function resolveUnsaved(
     projectDir: a.node.projectDir,
     outputs: a.outputs,
     nestedProjectDirs: a.nestedProjectDirs,
-    inputs: {
-      projectDir: a.node.projectDir,
-      workspaceRoot: a.workspaceRoot,
-      declared: a.node.config.inputs,
-    },
     stats,
   })
   const wsOutputFiles = await resolveWorkspaceOutputs({
     workspaceRoot: a.workspaceRoot,
     outputs: a.wsOutputs,
-    inputs: {
-      projectDir: a.node.projectDir,
-      workspaceRoot: a.workspaceRoot,
-      declared: a.node.config.inputs,
-    },
   })
   endResolve()
   return { outputFiles, wsOutputFiles }
@@ -962,17 +888,6 @@ export interface ReachedFolder {
   readonly glob: string
   /** A file under the folder no output saves, relative to the set's base. */
   readonly file: string
-}
-
-/** What is said of committed files a hit would write over (`committedPastOutputLinks`, not empty). */
-export function pastLinksLine(taskId: string, files: readonly string[]): string {
-  const one = files.length === 1
-  return (
-    `[vx] ${taskId}: ${files.map(printable).join(', ')} ${one ? 'is a file' : 'are files'} ` +
-    `git tracks by another name, reached through a linked output directory — the result stands, but is not ` +
-    `saved: a hit could restore ${one ? 'it' : 'them'} over a newer commit. Declare the ` +
-    `outputs at the link's target, or keep committed files out of it`
-  )
 }
 
 /** What is said of outputs a hit would restore short (`reachedFolders`, not empty). */

@@ -6,7 +6,7 @@
 import type { TaskNode, TaskOutcome } from '../graph/index.js'
 import type { Logger } from '../report/index.js'
 import type { DownloadMode } from './download-policy.js'
-import type { ExecuteArgs, RunContext } from './execute-task.js'
+import type { ExecuteArgs, LedTask, RunContext } from './execute-task.js'
 import type { ShortCircuit } from './local-shortcircuit.js'
 import { UNPLACED_EXECUTOR, type Placements } from './placement.js'
 import { outputWallsOf } from './prepare.js'
@@ -26,6 +26,8 @@ export interface TaskFacts {
   dependedOn: ReadonlySet<string>
   /** Tasks that hold the terminal (`terminalHolders`). */
   holders: ReadonlySet<string>
+  /** What the machine that leads this run said of a task (`RunHost.led`). */
+  ledOf?: (id: string) => LedTask | undefined
 }
 
 /**
@@ -68,6 +70,12 @@ export function executeArgsOf(
     if (tainted) a.taintedUpstream = true
     if (!facts.dependedOn.has(id)) a.noDependants = true
     if (facts.holders.has(id)) a.terminal = true
+    const led = facts.ledOf?.(id)
+    if (led !== undefined) {
+      a.led = led
+      a.log = led.log
+      if (led.unsaved === true) a.taintedUpstream = true
+    }
     return a
   }
 }

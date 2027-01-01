@@ -2,7 +2,7 @@
 // them. Workers compare trees, not commits, so a run on uncommitted changes
 // still matches the trees a worker checks out from them.
 
-import { existsSync, lstatSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, lstatSync, readlinkSync, realpathSync, rmSync } from 'node:fs'
 import { copyFile, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -321,6 +321,20 @@ const IDENTITY = {
   GIT_AUTHOR_EMAIL: 'vx@localhost',
   GIT_COMMITTER_NAME: 'vx',
   GIT_COMMITTER_EMAIL: 'vx@localhost',
+}
+
+/** Where link `abs` leads, there or not. */
+export function linkTarget(abs: string): string {
+  try {
+    return realpathSync(abs)
+  } catch {
+    // quiet: what it leads to is made by a task, elsewhere
+  }
+  try {
+    return path.resolve(path.dirname(abs), readlinkSync(abs))
+  } catch {
+    return abs // quiet: no link here
+  }
 }
 
 /** git's stdout, or undefined when it failed. */

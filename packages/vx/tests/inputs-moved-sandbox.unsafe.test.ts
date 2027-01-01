@@ -60,19 +60,17 @@ describe.skipIf(!available)('an input edited while a sandboxed task runs', () =>
 
   it('with no write grant over the file, says another process changed it, not outputs', async () => {
     expect(await edited(`sandbox: { allow: { read: ['.'], write: ['sig/'] } }`)).toEqual([
-      `${LINE}; the sandbox let the task write none of it, so another process changed it during the run (an editor, a checkout); the next run runs on it`,
+      `${LINE}; the sandbox let the task write none of it, so another process changed it`,
     ])
   }, 30_000)
 
-  it('CONTROL: a write grant over it keeps the advice for a task that writes it', async () => {
+  it('CONTROL: a write grant over it says no more than that it changed', async () => {
     expect(await edited(`sandbox: { allow: { read: ['.'], write: ['sig/', 'a.ts'] } }`)).toEqual([
-      `${LINE}; if the task generates it, declare it in outputs; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }`,
+      `${LINE}`,
     ])
   }, 30_000)
 
-  it('CONTROL: unsandboxed keeps the advice', async () => {
-    expect(await edited('')).toEqual([
-      `${LINE}; if the task generates it, declare it in outputs; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }`,
-    ])
+  it('CONTROL: unsandboxed says no more either', async () => {
+    expect(await edited('')).toEqual([`${LINE}`])
   }, 30_000)
 })

@@ -2758,7 +2758,6 @@ Every other flag is `vx run`'s ([Flags](#flags)).
 - So a cycle that writes `dist/` is not an edit, nor is `dist` itself coming and going. A literal entry covers its whole tree.
 - The exception: some task reads the path as an input. A formatter's `src/**` output still leaves a `build` reading `src/**` watching it.
 - A task's own outputs are no input of it, so a task reading `**/*` does not re-run on its own `dist/`.
-- An output folder that is a link (`dist -> out`) is followed, as the clean and the save follow it: a write in `out/` is the task's own too.
 - Only the tasks the run reaches through `dependsOn` are asked. An unwatched `lint` reading `**/*` beside `vx watch build` asks nothing.
 - `node_modules`, `.git` and the cache folder never trigger a run either (see Path filtering for the exceptions).
 
@@ -5227,9 +5226,6 @@ Other tasks may then read those files.
   lock fails it.
 - `vx lock` refuses it, not a run: a run trusts the graph the lock
   holds.
-- A run refuses the one shape the lock cannot see: an output directory
-  that is a symbolic link into a directory its inputs can match below.
-- Say `dist -> src` under `src/**` or `**/*.ts`. Remove the link.
 
 #### `VX_E_NESTED_INPUT`
 
@@ -5263,7 +5259,7 @@ A link named
 `c[1].txt` is taken back as `!c\[1\].txt`: `[1]` alone is a class.
 
 Where `inputs.files` names the link itself, drop that name instead. With a `dependsOn` path, the
-link keys its target string alone.
+link adds no file of that project.
 
 `vx lock` refuses it, not a run: a run trusts the graph the lock holds.
 
@@ -6152,8 +6148,7 @@ a key that reads a dependency's outputs moves only when their bytes do.
 
 | Kind                    | What the key folded                                                                                     |
 | ----------------------- | ------------------------------------------------------------------------------------------------------- |
-| `file`                  | an input file, by blob id                                                                               |
-| `linked`                | the content behind a `file` that is a symlink                                                           |
+| `file`                  | an input file, by blob id; one outside the workspace by its link, `src/l -> a.txt`                      |
 | `env`                   | a declared variable, by digest                                                                          |
 | `runtime`, `ws-runtime` | a declared command's output, `inputs.runtime` and `inputs.workspaceRuntime`                             |
 | `forward`               | the argv forwarded after `--`                                                                           |
@@ -6956,8 +6951,7 @@ indexes them.
 - A dotted field also matches the section its place names:
   `vx docs exec.env` finds `env` under `exec`.
 - A word in a section's heading ranks it above any count in its text, and
-  the word itself (`run outputs`) above one inside a longer word
-  (`outputsMissingFacts`).
+  the word itself (`run outputs`) above one inside a longer word.
 - A one-word query that titles a section, such as an error code
   (`vx docs VX_E_CYCLE`) or a config field (`vx docs cache`), prints
   only the sections of that title, the [schema's](schema.md) first.

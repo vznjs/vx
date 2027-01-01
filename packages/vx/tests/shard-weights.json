@@ -210,7 +210,6 @@
   "deferred-output-empty.test.ts": 31,
   "deferred-output-link.test.ts": 31,
   "dependencies-lock.test.ts": 39,
-  "dependency-outputs-there.test.ts": 1251,
   "dependency-rules.test.ts": 419,
   "dependency-spec.test.ts": 2,
   "dev.test.ts": 31,

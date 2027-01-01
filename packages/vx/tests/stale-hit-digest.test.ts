@@ -7,7 +7,7 @@
 // digest named them: a row stored under the stale digest would replay the
 // moved bytes.
 
-import { mkdir, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
 import { gitIn, makeWorkspace } from './helpers/workspace.js'
@@ -131,14 +131,4 @@ it('(e) a save rewrites a loose input at its size and mtime, inside the racy win
     },
     '1\n',
   )
-}, 60_000)
-
-it('(f) a save writes through a linked directory into the snapshot', async () => {
-  await writeFile(path.join(pkg, 'gen', 'x'), '1\n')
-  await symlink('gen', path.join(pkg, 'link'))
-  await configure('link/x', 'cp src/p.txt link/x')
-  commit('init')
-  vx('a#use')
-  expect(await res()).toBe('1\n')
-  await moveThenUndo('2\n', () => void git('checkout', '--', 'packages/a/gen/x'), '1\n')
 }, 60_000)

@@ -411,7 +411,7 @@ describe('committed outputs', () => {
       await Bun.write(
         path.join(root, 's/vx.config.mjs'),
         `export default { name: 's', tasks: { version: {
-           exec: { command: 'sleep 0.3; date +%N > o' }, inputs: { files: ['a'] }, outputs: { files: ['o'] },
+           exec: { command: 'sleep 0.3; echo v > o' }, inputs: { files: ['a'] }, outputs: { files: ['o'] },
          } } }`,
       )
       await Bun.write(

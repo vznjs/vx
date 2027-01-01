@@ -692,7 +692,8 @@ reapi({
     where two tasks write one
   - the source files its key covers through them, so a library used from its
     `src` is there
-- A linked input brings the files behind it.
+- A linked input brings the real files it leads to. One outside the workspace
+  has no place on the worker: only the link is sent.
 - A file `inputs` leaves out with `!` is not sent. One that `outputs` leaves
   out stays on the worker, though a server that captures a whole folder
   stores it.

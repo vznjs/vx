@@ -22,6 +22,14 @@ Pick the vx you run, from `vx --version`. The list keeps only the releases after
 
 `VX_JIT_TIERED` → removed, as vx does not restart itself with a JIT option. Running vx or a plugin from source needs Bun 1.5.0.
 
+### Run each task one way, on real paths and keyed generators
+
+vx does not clean, save or restore outputs through a link. `vx lock` names the folder to declare, such as `real-dist/**` for `dist/**` over `dist -> real-dist`.
+
+A task that reads another task's outputs needs a `dependsOn` on it. An uncached generator counts by the files it wrote.
+
+`vx why` names the real file behind a linked input. The `linked` kind is gone.
+
 ### Fail a task whose inputs changed while it ran
 
 A task fails when one of its `inputs` changed while it ran. `vx watch` builds it again instead.
@@ -109,6 +117,21 @@ Telemetry `cacheSource` of a task with no cache: `miss` → `no-cache` (`TELEMET
 ### Drop the migration from Vite Task
 
 `vx-migrate --from vite-task` → removed; a repo with `vite-plus` migrates from its package.json scripts.
+
+<Deeper level="details" title="For plugin authors and server hosts">
+
+### Run each task one way, on real paths and keyed generators: the JavaScript API
+
+`workerRuntime()` is `hostRun()`.
+
+Removed:
+
+- `ctx.artifacts` and `ctx.artifactsFor()` of plugin commands
+- `ExecuteRequest`: `describeInputs`, `keepOutputs`, `upstreamHolds`, `rewrites`, `onKeptEdit`
+- `ExecuteResult`: `changed`, `changedBefore`, `lacked`, `outputsMissingFacts`, and `outputs` of kind `trailing`
+- `InputFile.behind`: the real files are entries of `TaskInputs.files`
+
+</Deeper>
 
 </Deeper>
 

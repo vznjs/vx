@@ -589,7 +589,7 @@ export async function dependencyReads(
         if (walked.has(head)) continue
         walked.add(head)
         const abs = path.join(base, head)
-        const found = await outputBinds(abs, head, links, base, all)
+        const found = outputBinds(abs, head, links, all)
         if (found === undefined) continue
         found.binds.forEach(add)
         if (found.dir) reported.add(abs)
@@ -652,18 +652,15 @@ function bindBytes(p: string): number {
  * it, spelled as the outputs are, is an output and it ends at a file in
  * the project: cJSON's `libcjson.so.1` -> `libcjson.so.1.7.19`, under
  * `build/**` beside a `!build/Testing/**`, was hidden and its tests'
- * loader met ENOENT. The glob's head is the
- * exception: `out -> real` under `out/**` makes every file in `real` an
- * output, so a head linked to a directory inside `base` is walked as one.
+ * loader met ENOENT.
  */
-async function outputBinds(
+function outputBinds(
   abs: string,
   rel: string,
   links: OutputLinks,
-  base: string,
   /** Every file under it is an output (`wholeFolder`). */
   all: boolean,
-): Promise<{ binds: string[]; whole: boolean; dir: boolean } | undefined> {
+): { binds: string[]; whole: boolean; dir: boolean } | undefined {
   const { isOutput } = links
   let st: Stats
   try {
@@ -675,13 +672,6 @@ async function outputBinds(
     return all
       ? { binds: [abs], whole: true, dir: true }
       : { ...outputDirBinds(abs, rel, links), dir: true }
-  if (st.isSymbolicLink() && (await linkedDirIn(abs, base))) {
-    const real = toRealPath(abs)
-    const found = outputDirBinds(abs, rel, { ...links, head: { real, rel } })
-    // Bound whole, on Linux: the folder itself, and the link laid to it.
-    const both = found.whole && process.platform === 'linux'
-    return { ...found, binds: both ? [real, abs] : found.binds, dir: true }
-  }
   const whole = isOutput(rel)
   return {
     binds: !whole
@@ -696,30 +686,16 @@ async function outputBinds(
   }
 }
 
-/** Whether the link at `abs` leads to a directory strictly inside `base`. */
-async function linkedDirIn(abs: string, base: string): Promise<boolean> {
-  // quiet: a dangling link or a loop leads nowhere to read
-  const real = await realpath(abs).catch(() => undefined)
-  if (real === undefined) return false
-  const home = toRealPath(base)
-  if (real === home || !atOrUnder(real, home)) return false
-  return (await stat(real).catch(() => undefined))?.isDirectory() === true
-}
-
 /** What tells a dependency's output link from one that would grant more. */
 interface OutputLinks {
   isOutput: (rel: string) => boolean
   /** The project's real path, resolved once. */
   home: () => string
-  /** A glob's head linked to a folder of the project: its real path, and its spelling. */
-  head?: { real: string; rel: string }
 }
 
 /**
  * Whether the link at `abs` (`rel` as the outputs spell it) leads, hop by
- * hop through outputs, to a file in the project. Each hop is spelled from
- * the link's own folder, so a link under a linked head (`out -> real`)
- * matches `out/**`; the real path must still be a file in the project.
+ * hop through outputs, to a file in the project.
  */
 function linksToOutput(abs: string, rel: string, links: OutputLinks): boolean {
   let at = abs
@@ -748,11 +724,7 @@ function linksToOutput(abs: string, rel: string, links: OutputLinks): boolean {
     const real = toRealPath(abs)
     const home = links.home()
     if (real === home || !atOrUnder(real, home)) return false
-    const { head } = links
-    const spelled =
-      head !== undefined && atOrUnder(real, head.real)
-        ? path.posix.join(head.rel, path.relative(head.real, real).split(path.sep).join('/'))
-        : path.relative(home, real).split(path.sep).join('/')
+    const spelled = path.relative(home, real).split(path.sep).join('/')
     // A folder's link is laid as a link (`folderLinks`), Linux only.
     return links.isOutput(spelled) && (isFile(real) || process.platform === 'linux')
   }
@@ -761,8 +733,8 @@ function linksToOutput(abs: string, rel: string, links: OutputLinks): boolean {
 
 /**
  * A link spelled through its real folder: the sandbox binds a link where it
- * is spelled, and through a linked head (`out -> real`) that made `out` a
- * folder, so laying the head's link then failed the task unrun.
+ * is spelled, and below a project that is itself a link that made the
+ * project's link a folder, which then failed the task unrun.
  */
 function linkAt(abs: string): string {
   return path.join(toRealPath(path.dirname(abs)), path.basename(abs))

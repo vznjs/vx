@@ -67,7 +67,7 @@ import {
   writeAllOrNone,
   writeNoFollow,
 } from '../util/index.js'
-import { answerRuntime, namedIgnoredReach } from '../cache/index.js'
+import { answerRuntime, namedIgnoredReach, refuseLinkedOutputs } from '../cache/index.js'
 import * as ui from '../ui/index.js'
 import { refusalNotice, sayNotice } from '../ui/index.js'
 import {
@@ -519,6 +519,20 @@ async function audit(root: string, warn: (message: string) => void): Promise<Gra
       },
       (err) => placedGraphRefusal(err, out.all, root),
     )
+    // A dependency's outputs come into a key through that dependency: the graph
+    // took them out of the lists of what reads them, and so the lock holds them.
+    for (const node of nodes.values()) {
+      const entry = projects.get(node.projectName)
+      const own = entry?.config.tasks?.[node.taskName]
+      if (entry === undefined || own === undefined || own.inputs === node.config.inputs) continue
+      const config: ProjectConfig = {
+        ...entry.config,
+        tasks: { ...entry.config.tasks, [node.taskName]: { ...own, inputs: node.config.inputs! } },
+      }
+      entry.config = config
+      resolved.set(node.projectName, config)
+      out.fresh.projects[lockKey(root, entry.dir)]!.config = config
+    }
     if (hasHook(plugins, 'graph'))
       await applyGraphStage(plugins, nodes, {
         workspaceRoot: root,
@@ -530,6 +544,14 @@ async function audit(root: string, warn: (message: string) => void): Promise<Gra
     // A run refuses it after its `graph` stage; the lock, which holds the
     // graph every run trusts, refuses it too.
     refuseFiltersThroughGroups(nodes)
+    const nestedDirs = computeNestedProjectDirs(out.all)
+    for (const node of nodes.values())
+      try {
+        refuseLinkedOutputs(node, root, nestedDirs.get(node.projectName) ?? [])
+      } catch (err) {
+        if (isUserError(err)) throw new UserError(`${node.id}: ${err.message}`, 'VX_E_LOCK')
+        throw err
+      }
     // A typo in a pipeline's task waited for the CI job that runs it.
     refuseUnknownPipelineTasks(
       workspaceConfig?.pipelines,

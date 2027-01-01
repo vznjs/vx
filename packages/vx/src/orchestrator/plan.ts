@@ -43,7 +43,8 @@ import {
   computeTaskHash,
   keyOf,
 } from './task-hash.js'
-import { dependedOn, keyedOutcome, keylessServer, keyUpstream } from './upstream.js'
+import { madeKey } from './made-key.js'
+import { dependedOn, keyedByOutputs, keyedOutcome, keylessServer, keyUpstream } from './upstream.js'
 
 export type CacheStatus =
   | 'hit-local' // entry exists in local cache
@@ -246,7 +247,11 @@ export async function plan(args: PlanArgs): Promise<RunPlan> {
         return keyedOutcome(node, hash)
       }
       cacheStatusById.set(node.id, status)
-      return keyedOutcome(node, hash)
+      const o = keyedOutcome(node, hash)
+      // As its last run left them: the plan runs nothing.
+      if (hash !== undefined && keyedByOutputs(node))
+        o.made = await keyOf(madeKey({ ...hashArgs, run: args }, hash))
+      return o
     },
   })
   if (probed.size > 0) {

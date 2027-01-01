@@ -71,16 +71,18 @@ fill idle cores, remote execution and `vx why`.
 A key waits for its dependencies when one may write a file the task
 reads first.
 
-That covers three kinds of upstream:
+That covers four kinds of upstream:
 
 - an upstream's root-anchored `outputs.workspaceFiles`;
 - an upstream with no `cache: true` that may write in the project;
 - an upstream that rewrites its own inputs in place (a formatter) whose
-  key this one does not include.
+  key this one does not include;
+- a dependency with no `cache: true` that declares outputs: its dependants'
+  keys hold the files it wrote, known once it ran.
 
 That task, and every task depending on it, waits and is left out of the
-up-front lookup. `vx lock` refuses a task whose inputs match another
-task's outputs.
+up-front lookup. `vx lock` refuses a task whose inputs match the
+outputs of a task it does not depend on.
 
 Full details: [Caching](../../caching/). More at
 [vznjs.github.io/vx](https://vznjs.github.io/vx/).

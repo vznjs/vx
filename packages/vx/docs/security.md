@@ -228,7 +228,7 @@ A task with `exec.sandbox` runs where only what it declares exists:
   lands outside, so `esc` is refused. So is a link that lands in `.git`, one
   that loops, and one that needs more than 8 of the others.
 
-  An output directory linked out of the project refuses the task by name
+  An output directory that is a link refuses the task by name
   (X-88). Linux judges making a link by the link, never its target
   (`tests/sandbox-output-link.unsafe.test.ts`).
 

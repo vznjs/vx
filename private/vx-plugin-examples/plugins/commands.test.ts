@@ -17,20 +17,6 @@ const ctx = {
     hasMany: async () => null,
     getRun: async () => null,
   },
-  artifacts: {
-    save: async () => {},
-    restore: async () => null,
-    output: async () => null,
-    share: async () => false,
-    resend: async () => false,
-  },
-  artifactsFor: () => ({
-    save: async () => {},
-    restore: async () => null,
-    output: async () => null,
-    share: async () => false,
-    resend: async () => false,
-  }),
 }
 
 it('prints the cache directory; an argument is exit 2', async () => {

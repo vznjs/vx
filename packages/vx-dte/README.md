@@ -209,7 +209,10 @@ and `--memory` come from `cpu` and `memory`.
   removed.
 
 With no adapter, vx starts no workers: the run uses whichever workers join
-its relay. For example, in three terminals on one checkout's commit:
+its relay.
+
+Each worker needs a checkout of its own, on the run's commit. In the run's own
+folder it says so and exits. For example, in three terminals:
 
 ```ts
 // .vx/workspace.ts
@@ -224,14 +227,16 @@ bun /path/to/vx/packages/vx-dte-server/src/bun.ts --no-auth --port 8080   # the 
 export VX_DTE_SECRET=$(openssl rand -base64 32)                          # in each terminal: the same one
 export VX_DTE_RUN=$(bun -e 'console.log(crypto.randomUUID())')   # in each terminal: the same one
 vx run build --all                                                       # the run, first
-vx dte worker                                                             # a worker, as many as you like
+git worktree add --detach ../worker-1 && cd ../worker-1                  # a worker's checkout: install there too
+vx dte worker                                                             # the worker, as many as you like
 ```
 
-Workers hand files back through the remote cache, which a machine off CI only
-reads.
+Workers hand files back through the remote cache: each reads and writes it,
+whatever its own cache policy says.
 
-Start a worker on another machine with `CI` set, or with
-`VX_CACHE_POLICY=local:rw,remote:rw`. The run says which worker only reads.
+The machine that starts the run decides
+what later runs may use, so off CI that is nothing unless its policy names
+the remote.
 
 A worker started before its run finds no run on the relay: it says so
 and exits. So does one the run ends before taking (a warm run takes none).
@@ -695,8 +700,7 @@ whatever ran on its worker before.
 </details>
 
 **Sandboxed tasks.** A sandboxed task runs on a worker inside the worker's
-own sandbox, with the same `exec.sandbox`, built there
-(`workerRuntime().prepare`).
+own sandbox, with the same `exec.sandbox`, built there.
 
 <details><summary>Details</summary>
 
@@ -738,11 +742,10 @@ bounds a run's.
 - Two runs that make one key at once each land their own; the cache keeps
   one whole entry, and a later hit lands that one.
 - A cached one is saved here once its files land.
-- A file someone writes in its output folder here while it runs stays as
-  they wrote it. This machine then saves no entry of it.
-- Under `outputs.clean: false` an older run's files stay beside the ones
-  that land. A hit restores only the entry, and a task keyed on one of
-  those older files is not saved, since no worker has it.
+- A new file someone writes in its output folder here while it runs stays.
+  One the task writes too is replaced by the task's. An edit to a committed
+  file there fails the task here, the edit kept.
+- Older files there go, as on a hit, under `outputs.clean: false` too.
 - An output over 256 KB is read from the entry first.
 - A task that declares no output (a test, a lint) is done here once its
   worker says so.
@@ -879,9 +882,8 @@ every task the one it runs depends on.
   depends on it, and `cache.download` does not bring them home.
 - Before a task runs, its worker removes the files under its outputs that
   an earlier task left.
-- It keeps committed files (one reached through a linked output
-  directory, `dist -> build`, too), nested projects' files, and its
-  dependencies' outputs (an additive task builds on its upstream's tree).
+- It keeps committed files, nested projects' files, and its dependencies'
+  outputs (an additive task builds on its upstream's tree).
 - Before laying what the task left, this machine removes the same, cached
   task or not. So its outputs end as the worker's did.
 - An upstream's file the task leaves as it found it is not saved in its
@@ -925,9 +927,6 @@ The same goes for a task core would not save:
 - one a stopped run cancelled
 - one whose declared outputs did not all land there by core's rule, which
   fails it, as a run here does
-- one whose outputs hold a committed file reached through a linked output
-  directory (`dist -> build`): no key names it, so a hit put old bytes back
-  over a newer commit
 - one that may have read other bytes than its key names, because a task on
   its worker changed them, even if only while it ran
 

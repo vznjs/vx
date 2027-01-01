@@ -14,7 +14,6 @@
 import { createHash, type Hash } from 'node:crypto'
 import { lstat, open, readlink } from 'node:fs/promises'
 import path from 'node:path'
-import { behindLinks } from './input-links.js'
 import type { Digest, Directory, DirectoryNode, FileBlob, FileNode, SymlinkNode } from './wire.js'
 
 // A default decoder strips a leading U+FEFF, which is part of a name.
@@ -57,8 +56,6 @@ interface InputTree {
   known: ReadonlyMap<string, Directory>
   /** Where each file blob's bytes were read, by digest. */
   readFrom: ReadonlyMap<string, string>
-  /** The files and links behind the linked inputs, placed too. */
-  behind: ReadonlySet<string>
 }
 
 /** A tree built before and laid under this one by its digests, its blobs already sent. */
@@ -397,9 +394,7 @@ export async function buildInputTree(args: {
   // one at a time, 2 000 small inputs cost 304 ms of file-system round trips.
   // Deduped: an upstream's output on disk that is also a declared input is
   // named twice, and was read and counted twice.
-  let sorted = [...new Set(args.paths)].sort()
-  /** Files behind linked inputs, as the key sees them: inputs, though it names only the link. */
-  const behind = new Set<string>()
+  const sorted = [...new Set(args.paths)].sort()
   const readAt = async (rel: string) => {
     const abs = path.join(args.workspaceRoot, rel)
     // lstat, not stat: a symlinked input must be REPRESENTED as a symlink.
@@ -411,10 +406,7 @@ export async function buildInputTree(args: {
       st = await lstat(abs)
     } catch (err) {
       // Gone since the key saw it: the key describes a file this tree lacks.
-      if (
-        (args.expected?.has(rel) === true || behind.has(rel)) &&
-        (err as NodeJS.ErrnoException).code === 'ENOENT'
-      ) {
+      if (args.expected?.has(rel) === true && (err as NodeJS.ErrnoException).code === 'ENOENT') {
         return { kind: 'gone' as const }
       }
       throw err
@@ -439,21 +431,6 @@ export async function buildInputTree(args: {
     return { kind: 'file' as const, data, mode: st.mode }
   }
   const reads = await mapBounded(sorted, READ_CONCURRENCY, readAt)
-  const links = sorted.flatMap((rel, i) => {
-    const got = reads[i]!
-    return got.kind === 'link' && args.expected?.has(rel) === true
-      ? [{ rel, target: got.target }]
-      : []
-  })
-  if (links.length > 0) {
-    const named = new Set(sorted)
-    for (const rel of await behindLinks(args.workspaceRoot, links)) {
-      if (!named.has(rel)) behind.add(rel)
-    }
-    const more = [...behind].sort()
-    append(reads, await mapBounded(more, READ_CONCURRENCY, readAt))
-    sorted = [...sorted, ...more]
-  }
   // A declared input is placed before the Tree grafts, whose files win over
   // it; an upstream's output read from disk after them, as it is that
   // upstream's own and lands beside theirs.
@@ -577,7 +554,7 @@ export async function buildInputTree(args: {
 
   const made = new Map<string, Directory>()
   const rootDigest = serialise(root, blobs, seen, made)
-  return { root: rootDigest, blobs, fileCount, shadowed, moved, known: made, readFrom, behind }
+  return { root: rootDigest, blobs, fileCount, shadowed, moved, known: made, readFrom }
 }
 
 /**

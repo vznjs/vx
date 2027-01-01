@@ -514,8 +514,8 @@ describe('the why pages name every component kind the key records', () => {
     'utf8',
   )
   const kinds = [...new Set([...src.matchAll(/kind: '([\w-]+)'/g)].map((m) => m[1]!))]
-  it('key-fold.ts records eleven kinds', () => {
-    expect(kinds.length).toBe(11)
+  it('key-fold.ts records ten kinds', () => {
+    expect(kinds.length).toBe(10)
   })
   for (const [label, file] of [
     ['the why-did-this-rerun post', path.join(DOCS, 'blog', 'why-did-this-rerun.md')],
@@ -1883,7 +1883,8 @@ describe('the cascade post names every way a key is preliminary', () => {
         'commandWriteReach',
         'rewrites its own inputs in place (a formatter) whose key this one does not include',
       ],
-      ['node.deps.some((d) => unstableById.has(d))', 'and every task depending on it'],
+      ['keyedByOutputs(dep)', 'known once it ran'],
+      ['if (unstableById.has(d)) return true', 'and every task depending on it'],
     ]
     for (const [code, phrase] of cases) {
       expect(src).toContain(code)
