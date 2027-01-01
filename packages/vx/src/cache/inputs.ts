@@ -1857,7 +1857,8 @@ export function committedFiles(
   dir: string,
   gone?: ReadonlySet<string>,
 ): (abs: string) => boolean {
-  return (cache ?? new GitFilesCache()).committedIn(dir, gone)
+  const from = cache ?? new GitFilesCache()
+  return gone === undefined ? from.committedIn(dir) : from.committedUnder(dir, gone)
 }
 
 /**

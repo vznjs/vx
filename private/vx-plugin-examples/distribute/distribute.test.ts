@@ -125,11 +125,11 @@ it('gives a task back to this machine when its worker dies under it', async () =
   // (2026-11-23), and the last NSpid entry is the pid `kill` takes here.
   const linux = [
     'read -r _ _ _ w _ < /proc/self/stat',
-    'case "$(cat /proc/$w/comm)" in vx-measure*) read -r _ _ _ w _ < /proc/$w/stat;; esac',
+    'case "$(cat /proc/$w/comm)" in task-measure*) read -r _ _ _ w _ < /proc/$w/stat;; esac',
     'kill -9 $(sed -n "s/^NSpid:.*[[:space:]]//p" /proc/$w/status)',
   ].join('; ')
   const mac =
-    'w=$PPID; case "$(ps -o comm= -p $w)" in vx-measure*) w=$(ps -o ppid= -p $w);; esac; kill -9 $w'
+    'w=$PPID; case "$(ps -o comm= -p $w)" in task-measure*) w=$(ps -o ppid= -p $w);; esac; kill -9 $w'
   const kill = process.platform === 'linux' ? linux : mac
   const gone = `${root}-gone`
   const dir = await pkg(
