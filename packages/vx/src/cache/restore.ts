@@ -29,6 +29,7 @@ import {
   lstatOrAbsent,
   modeMatches,
   networkedDir,
+  networksKnown,
   OUT_OF_FDS_HINT,
   readUmask,
   relPosix,
@@ -892,7 +893,7 @@ async function copyTree(
         }
         // In place, a call of microseconds: a thread-pool trip per file was
         // half an inline restore's. A network's answers in far more, so many at once.
-        if (src.writesNow || !far) utimesSync(to, nowDate, nowDate)
+        if (src.writesNow || (!far && networksKnown)) utimesSync(to, nowDate, nowDate)
         else await utimes(to, nowDate, nowDate)
         dated.set(nameOf(r.path), now)
         return true

@@ -48,6 +48,9 @@ export function onNetworkFs(dir: string): boolean {
 const asked = new Map<string, boolean>()
 const ASKED_MAX = 10_000
 
+/** Whether `networkedDir` can tell: off Linux it says no of a share too. */
+export const networksKnown = process.platform === 'linux'
+
 /** Whether `dir` lies on a network file system, statted once a process. */
 export function networkedDir(dir: string): boolean {
   let known = asked.get(dir)

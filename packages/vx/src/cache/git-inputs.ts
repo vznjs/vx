@@ -1172,8 +1172,10 @@ export class GitFilesCache extends Map<string, readonly string[]> {
         outside.clear()
         outsideMs = now
       }
+      // Kept for good only where no folder above was taken from the burst.
+      const fresh = outside.size === 0
       if (nestedRepoOf(at, this.top, outside) !== undefined) return false
-      asked.add(at)
+      if (fresh) asked.add(at)
       return true
     }
     return (abs) => {
