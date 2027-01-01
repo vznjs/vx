@@ -5,10 +5,12 @@
 // and a server writing two files apart was stopped mid-boot by one, then
 // the next boot by the other, forever.
 
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it } from 'bun:test'
+import { ChangeJudge } from '../src/cli/watch-judge.js'
+import { commandWindows } from '../src/orchestrator/index.js'
 import { startWatch, until, type Watch } from './helpers/watch-loop.js'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
 
@@ -65,8 +67,8 @@ it('a server booting behind the arm, writing ignored files, is stopped once at m
   await Bun.sleep(3_000)
   const settled = await starts(app)
   await Bun.sleep(2_000)
-  expect(await starts(app)).toBe(settled)
-  expect(settled).toBeLessThanOrEqual(2)
+  expect(await starts(app), w.out()).toBe(settled)
+  expect(settled, w.out()).toBeLessThanOrEqual(2)
   expect(w.cycles()).toBeLessThanOrEqual(1)
 }, 40_000)
 
@@ -182,3 +184,35 @@ it('a server already up writing while the server of another project boots: they 
   expect(await starts(api)).toBe(settled)
   expect(settled).toBeLessThanOrEqual(5)
 }, 90_000)
+
+// On a loaded CI Mac the events of a boot's writes came after the cycle had
+// ended and stopped the server only its e2e needs: no server was left to own
+// them, and each boot started the next cycle, once a second (2027-01-01).
+it.each([
+  ['a server of that cycle wrote', ['app'], undefined],
+  ['CONTROL: no server of it may have written', [], 'app types.txt'],
+])('an ignored file heard after its cycle that %s', async (_, servers, want) => {
+  const root = await realpath(await makeWorkspace({ prefix: 'vx-watch-late-event-' }))
+  made.push(root)
+  const app = path.join(root, 'app')
+  await mkdir(app)
+  Bun.spawnSync(['git', 'init', '-q'], { cwd: root })
+  await writeFile(path.join(app, '.gitignore'), 'types.txt\n')
+  const judge = new ChangeJudge({
+    workspaceRoot: root,
+    armedAt: Date.now() - 10_000,
+    held: () => false,
+    serverDirs: () => [],
+    cycleServerDirs: () => servers.map((d) => path.join(root, d)),
+    uncached: () => new Set([app]),
+  })
+  const abs = path.join(app, 'types.txt')
+  const from = Date.now() - 1_000
+  await writeFile(abs, '1\n')
+  const to = Date.now() + 1
+  judge.cycle = { from, to, windows: commandWindows() }
+  judge.lastCycle = { start: from, end: to }
+  judge.pending.set(abs, 'app types.txt')
+  judge.sawEvent(abs)
+  expect(judge.judge()).toBe(want)
+})
