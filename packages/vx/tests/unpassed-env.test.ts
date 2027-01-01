@@ -51,6 +51,13 @@ describe('unpassedEnv', () => {
     ).toBe(LINE('API_KEY, DATABASE_URL', false))
   })
 
+  it('says nothing of a name the task takes back with a `!`', () => {
+    const said = (excluded?: (n: string) => boolean) =>
+      unpassedEnv('need DATABASE_URL\n', { PATH: '/bin' }, host, '', false, excluded)
+    expect(said((n) => n === 'DATABASE_URL')).toBeUndefined()
+    expect(said((n) => n === 'API_KEY')).toBe(LINE('DATABASE_URL', true))
+  })
+
   it('reads no name from the command that the shell sets itself', () => {
     expect(
       unpassedEnv('', {}, { OLDPWD: '/', HOSTNAME: 'h' }, 'cd $OLDPWD && echo $HOSTNAME'),

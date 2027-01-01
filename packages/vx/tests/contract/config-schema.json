@@ -5091,16 +5091,16 @@
         "$CONFIG: tasks.t.exec.env.passThrough: \"/x\" is not a shell variable name ([A-Za-z_][A-Za-z0-9_]*); sh would drop it before the task runs": [
           "[\"/x\"]"
         ],
-        "$CONFIG: tasks.t.exec.env.passThrough: \"!/x\" takes nothing back: vx has no exclusion, so it names a variable \"!/x\" — leave /x out or narrow the pattern": [
+        "$CONFIG: tasks.t.exec.env.passThrough only takes names back (\"!/x\"), so it lists none — add the names or patterns they come from, or drop the list": [
           "[\"!/x\"]"
         ],
         "$CONFIG: tasks.t.exec.env.passThrough: \"../x\" is not a shell variable name ([A-Za-z_][A-Za-z0-9_]*); sh would drop it before the task runs": [
           "[\"../x\"]"
         ],
-        "$CONFIG: tasks.t.exec.env.passThrough: \"!x\" takes nothing back: vx has no exclusion, so it names a variable \"!x\" — leave x out or narrow the pattern": [
+        "$CONFIG: tasks.t.exec.env.passThrough only takes names back (\"!x\"), so it lists none — add the names or patterns they come from, or drop the list": [
           "[\"!x\"]"
         ],
-        "$CONFIG: tasks.t.exec.env.passThrough: \"!!x\" takes nothing back: vx has no exclusion, so it names a variable \"!!x\" — leave !x out or narrow the pattern": [
+        "$CONFIG: tasks.t.exec.env.passThrough: \"!!x\" is no exclusion: write ! and one name or pattern (!NAME, !PREFIX_*)": [
           "[\"!!x\",\"y\"]"
         ],
         "$CONFIG: tasks.t.exec.env.passThrough: \".\" is not a shell variable name ([A-Za-z_][A-Za-z0-9_]*); sh would drop it before the task runs": [
@@ -5201,13 +5201,13 @@
           "{}",
           "{\"x\":\"y\"}"
         ],
-        "$CONFIG: tasks.t.exec.env.secret: \"!/x\" takes nothing back: vx has no exclusion, so it names a variable \"!/x\" — leave /x out or narrow the pattern": [
+        "$CONFIG: tasks.t.exec.env.secret: \"!/x\" takes nothing back: this list holds exact names — leave /x out": [
           "[\"!/x\"]"
         ],
-        "$CONFIG: tasks.t.exec.env.secret: \"!x\" takes nothing back: vx has no exclusion, so it names a variable \"!x\" — leave x out or narrow the pattern": [
+        "$CONFIG: tasks.t.exec.env.secret: \"!x\" takes nothing back: this list holds exact names — leave x out": [
           "[\"!x\"]"
         ],
-        "$CONFIG: tasks.t.exec.env.secret: \"!!x\" takes nothing back: vx has no exclusion, so it names a variable \"!!x\" — leave !x out or narrow the pattern": [
+        "$CONFIG: tasks.t.exec.env.secret: \"!!x\" takes nothing back: this list holds exact names — leave !x out": [
           "[\"!!x\",\"y\"]"
         ]
       },
@@ -6644,13 +6644,13 @@
           "{}",
           "{\"x\":\"y\"}"
         ],
-        "$CONFIG: tasks.c.inputs.env: \"!/x\" takes nothing back: vx has no exclusion, so it names a variable \"!/x\" — leave /x out or narrow the pattern": [
+        "$CONFIG: tasks.c.inputs.env only takes names back (\"!/x\"), so it lists none — add the names or patterns they come from, or drop the list": [
           "[\"!/x\"]"
         ],
-        "$CONFIG: tasks.c.inputs.env: \"!x\" takes nothing back: vx has no exclusion, so it names a variable \"!x\" — leave x out or narrow the pattern": [
+        "$CONFIG: tasks.c.inputs.env only takes names back (\"!x\"), so it lists none — add the names or patterns they come from, or drop the list": [
           "[\"!x\"]"
         ],
-        "$CONFIG: tasks.c.inputs.env: \"!!x\" takes nothing back: vx has no exclusion, so it names a variable \"!!x\" — leave !x out or narrow the pattern": [
+        "$CONFIG: tasks.c.inputs.env: \"!!x\" is no exclusion: write ! and one name or pattern (!NAME, !PREFIX_*)": [
           "[\"!!x\",\"y\"]"
         ],
         "$CONFIG: tasks.c.inputs.env: \"**\" matches every variable: list the names or a prefix (VITE_*)": [

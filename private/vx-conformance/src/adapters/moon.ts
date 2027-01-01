@@ -164,6 +164,8 @@ export const moon: Adapter = {
     'folder-output':
       'moon’s `outputs` take files and folders alike; its docs give a trailing slash no meaning of its own, so `dist/` is not declared a folder.',
     // The next four from moon's maintainer (moonrepo/moon#2818).
+    'env-exclusion':
+      'A moon env input is `$NAME` or `$PREFIX_*`; nothing takes a name back from a pattern.',
     'env-hidden':
       'By design, moon passes its whole environment to every task: an env input keys the task but hides nothing from it.',
     'env-any-name':

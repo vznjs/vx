@@ -592,6 +592,84 @@ describe('what a task sees of the host environment, end to end', () => {
     }
   })
 
+  // M, 2027-01-01: `!` in either list, as in Turbo's: each list's own, in any
+  // order, gone from the task and from the key.
+  it('a `!` name is not passed and not keyed, and takes back from its own list only', async () => {
+    const root = await makeWorkspace({ prefix: 'vx-env-not-' })
+    const planted = {
+      VX_NOT_A: 'a',
+      VX_NOT_SECRET: 's',
+      VX_NOT_X_1: '1',
+      VX_BOTH_A: 'a',
+      VX_BOTH_B: 'b',
+      CI: '1',
+    }
+    const saved = Object.fromEntries(Object.keys(planted).map((k) => [k, process.env[k]]))
+    try {
+      const dir = await addProject(root, 'app', {
+        config: `
+          const see = (file) => "env | grep -E '^(VX_NOT|VX_BOTH|CI=)' | sort > " + file
+          const cached = (file, rest) => ({ outputs: { files: [file] }, cache: true, ...rest })
+          export default {
+            tasks: {
+              keyed: cached('keyed.txt', {
+                exec: { command: see('keyed.txt') },
+                inputs: { files: [], env: ['!VX_NOT_SECRET', 'VX_NOT_*', '!VX_NOT_X_*'] },
+              }),
+              passed: cached('passed.txt', {
+                exec: {
+                  command: see('passed.txt'),
+                  env: { passThrough: ['VX_NOT_*', '!VX_NOT_SECRET', '!CI'] },
+                },
+                inputs: { files: [] },
+              }),
+              both: cached('both.txt', {
+                exec: { command: see('both.txt'), env: { passThrough: ['VX_BOTH_B'] } },
+                inputs: { files: [], env: ['VX_BOTH_*', '!VX_BOTH_B'] },
+              }),
+            },
+          }
+        `,
+      })
+      Object.assign(process.env, planted)
+      const quiet = { status() {}, taskStdout() {}, taskStderr() {}, taskComplete() {} }
+      const tasks = ['keyed', 'passed', 'both']
+      const statuses = async (env: Record<string, string>) => {
+        Object.assign(process.env, env)
+        const r = await run({ cwd: root, tasks, log: quiet })
+        expect(r.ok).toBe(true)
+        return tasks.map((t) => r.outcomes.find((o) => o.node.id === `app#${t}`)!.status)
+      }
+      const first = await statuses({})
+      const saw = async (t: string) =>
+        (await Bun.file(path.join(dir, `${t}.txt`)).text()).trim().split('\n')
+      expect({
+        keyed: await saw('keyed'),
+        passed: await saw('passed'),
+        both: await saw('both'),
+      }).toEqual({
+        // Every task gets CI; only its passThrough takes it back.
+        keyed: ['CI=1', 'VX_NOT_A=a'],
+        passed: ['VX_NOT_A=a', 'VX_NOT_X_1=1'],
+        both: ['CI=1', 'VX_BOTH_A=a', 'VX_BOTH_B=b'],
+      })
+      const ran = 'success'
+      const hit = 'cache-hit'
+      expect(first).toEqual([ran, ran, ran])
+      expect(
+        await statuses({ VX_NOT_SECRET: 't', VX_NOT_X_1: '2', VX_BOTH_B: 'c', CI: 'true' }),
+      ).toEqual([hit, hit, hit])
+      // CONTROL: a name the list still holds moves the key.
+      expect(await statuses({ VX_NOT_A: 'b', VX_BOTH_A: 'b' })).toEqual([ran, hit, ran])
+    } finally {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k]
+        else process.env[k] = v
+      }
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it('a defined `__proto__` reaches the task', async () => {
     const root = await makeWorkspace({ prefix: 'vx-env-proto-' })
     try {

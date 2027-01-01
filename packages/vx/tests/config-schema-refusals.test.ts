@@ -1421,19 +1421,40 @@ describe("another tool's glob tokens are plain text (D-50)", () => {
   })
 })
 
-describe('an env exclusion (D-53)', () => {
-  // vx has no env exclusion, so `!SECRET` was a variable named `!SECRET`,
-  // and nothing said so.
-  it('is refused in each env list', () => {
-    expect(cacheRefusal({ files: ['**'], env: ['API_URL', '!SECRET'] })).toBe(
-      `${CFG}: tasks.t.inputs.env: "!SECRET" takes nothing back: vx has no exclusion, so it names a variable "!SECRET" — leave SECRET out or narrow the pattern`,
+describe('an env exclusion', () => {
+  const pass = (passThrough: string[]) =>
+    taskRefusal({ exec: { command: 'x', env: { passThrough } } })
+
+  it('takes names back from either list, in any order', () => {
+    expect(cacheRefusal({ files: ['**'], env: ['API_*', '!API_SECRET'] })).toBeNull()
+    expect(cacheRefusal({ files: ['**'], env: ['!API_S*', 'API_*'] })).toBeNull()
+    expect(pass(['AWS_*', '!AWS_KEY'])).toBeNull()
+    // Every task gets CI unasked, so this one takes something back.
+    expect(pass(['!CI'])).toBeNull()
+  })
+
+  it('is refused where it takes nothing back', () => {
+    expect(cacheRefusal({ files: ['**'], env: ['!SECRET'] })).toBe(
+      `${CFG}: tasks.t.inputs.env only takes names back ("!SECRET"), so it lists none — add the names or patterns they come from, or drop the list`,
     )
-    expect(taskRefusal({ exec: { command: 'x', env: { passThrough: ['!AWS_KEY'] } } })).toBe(
-      `${CFG}: tasks.t.exec.env.passThrough: "!AWS_KEY" takes nothing back: vx has no exclusion, so it names a variable "!AWS_KEY" — leave AWS_KEY out or narrow the pattern`,
+    // `inputs.env` passes CI to no task: the key never had it.
+    expect(cacheRefusal({ files: ['**'], env: ['!CI'] })).toContain('only takes names back')
+    expect(pass(['!AWS_KEY'])).toContain('exec.env.passThrough only takes names back ("!AWS_KEY")')
+    // PATH always stays.
+    expect(pass(['!PATH'])).toContain('only takes names back')
+    expect(pass(['A_*', '!!A_B'])).toBe(
+      `${CFG}: tasks.t.exec.env.passThrough: "!!A_B" is no exclusion: write ! and one name or pattern (!NAME, !PREFIX_*)`,
     )
-    expect(taskRefusal({ exec: { command: 'x', env: { secret: ['!TOKEN'] } } })).toContain(
-      'exec.env.secret: "!TOKEN" takes nothing back',
+    expect(taskRefusal({ exec: { command: 'x', env: { secret: ['!TOKEN'] } } })).toBe(
+      `${CFG}: tasks.t.exec.env.secret: "!TOKEN" takes nothing back: this list holds exact names — leave TOKEN out`,
     )
+  })
+
+  it('is held to the rules of a name', () => {
+    expect(pass(['A_*', '!*'])).toContain('matches every variable')
+    expect(pass(['A_*', '!A?'])).toContain('is the only wildcard')
+    expect(pass(['A_*', '!my.var'])).toContain('is not a shell variable name')
+    expect(pass(['A_*', '!A_B', '!A_B'])).toContain('lists "!A_B" twice')
     // CONTROL: a `!` inside a name is the name.
     expect(cacheRefusal({ files: ['**'], env: ['A!B'] })).toBeNull()
   })

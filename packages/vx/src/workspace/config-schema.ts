@@ -38,7 +38,9 @@ import {
   hasControl,
   parseDependencySpec,
   DependencySpecError,
+  envExclusions,
   envPatternProblem,
+  ESSENTIAL_ENV,
 } from '../util/index.js'
 import {
   envName,
@@ -1049,9 +1051,15 @@ function validateExecEnv(env: unknown, where: string): void {
     // `VITE_*` passed nothing through and loaded clean (Turbo's
     // passThroughEnv expands it), where `inputs.env` refused the
     // same text below: one refusal for the class.
-    assertNoEnvNegation(passThrough as string[], `${where}.exec.env.passThrough`)
+    const excluded = envExclusions(passThrough as string[])
+    assertEnvNegations(
+      passThrough as string[],
+      `${where}.exec.env.passThrough`,
+      ESSENTIAL_ENV.some((n) => n !== 'PATH' && excluded(n)),
+    )
     assertOnce(passThrough as string[], `${where}.exec.env.passThrough`)
-    for (const n of passThrough as string[]) {
+    for (const entry of passThrough as string[]) {
+      const n = entry.startsWith('!') ? entry.slice(1) : entry
       if (assertEnvPattern(n, `${where}.exec.env.passThrough`)) continue
       assertShellName(n, `${where}.exec.env.passThrough`)
     }
@@ -1066,7 +1074,12 @@ function validateExecEnv(env: unknown, where: string): void {
     )
   }
   if (secret !== undefined) {
-    assertNoEnvNegation(secret as string[], `${where}.exec.env.secret`)
+    const neg = (secret as string[]).find((n) => n.startsWith('!'))
+    if (neg !== undefined) {
+      throw new UserError(
+        `${where}.exec.env.secret: "${neg}" takes nothing back: this list holds exact names — leave ${neg.slice(1)} out`,
+      )
+    }
     assertOnce(secret as string[], `${where}.exec.env.secret`)
     // `$TOKEN` masked a variable no environment sets, and TOKEN's value printed.
     for (const n of secret as string[]) assertEnvPattern(n, `${where}.exec.env.secret`)
@@ -1235,9 +1248,10 @@ function validateInputs(inputs: unknown, task: TaskConfig, where: string): void 
         `${where}.inputs.env must be an array of env var names (non-empty, no '=' or NUL)`,
       )
     }
-    assertNoEnvNegation(envList as string[], `${where}.inputs.env`)
+    assertEnvNegations(envList as string[], `${where}.inputs.env`)
     assertOnce(envList as string[], `${where}.inputs.env`)
-    for (const name of envList as string[]) assertEnvPattern(name, `${where}.inputs.env`)
+    for (const name of envList as string[])
+      assertEnvPattern(name.startsWith('!') ? name.slice(1) : name, `${where}.inputs.env`)
   }
   // Same for inputs.files.
   for (const g of (inputs as { files: unknown[] }).files) {
@@ -1901,22 +1915,28 @@ function assertOnce(names: readonly string[], where: string): void {
 }
 
 /**
- * `.`, `./`, `././` (with or without a `!`) name the directory itself, which
- * no matcher expands: the entry selected nothing and said so nowhere.
- * `./src/**
- * vx has no exclusion in an env list, so `!NAME` was a variable named
- * `!NAME`: nothing excluded, nothing said.
+ * `!NAME` and `!PREFIX_*` take names back from their list. One that names
+ * nothing (`!`, `!!X`), and a list of nothing else, which takes them from no
+ * name, are refused; `essential`, one takes back a name every task gets.
  */
-function assertNoEnvNegation(names: readonly string[], where: string): void {
-  const neg = names.find((n) => n.startsWith('!'))
-  if (neg !== undefined) {
+function assertEnvNegations(names: readonly string[], where: string, essential = false): void {
+  const bad = names.find((n) => n === '!' || n.startsWith('!!'))
+  if (bad !== undefined) {
     throw new UserError(
-      `${where}: "${neg}" takes nothing back: vx has no exclusion, so it names a variable "${neg}" — leave ${neg.slice(1)} out or narrow the pattern`,
+      `${where}: ${JSON.stringify(bad)} is no exclusion: write ! and one name or pattern (!NAME, !PREFIX_*)`,
+    )
+  }
+  if (!essential && names.length > 0 && names.every((n) => n.startsWith('!'))) {
+    throw new UserError(
+      `${where} only takes names back ("${names[0]}"), so it lists none — add the names or patterns they come from, or drop the list`,
     )
   }
 }
 
-/**` is fine — the resolver strips the `./` (`normalizeGlob`).
+/**
+ * `.`, `./`, `././` (with or without a `!`) name the directory itself, which
+ * no matcher expands: the entry selected nothing and said so nowhere.
+ * `./src/**` is fine — the resolver strips the `./` (`normalizeGlob`).
  */
 function namesDirItself(glob: string): boolean {
   const g = normalizeGlob(glob.startsWith('!') ? glob.slice(1) : glob)

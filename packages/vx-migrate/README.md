@@ -82,7 +82,7 @@ With this file, `vx run build --all` runs every package's `build` script after i
 - Turbo's whole framework table applies (`expo`, `nuxt`, `remix`, `@sveltejs/kit` and the rest).
 - Each package takes the first framework it matches, as Turbo does.
 - The prefix lands in that package's `inputs.env` as a pattern.
-- vx has no exclusion: a `!` entry or `TURBO_CI_VENDOR_ENV_KEY` cannot take names back from it, so those stay keyed.
+- A `!` entry of the task's `env` takes names back from it. `TURBO_CI_VENDOR_ENV_KEY` does not: those stay keyed.
 - Turbo's builtin env applies as Turbo's source has it. `VERCEL_ANALYTICS_ID` and `VERCEL_TARGET_ENV` are keyed in every task.
 - A `globalEnv` `!` entry such as `!VERCEL*` takes them back.
 - Next's skew rule keys `VERCEL_DEPLOYMENT_ID` always, where Turbo keys it under `VERCEL_SKEW_PROTECTION_ENABLED=1`. The lock does not depend on the machine.
@@ -412,8 +412,9 @@ Rules:
 - `*` is the only wildcard, as in Turbo: `\*`, a leading `\!`, `?` and `[` are literal.
 - So unkey's `NEXT_PUBLIC_\*` names one variable, which vx cannot key.
 - It is dropped and reported once for the workspace, with the count of tasks naming it.
-- A `!` entry (openstatus' `!NEXT_PUBLIC_VERCEL_URL`) removes that literal from its list.
-- vx has no exclusion, so a `!` entry a kept pattern still matches is a todo: narrow the pattern to leave the name out.
+- A `!` entry (openstatus' `!NEXT_PUBLIC_VERCEL_URL`) takes names back from its own list, as in Turbo. Beside a pattern it is kept as vx's `!`.
+- A `!` in a task's `passThroughEnv` takes back from `globalPassThroughEnv` and Turbo's builtin names too.
+- A `!` that another list gives again in part (`globalEnv: ["A_*", "!A_S_*"]`, `env: ["A_S_X"]`) is dropped with a todo: the task gets and keys more, never less.
 - A name that is no shell variable name (`p-q`) is keyed, but `sh` drops it before the task runs.
 
 </details>

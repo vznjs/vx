@@ -1295,14 +1295,14 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 2083,
-        "can": 2083,
-        "of": 2152
+        "pass": 2084,
+        "can": 2084,
+        "of": 2153
       },
       "correctness": {
-        "pass": 1729,
-        "can": 1729,
-        "of": 1790
+        "pass": 1730,
+        "can": 1730,
+        "of": 1791
       },
       "efficiency": {
         "pass": 354,
@@ -1345,9 +1345,9 @@
         "of": 32
       },
       "env": {
-        "pass": 142,
-        "can": 142,
-        "of": 145
+        "pass": 143,
+        "can": 143,
+        "of": 146
       },
       "sandbox": {
         "pass": 155,
@@ -1362,14 +1362,14 @@
     },
     "turbo": {
       "all": {
-        "pass": 1376,
-        "can": 1811,
-        "of": 2152
+        "pass": 1377,
+        "can": 1812,
+        "of": 2153
       },
       "correctness": {
-        "pass": 1122,
-        "can": 1470,
-        "of": 1790
+        "pass": 1123,
+        "can": 1471,
+        "of": 1791
       },
       "efficiency": {
         "pass": 254,
@@ -1412,9 +1412,9 @@
         "of": 32
       },
       "env": {
-        "pass": 131,
-        "can": 133,
-        "of": 145
+        "pass": 132,
+        "can": 134,
+        "of": 146
       },
       "sandbox": {
         "pass": 1,
@@ -1431,12 +1431,12 @@
       "all": {
         "pass": 1411,
         "can": 1861,
-        "of": 2152
+        "of": 2153
       },
       "correctness": {
         "pass": 1125,
         "can": 1507,
-        "of": 1790
+        "of": 1791
       },
       "efficiency": {
         "pass": 286,
@@ -1481,7 +1481,7 @@
       "env": {
         "pass": 135,
         "can": 142,
-        "of": 145
+        "of": 146
       },
       "sandbox": {
         "pass": 0,
@@ -1496,14 +1496,14 @@
     },
     "vite-task": {
       "all": {
-        "pass": 1001,
-        "can": 1380,
-        "of": 2152
+        "pass": 1002,
+        "can": 1381,
+        "of": 2153
       },
       "correctness": {
-        "pass": 839,
-        "can": 1157,
-        "of": 1790
+        "pass": 840,
+        "can": 1158,
+        "of": 1791
       },
       "efficiency": {
         "pass": 162,
@@ -1546,9 +1546,9 @@
         "of": 32
       },
       "env": {
-        "pass": 129,
-        "can": 132,
-        "of": 145
+        "pass": 130,
+        "can": 133,
+        "of": 146
       },
       "sandbox": {
         "pass": 1,
@@ -1565,12 +1565,12 @@
       "all": {
         "pass": 1097,
         "can": 1404,
-        "of": 2152
+        "of": 2153
       },
       "correctness": {
         "pass": 943,
         "can": 1208,
-        "of": 1790
+        "of": 1791
       },
       "efficiency": {
         "pass": 154,
@@ -1615,7 +1615,7 @@
       "env": {
         "pass": 118,
         "can": 126,
-        "of": 145
+        "of": 146
       },
       "sandbox": {
         "pass": 114,
@@ -1632,12 +1632,12 @@
       "all": {
         "pass": 1251,
         "can": 1721,
-        "of": 2152
+        "of": 2153
       },
       "correctness": {
         "pass": 996,
         "can": 1413,
-        "of": 1790
+        "of": 1791
       },
       "efficiency": {
         "pass": 255,
@@ -1682,7 +1682,7 @@
       "env": {
         "pass": 134,
         "can": 141,
-        "of": 145
+        "of": 146
       },
       "sandbox": {
         "pass": 0,
@@ -61152,6 +61152,41 @@
         },
         "moon": {
           "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "env/excluded-from-a-pattern-not-seen-not-keyed",
+      "ref": "17tfl0",
+      "category": "env",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "A variable excluded from a declared pattern neither reaches the task nor keys it",
+      "why": "A project declares every variable with a prefix and excludes the one that differs on each machine. The task should run without that variable, and a new value of it should replay. If the exclusion does nothing, the task can write the value into its output, and every change of it runs the task again. The rest of the pattern must still key the task, or it replays output made with an old value.",
+      "from": [
+        "env"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "n/a",
+          "detail": "An Nx `env` input is one variable’s name; nothing takes a name back from a list."
+        },
+        "vite-task": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "A Nix expression reads each variable by name (`builtins.getEnv`): no pattern to take one back from."
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "A moon env input is `$NAME` or `$PREFIX_*`; nothing takes a name back from a pattern. By design, moon passes its whole environment to every task: an env input keys the task but hides nothing from it."
         }
       }
     },

@@ -653,7 +653,8 @@ export interface ExecEnv {
    * Env vars forwarded from the host to the child, their values not folded
    * into the key: CI flags, regional vars, secrets that differ by machine
    * without changing output (Turbo's `passThroughEnv`). A `*` matches
-   * names, once per run.
+   * names, once per run; `!NAME` or `!PREFIX_*` takes names back from this
+   * list, in any order.
    */
   passThrough?: readonly string[]
   /**
@@ -737,7 +738,8 @@ export interface InputsConfig {
   /**
    * Env var names the command gets and the key folds, by name and value
    * (Turbo's `env`). A `*` matches names (`VITE_*`); each run matches it
-   * once, and every match is passed and keyed.
+   * once, and every match is passed and keyed. `!NAME` or `!PREFIX_*`
+   * takes names back from this list, in any order.
    */
   env?: readonly string[]
   /**

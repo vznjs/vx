@@ -13,7 +13,7 @@ import {
 } from '../exec/index.js'
 import type { TaskNode } from '../graph/index.js'
 import { commandWriteReach, undeclaredWriteReach, type WriteReach } from '../sandbox/index.js'
-import { expandEnvNames, parseDuration, taskEnvSource } from '../util/index.js'
+import { envExclusions, expandEnvNames, parseDuration, taskEnvSource } from '../util/index.js'
 
 /**
  * Drop the run's facts about files a task may have written without declaring
@@ -86,11 +86,12 @@ export function taskEnv(
   const bins = taskBinDirs(node, workspaceRoot)
   const env = buildIsolatedEnv({
     // `inputs.env` is seen and keyed, `passThrough` seen only (Turbo's `env`
-    // and `passThroughEnv`).
-    passThrough: expandEnvNames([
-      ...(step.env?.passThrough ?? []),
-      ...(node.config.inputs?.env ?? []),
-    ]),
+    // and `passThroughEnv`). Each list apart: a `!` is its own list's.
+    passThrough: [
+      ...expandEnvNames(step.env?.passThrough ?? []),
+      ...expandEnvNames(node.config.inputs?.env ?? []),
+    ],
+    excluded: envExclusions(step.env?.passThrough ?? []),
     define: step.env?.define ?? {},
     source: taskEnvSource(),
     binPaths: bins,

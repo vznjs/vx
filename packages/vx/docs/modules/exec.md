@@ -360,6 +360,7 @@ what the user explicitly declared.
 export interface BuildEnvOptions {
   passThrough: readonly string[] // names → values from source
   define: Readonly<Record<string, string>> // explicit literal pairs
+  excluded?: (name: string) => boolean // a `!` in the task's passThrough: these essentials are left out, PATH never
   source: NodeJS.ProcessEnv // typically process.env
   binPaths?: readonly string[] // prepended to PATH: the project's bin, then the workspace root's
   workspaceRoot?: string // the inherited PATH drops each node_modules/.bin inside it
@@ -373,7 +374,8 @@ export function ownEnv(source: NodeJS.ProcessEnv, name: string): string | undefi
 export function setVxOnlyEnv(name: string, value: string): void // util/essential-env.ts; a pipeline's `env`: vx's and its plugins', no task's
 export function taskEnvSource(): NodeJS.ProcessEnv // util/essential-env.ts; process.env without those, for a task's spawn and key
 export function envPatternProblem(pattern: string): string | null // util/essential-env.ts; why a `*` env pattern is refused
-export function expandEnvNames(names: readonly string[]): readonly string[] // util/essential-env.ts; each pattern's matches, once per run
+export function expandEnvNames(names: readonly string[]): readonly string[] // util/essential-env.ts; each pattern's matches less a `!`'s, once per run
+export function envExclusions(names: readonly string[]): (name: string) => boolean // util/essential-env.ts; whether one list's `!` takes a name back
 export function forgetEnvMatches(): void // util/essential-env.ts; a new run matches afresh
 export const VX_RUN_WORKSPACE_ENV = 'VX_RUN_WORKSPACE' // set on every task's env by execute-task: the workspace root
 export const VX_RUN_TASK_ENV = 'VX_RUN_TASK' // and the task id — a `vx run` inside its own workspace reads them and refuses
@@ -392,6 +394,9 @@ Layers, lowest to highest priority:
    `PNPM_HOME`, `RUSTUP_HOME`, `CARGO_HOME`, `GOPATH`, `GOMODCACHE`,
    `GOCACHE`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`,
    `XDG_STATE_HOME`, `XDG_RUNTIME_DIR`.
+
+   A `!` in the task's `exec.env.passThrough` leaves a name out (`!CI`),
+   never `PATH`.
 
 2. **`passThrough` names** — for each name, copy its value from
    `source` if present. Missing names are skipped (not assigned to

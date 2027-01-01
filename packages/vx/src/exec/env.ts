@@ -4,7 +4,8 @@ import { ESSENTIAL_ENV, ownEnv, withoutWorkspaceBins } from '../util/index.js'
 // Build the environment exposed to a task.
 //
 // Layers, lowest to highest priority:
-//   1. Essentials (hard-coded allowlist for shell tooling).
+//   1. Essentials (hard-coded allowlist for shell tooling), less those a
+//      `!` in the task's passThrough takes back. PATH always stays.
 //   2. passThrough: parent process.env values for the named vars.
 //   3. define: explicit name=value pairs from the task config.
 //   4. binPaths prepended to PATH (after all the above resolve PATH).
@@ -23,6 +24,8 @@ export const VX_RUN_TASK_ENV = 'VX_RUN_TASK'
 export interface BuildEnvOptions {
   passThrough: readonly string[]
   define: Readonly<Record<string, string>>
+  /** Whether the task's passThrough takes an essential name back (`!CI`). */
+  excluded?: (name: string) => boolean
   source: NodeJS.ProcessEnv
   /**
    * Directories prepended to the child's PATH (highest priority first).
@@ -43,6 +46,7 @@ export function buildIsolatedEnv(opts: BuildEnvOptions): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = Object.create(null)
 
   for (const name of ESSENTIAL_ENV) {
+    if (name !== 'PATH' && opts.excluded?.(name) === true) continue
     const value = opts.source[name]
     if (value !== undefined) out[name] = value
   }

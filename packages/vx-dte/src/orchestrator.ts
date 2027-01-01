@@ -2199,7 +2199,14 @@ export class Orchestrator extends RunReport<Worker> {
         [...deps, req].flatMap((d) => [...d.outputs.workspaceFiles]),
       )
       const env = defined(req.env, req.envDefine, keyed)
-      const unset = keyed.filter((k) => req.env[k] === undefined && !(k in req.envDefine))
+      // One a `!` in its passThrough takes back is unset there too.
+      const excluded = excludedBy(node?.config.exec?.env?.passThrough)
+      const unset = HOST_ENV.filter(
+        (k) =>
+          (keyed.includes(k) || (k !== 'PATH' && excluded(k))) &&
+          req.env[k] === undefined &&
+          !(k in req.envDefine),
+      )
       const order = {
         task: req.taskId,
         // Unsaved: under the run's own key, as an uncached task's.
@@ -4051,9 +4058,16 @@ function defined(
  */
 function hostKeyed(req: ExecuteRequest, patterns: readonly string[] = []): string[] {
   const keyed = new Set((req.inputs?.env ?? []).map((e) => e.name))
-  // The schema allows letters, digits, `_` and `*` only: nothing to escape.
-  const covers = patterns
-    .filter((p) => p.includes('*'))
-    .map((p) => new RegExp(`^${p.split(/\*+/).join('[A-Za-z0-9_]*')}$`))
-  return HOST_ENV.filter((k) => keyed.has(k) || covers.some((re) => re.test(k)))
+  const covers = patterns.filter((p) => p.includes('*') && !p.startsWith('!')).map(envPattern)
+  const excluded = excludedBy(patterns)
+  return HOST_ENV.filter((k) => keyed.has(k) || (covers.some((re) => re.test(k)) && !excluded(k)))
+}
+
+/** An env name or pattern; the schema allows letters, digits, `_` and `*`: nothing to escape. */
+const envPattern = (p: string): RegExp => new RegExp(`^${p.split(/\*+/).join('[A-Za-z0-9_]*')}$`)
+
+/** Whether a `!` entry of an env list takes a name back. */
+function excludedBy(patterns: readonly string[] = []): (name: string) => boolean {
+  const taken = patterns.filter((p) => p.startsWith('!')).map((p) => envPattern(p.slice(1)))
+  return (name) => taken.some((re) => re.test(name))
 }

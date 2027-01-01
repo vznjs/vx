@@ -458,6 +458,18 @@ describe('the programmatic surface names every type it returns', () => {
   })
 })
 
+// turbo() writes a task's `!CI` only where vx would pass CI anyway.
+it("vx-migrate knows which of Turbo's builtins vx gives every task", async () => {
+  const { ESSENTIAL_ENV } = await import('../src/util/index.js')
+  const reads = (await import(
+    path.join(PACKAGES_DIR, 'vx-migrate', 'src', 'turbo', 'turbo-reads.ts')
+  )) as { VX_ALWAYS_PASSED: string[]; TURBO_BUILTIN_PASS_THROUGH: string[] }
+  const turbos = (n: string) =>
+    reads.TURBO_BUILTIN_PASS_THROUGH.some((p) => new Bun.Glob(p).match(n))
+  const both = ESSENTIAL_ENV.filter((n) => n !== 'PATH' && turbos(n))
+  expect([...reads.VX_ALWAYS_PASSED].sort()).toEqual(both.sort())
+})
+
 // Core passes every task the machine's own homes; vx-dte must leave each to
 // the worker, or a tool looks there for a folder of the job's machine.
 it("vx-dte leaves a worker each of core's machine paths", async () => {
