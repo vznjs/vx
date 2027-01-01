@@ -90,7 +90,6 @@ export {
   outputWritesEnded,
   restorableOutput,
   restorableOutputDir,
-  projectFoldersOf,
   setNestedWorktrees,
   setProjectRels,
   treeRoot,
@@ -108,7 +107,6 @@ export {
   anyTaskGlob,
   isInstalledPath,
   taskGlob,
-  outputDirPrefixes,
   outputTreePrefixes,
   wholeSubtreePrefixes,
   slashBraceExpansions,
@@ -159,13 +157,18 @@ export { procfsIsOwn } from './procfs.js'
 export { IGNORED_SIGNALS_ENV, startedIgnoring, stopAsInit } from './hangup.js'
 export { relayedCopy, stopActedOn } from './signal-relay.js'
 export {
+  asLeadPrints,
   ESSENTIAL_ENV,
   envPatternProblem,
   envExclusions,
   expandEnvNames,
   forgetEnvMatches,
+  HOST_ENV,
+  type LeadEnv,
   ownEnv,
+  setLeadEnv,
   setVxOnlyEnv,
+  swapRoot,
   taskEnvSource,
   withoutWorkspaceBins,
 } from './essential-env.js'
@@ -266,6 +269,6 @@ export {
 export { starPattern } from './star-pattern.js'
 export { keepStyleEscapes, stripEscapes } from './plain-text.js'
 export { afterRunTime, markStopped, runTime } from './run-clock.js'
-export { LAID_DATE_S, modeMatches, peekUmask, readUmask, restoredMode } from './umask.js'
+export { modeMatches, peekUmask, readUmask, restoredMode } from './umask.js'
 export type { Inline, Style, Token, Tone } from './styled.js'
 export { notify, onNotice, type Notice } from './notice.js'

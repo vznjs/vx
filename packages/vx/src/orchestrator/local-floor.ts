@@ -42,8 +42,6 @@ const kept = (output: string): { output?: string } => (output === '' ? {} : { ou
 
 export interface LocalFloor {
   execute(req: ExecuteRequest): Promise<ExecuteResult>
-  /** Arms the sandbox runtime for `sandboxes` from the next sandboxed task on; its servers keep running. */
-  rearm(sandboxes: readonly NonNullable<ExecConfig['sandbox']>[]): Promise<void>
   /** Stops server `taskId` if this started it: no task left needs it. A later task that needs it starts it again. */
   stop(taskId: string): Promise<void>
   /** Stops the servers this started and the sandbox runtime this armed. */
@@ -213,10 +211,6 @@ export function localFloor(
       }
       if (req.sandbox !== undefined) await armer?.arm()
       return servedBy(req, serving, ended, outputs, await run(req))
-    },
-    async rearm(list) {
-      if (armer?.armed === true) await resetSandbox()
-      armer = prepare(list)
     },
     async stop(taskId) {
       const up = servers.get(taskId)

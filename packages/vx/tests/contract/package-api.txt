@@ -18,7 +18,6 @@ export class Cache implements CacheLayer {
   set runId(runId: string | undefined)
   sweepsFor(root: string, sinceMs: number): void
   swept(): void
-  readsUnswept(): void
   unsweptOf(root: string, hashes: readonly string[]): Map<string, number>
   isUnswept(hash: string): boolean
   passSwept(hashes: readonly string[]): void
@@ -408,8 +407,6 @@ export function atOrUnder(p: string, dir: string): boolean
 export function braceAlternatives(pattern: string): string[]
 == function branchCacheScope (src/workspace/config-schema.ts)
 export function branchCacheScope(repo: string, branch: string): string
-== function clearsDir (src/cache/inputs.ts)
-export function clearsDir(base: string, outputs: readonly string[]): (dir: string) => boolean
 == function closeSignalChannel (src/exec/kill-tree.ts)
 export function closeSignalChannel(child: Child): void
 == function code (src/ui/components.ts)
@@ -515,8 +512,6 @@ export async function findWorkspaceRoot(
 ): Promise<string>
 == function fix (src/ui/components.ts)
 export function fix(action: Inline): Block
-== function fsClockNow (src/memo/fs-clock.ts)
-export function fsClockNow(dir: string): number
 == function fsRefusal (src/util/errors.ts)
 export function fsRefusal(err: unknown): UserError | undefined
 == function gap (src/ui/components.ts)
@@ -551,6 +546,8 @@ export function homeDir(): string | undefined
 export function homeSpelling(abs: string): string | undefined
 == function hostPlatform (src/exec/executor.ts)
 export function hostPlatform(): string
+== function hostRun (src/orchestrator/host-run.ts)
+export async function hostRun(opts: HostRunOptions): Promise<void>
 == function ignoreDir (src/util/write-file.ts)
 export function ignoreDir(dir: string): void
 == function inline (src/ui/components.ts)
@@ -642,13 +639,6 @@ export function notice(p: NoticeParts): Block
 export function notify(n: Notice): void
 == function outputCovers (src/graph/task-graph.ts)
 export function outputCovers(glob: string, file: string): boolean
-== function outputDirPrefixes (src/util/paths.ts)
-export function outputDirPrefixes(globs: readonly string[]): string[] | null
-== function outputsMissingFacts (src/orchestrator/attempt.ts)
-export function outputsMissingFacts(
-  missing: readonly string[],
-  sets: readonly { readonly base: string; readonly globs: readonly string[] }[],
-): OutputsMissingFacts
 == function outputsOverlap (src/graph/task-graph.ts)
 export function outputsOverlap(rawA: string, rawB: string): boolean
 == function outputTakenBack (src/graph/task-graph.ts)
@@ -663,8 +653,6 @@ export function print(stream: StreamName, ...blocks: Block[]): void
 export function printable(s: string): string
 == function procfsIsOwn (src/util/procfs.ts)
 export function procfsIsOwn(): boolean
-== function projectFoldersOf (src/util/paths.ts)
-export function projectFoldersOf(globs: readonly string[]): string[]
 == function pruneOrphanPersistentNotes (src/workspace/migration.ts)
 export function pruneOrphanPersistentNotes(
   projects: readonly {
@@ -680,11 +668,6 @@ export function pruneOrphanPersistentNotes(
 export function quoteTsLiteral(s: string): string
 == function reachDigests (src/orchestrator/lockfile-claim.ts)
 export function reachDigests(g: ReachGraph): string[]
-== function reachedFolders (src/orchestrator/miss-save.ts)
-export function reachedFolders(
-  set: OutputSet,
-  saved: Pick<ReadonlySet<string>, 'has'> | null,
-): ReachedFolder[]
 == function realPathOnce (src/sandbox/paths.ts)
 export function realPathOnce(throughDangling = true): (p: string) => string
 == function refuseUnknownOptions (src/orchestrator/plugin.ts)
@@ -726,6 +709,11 @@ export function restorableOutput(
 export async function run(options: RunOptions): Promise<RunSummary>
 == function runTime (src/util/run-clock.ts)
 export function runTime(): number
+== function sampleTrees (src/exec/proc-sample.ts)
+export async function sampleTrees(
+  roots: readonly number[],
+  skip?: ReadonlySet<string>,
+): Promise<Map<number, TreeUsage>>
 == function sandboxArgTooLongText (src/exec/runner.ts)
 export function sandboxArgTooLongText(bytes: number): string
 == function sandboxReads (src/sandbox/paths.ts)
@@ -802,31 +790,12 @@ export function unique(arr: readonly string[]): string[]
 export function unmountable(dir: string): { why: string; rest: string } | null
 == function watchTree (src/exec/proc-sample.ts)
 export function watchTree(pid: number): { stop(): TreeUsage | undefined }
-== function wholeTreeOf (src/orchestrator/miss-save.ts)
-export function wholeTreeOf(glob: string, folder: string): string
 == function why (src/ui/components.ts)
 export function why(line: Inline): Block
 == function wildcardAt (src/sandbox/paths.ts)
 export function wildcardAt(grant: string): number
 == function withForwardArgs (src/exec/runner.ts)
 export function withForwardArgs(command: string, args: readonly string[] | undefined): string
-== function workerRuntime (src/orchestrator/worker-runtime.ts)
-export function workerRuntime(opts: {
-  readonly root: string
-  readonly onServer?: (taskId: string, pid: number | undefined) => void
-  readonly tasks?: () => Iterable<{
-    readonly task: string
-    readonly project: string
-    readonly outputs: {
-      readonly files: readonly string[]
-      readonly workspaceFiles: readonly string[]
-    }
-  }>
-}): WorkerRuntime
-== function writeIndexBlobs (src/cache/git-inputs.ts)
-export function writeIndexBlobs(files: ReadonlyMap<string, string>): void
-== function writtenMs (src/memo/written.ts)
-export function writtenMs(file: string, st: Stats): number
 == function xxh3hex (src/util/hash.ts)
 export function xxh3hex(input: string | Uint8Array, seed: bigint = 0n): string
 == type AbortedOutcome (src/graph/outcome.ts)
@@ -914,14 +883,7 @@ export interface ArtifactTask {
     readonly workspaceFiles: readonly string[]
   }
   readonly nestedProjectDirs?: readonly string[]
-  readonly env?: Readonly<Record<string, string | undefined>>
-  readonly secret?: readonly string[]
-  readonly others?: ReadonlySet<string>
   readonly foreign?: readonly string[] | undefined
-  readonly keep?: boolean
-  readonly upstreamHolds?: ((abs: string) => boolean) | undefined
-  readonly copy?: string
-  readonly before?: () => Promise<void>
 }
 == type At (src/config.ts)
 type At<T, P extends PropertyKey> = T extends { readonly [Q in P]?: infer V } ? V : unknown
@@ -1012,7 +974,7 @@ export interface CacheKeyInput {
   upstreamIds?: ReadonlyMap<string, string>
   forwardArgs?: readonly string[]
   fileHashes?: ReadonlyMap<string, string>
-  linked?: ReadonlyMap<string, string>
+  fileNames?: ReadonlyMap<string, string>
   pluginParts?: ReadonlyArray<readonly [name: string, value: string]>
   platform?: string
   captureInto?: Array<{ kind: string; name: string; hash: string }>
@@ -1170,8 +1132,6 @@ export interface CommandContext extends BaseContext {
   readonly concurrency: number
   readonly vx: readonly string[]
   readonly cache: PluginCache
-  readonly artifacts: TaskArtifacts
-  artifactsFor(facts: () => CacheFacts | undefined): TaskArtifacts
 }
 == type ConfigContext (src/orchestrator/plugin.ts)
 export interface ConfigContext extends WorkspaceHookContext {
@@ -1184,7 +1144,6 @@ export interface DeclaredOutputs {
   workspaceFiles: readonly string[]
   absent?: ReadonlySet<string>
   datedAt?: number
-  readsBelow?: (real: string) => boolean
 }
 == type DependencyReads (src/sandbox/types.ts)
 export interface DependencyReads {
@@ -1277,6 +1236,15 @@ type EmptyAt<I, F extends string> = I extends { readonly [Q in F]: infer V }
     ? true
     : false
   : true
+== type EndedElsewhere (src/orchestrator/hosted-run.ts)
+export interface EndedElsewhere {
+  readonly key?: string
+  readonly made?: string
+  readonly entry?: string
+  readonly copy?: string
+  readonly gone?: readonly string[]
+  readonly unkeyed?: boolean
+}
 == type EventBus (src/report/events.ts)
 export interface EventBus {
   emit(event: RunEvent): void
@@ -1307,21 +1275,19 @@ export interface ExecuteRequest {
   readonly taskId: string
   readonly workspaceRoot: string
   readonly inputs?: TaskInputs
-  readonly describeInputs?: () => Promise<TaskInputs>
   readonly cacheKey?: string
   readonly unsaved?: boolean
-  readonly keepOutputs?: boolean
-  readonly upstreamHolds?: (abs: string) => boolean
-  readonly rewrites?: 'mutable' | 'unchecked'
-  readonly onKeptEdit?: (file: string) => void
+  readonly keyDiffers?: (there: readonly KeyFact[]) => Promise<readonly KeyDiffers[]>
   readonly refresh?: boolean
+  readonly unread?: true
+  readonly inputsMayMove?: true
   readonly remoteOnly?: boolean
   readonly platform?: string
   readonly worker?: string
   readonly attempt?: number
   readonly mayRetry?: true
   readonly attempts?: number
-  readonly download?: 'eager' | 'deferred' | 'trailing'
+  readonly download?: 'eager' | 'deferred'
   readonly outputs: {
     readonly files: readonly string[]
     readonly workspaceFiles: readonly string[]
@@ -1345,17 +1311,11 @@ export interface ExecuteRequest {
 }
 == type ExecuteResult (src/exec/executor.ts)
 export interface ExecuteResult extends RunResult {
+  readonly settled?: SettledElsewhere
   readonly violations: readonly SandboxViolation[]
   readonly foreignOutputs?: readonly string[]
-  readonly outputs?:
-    | { kind: 'disk' }
-    | { kind: 'deferred'; materialize: () => Promise<void> }
-    | { kind: 'trailing'; landed: Promise<void> }
-  readonly changed?: readonly string[]
-  readonly changedBefore?: readonly string[]
-  readonly lacked?: string
+  readonly outputs?: { kind: 'disk' } | { kind: 'deferred'; materialize: () => Promise<void> }
   readonly outputsMissing?: readonly string[]
-  readonly outputsMissingFacts?: OutputsMissingFacts
   readonly replayed?: { readonly ranMs?: number }
   readonly where?: string
   readonly queuedMs?: number
@@ -1384,7 +1344,6 @@ export interface ExecuteSandbox {
   readonly keyNested?: readonly string[]
   readonly dependencyReads?: readonly string[]
   readonly dependencyReported?: readonly string[]
-  readonly readableDeps?: readonly ReadableOutputs[]
   readonly outputOwners?: () => Promise<{ root: string; owners: readonly OutputOwnerOf[] }>
   readonly dependencyMade?: (abs: string) => boolean
   readonly inputFiles?: () => Promise<readonly string[]>
@@ -1398,10 +1357,10 @@ export interface ExecutorCapabilities {
   readonly sandbox?: boolean
   readonly servers?: boolean
   readonly runtime?: boolean
-  readonly dependencyOutputs?: boolean
   readonly exclusive?: boolean
   readonly timeouts?: boolean
   readonly platforms?: readonly string[]
+  readonly settles?: boolean
   readonly capacity?: number
 }
 == type ExecutorContext (src/orchestrator/plugin.ts)
@@ -1410,6 +1369,7 @@ export interface ExecutorContext extends BaseContext {
   status(message: string): void
   readonly artifacts: TaskArtifacts
   cacheFacts(): Promise<CacheFacts>
+  led(): LedRequest
 }
 == type ExternalDigests (src/orchestrator/lockfile-claim.ts)
 export type ExternalDigests = ReadonlyMap<
@@ -1596,6 +1556,32 @@ export interface HostContext {
   os: string
   arch: string
 }
+== type HostedRun (src/orchestrator/hosted-run.ts)
+export interface HostedRun {
+  readonly nodes: ReadonlyMap<string, TaskNode>
+  readonly artifacts: TaskArtifacts
+  ended(id: string, how: EndedElsewhere, after?: Promise<unknown>): Promise<boolean>
+  run(id: string, order?: LedOrder): Promise<RanHere | OtherFacts>
+  keep(id: string, as: string, ran: RanHere, files: boolean): Promise<readonly CapturedChunk[]>
+  stop(id: string): Promise<void>
+}
+== type HostRunOptions (src/orchestrator/host-run.ts)
+export interface HostRunOptions extends Omit<RunHost, 'floor' | 'led' | 'onSpawn' | 'serve'> {
+  readonly cwd: string
+  readonly tasks: readonly string[]
+  readonly forwardArgs?: readonly string[] | undefined
+  readonly excludeDependencies?: 'all' | readonly string[] | undefined
+  readonly cache?: CachePolicy | undefined
+  readonly timeout?: number | undefined
+  readonly env: LeadEnv
+  readonly salt: string
+  readonly log: Logger
+  readonly signal?: AbortSignal
+  readonly serve: (run: HostedRun) => Promise<void>
+  readonly onRan?: (taskId: string, result: ExecuteResult) => void
+  readonly onSpawn?: (taskId: string, pid: number) => void
+  readonly onServer?: (taskId: string, pid: number | undefined) => void
+}
 == type IngestMeta (src/cache/layer.ts)
 export interface IngestMeta {
   taskId: string
@@ -1615,7 +1601,6 @@ export interface InputChanges {
 export interface InputFile {
   readonly path: string
   readonly digest: string
-  readonly behind?: ReadonlyArray<{ readonly path: string; readonly digest?: string }>
 }
 == type InputsConfig (src/config.ts)
 export interface InputsConfig {
@@ -1664,6 +1649,19 @@ export interface InvocationRecord {
   arch: string | null
   vxVersion: string
 }
+== type KeyDiffers (src/exec/executor.ts)
+export interface KeyDiffers extends Pick<KeyFact, 'kind' | 'name'> {
+  readonly change: 'added' | 'removed' | 'changed'
+  readonly here?: string
+  readonly there?: string
+}
+== type KeyFact (src/exec/executor.ts)
+export interface KeyFact {
+  readonly kind: string
+  readonly name: string
+  readonly hash: string
+  readonly says?: string
+}
 == type KeyHookContext (src/orchestrator/plugin.ts)
 export interface KeyHookContext extends BaseContext {
   locked(file: string): Promise<LockedFile | undefined>
@@ -1689,6 +1687,41 @@ type KnownExecs<T extends ProjectConfig> = {
       exec?: KnownExec<At<NonNullable<T['tasks']>[K], 'exec'>>
     }
   }
+}
+== type LeadEnv (src/util/essential-env.ts)
+export interface LeadEnv {
+  readonly env: Readonly<Record<string, string>>
+  readonly root: string
+  readonly here: string
+}
+== type LedOrder (src/orchestrator/hosted-run.ts)
+export interface LedOrder {
+  readonly key?: string
+  readonly unsaved?: boolean
+  readonly absent?: boolean
+  readonly reads?: boolean
+  readonly again?: boolean
+  readonly stop?: AbortSignal
+}
+== type LedRequest (src/orchestrator/led-request.ts)
+export interface LedRequest {
+  readonly tasks: readonly string[]
+  readonly forwardArgs?: readonly string[] | undefined
+  readonly excludeDependencies?: 'all' | readonly string[] | undefined
+  readonly timeout?: number | undefined
+  readonly root: string
+  readonly env: LeadEnv['env']
+  readonly salt: string
+}
+== type LedTask (src/orchestrator/execute-task.ts)
+export interface LedTask {
+  readonly stop: AbortSignal
+  readonly log: Logger
+  readonly expects?: string
+  readonly unsaved?: boolean
+  readonly absent?: boolean
+  readonly reads?: boolean
+  result?: ExecuteResult
 }
 == type LentAccess (src/cache/layered-cache.ts)
 export interface LentAccess {
@@ -1881,6 +1914,11 @@ type OptionKind<V> = [V] extends [string]
           : [V] extends [object]
             ? 'object'
             : 'any'
+== type OtherFacts (src/orchestrator/hosted-run.ts)
+export interface OtherFacts {
+  readonly key: string
+  readonly facts: readonly KeyFact[]
+}
 == type OutcomeAttempts (src/graph/outcome.ts)
 export interface OutcomeAttempts {
   count?: number
@@ -1909,6 +1947,7 @@ export interface OutcomeCache {
   restored?: boolean
   saved?: true
   inputFiles?: number
+  entry?: string
   artifactBytes?: number
   outputBytes?: number
   inputChanges?: InputChanges
@@ -2022,12 +2061,6 @@ export interface OutputSet {
   readonly globs: readonly string[]
   readonly nestedDirs: readonly string[]
   readonly scope?: 'project' | 'workspace'
-}
-== type OutputsMissingFacts (src/exec/executor.ts)
-export interface OutputsMissingFacts {
-  readonly wroteNone?: true
-  readonly folderAsFile?: readonly string[]
-  readonly bracket?: string
 }
 == type OutputView (src/report/logger.ts)
 export interface OutputView {
@@ -2215,11 +2248,6 @@ export interface PreparedRun {
   dependents?: ReadonlyMap<string, number>
   empty: null | 'no-tasks-declared' | 'none-affected' | 'empty-graph'
 }
-== type PreparedTask (src/orchestrator/worker-runtime.ts)
-export interface PreparedTask {
-  run(): Promise<ExecuteResult & { readonly output: CapturedChunk[] }>
-  sweep(): Promise<void>
-}
 == type ProjectConfig (src/config.ts)
 export interface ProjectConfig {
   name?: string
@@ -2268,15 +2296,17 @@ export interface PruneResult {
   historyBytes?: number
   unremovable?: string[]
 }
+== type RanHere (src/orchestrator/hosted-run.ts)
+export interface RanHere {
+  readonly settled: SettledElsewhere
+  readonly key?: string
+  readonly saved: boolean
+  readonly output: readonly CapturedChunk[]
+  readonly result?: ExecuteResult
+}
 == type RawExpr (src/workspace/migration.ts)
 export interface RawExpr {
   readonly raw: string
-}
-== type ReachedFolder (src/orchestrator/miss-save.ts)
-export interface ReachedFolder {
-  readonly folder: string
-  readonly glob: string
-  readonly file: string
 }
 == type ReachGraph (src/orchestrator/lockfile-claim.ts)
 export interface ReachGraph {
@@ -2292,15 +2322,6 @@ export interface ReadableDep {
       readonly files: readonly string[]
       readonly workspaceFiles?: readonly string[]
     }
-  }
-}
-== type ReadableOutputs (src/exec/executor.ts)
-export interface ReadableOutputs {
-  readonly taskId: string
-  readonly projectDir: string
-  readonly outputs: {
-    readonly files: readonly string[]
-    readonly workspaceFiles: readonly string[]
   }
 }
 == type RefusalParts (src/util/errors.ts)
@@ -2490,6 +2511,14 @@ export type RunEvent =
   | { kind: 'run:done' }
 == type RunEventSubscriber (src/report/events.ts)
 export type RunEventSubscriber = (event: RunEvent) => void
+== type RunHost (src/orchestrator/hosted-run.ts)
+export interface RunHost {
+  readonly facts: () => CacheFacts | undefined
+  readonly floor: TaskExecutor
+  readonly led: Map<string, LedTask>
+  readonly onSpawn?: (taskId: string, pid: number) => void
+  readonly serve: (run: Omit<HostedRun, 'stop'>) => Promise<void>
+}
 == type RunLogs (src/config.ts)
 export interface RunLogs {
   captureHead?: string
@@ -2960,11 +2989,21 @@ export interface ServerSpec {
   readonly readyWhen?: string
   readonly timeoutMs?: number
 }
+== type SettledElsewhere (src/exec/executor.ts)
+export interface SettledElsewhere {
+  readonly facts: Readonly<Record<string, unknown>>
+  readonly entry?: string
+  readonly copy?: string
+  readonly gone?: readonly string[]
+  readonly changed?: readonly string[]
+  readonly said?: readonly string[]
+}
 == type SkippedOutcome (src/graph/outcome.ts)
 export interface SkippedOutcome extends OutcomeBase, None<FailureFacts>, BlockFacts, PlatformFacts {
   status: 'skipped'
   exitCode?: never
   hash?: string
+  made?: never
   serverExit?: never
 }
 == type StampProbe (src/memo/output-index.ts)
@@ -2977,6 +3016,7 @@ export interface StampProbe {
 interface StartedOutcome extends OutcomeBase {
   exitCode: number
   hash?: string
+  made?: string
 }
 == type StoreMemo (src/memo/local-memo.ts)
 export interface StoreMemo {
@@ -3072,19 +3112,13 @@ export interface SucceededOutcome
 == type TaskArtifacts (src/orchestrator/task-artifacts.ts)
 export interface TaskArtifacts {
   save(key: string, task: ArtifactTask, run: ArtifactRun): Promise<readonly CapturedChunk[] | void>
-  restore(key: string, task: ArtifactTask): Promise<CapturedChunk[] | null>
   output(key: string): Promise<CapturedChunk[] | null>
   share(key: string): Promise<boolean>
   shareAs?(key: string, as: string): Promise<boolean>
   copyOf?(key: string): Promise<string | undefined>
   resend(key: string): Promise<boolean>
-  savedElsewhere?(key: string): void
   uploaded?(key: string): Promise<boolean | 'held' | undefined>
   refused?(key: string): Promise<string | undefined>
-  laid?(
-    task: { readonly id: string; readonly projectDir: string },
-    file: string,
-  ): boolean | undefined
 }
 == type TaskConfig (src/config.ts)
 export interface TaskConfig {
@@ -3463,39 +3497,6 @@ export interface WorkerAdvice {
     size?: string
   }[]
 }
-== type WorkerRuntime (src/orchestrator/worker-runtime.ts)
-export interface WorkerRuntime {
-  prepare(task: WorkerTask): Promise<PreparedTask>
-  probe(command: string, dir: string, workspace: boolean, path?: string): Promise<string>
-  sample(roots: readonly number[]): Promise<ReadonlyMap<number, TreeUsage>>
-  rearm(sandboxes: readonly SandboxConfig[]): Promise<void>
-  declares(
-    project: string,
-    config: Pick<TaskConfig, 'inputs' | 'outputs'>,
-    file: string,
-    untracked?: boolean | 'ignored',
-  ): boolean
-  writes(task: {
-    readonly projectDir: string
-    readonly nested: readonly string[]
-    readonly sandbox?: SandboxConfig | undefined
-  }): WriteReach
-  projects(folders: readonly string[]): void
-  stop(taskId: string): Promise<void>
-  close(): Promise<void>
-}
-== type WorkerSandbox (src/orchestrator/worker-runtime.ts)
-export interface WorkerSandbox {
-  readonly config: SandboxConfig
-  readonly keyed?: readonly string[]
-  readonly reads?: readonly string[]
-  readonly reported?: readonly string[]
-  readonly readable?: readonly ReadableOutputs[]
-}
-== type WorkerTask (src/orchestrator/worker-runtime.ts)
-export interface WorkerTask extends Omit<
-  ExecuteRequest,
-  'sandbox' | 'capture' | 'onStdout' | 'onStderr' | 'workspaceRoot'
 == type WorkspaceConfig (src/config.ts)
 export interface WorkspaceConfig {
   baseBranch?: string

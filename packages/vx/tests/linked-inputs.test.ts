@@ -12,10 +12,15 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { FILE_HASH_RACY_MS } from '../src/memo/index.js'
-import { behindLink, readLinksOnce, setLinkBounds } from '../src/cache/index.js'
+import { linkedInputs, readLinksOnce, setLinkBounds } from '../src/cache/index.js'
 import { declaresInput } from '../src/cache/inputs.js'
 import type { TaskConfig } from '../src/config.js'
-import { noteOutputsHeld, outputWritesBegin, outputWritesEnded } from '../src/util/index.js'
+import {
+  noteOutputsHeld,
+  outputWritesBegin,
+  outputWritesEnded,
+  relPosix,
+} from '../src/util/index.js'
 import type { RunSummary } from '../src/orchestrator/index.js'
 import type { Logger } from '../src/report/index.js'
 import { planRun, run } from './helpers/orchestrator.js'
@@ -39,8 +44,9 @@ const logger: Logger = {
 
 beforeEach(async () => {
   said = []
-  root = await makeWorkspace({ prefix: 'vx-linked-' })
-  outside = await mkdtemp(path.join(os.tmpdir(), 'vx-linked-outside-'))
+  // As a shell in it says: macOS's temp folder is behind a link.
+  root = fs.realpathSync(await makeWorkspace({ prefix: 'vx-linked-' }))
+  outside = fs.realpathSync(await mkdtemp(path.join(os.tmpdir(), 'vx-linked-outside-')))
   await mkdir(path.join(root, 'shared'), { recursive: true })
   await writeFile(path.join(root, 'shared', 'x.txt'), 'V1\n')
   await writeFile(path.join(root, '.gitignore'), '.vx/cache/\nout.txt\n')
@@ -273,46 +279,6 @@ describe('a symlinked input keys what it points to', () => {
       expect(declaresInput(task, 'src/l', null, true)).toBe(false)
       expect(declaresInput(task, null, 'ws/m', true)).toBe(false)
       expect(declaresInput(task, 'src/a.txt', null)).toBe(true)
-    },
-    TIMEOUT,
-  )
-
-  // A committed `dist -> build` matched by `**`, with `outputs: ['dist/**']`:
-  // the link was keyed by what lies behind it, the task's own output, so
-  // each build after an edit moved its own key and was not saved, and a
-  // fresh clone, its build folder empty, never hit.
-  it(
-    "a directory link holding only the task's own outputs is no input",
-    async () => {
-      // `dist/*.js` too: each file is judged by its spelling through the link.
-      for (const [outputs, out] of [
-        ['dist/**', 'o'],
-        ['dist/*.js', 'o.js'],
-      ] as const) {
-        await rm(path.join(root, 'packages'), { recursive: true, force: true })
-        app = await addProject(root, 'a', {
-          config: `export default { tasks: { build: { exec: { command: 'mkdir -p build && cat src/a.txt > dist/${out}' }, inputs: { files: ['**', '!build/**'] }, outputs: { files: ['${outputs}'] }, cache: true } } }`,
-        })
-        await mkdir(path.join(app, 'src'))
-        await mkdir(path.join(app, 'build'))
-        await writeFile(path.join(app, 'src', 'a.txt'), 'a 1\n')
-        await writeFile(path.join(root, '.gitignore'), '.vx/cache/\nbuild/\n')
-        await symlink('build', path.join(app, 'dist'))
-        commit(`fixture ${out}`)
-        const seen: Array<string | undefined> = []
-        for (const edit of [undefined, 'a 2\n']) {
-          if (edit !== undefined) await writeFile(path.join(app, 'src', 'a.txt'), edit)
-          seen.push(statusOf(await build()), statusOf(await build()))
-        }
-        expect([outputs, ...seen], said.join('')).toEqual([
-          outputs,
-          'success',
-          'cache-hit',
-          'success',
-          'cache-hit',
-        ])
-        expect(await readFile(path.join(app, 'build', out), 'utf8')).toBe('a 2\n')
-      }
     },
     TIMEOUT,
   )
@@ -806,7 +772,7 @@ describe("a link to the task's own outputs keys as the link", () => {
 // which no task writes.
 describe('a write behind a linked input', () => {
   it(
-    'names the link and the task that writes there',
+    'names the real file',
     async () => {
       app = await addProject(root, 'a', {
         config: `export default { tasks: { build: { exec: { command: 'echo more >> src/s/f.txt && cat src/s/f.txt > out.txt' }, inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true } } }`,
@@ -816,7 +782,7 @@ describe('a write behind a linked input', () => {
       commit('fixture')
       expect(statusOf(await build()), said.join('')).toBe('success')
       expect(said.join('')).toContain(
-        '`packages/a/src/s` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it; it is a link, and what lies behind it changed',
+        '`packages/a/shared/f.txt` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it',
       )
     },
     TIMEOUT,
@@ -840,7 +806,9 @@ describe('a write behind a linked input', () => {
       commit('fixture')
       expect(statusOf(await build()), said.join('')).toBe('success')
       expect(await out()).toBe('edit\n')
-      expect(said.join('')).toContain('`packages/a/src/s` changed after its key was taken')
+      expect(said.join('')).toContain(
+        `\`${path.relative(root, path.join(outside, 'f.txt'))}\` changed after its key was taken`,
+      )
       expect(statusOf(await build()), said.join('')).toBe('success')
     },
     TIMEOUT,
@@ -876,7 +844,9 @@ describe('a write behind a linked input', () => {
       commit('fixture')
       expect(statusOf(await build()), said.join('')).toBe('success')
       expect(await out()).toBe('v2\n')
-      expect(said.join('')).toContain('`packages/a/src/s` changed after its key was taken')
+      expect(said.join('')).toContain(
+        `\`${path.relative(root, hop)}\` changed after its key was taken`,
+      )
       expect(statusOf(await build()), said.join('')).toBe('success')
     },
     TIMEOUT,
@@ -924,7 +894,9 @@ describe('a write behind a linked input', () => {
       commit('fixture')
       expect(statusOf(await build()), said.join('')).toBe('success')
       expect(await out()).toBe('v2\n')
-      expect(said.join('')).toContain('`packages/a/src/tool` changed after its key was taken')
+      expect(said.join('')).toContain(
+        `\`${path.relative(root, hop)}\` changed after its key was taken`,
+      )
     },
     TIMEOUT,
   )
@@ -951,46 +923,6 @@ describe('a write behind a linked input', () => {
   )
 
   it(
-    'a link through outputs spelled through a link, past a hop the task rewrites, is saved',
-    async () => {
-      app = await addProject(root, 'a', {
-        config: `export default { tasks: { build: { exec: { command: 'mkdir -p dist && ln -sfn ../vendor/v1 dist/current && cat src/s > out.txt' }, inputs: { files: ['src/**', 'vendor/**'] }, outputs: { files: ['out.txt', 'dist/**'] }, cache: true } } }`,
-        files: { 'src/a.txt': 'a\n', 'vendor/v1/f.txt': 'v1\n' },
-      })
-      await mkdir(path.join(app, 'build'))
-      await symlink('build', path.join(app, 'dist'))
-      await symlink('../vendor/v1', path.join(app, 'build', 'current'))
-      await symlink('../dist/current/f.txt', path.join(app, 'src', 's'))
-      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\nout.txt\ndist\nbuild\n')
-      commit('fixture')
-      expect(statusOf(await build()), said.join('')).toBe('success')
-      expect(said.join('')).not.toContain('changed after its key was taken')
-      expect(statusOf(await build()), said.join('')).toBe('cache-hit')
-    },
-    TIMEOUT,
-  )
-
-  it(
-    'a link to an output the task rewrites, through an output folder that is a link, is saved',
-    async () => {
-      app = await addProject(root, 'a', {
-        config: `export default { tasks: { build: { exec: { command: 'echo gen > dist/gen.txt && cat src/a.txt > out.txt' }, inputs: { files: ['src/**'] }, outputs: { files: ['out.txt', 'dist/**'] }, cache: true } } }`,
-        files: { 'src/a.txt': 'a\n' },
-      })
-      await mkdir(path.join(app, 'build'))
-      await symlink('build', path.join(app, 'dist'))
-      await writeFile(path.join(app, 'build', 'gen.txt'), 'gen\n')
-      await symlink('../dist/gen.txt', path.join(app, 'src', 's'))
-      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\nout.txt\ndist\nbuild\n')
-      commit('fixture')
-      expect(statusOf(await build()), said.join('')).toBe('success')
-      expect(said.join('')).not.toContain('changed after its key was taken')
-      expect(statusOf(await build()), said.join('')).toBe('cache-hit')
-    },
-    TIMEOUT,
-  )
-
-  it(
     'a hop past one in the outputs, repointed and put back during the command, is not saved',
     async () => {
       await mkdir(path.join(outside, 'v1'))
@@ -1010,7 +942,9 @@ describe('a write behind a linked input', () => {
       commit('fixture')
       expect(statusOf(await build()), said.join('')).toBe('success')
       expect(await out()).toBe('v2\n')
-      expect(said.join('')).toContain('`packages/a/src/s` changed after its key was taken')
+      expect(said.join('')).toContain(
+        `\`${path.relative(root, sdk)}\` changed after its key was taken`,
+      )
     },
     TIMEOUT,
   )
@@ -1456,8 +1390,7 @@ it("each project a chain folds is made real once, however many tasks' links ask"
   })
   const reals = spyOn(fs, 'realpathSync')
   try {
-    for (const [i, dir] of dirs.entries())
-      await behindLink(path.join(dir, 'shared'), async () => 'x', String(i))
+    for (const [i, dir] of dirs.entries()) linkedInputs([path.join(dir, 'shared')], root, String(i))
     // Its own link asks for its folder too, a set number of times.
     const first = reals.mock.calls.filter(([p]) => p === dirs[0]).length
     const last = reals.mock.calls.filter(([p]) => p === dirs.at(-1)).length
@@ -1484,18 +1417,11 @@ async function sharers(outputs: readonly (readonly string[])[]): Promise<string[
   return dirs
 }
 
-const readsOf = (dir: string): { digest: (f: string) => Promise<string>; asked: string[] } => {
-  const asked: string[] = []
-  return {
-    asked,
-    digest: async (f) => {
-      asked.push(path.relative(dir, f))
-      return fs.lstatSync(f).isSymbolicLink()
-        ? `120000:${fs.readlinkSync(f)}`
-        : fs.readFileSync(f, 'utf8')
-    },
-  }
-}
+/** The files each package's link leads to, relative to the workspace. */
+const filesOf = (dirs: readonly string[]): string[][] =>
+  dirs.map((d, i) =>
+    linkedInputs([path.join(d, 'gen')], root, String(i)).files.map((f) => relPosix(root, f)),
+  )
 
 it('up-front keys read a folder many packages link once', async () => {
   const dirs = await sharers(Array.from({ length: 20 }, () => ['dist/**']))
@@ -1504,20 +1430,16 @@ it('up-front keys read a folder many packages link once', async () => {
     dirs.map(() => ['dist/**']),
     [],
   )
-  const { asked, digest } = readsOf(fs.realpathSync(root))
   const lists = spyOn(fs, 'readdirSync')
   const done = readLinksOnce(root)
   try {
-    const keys = await Promise.all(
-      dirs.map((d, i) => behindLink(path.join(d, 'gen'), digest, String(i))),
-    )
-    expect(new Set(keys).size).toBe(1)
-    expect(asked.toSorted()).toEqual(['shared/d/inner/z.txt', 'shared/d/y.js', 'shared/x.txt'])
+    const all = ['shared/d/inner/z.txt', 'shared/d/y.js', 'shared/x.txt']
+    for (const files of filesOf(dirs)) expect(files).toEqual(all)
     expect(lists.mock.calls.length).toBe(3)
-    // Read for good, an edit once tasks run would key the old bytes.
+    // Read for good, a file added once tasks run would be in no key.
     done()
-    await writeFile(path.join(root, 'shared', 'x.txt'), 'V2\n')
-    expect(await behindLink(path.join(dirs[0]!, 'gen'), digest, '0')).not.toBe(keys[0]!)
+    await writeFile(path.join(root, 'shared', 'new.txt'), 'N\n')
+    expect(filesOf(dirs)[0]).toContain('shared/new.txt')
   } finally {
     done()
     lists.mockRestore()
@@ -1589,32 +1511,19 @@ it.each([
   ['a project in the folder', false, ['shared/d/inner']],
   ['the folder in a project', false, ['shared']],
 ])('a shared read keys as each task reads for itself: %s', async (_name, inside, projects) => {
-  // What a task leaves out behind the link is its own.
-  const outputs = [
-    ['dist/**'],
-    ['gen/**/*.js'],
-    ['gen/d'],
-    ['./gen/d/**', '!gen/d/inner/**'],
-    ['{dist,gen/d}/**'],
-    ['**/*.txt'],
-    ['gen'],
-    ['dist/**'],
-  ]
+  const outputs = [['dist/**'], ['**/*.txt'], ['dist/**']]
   const dirs = await sharers(outputs)
   if (inside) await symlink('d/y.js', path.join(root, 'shared', 'l'))
   bound(dirs, outputs, projects)
-  const { digest } = readsOf(root)
-  const keysNow = (): Promise<string[]> =>
-    Promise.all(dirs.map((d, i) => behindLink(path.join(d, 'gen'), digest, String(i))))
-  const alone = await keysNow()
+  const alone = filesOf(dirs)
   const done = readLinksOnce(root)
   try {
-    expect(await keysNow()).toEqual(alone)
+    expect(filesOf(dirs)).toEqual(alone)
   } finally {
     done()
   }
-  expect(alone[0]).toBe(alone.at(-1)!)
-  expect(new Set(alone).size).toBeGreaterThan(2)
+  expect(alone[0]).toEqual(alone.at(-1)!)
+  expect(alone[0]!.includes('shared/l')).toBe(inside)
 })
 
 /** Bounds of one task a package; `projects` are folders another project holds, its files declared. */

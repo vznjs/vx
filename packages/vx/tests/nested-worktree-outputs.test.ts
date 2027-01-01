@@ -7,7 +7,6 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it } from 'bun:test'
-import { workerRuntime } from '../src/orchestrator/worker-runtime.js'
 import {
   restorableOutput,
   setNestedWorktrees,
@@ -242,27 +241,6 @@ it.each([
       else process.env[k] = v
   }
 })
-
-it(
-  'a worker, which plans nothing, finds the worktrees too',
-  async () => {
-    await generator(`files: [], workspaceFiles: ['**/gen/**']`)
-    vx('lock')
-    gitInitCommit(root)
-    git(root, 'worktree', 'add', '-q', '-b', 'feat', '.claude/worktrees/feat')
-    // A checkout of a branch with no workspace is an output like any folder.
-    git(root, 'worktree', 'add', '-q', '--orphan', '-b', 'pages', 'pages')
-    const take = (rel: string, glob = '**/gen/**'): boolean =>
-      restorableOutput([glob], 'workspace')(rel)
-    expect(take('.claude/worktrees/feat/gen/t')).toBe(true)
-    await workerRuntime({ root }).close()
-    const dirs = ['.claude/worktrees/feat', 'pages', 'a']
-    expect(dirs.map((dir) => take(`${dir}/gen/t`))).toEqual([false, true, true])
-    // Named by a glob that starts in it, on purpose.
-    expect(take('.claude/worktrees/feat/gen/t', '.claude/worktrees/feat/gen/**')).toBe(true)
-  },
-  TIMEOUT,
-)
 
 it('a root output is asked anew once other projects are loaded', async () => {
   const take = (): boolean => restorableOutput(['tools/**'], 'workspace')('tools/node_modules/a')

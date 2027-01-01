@@ -226,8 +226,13 @@ describe('what the request names of the tasks below', () => {
     expect(folded.flatMap((f) => f.files.map((i) => i.path))).not.toContain('ui/dist/o')
   })
 
-  it('an executor that lists outputs itself: its direct dependencies alone', async () => {
-    await workspace(chain, { files, capabilities: ', dependencyOutputs: true' })
+  it('a machine that runs vx: its direct dependencies alone', async () => {
+    await workspace(chain, { files, capabilities: ', settles: true' })
+    const settled = { facts: { status: 'success' } }
+    here.__vxFar = async (req) => {
+      sent.set(req.taskId, req)
+      return { exitCode: 0, durationMs: 1, stdout: '', stderr: '', violations: [], settled }
+    }
     await vx(['c#build'])
     expect(upstreamOf('c#build')).toEqual([['b#build', []]])
     expect(sent.get('c#build')!.inputs!.folded).toBeUndefined()

@@ -42,13 +42,13 @@ function wsTask(inputs: string[], outputs: string[]): TaskConfig {
   }
 }
 
-/** The refusal a graph meets, or null; every task requested. */
-function refusal(
+/** The graph, every task requested. */
+function built(
   projects: Record<string, Record<string, TaskConfig>>,
   rules?: WorkspaceRules,
   dirs: Record<string, string> = {},
   root = '/w',
-): string | null {
+): ReturnType<typeof buildTaskGraph> {
   const entries = new Map<string, ProjectEntry>()
   for (const [name, tasks] of Object.entries(projects)) {
     entries.set(name, {
@@ -58,20 +58,25 @@ function refusal(
       config: { tasks } as ProjectConfig,
     } as ProjectEntry)
   }
+  return buildTaskGraph({
+    projects: entries,
+    packageGraph: {
+      edgeSource: true,
+      directDeps: () => [],
+      transitiveDeps: () => [],
+    } as unknown as PackageGraph,
+    requested: [...entries.values()].flatMap((e) =>
+      Object.keys(e.config.tasks ?? {}).map((t) => ({ project: e.name, task: t })),
+    ),
+    workspaceRoot: root,
+    rules,
+  })
+}
+
+/** The refusal a graph meets, or null. */
+function refusal(...graph: Parameters<typeof built>): string | null {
   try {
-    buildTaskGraph({
-      projects: entries,
-      packageGraph: {
-        edgeSource: true,
-        directDeps: () => [],
-        transitiveDeps: () => [],
-      } as unknown as PackageGraph,
-      requested: [...entries.values()].flatMap((e) =>
-        Object.keys(e.config.tasks ?? {}).map((t) => ({ project: e.name, task: t })),
-      ),
-      workspaceRoot: root,
-      rules,
-    })
+    built(...graph)
     return null
   } catch (e) {
     return (e as Error).message
@@ -87,8 +92,7 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
       'app#test reads "**" in inputs.files, which matches app#build\'s output "dist/**" — ' +
         "a task's key must not read the outputs of a task it does not depend on, or whose " +
         'key it already includes. Exclude it: add "!dist/**" to app#test\'s inputs.files, or ' +
-        "depend on app#build and leave it out of app#test's inputs.tasks, so its key " +
-        'hashes those bytes instead.',
+        'depend on app#build.',
     )
   })
 
@@ -106,7 +110,7 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
       // No outputs: any, a literal too, meets `**/dist/**` at `<it>/dist/x`, a refusal of its own.
       const graph = app({ build: task(['src/**'], outputs), test: task(inputs, []) })
       expect(refusal(graph)).toMatch(
-        /^app#test reads .* inputs\.tasks( and name every file it reads there in its inputs\.files)?, so its key hashes/,
+        /^app#test reads .*, or whose key it already includes\. (Exclude it: .*, or d|D)epend on app#build\.$/,
       )
     })
   }
@@ -219,84 +223,66 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
     await rm(root, { recursive: true })
   })
 
-  // "or depend on app#build" was said to a task that already did.
-  it('says a reader that depends on the writer does, and only the fix left', () => {
+  // A dependency's outputs come into the key through that dependency, so the
+  // reader's own list loses them and nothing is refused (2027-01-01).
+  it('takes what a dependency writes out of the list of a task that depends on it', () => {
+    const files = (graph: Parameters<typeof refusal>[0], id = 'app#test') =>
+      built(graph).get(id)!.config.inputs!.files
     const test = task(['**'], [], { dependsOn: ['build'] })
-    expect(refusal(app({ build, test }))).toBe(
-      'app#test reads "**" in inputs.files, which matches app#build\'s output "dist/**" — ' +
-        'it depends on app#build, whose key its own already includes. ' +
-        'Exclude it: add "!dist/**" to app#test\'s inputs.files, or leave ' +
-        "app#build out of app#test's inputs.tasks, so its key hashes those bytes instead.",
-    )
-  })
-
-  // `!lib/**` empties the `lib/**` of `{src,lib}/**`, a refusal of its own.
-  it('names the brace alternative to drop, not a take-back that empties it', () => {
+    expect(files(app({ build, test }))).toEqual(['**', '!dist/**'])
+    // `!lib/**` empties the `lib/**` of a list: the entry goes instead.
     const asked = (...inputs: string[]) =>
-      refusal(
+      files(
         app({ build: task(['x'], ['lib/**']), test: task(inputs, [], { dependsOn: ['build'] }) }),
       )
-    expect(asked('{src,lib}/**')).toContain('Exclude it: drop its "lib/**", or leave app#build out')
-    expect(asked('{src,lib,lib/a}/**')).toContain('drop its "lib/**" and "lib/a/**", or leave')
-    // `**` still reads it once `lib/**` is gone.
-    expect(asked('{**,lib/**}')).toContain(
+    expect(asked('src/**', 'lib/**')).toEqual(['src/**'])
+    expect(asked('**', 'lib/a/**')).toEqual(['**', '!lib/**'])
+    expect(asked('lib/**/*.js')).toEqual([])
+    expect(asked('{src/**,**}', '!lib/**')).toEqual(['{src/**,**}', '!lib/**'])
+    // Through a task between, and from the root.
+    const gen = task(['a'], ['gen/**'])
+    const mid = task(['src/**'], ['dist/**'], { dependsOn: ['gen'] })
+    const end = task(['gen/**', 'x/**'], [], { dependsOn: ['mid'] })
+    expect(files(app({ gen, mid, test: end }))).toEqual(['x/**'])
+    const reads = { ...wsTask(['app/**'], []), dependsOn: ['app#build'] }
+    expect(
+      built({ app: { build }, other: { t: reads } }).get('other#t')!.config.inputs!.workspaceFiles,
+    ).toEqual(['app/**', '!app/dist/**'])
+  })
+
+  // Half an entry, or a source the build hands back: no one entry leaves out
+  // what the build writes and nothing else, so the config says it.
+  it('refuses where no entry leaves out the dependency’s files alone', () => {
+    const asked = (outputs: string[], ...inputs: string[]) =>
+      refusal(
+        app({ build: task(['x'], outputs), test: task(inputs, [], { dependsOn: ['build'] }) }),
+      )
+    expect(asked(['lib/**'], '{src,lib}/**')).toContain(
+      'Exclude it: drop its "lib/**", or leave app#build out',
+    )
+    expect(asked(['lib/**'], '{src,lib,lib/a}/**')).toContain(
+      'drop its "lib/**" and "lib/a/**", or leave',
+    )
+    expect(asked(['lib/**'], '{**,lib/**}')).toContain(
       'drop its "lib/**" and add "!lib/**" to app#test\'s inputs.files, or leave',
     )
-    // So does it beside an entry of its own.
-    expect(asked('**', 'lib/a/**')).toContain('drop its "lib/a/**" and add "!lib/**" to app#test')
-    expect(asked('{src/**,**}', '!lib/**')).toBeNull()
-    // `lib/keep` is a source the build hands back: never offered to drop.
-    const kept = (...inputs: string[]) =>
-      refusal(
-        app({
-          build: task(['x'], ['lib/**', '!lib/keep/**']),
-          test: task(inputs, [], { dependsOn: ['build'] }),
-        }),
-      )
-    expect(kept('{src,lib,lib/keep}/**')).toContain('Exclude it: drop its "lib/**", or leave')
-    expect(kept('{src,lib/keep}/**')).toBeNull()
-    expect(kept('**', 'lib/keep/**')).toContain('Exclude it: leave app#build out')
+    const kept = ['lib/**', '!lib/keep/**']
+    expect(asked(kept, '{src,lib,lib/keep}/**')).toContain(
+      'Exclude it: drop its "lib/**", or leave',
+    )
+    expect(asked(kept, '{src,lib/keep}/**')).toBeNull()
+    expect(asked(kept, '**', 'lib/keep/**')).toContain('Exclude it: leave app#build out')
+    expect(asked(kept, '**')).toContain('Exclude it: add "!lib/**"')
   })
 
   // `!dist/**` was named for an input `dist/**`, which that takes back whole:
   // a refusal of its own. Only the other way out is left.
   it('names no take-back that would empty the input it reads', () => {
-    const tail = "app#test's inputs.tasks, so its key hashes those bytes instead."
     expect(refusal(app({ build, test: task(['dist/**'], []) }))).toBe(
       'app#test reads "dist/**" in inputs.files, which matches app#build\'s output "dist/**" — ' +
         "a task's key must not read the outputs of a task it does not depend on, or whose " +
-        'key it already includes. Exclude it: depend on app#build and leave it out of ' +
-        tail,
+        'key it already includes. Depend on app#build.',
     )
-    expect(
-      refusal(app({ build, test: task(['dist/types/**'], [], { dependsOn: ['build'] }) })),
-    ).toBe(
-      'app#test reads "dist/types/**" in inputs.files, which matches app#build\'s output "dist/**" — ' +
-        'it depends on app#build, whose key its own already includes. ' +
-        "Exclude it: leave app#build out of app#test's inputs.tasks and name every file it reads " +
-        'there in its inputs.files, so its key hashes those bytes instead.',
-    )
-  })
-
-  // Left out of inputs.tasks as told, the same lines came back: codegen's key
-  // still arrived through build.
-  it('says to drop an entry whose files another dependency’s key covers', () => {
-    const gen = task(['a'], ['gen/**'])
-    const build = task(['src/**'], ['dist/**'], { dependsOn: ['gen'] })
-    const test = (tasks?: string[], files = ['gen/**']): TaskConfig => ({
-      ...task(files, [], { dependsOn: ['gen', 'build'] }),
-      inputs: { files, ...(tasks === undefined ? {} : { tasks }) },
-    })
-    for (const tasks of [undefined, ['build'], ['*', '!gen']])
-      expect(refusal(app({ gen, build, test: test(tasks) }))).toEndWith(
-        "Exclude it: drop that entry, as app#test's key already covers those files through app#build.",
-      )
-    // A wider entry is taken back in part: dropping it would lose the rest.
-    expect(refusal(app({ gen, build, test: test(undefined, ['**/*.ts']) }))).toEndWith(
-      'Exclude it: add "!gen/**" to app#test\'s inputs.files.',
-    )
-    expect(refusal(app({ gen, build, test: test([]) }))).toBeNull()
-    expect(refusal(app({ gen, build, test: test(undefined, ['src/**']) }))).toBeNull()
   })
 
   // `js` hands build/types back with its `!`, so its key reads it; its own
@@ -319,7 +305,9 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
       c: { t: top(reads) },
     })
     expect(refusal(rep('*/out'), { exclusiveOutputs: false })).toBeNull()
-    expect(refusal(rep('*/b/out'), { exclusiveOutputs: false })).toMatch(/^c#t reads "\*\/b\/out"/)
+    expect(
+      built(rep('*/b/out'), { exclusiveOutputs: false }).get('c#t')!.config.inputs!.workspaceFiles,
+    ).toEqual(['*/b/out', '!rep/**'])
   })
 
   // Tasks with one `workspaceFiles` list are matched as one reader.
@@ -339,19 +327,15 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
     })
     const w = { t: write('rep/w/**') }
     expect(refusal({ w, a: { t: reader([]) }, b: { t: reader([]) } })).toBeNull()
-    expect(refusal({ w, a: { t: reader([]) }, b: { t: reader() } })).toMatch(
-      /^b#t reads .* it depends on w#t, whose key its own already includes/,
-    )
+    const both = built({ w, a: { t: reader([]) }, b: { t: reader() } })
+    expect(both.get('a#t')!.config.inputs!.workspaceFiles).toEqual(list)
+    expect(both.get('b#t')!.config.inputs!.workspaceFiles).toEqual([...list, '!rep/w/**'])
     expect(refusal({ w, a: { t: reader([]) }, b: { t: wsTask(list, []) } })).toMatch(/^b#t reads /)
   })
 
   // Followed, each of these led to a stale hit, to a cycle or back to itself.
   it('advises only what the next lock accepts and the key sees whole', () => {
     const gen = task(['a'], ['src/gen/**'])
-    const half = task(['src/**/*.ts'], [], { dependsOn: ['gen'] })
-    expect(refusal(app({ gen, test: half }))).toContain(
-      "or leave app#gen out of app#test's inputs.tasks and name every file it reads there",
-    )
     const first = refusal(
       app({ gen: { ...gen, dependsOn: ['format'] }, format: task(['src/**'], []) }),
     )
@@ -360,7 +344,7 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
     )
   })
 
-  it('offers no unfolded read of an output git may ignore', async () => {
+  it('offers the edge alone for an output git may ignore', async () => {
     const root = await makeWorkspace({ prefix: 'vx-advice-ignored-' })
     try {
       await writeFile(path.join(root, '.gitignore'), 'node_modules\nout/dist\n')
@@ -372,9 +356,9 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
           root,
         )
       expect(said(['gen/icons-*/**'], ['gen/**'])).toEndWith(
-        'Exclude it: add "!gen/icons-*/**" to app#use\'s inputs.files.',
+        'Exclude it: add "!gen/icons-*/**" to app#use\'s inputs.files, or depend on app#gen.',
       )
-      expect(said(['gen/icons-*/**'], ['gen/icons-*/**'])).toEndWith('Exclude it: drop that entry.')
+      expect(said(['gen/icons-*/**'], ['gen/icons-*/**'])).toEndWith('Depend on app#gen.')
     } finally {
       await rm(root, { recursive: true, force: true })
     }
@@ -387,10 +371,10 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
     )
   })
 
-  it('refuses with or without an edge, whichever is declared first', () => {
-    const test = task(['**'], [], { dependsOn: ['build'] })
+  it('refuses without an edge, whichever is declared first', () => {
+    const test = task(['**'], [])
     expect(refusal(app({ test, build }))).toMatch(/^app#test reads "\*\*"/)
-    expect(refusal(app({ build, test: task(['**'], []) }))).toMatch(/^app#test reads "\*\*"/)
+    expect(refusal(app({ build, test }))).toMatch(/^app#test reads "\*\*"/)
   })
 
   it('refuses a workspaceFiles input over a root-anchored output', () => {
@@ -411,8 +395,7 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
       'app#build reads "**" in inputs.files, which matches g#gen\'s output "app/gen/**" — ' +
         "a task's key must not read the outputs of a task it does not depend on, or whose " +
         'key it already includes. Exclude it: add "!gen/**" to app#build\'s inputs.files, or ' +
-        "depend on g#gen and leave it out of app#build's inputs.tasks, so its key " +
-        'hashes those bytes instead.',
+        'depend on g#gen.',
     )
   })
 
@@ -472,7 +455,7 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
     )
     // A literal that output holds is taken back whole by it: no take-back is named.
     expect(refusal({ a: { build }, b: { use: wsTask(['a/dist/index.js'], []) } })).toMatch(
-      /^b#use reads "a\/dist\/index\.js" in inputs\.workspaceFiles, .* Exclude it: depend on a#build/,
+      /^b#use reads "a\/dist\/index\.js" in inputs\.workspaceFiles, .* Depend on a#build\.$/,
     )
   })
 })
@@ -564,28 +547,29 @@ describe('input overlaps end to end', () => {
     },
   } }`
 
-  it('`vx lock` refuses the reader until its key leaves the producer out', async () => {
+  it('the lock holds the reader’s list without what its dependency writes', async () => {
     const root = await makeWorkspace({ prefix: 'vx-upfront-' })
     try {
       await addProject(root, 'app', { files: { 'src/a.txt': 'A1' }, config })
-      const lock = () =>
+      const vx = (...args: string[]) =>
         Bun.spawnSync({
-          cmd: [process.execPath, path.join(import.meta.dir, '..', 'src', 'bin.ts'), 'lock'],
+          cmd: [process.execPath, path.join(import.meta.dir, '..', 'src', 'bin.ts'), ...args],
           cwd: root,
           stderr: 'pipe',
           env: { ...process.env, VX_LOCK_REVIEW_FILES: 'false' },
         })
-      const refused = lock()
-      expect(refused.exitCode).toBe(1)
-      expect(refused.stderr.toString()).toMatch(
-        /app#test reads "\*\*" in inputs\.files, which matches app#build's output/,
-      )
-      const cfg = path.join(root, 'packages/app/vx.config.mjs')
-      const text = await Bun.file(cfg).text()
-      await Bun.write(cfg, text.replace("files: ['**'] }", "files: ['**'], tasks: [] }"))
-      expect(lock().exitCode).toBe(0)
+      expect(vx('lock').exitCode).toBe(0)
+      expect(vx('lock', '--check').exitCode).toBe(0)
       const plan = await corePlanRun({ cwd: root, tasks: ['test'], log: silent })
-      expect(plan.tasks.map((t) => t.node.id).sort()).toEqual(['app#build', 'app#test'])
+      const test = plan.tasks.find((t) => t.node.id === 'app#test')!
+      expect(test.node.config.inputs!.files).toEqual(['**', '!dist/**'])
+      const out = async (): Promise<string> => {
+        expect(vx('run', 'app#test').exitCode).toBe(0)
+        return Bun.file(path.join(root, 'packages/app/out.txt')).text()
+      }
+      expect(await out()).toBe('A1')
+      await Bun.write(path.join(root, 'packages/app/src/a.txt'), 'A2')
+      expect(await out()).toBe('A2')
     } finally {
       await rm(root, { recursive: true, force: true })
     }

@@ -2,6 +2,7 @@ import { lstat, readdir } from 'node:fs/promises'
 import path from 'node:path'
 import type { Cache, LayeredCache } from '../cache/index.js'
 import type { TaskNode, TaskOutcome } from '../graph/index.js'
+import type { Logger } from '../report/index.js'
 import {
   braceAlternatives,
   isLiteralPattern,
@@ -69,6 +70,47 @@ export class SaveSettler {
       Math.max(SETTLE_AFTER_MS, this.nextAt - performance.now()),
     )
     this.timer.unref()
+  }
+
+  /**
+   * The end's look at what `o` was built from, taken now: another machine
+   * waits for it. What held is uploaded; what did not is no longer saved, and
+   * fails where the run's end would fail it. What is found is said to `log`.
+   */
+  async judge(
+    o: TaskOutcome,
+    outcomes: ReadonlyMap<string, TaskOutcome>,
+    log: Logger,
+  ): Promise<void> {
+    const { id } = o.node
+    const hash = o.cache?.saved === true ? o.hash : undefined
+    if (hash !== undefined) {
+      const held = await this.keyed.unmoved(
+        this.run,
+        (h) => h === hash,
+        this.outcomeOf,
+        this.probesMoved,
+      )
+      if (held.includes(hash)) return this.passed(hash)
+    }
+    const removed = await this.keyed.sweep(this.run, log, this.probesMoved, outcomes, id)
+    const moved = this.keyed.failed.get(id)
+    if (removed.has(id)) {
+      delete o.cache!.saved
+      o.cache!.unkeyed = true
+    } else if (hash !== undefined) this.passed(hash)
+    if (moved !== undefined) Object.assign(o, { status: 'failed', exitCode: 1, inputMoved: moved })
+  }
+
+  private passed(hash: string): void {
+    this.cache.passSwept([hash])
+    this.keyed.settled([hash])
+    void this.remotes?.uploaded(hash)
+  }
+
+  /** An entry under a run's own key (`HostedRun.keep`): no other run can ask for it, so nothing under it is looked at. */
+  kept(hash: string): void {
+    this.cache.passSwept([hash])
   }
 
   /** The graph is done: the end sweep looks at the rest. */
@@ -212,12 +254,10 @@ async function inputWrittenSince(
   })
   const output = (rel: string): boolean => outputs.some((m) => m(rel))
   if (await folderWrittenSince(args, node, since, output)) return true
-  for (const { path, behindCtimes } of facts) {
+  for (const { path } of facts) {
     if (output(relPosix(node.projectDir, path))) continue
     const st = await lstat(path).catch(() => undefined)
     if (st === undefined || st.ctimeMs >= since) return true
-    if (behindCtimes !== undefined)
-      for (const at of behindCtimes.values()) if (at >= since) return true
   }
   return false
 }

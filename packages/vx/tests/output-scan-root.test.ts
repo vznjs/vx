@@ -1,8 +1,8 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, expect, it } from 'bun:test'
-import { resolveOutputs, resolveOutputTree } from '../src/cache/index.js'
+import { resolveOutputTree } from '../src/cache/index.js'
 import { relPosix } from '../src/util/index.js'
 
 const root = await mkdtemp(path.join(os.tmpdir(), 'vx-scan-root-'))
@@ -46,16 +46,4 @@ it('scans an output glob from its static directory, finding what the walk from t
     ['out/d3/.hid/x', ...Array.from({ length: 20 }, (_, i) => `out/d${i}/v.js`)].toSorted(),
   )
   expect(files.emptyDirs.map((f) => relPosix(p, f))).toEqual(['out/d3/empty'])
-})
-
-it('enters a static directory reached through a link, as the walk from the project did', async () => {
-  const p = path.join(root, 'q')
-  await mkdir(path.join(p, 'build'), { recursive: true })
-  await writeFile(path.join(p, 'build/a.js'), '')
-  await symlink('build', path.join(p, 'out'))
-  const [files, from] = await scanned(p, () =>
-    resolveOutputs({ projectDir: p, outputs: ['out/**/*.js'], nestedProjectDirs: [] }),
-  )
-  expect(from).toEqual(['out'])
-  expect(files.map((f) => relPosix(p, f))).toEqual(['out/a.js'])
 })

@@ -41,11 +41,6 @@ export async function foldKey(
    * is for a caller that persists and prints nothing.
    */
   digestValue: (value: string) => string = xxh3hex,
-  /**
-   * The content behind a symlinked input, folded after the link's target
-   * string. Absent, a link folds its target string alone.
-   */
-  behind?: (link: string) => Promise<string>,
 ): Promise<string> {
   const cap = input.captureInto
   let h = foldHead(input, digestValue)
@@ -59,6 +54,13 @@ export async function foldKey(
       sortedInputs = [...input.inputFiles].sort()
       break
     }
+  }
+  // Where a file outside the workspace lies differs by machine: by its name then.
+  const nameOf = (file: string): string => input.fileNames?.get(file) ?? relOf(file)
+  if (input.fileNames !== undefined) {
+    const named = sortedInputs.map((file) => ({ file, name: nameOf(file) }))
+    named.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    sortedInputs = named.map(({ file }) => file)
   }
   h = xxh3(`inputs:${sortedInputs.length}`, h)
   // Per-file hash source, in order: the index-OID map (clean tracked files, no
@@ -82,27 +84,13 @@ export async function foldKey(
   fileHashes ??= await Promise.all(
     sortedInputs.map((f) => provided?.get(f) ?? hashFile(f).catch(absentOr)),
   )
-  // Links are rare, so a list without one awaits nothing more.
-  let behindLinks: Map<number, string> | undefined
-  if (behind !== undefined) {
-    const links: number[] = []
-    for (let i = 0; i < fileHashes.length; i++)
-      if (fileHashes[i]!.startsWith('120000:')) links.push(i)
-    if (links.length > 0) {
-      const digests = await Promise.all(links.map((i) => behind(sortedInputs[i]!)))
-      behindLinks = new Map(links.map((i, n) => [i, digests[n]!]))
-    }
-  }
   for (let i = 0; i < sortedInputs.length; i++) {
     const file = sortedInputs[i]!
-    const rel = relOf(file)
+    const rel = nameOf(file)
     const oid = fileHashes[i]!
-    const linked = behindLinks?.get(i)
-    // A link folds what it points to in its own step, so a key without one is unchanged.
-    h = xxh3(linked === undefined ? `${rel}\0${oid}` : `${rel}\0${oid}\0${linked}`, h)
+    h = xxh3(`${rel}\0${oid}`, h)
     // The OID is already awaited — file capture is zero extra I/O.
     if (cap) cap.push({ kind: 'file', name: rel, hash: oid })
-    if (linked !== undefined && cap) cap.push({ kind: 'linked', name: rel, hash: xxh3hex(linked) })
   }
 
   return h.toString(16).padStart(16, '0')

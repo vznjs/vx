@@ -69,6 +69,7 @@ import {
   UserError,
   writableUnder,
 } from '../util/index.js'
+import { linkedOutput, linkOnWay } from './output-links.js'
 import {
   bytesDigest,
   LINK_MODE,
@@ -1660,9 +1661,7 @@ class Extractor {
     return null
   }
 
-  // The REAL path of each base dir, memoized, to catch a symlinked ANCESTOR
-  // under the output tree: an on-disk `<dest>/dist` link pointing out would
-  // carry a lexically contained `dist/x` with it. Both sides are realpath'd, so
+  // The REAL path of each base dir, memoized, to find a link below it: both sides are realpath'd, so
   // a symlinked ancestor of the base itself (macOS /tmp) resolves consistently.
   private async realBaseOf(base: string): Promise<string> {
     const key = path.resolve(base)
@@ -1692,9 +1691,7 @@ class Extractor {
   }
 
   // Two checks per entry: lexical (the joined path stays under the base) and
-  // real (the deepest existing ancestor resolves inside the real base).
-  // Checking only the parent would pass `dist/a/b` when `dist` is the link and
-  // `dist/a` does not exist.
+  // on disk (no link on the way: vx never writes through one).
   async assertContained(base: string, target: string, name: string): Promise<void> {
     const baseResolved = path.resolve(base)
     const targetResolved = path.resolve(target)
@@ -1716,38 +1713,24 @@ class Extractor {
     let probe = path.dirname(targetResolved)
     while (probe.startsWith(baseResolved + path.sep)) {
       // The lstat answers the common case (a clean pruned the directory)
-      // without a failed realpath. A dangling link, or an lstat failing
-      // otherwise, falls through to the realpath.
+      // without a failed realpath.
       if (absent(probe)) {
         this.seenAbsent.add(probe)
         probe = path.dirname(probe)
         continue
       }
-      const real = await realOf(probe).then(
-        (r) => r,
-        () => null,
-      )
-      if (real !== null) {
-        const realBase = await this.realBaseOf(base)
-        if (!writableUnder(real, realBase)) {
-          throw await linkOutError(baseResolved, probe, realBase)
-        }
-        return
-      }
-      probe = path.dirname(probe)
+      const link = linkOnWay(baseResolved, probe, await this.realBaseOf(base))
+      if (link !== undefined) throw linkedOutput(baseResolved, link)
+      return
     }
     // Nothing between the base and the target exists: no symlink to follow.
   }
 
   /**
-   * `mkdir -p` does not follow a DANGLING link (EEXIST, ENOENT or ELOOP), and
-   * the containment walk passed it. A live link inside the base is written
-   * through, so a dangling one is too: the directory it names is made and the
-   * link stays the user's (never replaced, nx#37061). One leading out of the
-   * base is refused. Nor does it write in a read-only folder of this user's,
-   * which is opened (`renameInto`). Only a failure pays for this walk.
+   * After a `mkdir -p` that failed: a read-only folder of this user's is opened
+   * (`renameInto`), and a link on the way, dangling or not, is refused.
    */
-  private async mkdirThroughLink(
+  private async mkdirAgain(
     base: string,
     dir: string,
     err: NodeJS.ErrnoException,
@@ -1761,15 +1744,8 @@ class Extractor {
       if ((near !== top && !near.startsWith(top + path.sep)) || !this.reopen(near)) throw err
       return mkdir(dir, { recursive: true })
     }
-    if (err.code !== 'EEXIST' && err.code !== 'ENOENT' && err.code !== 'ELOOP') throw err
-    const real = await resolveThrough(dir)
-    const realBase = await this.realBaseOf(base)
-    if (!writableUnder(real, realBase)) {
-      throw await linkOutError(path.resolve(base), dir, realBase)
-    }
-    // What stands there without a link on the way (a file named like the
-    // directory) fails again: the caller names it as a stray.
-    return mkdir(real, { recursive: true })
+    const link = linkOnWay(path.resolve(base), dir, await this.realBaseOf(base))
+    throw link === undefined ? err : linkedOutput(path.resolve(base), link)
   }
 
   /**
@@ -1829,7 +1805,7 @@ class Extractor {
     try {
       created = await mkdir(dir, { recursive: true })
     } catch (err) {
-      created = await this.mkdirThroughLink(base, dir, err as NodeJS.ErrnoException)
+      created = await this.mkdirAgain(base, dir, err as NodeJS.ErrnoException)
     }
     this.ensuredDirs.add(dir)
     if (created !== undefined) this.madeDirs.push({ dir, created })
@@ -1870,7 +1846,7 @@ class Extractor {
       try {
         created = await mkdir(dir, { recursive: true })
       } catch (err) {
-        created = await this.mkdirThroughLink(base, dir, err as NodeJS.ErrnoException)
+        created = await this.mkdirAgain(base, dir, err as NodeJS.ErrnoException)
       }
       this.ensuredDirs.add(dir)
     }
@@ -1974,7 +1950,7 @@ class Extractor {
       try {
         created = await mkdir(dir, { recursive: true })
       } catch (err) {
-        created = await this.mkdirThroughLink(base, dir, err as NodeJS.ErrnoException)
+        created = await this.mkdirAgain(base, dir, err as NodeJS.ErrnoException)
       }
       this.ensuredDirs.add(dir)
     }
@@ -2188,7 +2164,7 @@ class Extractor {
     try {
       await mkdir(dir, { recursive: true })
     } catch (err) {
-      await this.mkdirThroughLink(base, dir, err as NodeJS.ErrnoException)
+      await this.mkdirAgain(base, dir, err as NodeJS.ErrnoException)
     }
   }
 
@@ -2278,11 +2254,8 @@ class Extractor {
   ): Promise<void> {
     if (checked.has(dir)) return
     checked.add(dir)
-    const realBase = await this.realBaseOf(base)
-    const real = await realOf(dir, true)
-    if (!writableUnder(real, realBase)) {
-      throw await linkOutError(path.resolve(base), dir, realBase)
-    }
+    const link = linkOnWay(path.resolve(base), dir, await this.realBaseOf(base))
+    if (link !== undefined) throw linkedOutput(path.resolve(base), link)
   }
 
   /**
@@ -2304,11 +2277,10 @@ class Extractor {
     }
     for (const [top, t] of this.trees) add(t.base, path.dirname(top), top)
     for (const [dir, { base, placed }] of landed) {
-      const realBase = await this.realBaseOf(base)
-      const real = await realOf(dir, true).catch(() => null)
-      if (real === null || writableUnder(real, realBase)) continue
+      const link = linkOnWay(path.resolve(base), dir, await this.realBaseOf(base))
+      if (link === undefined) continue
       await Promise.allSettled(placed.map((p) => rm(p, { recursive: true, force: true })))
-      throw await linkOutError(path.resolve(base), dir, realBase)
+      throw linkedOutput(path.resolve(base), link)
     }
   }
 
@@ -2333,9 +2305,6 @@ class Extractor {
       if (s.created === undefined) continue
       let dir = path.dirname(s.target)
       const top = path.resolve(s.created)
-      // Made at a dangling link's target (`mkdirThroughLink`), so pruned from
-      // where the link leads.
-      if (!dir.startsWith(top)) dir = await realOf(dir).catch(() => dir)
       while (dir.startsWith(top)) {
         if (
           !(await rmdir(dir).then(
@@ -2350,7 +2319,7 @@ class Extractor {
     }
     for (const { dir: made, created } of this.madeDirs.toReversed()) {
       const top = path.resolve(created)
-      let dir = made.startsWith(top) ? made : await realOf(made).catch(() => made)
+      let dir = made
       while (
         dir.startsWith(top) &&
         (await rmdir(dir).then(
@@ -2481,33 +2450,6 @@ export function siblingTemp(target: string): string {
 }
 
 const WORKSPACE_PREFIX = 'workspace-outputs/'
-
-/**
- * Containment failed on disk: a directory between `base` and `probe` is a link
- * out. That is the user's tree, not the artifact (nx#37061), so the refusal
- * names the link and where it leads; the restore never writes through it or
- * replaces it.
- */
-async function linkOutError(base: string, probe: string, realBase: string): Promise<UserError> {
-  let dir = base
-  let real = realBase
-  for (const part of path.relative(base, probe).split(path.sep)) {
-    dir = path.join(dir, part)
-    real = await resolveThrough(dir)
-    if (!writableUnder(real, realBase)) break
-  }
-  if (real.startsWith(realBase + path.sep)) {
-    return new UserError(
-      `${dir} is a symbolic link to ${real}, Git's metadata — a cache restore never writes ` +
-        'into a .git directory. Remove the link and re-run, or stop declaring outputs under it.',
-    )
-  }
-  return new UserError(
-    `${dir} is a symbolic link to ${real}, outside ${base} — a cache restore never writes ` +
-      'through a link that leaves its directory. Remove the link and re-run (the restore ' +
-      'puts a real directory there), or stop declaring outputs under it.',
-  )
-}
 
 /** Whether nothing at all is at `p` (a dangling link is something). */
 function absent(p: string): boolean {

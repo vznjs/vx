@@ -117,8 +117,8 @@ export async function describeMiss(
   // the upstream outputs read now. Only the local floor leaves them unread.
   if (inputs !== undefined) sayInputDeclarations(args, policy, inputs)
   if (inputs !== undefined && !isLocalExecutor(args.executor)) {
-    const { capabilities } = args.executor
-    if (capabilities?.dependencyOutputs === true) {
+    // Its machines read them where they run it.
+    if (args.executor.capabilities?.settles === true) {
       inputs = { ...inputs, upstream: described!.upstreamKeys() }
     } else {
       await described!.readUpstream()

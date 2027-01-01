@@ -472,6 +472,13 @@ export function acceptsTask(task: TaskPlacement): boolean {
   return task.cacheable && !task.pinnedLocal
 }
 
+/** A file an input link leads to outside the workspace has no place in the input tree: only the link is sent. */
+function inWorkspace(files: readonly InputFile[]): readonly InputFile[] {
+  return files.some((f) => f.path.startsWith('../'))
+    ? files.filter((f) => !f.path.startsWith('../'))
+    : files
+}
+
 /** Another task's sources, sent once and laid under every task that folds it. */
 interface Library extends BaseTree {
   readonly moved: readonly string[]
@@ -485,10 +492,11 @@ async function sendLibrary(
   workspaceRoot: string,
   maxBatchBytes: number | undefined,
 ): Promise<Library> {
+  const inside = inWorkspace(files)
   const { root, known, moved, blobs, readFrom } = await buildInputTree({
     workspaceRoot,
-    paths: files.map((f) => f.path),
-    expected: new Map(files.map((f) => [f.path, f.digest])),
+    paths: inside.map((f) => f.path),
+    expected: new Map(inside.map((f) => [f.path, f.digest])),
   })
   await client.uploadBlobs(blobs, maxBatchBytes)
   return {
@@ -886,7 +894,7 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
         ),
         req.signal,
       )
-      const expected = new Map(req.inputs.files.map((f) => [f.path, f.digest]))
+      const expected = new Map(inWorkspace(req.inputs.files).map((f) => [f.path, f.digest]))
       const inputPaths = [...expected.keys(), ...grafts.flatMap((g) => g.local ?? [])]
       const caps = await untilAborted(capabilitiesOnce(), req.signal)
       const folded = await untilAborted(
@@ -1180,7 +1188,6 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
       const sent = [
         ...inputPaths,
         ...(req.inputs.folded ?? []).flatMap((f) => f.files.map((i) => i.path)),
-        ...tree.behind,
         ...grafts.flatMap((g) => [...(g.files ?? []), ...(g.symlinks ?? [])].map((f) => f.path)),
       ]
       const sentTrees = grafts.flatMap((g) => (g.trees ?? []).map((t) => t.path))

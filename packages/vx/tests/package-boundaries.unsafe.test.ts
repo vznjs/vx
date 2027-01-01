@@ -174,7 +174,6 @@ describe('package boundaries', () => {
       'VERSION',
       'applyMigration',
       'branchCacheScope',
-      'clearsDir',
       'criticalPath',
       'currentBranch',
       'definePlugin',
@@ -183,15 +182,14 @@ describe('package boundaries', () => {
       'executorFallback',
       'exitSignal',
       'findWorkspaceRoot',
-      // Widened 2026-12-26: a worker asks its checkout's disk for the time, whose
-      // clock dates the files `writtenMs` tells of.
-      'fsClockNow',
       // Widened 2026-12-24: `@vzn/vx-migrate` says a full disk in core's one line.
       'fsRefusal',
       // Widened 2026-12-05: vx-migrate writes no `!` beside a glob it cancels,
       // asking vx lock's own rule.
       'globTakenBack',
       'hostPlatform',
+      // Widened 2027-01-01: a `@vzn/vx-dte` worker runs a task by core's own path.
+      'hostRun',
       'isCacheHit',
       // Widened 2026-09-23 (item 667): `@vzn/vx-reapi` maps declared output
       // globs to literal REAPI paths, and its own wildcard class read the
@@ -227,26 +225,14 @@ describe('package boundaries', () => {
       // Widened 2026-11-28: a tracked file is no folder, which
       // `outputsOverlap` now reads a literal as.
       'outputCovers',
-      // Widened 2026-10-25: a DTE worker walks only the trees a task's
-      // outputs reach, as core's save does.
-      'outputDirPrefixes',
       // Widened 2026-12-05: vx-migrate's sibling outputs, before globTakenBack.
       'outputTakenBack',
-      // Widened 2026-11-24: the worker says why outputs matched nothing,
-      // from its disk, which the orchestrator's lacks.
-      'outputsMissingFacts',
       'outputsOverlap',
       'planRun',
       'prepareRun',
-      // Widened 2026-12-24: a worker loads no projects, so its run tells it which
-      // folders hold one.
-      'projectFoldersOf',
       'pruneOrphanPersistentNotes',
       'quoteTsLiteral',
       'reachDigests',
-      // Widened 2026-12-22: a worker says which folder a wildcard output
-      // left out, in core's words.
-      'reachedFolders',
       // Stream F: a plugin factory refuses a misspelt option, as core
       // refuses an unknown config field.
       'refuseUnknownOptions',
@@ -254,6 +240,8 @@ describe('package boundaries', () => {
       // through core's restore gate, so both refuse the same names.
       'restorableOutput',
       'run',
+      // Widened 2027-01-01: a worker meters its tasks' processes as a run here does.
+      'sampleTrees',
       // Widened 2026-12-20: the sandbox left core for @vzn/vx-sandbox (M),
       // which runs on core's internals it reaches through this one object.
       'sandboxHost',
@@ -270,20 +258,10 @@ describe('package boundaries', () => {
       // Widened 2026-10-15: plugins draw output with core's components, so
       // every surface shares one look (M: logs are designed like UI).
       'ui',
-      'wholeTreeOf',
       // Widened (X-112): `@vzn/vx-reapi` and the executor example joined the
       // args after `--` on their own, and lost them where the local
       // executor kept them (a trailing comment).
       'withForwardArgs',
-      // A distributed executor's worker runs a task as the local floor
-      // would: sandbox, capture, probes and package manager of its machine.
-      'workerRuntime',
-      // Widened 2026-12-22: a worker starts from the committed outputs the
-      // key folds (`ExecuteRequest.committedOutputs`).
-      'writeIndexBlobs',
-      // Widened 2026-12-23: a worker asks what a retry may keep by core's own
-      // answer to when a file's content was written, as `clearsDir` above.
-      'writtenMs',
     ]
     expect(actual).toEqual(expected)
   })
@@ -470,13 +448,10 @@ it("vx-migrate knows which of Turbo's builtins vx gives every task", async () =>
   expect([...reads.VX_ALWAYS_PASSED].sort()).toEqual(both.sort())
 })
 
-// Core passes every task the machine's own homes; vx-dte must leave each to
-// the worker, or a tool looks there for a folder of the job's machine.
-it("vx-dte leaves a worker each of core's machine paths", async () => {
-  const { ESSENTIAL_ENV } = await import('../src/util/index.js')
-  const { HOST_ENV } = (await import(path.join(PACKAGES_DIR, 'vx-dte', 'src', 'messages.ts'))) as {
-    HOST_ENV: string[]
-  }
+// Core passes every task the machine's own homes; a run another machine leads
+// must take each from its own, or a tool looks there for a folder of that one.
+it('a led run takes each of the machine paths core passes from its own machine', async () => {
+  const { ESSENTIAL_ENV, HOST_ENV } = await import('../src/util/index.js')
   const settings = ['PATH', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TERM', 'COLORTERM', 'FORCE_COLOR']
   const said = [...settings, 'NO_COLOR', 'CI', 'NODE_OPTIONS']
   expect(ESSENTIAL_ENV.filter((n) => !said.includes(n)).sort()).toEqual([...HOST_ENV].sort())

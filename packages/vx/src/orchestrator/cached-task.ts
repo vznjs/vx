@@ -12,27 +12,17 @@
 
 import { keepNote, noteDatedBack, noteKept } from './kept-notes.js'
 import { tagged } from '../ui/index.js'
-import path from 'node:path'
-import { bothClocksNow, fsClockNow, runClockDir, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
-import {
-  ArtifactVanishedError,
-  type CacheEntry,
-  committedFiles,
-  FULL_CACHE_POLICY,
-  type TaskInputComponent,
-} from '../cache/index.js'
+import { bothClocksNow, fsClockNow, runClockDir } from '../memo/index.js'
+import { type CacheEntry, FULL_CACHE_POLICY, type TaskInputComponent } from '../cache/index.js'
 import type { LookForAdded } from './upstream-inputs.js'
-import { signalExitCode, warmSpares } from '../exec/index.js'
-import { RestoreDemoted, RestoreFailed, type TaskOutcome } from '../graph/index.js'
+import { type KeyFact, signalExitCode, warmSpares } from '../exec/index.js'
+import { RestoreDemoted, type TaskOutcome } from '../graph/index.js'
 import { printable, relPosix, span } from '../util/index.js'
-import { type Logger, warnOf } from '../report/index.js'
+import { warnOf } from '../report/index.js'
 import { hashArgsOf } from './execute-args.js'
 import type { ExecuteArgs } from './execute-task.js'
 import { OutputGuard } from './attempt-outputs.js'
-import { upstreamOutputsHere } from './attempt-request.js'
 import { GivenBack, runAttempts } from './attempt.js'
-import { forgetLaid } from './laid-rows.js'
-import { restoreHit } from './hit-restore.js'
 import {
   addedInputOf,
   backdateUnsaved,
@@ -47,6 +37,7 @@ import {
   type PreDescribed,
   sayInputDeclarations,
 } from './miss-inputs.js'
+import { madeKey } from './made-key.js'
 import { missOutcome } from './miss-outcome.js'
 import { type SaveFacts, withCheckFacts } from './miss-save.js'
 import { AttemptSignal, AttemptStream, type MissRun, TaskSecrets } from './miss-run.js'
@@ -55,14 +46,18 @@ import { forwardedSignal } from './signals.js'
 import {
   computeTaskHash,
   describeTaskInputs,
+  probeAnswers,
   keyOf,
   keyOrDescribe,
   offerKeyRows,
 } from './task-hash.js'
 import { type TaskPolicy, taskPolicy } from './task-policy.js'
 import { isLocalExecutor, localExecutor } from './local-executor.js'
-import { isAborted, taskEnv } from './task-process.js'
+import { isAborted, stopOf, taskEnv } from './task-process.js'
 import { applySave, saveVerdict } from './task-save.js'
+import { restoreOrMiss } from './restore-or-miss.js'
+import { takeSettled } from './settled-elsewhere.js'
+import { keyedByOutputs } from './upstream.js'
 import { keptOutcome } from './watch-kept.js'
 
 /** Whether this task reads the cache: a cached, not remote-only task with a read axis on. */
@@ -98,102 +93,6 @@ export async function restoreProbed(
   throw new RestoreDemoted(args.node.id)
 }
 
-/**
- * A hit restored, or null when its artifact was removed after the probe (a
- * `vx cache clean`, here or for a workspace sharing the cache directory): a
- * miss. The restore has wiped the declared outputs by then; the run path
- * cleans them again and the task writes them. Any other throw fails the
- * task as a failed restore (`RestoreFailed`), never as a miss.
- */
-export async function restoreOrMiss(
-  args: ExecuteArgs,
-  hash: string,
-  hit: CacheEntry,
-  cacheOpStart: number,
-  taskStartNs: bigint,
-  failed?: TaskOutcome,
-): Promise<TaskOutcome | null> {
-  const describing = performance.now()
-  const inputs = hit.source === 'remote' ? await remoteHitInputs(args, hash, hit) : undefined
-  // The re-derivation is not the restore's time.
-  const opStart = cacheOpStart + (performance.now() - describing)
-  try {
-    const restored = await restoreHit({
-      args,
-      hash,
-      hit,
-      cacheOpStart: opStart,
-      taskStartNs,
-      ...(failed !== undefined ? { failed } : {}),
-    })
-    if (inputs !== undefined) recordHitInputs(args, hash, inputs)
-    return restored
-  } catch (err) {
-    if (!(err instanceof ArtifactVanishedError)) throw new RestoreFailed(err)
-    warnOf(args.log)(`[vx] ${args.node.id}: ${err.message} — running it`)
-    return null
-  }
-}
-
-function recordHitInputs(args: ExecuteArgs, hash: string, inputs: TaskInputComponent[]): void {
-  try {
-    args.run.cache.recordInputs?.(hash, inputs)
-  } catch (err) {
-    // Proof only: the hit stands, and the next run keys the file by its bytes.
-    warnOf(args.log)(
-      `[vx] ${args.node.id}: the remote hit's inputs were not recorded (${err instanceof Error ? err.message : String(err)}); its committed outputs key by their bytes`,
-    )
-  }
-}
-
-/**
- * The rows this machine derives a remote hit's key from, taken before the
- * restore rewrites its outputs: an ingest records none, and without them a
- * committed output the hit rewrote is never proved, so the next run keys it
- * by the restored bytes and misses. None when this derivation is not the
- * hit's key (an up-front key taken ahead of its deps), and not asked when
- * the hit restores no file git tracks: only such a file is keyed by git's
- * version, and most hits' outputs are ignored.
- */
-async function remoteHitInputs(
-  args: ExecuteArgs,
-  hash: string,
-  hit: CacheEntry,
-): Promise<TaskInputComponent[] | undefined> {
-  if (args.run.gitFilesCache === undefined || args.run.cache.recordInputs === undefined)
-    return undefined
-  if (!restoresCommitted(args, hit)) return undefined
-  try {
-    const captured: TaskInputComponent[] = []
-    const hashArgs = { ...hashArgsOf(args), probesAfterWrites: args.run.probesAfterWrites }
-    // Described, never the fold memo's answer: a remembered key captures no rows.
-    const { hash: derived } = await describeTaskInputs({ ...hashArgs, captureInto: captured })
-    return derived === hash ? captured : undefined
-  } catch {
-    // Proof only: without it the next run keys the file by its bytes.
-    return undefined
-  }
-}
-
-/**
- * Whether the hit restores a file git tracks (or git is unknown): its entry's
- * rows then prove such a file's bytes (`foldedStamps`), so only rows taken
- * before the restore may be kept with it.
- */
-function restoresCommitted(args: ExecuteArgs, hit: CacheEntry): boolean {
-  const git = args.run.gitFilesCache
-  if (git === undefined) return true
-  const { projectDir } = args.node
-  const { workspaceRoot } = args.run
-  const own = committedFiles(git, projectDir)
-  const root = committedFiles(git, workspaceRoot)
-  return hit.outputFiles.some((rel) =>
-    rel.startsWith(WORKSPACE_OUTPUT_PREFIX)
-      ? root(path.join(workspaceRoot, rel.slice(WORKSPACE_OUTPUT_PREFIX.length)))
-      : own(path.join(projectDir, rel)),
-  )
-}
-
 export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome> {
   const { node } = args
   // A task that runs may write anywhere (`warmOutputs`).
@@ -203,6 +102,9 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
   // (hits included), so the timeline shows when each task actually ran.
   const taskStartNs = process.hrtime.bigint() - args.run.runStartHrTimeNs
   const { hash, pre, got, miss } = await keyFor(args, policy)
+  // Another key than the leader's: not run, or its result lay under the wrong one.
+  const { expects } = args.led ?? {}
+  if (expects !== undefined && expects !== hash) throw new OtherKey(hash, await keyFacts(args))
 
   // The local no-op half of `exec.remote: 'only'`: no remote executor took
   // the task, so it succeeds without running. The hash was still computed:
@@ -326,11 +228,11 @@ async function runMiss(
   // A stop that landed during the awaits above (the key, the probe, the
   // input description): the first attempt would wipe the last build and
   // hand the executor a request after the run had stopped.
-  if (isAborted(args.run.stopSignal)) {
+  if (isAborted(stopOf(args))) {
     return {
       node,
       status: 'aborted',
-      exitCode: signalExitCode(forwardedSignal(args.run.stopSignal?.reason)),
+      exitCode: signalExitCode(forwardedSignal(stopOf(args)?.reason)),
       durationMs: 0,
       hash,
       timing: {
@@ -338,6 +240,12 @@ async function runMiss(
         endNs: process.hrtime.bigint() - args.run.runStartHrTimeNs,
       },
     }
+  }
+  if (args.executor.capabilities?.settles === true) {
+    const ran = await runAttempts(m, wallclockStartNs, back?.soFar)
+    if ('outcome' in ran) return ran.outcome
+    const endNs = process.hrtime.bigint() - args.run.runStartHrTimeNs
+    return takeSettled(m, ran, { startNs: wallclockStartNs, endNs })
   }
   const keyedTasks = args.run.keyedTasks
   // An uncached task describes no inputs, yet a dependant's key may fold
@@ -397,7 +305,6 @@ async function runMiss(
     inputs.described === undefined
       ? fsClockNow(runClockDir(args.run.cacheDir, args.run.workspaceRoot))
       : undefined
-  forgetLaid(args.run.cache, args.node.id)
   // One over a task whose key names other bytes saves nothing, nor does any task above it.
   const writes = args.run.cachePolicy ?? FULL_CACHE_POLICY
   if (
@@ -450,23 +357,8 @@ async function runMiss(
     throw err
   }
   const passed = 'exitCode' in ran && ran.exitCode === 0
-  const outs = 'outcome' in ran ? undefined : ran.result.outputs
-  // Files still on their way are judged once here: before, the last build's
-  // were taken for this one's, and its own then for an edit.
-  const landed =
-    outs?.kind === 'trailing'
-      ? outs.landed
-          .finally(() => {
-            if (farAway) m.guard.writing(false)
-            return m.guard.noteOwn(passed)
-          })
-          .then(() => (policy.save ? undefined : backdateUnsaved(m)))
-      : undefined
-  if (landed === undefined && farAway) m.guard.writing(false)
-
-  // A throw before anything waits for it is said by its waiter, not by the process.
-  landed?.catch(() => {})
-  if (landed === undefined) await m.guard.noteOwn(passed)
+  if (farAway) m.guard.writing(false)
+  await m.guard.noteOwn(passed)
   // Killed mid-command (`--fail-fast`, Ctrl-C), it kept what it wrote, maybe from bytes an edit
   // has since replaced (task-save.ts). Once noted: `noteOwn` takes a new date for a write.
   if ('outcome' in ran && ran.outcome.status === 'aborted') await backdateUnsaved(m)
@@ -504,28 +396,17 @@ async function runMiss(
     if (failsOnMove && !policy.save && ran.exitCode === 0)
       keyedTasks.saved(args, undefined, m.startedMs, m.endedMs)
   }
-  if (ran.exitCode === 0 && (ran.result.changed?.length ?? 0) > 0)
-    keyedTasks?.changedElsewhere(node, ran.result.changed!, args.run.gitFilesCache?.readerLinks)
-
-  if (landed !== undefined) args.run.trailing?.add(node.id, landed)
   const wallclockEndNs = process.hrtime.bigint() - args.run.runStartHrTimeNs
   const check: KeyCheck = {
     unkeyed: back !== undefined && args.belowRemoteOnly === true,
   }
   if (unsavedFrom !== undefined && ran.exitCode === 0)
-    await uncachedInputHeld(m, ran.result, unsavedFacts?.described, unsavedFrom, check)
+    await uncachedInputHeld(m, unsavedFacts?.described, unsavedFrom, check)
   const saveBy = async (c: KeyCheck): Promise<{ saved: boolean; unsavedBytes?: number }> =>
     applySave(m, ran, await saveVerdict(m, ran, c), c)
   let save: { saved: boolean; unsavedBytes?: number }
   const saves = args.run.deferredSaves
-  if (
-    landed === undefined &&
-    saves !== undefined &&
-    policy.save &&
-    ran.exitCode === 0 &&
-    // The sandbox's fix reads what the save leaves: built with the outcome.
-    !(m.sandbox.listedThere === true && m.sandbox.violations.length > 0)
-  ) {
+  if (saves !== undefined && policy.save && ran.exitCode === 0) {
     // A moved input fails the task: decided before it is done.
     const verdict = failsOnMove ? await saveVerdict(m, ran, check) : undefined
     if (verdict !== undefined && verdict.kind !== 'save')
@@ -550,46 +431,25 @@ async function runMiss(
       saves.set(node.id, settled)
       save = { saved: false }
     }
-  } else if (landed === undefined || !policy.save || ran.exitCode !== 0) save = await saveBy(check)
-  else if (saves === undefined || (await saveVerdict(sayOnce(m), ran, check)).kind !== 'save') {
-    // Nothing to save, or no one to settle it later: once its files are here,
-    // every check made again on them.
-    await landed.catch(() => {})
-    keyedTasks?.landed(node.id)
-    save = await applySave(m, ran, await saveVerdict(sayOnce(m), ran, check), check)
-  } else {
-    // Its files are still on their way: it is done, its dependants on other
-    // machines start (`trailingSaves`), and it is saved from this disk once
-    // the files are here, every check a save makes made again then. Files
-    // that never come fail the run (`TrailingOutputs.lost`); nothing is saved.
-    const settled: Promise<SaveFacts> = landed.then(
-      async () => {
-        keyedTasks?.landed(node.id)
-        // A write since the command ended is in no bytes it read: no failure.
-        const late = {
-          ...sayOnce(m),
-          policy: Object.create(policy, {
-            stability: { value: { ...policy.stability, severity: 'warn' } },
-          }) as TaskPolicy,
-        }
-        const check: KeyCheck = { unkeyed: false }
-        const now = await applySave(m, ran, await saveVerdict(late, ran, check), check)
-        // A save on the run's lane parked its own settling here.
-        const lane = saves.get(node.id)
-        if (lane !== undefined && lane !== settled) return lane
-        return now.saved ? { saved: true as const } : {}
-      },
-      () => ({}),
-    )
-    saves.set(node.id, settled)
-    args.run.trailingSaves?.add(node.id)
-    save = { saved: false }
-  }
-  if (m.sandbox.listedThere === true && m.sandbox.violations.length > 0)
-    m.sandbox.upstreamOutputs = await upstreamOutputsHere(m)
+  } else save = await saveBy(check)
   if (m.sandbox.violations.length > 0)
     m.sandbox.owners = (await args.run.outputOwners?.(node)) ?? []
-  return missOutcome(m, ran, check, save, { startNs: wallclockStartNs, endNs: wallclockEndNs })
+  const out = missOutcome(m, ran, check, save, { startNs: wallclockStartNs, endNs: wallclockEndNs })
+  // Read by a saved task's key alone: nothing else pays for the look.
+  if (
+    out.status === 'success' &&
+    keyedByOutputs(node) &&
+    keyedTasks?.isUnderSave(node.id) === true
+  ) {
+    // Its files are not here to read: no key above it says what it made.
+    if (out.cache?.deferred === true) out.cache.keylessBy ??= node.id
+    else {
+      const rows: TaskInputComponent[] = []
+      out.made = await madeKey(args, hash, rows)
+      if (args.run.keyRowsKept?.(out.made) === false) args.run.keepKeyRows?.(out.made, rows)
+    }
+  }
+  return out
 }
 
 /** A key taken before the task's dispatch, and when (`KeyedTasks.keyedAt`). */
@@ -710,6 +570,30 @@ async function earlyKey(args: ExecuteArgs, policy: TaskPolicy): Promise<string |
   return hit === null ? undefined : early
 }
 
+/** Thrown for a task whose key here is not the one the machine that leads the run holds. */
+export class OtherKey extends Error {
+  constructor(
+    readonly key: string,
+    readonly facts: readonly KeyFact[],
+  ) {
+    super('its key here is another')
+  }
+}
+
+async function keyFacts(args: ExecuteArgs): Promise<readonly KeyFact[]> {
+  const captured: TaskInputComponent[] = []
+  const { inputs } = await describeTaskInputs({
+    ...hashArgsOf(args),
+    probesAfterWrites: args.run.probesAfterWrites,
+    captureInto: captured,
+  })
+  const says = probeAnswers(inputs)
+  return captured.map((c) => {
+    const said = says(c)
+    return said === undefined ? c : { ...c, says: said }
+  })
+}
+
 async function derivedKey(
   args: ExecuteArgs,
   policy: TaskPolicy,
@@ -787,27 +671,3 @@ async function fetchDeferredUpstream(
     }
   }
 }
-
-/**
- * `m` whose warnings say each line once for the task: a trailing task's save
- * verdict is taken before its files land and again after, and each check
- * that failed said why twice ("changed after its key was taken").
- */
-function sayOnce(m: MissRun): MissRun {
-  const said = (saidOnce.get(m) ?? saidOnce.set(m, new Set()).get(m))!
-  const log = m.args.log
-  const warn = (line: string): void => {
-    if (said.has(line)) return
-    said.add(line)
-    warnOf(log)(line)
-  }
-  const once = new Proxy(log, {
-    get: (t, k) => {
-      if (k === 'warn') return warn
-      const v: unknown = Reflect.get(t, k)
-      return typeof v === 'function' ? v.bind(t) : v
-    },
-  }) as Logger
-  return { ...m, args: { ...m.args, log: once } }
-}
-const saidOnce = new WeakMap<MissRun, Set<string>>()

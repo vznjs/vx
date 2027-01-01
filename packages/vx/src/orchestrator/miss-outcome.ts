@@ -3,16 +3,10 @@
 
 import { KEYLESS_ADVICE } from '../history/index.js'
 import path from 'node:path'
-import type {
-  OutcomeAttempts,
-  OutcomeCache,
-  OutcomePlacement,
-  OutcomeSandbox,
-  OutcomeUsage,
-  TaskOutcome,
-} from '../graph/index.js'
+import type { OutcomeCache, OutcomeSandbox, OutcomeUsage, TaskOutcome } from '../graph/index.js'
 import { warnOf } from '../report/index.js'
 import { type Attempts, queuedTiming } from './attempt.js'
+import { attemptsOf, placementOf } from './settled-elsewhere.js'
 import type { KeyCheck } from './input-recheck.js'
 import type { MissRun } from './miss-run.js'
 import { failedOutputLog } from './output-log.js'
@@ -118,15 +112,8 @@ export function missOutcome(
             : {}),
         }
   outcome.timing = queuedTiming(wallclock, ran.firstQueuedMs, ran.queuedMs)
-  if (ran.attempts > 1 || ran.failedAttempts.length > 0) {
-    const attempts: OutcomeAttempts = {}
-    if (ran.attempts > 1) attempts.count = ran.attempts
-    if (ran.failedAttempts.length > 0) {
-      attempts.failed = ran.failedAttempts
-      attempts.outputs = ran.attemptOutputs
-    }
-    outcome.attempts = attempts
-  }
+  const attempts = attemptsOf(ran)
+  if (attempts !== undefined) outcome.attempts = attempts
   const cache: OutcomeCache = {}
   if (m.inputs.described !== undefined)
     cache.inputFiles = m.inputs.captured.reduce((n, c) => (c.kind === 'file' ? n + 1 : n), 0)
@@ -162,15 +149,8 @@ export function missOutcome(
     }
     outcome.usage = usage
   }
-  if (result.where !== undefined) {
-    const placement: OutcomePlacement = { where: result.where }
-    if (result.machine !== undefined) {
-      placement.cores = result.machine.cores
-      placement.memoryBytes = result.machine.memoryBytes
-      if (result.machine.cpuShare !== undefined) placement.cpuShare = result.machine.cpuShare
-    }
-    outcome.placement = placement
-  }
+  const placement = placementOf(result)
+  if (placement !== undefined) outcome.placement = placement
   if (finalViolations.length > 0) {
     const sandbox: OutcomeSandbox = {
       // vx's own notes ride with the lines and are no denial.

@@ -117,7 +117,7 @@ it('refuses an uncached task whose inputs hold a file git does not track', async
   })
   await writeFile(path.join(root, 'app/src/new'), 'new')
   await expect(dte('app#build')).rejects.toThrow(
-    'app#gen keys app/src/new, which git does not track',
+    'git does not track app/src/new, so no worker has it',
   )
 }, 60_000)
 
@@ -217,7 +217,7 @@ it('runs a task keyed on a file named through a committed linked folder', async 
   expect(await read('app/dist/o')).toBe('v\n')
 }, 60_000)
 
-it('saves no test whose copy of an ignored file differs, behind more declarations than an order names', async () => {
+it('saves a test under the key of its worker’s copy of an ignored file, behind more declarations than an order names', async () => {
   const tests = ['t1', 't2']
   const many = Array.from({ length: 60 }, (_, i) => i)
   await workspace({
@@ -239,13 +239,11 @@ it('saves no test whose copy of an ignored file differs, behind more declaration
         )
         .join(',\n')} } }`,
   })
-  const said = await dte(...tests.map((t) => `app#${t}`))
-  const key = await read('app/gen/v')
-  for (const t of tests)
-    expect(said.includes(`app#${t}: \`app/gen/v\` changed after its key was taken`)).toBe(
-      (await read(`app/dist/${t}`)) !== key,
-    )
+  await dte(...tests.map((t) => `app#${t}`))
+  // Each is saved under the key its own worker's copy gives.
   expect(await read('app/dist/t1')).not.toBe(await read('app/dist/t2'))
+  await sh([CORE_BIN, 'run', ...tests.map((t) => `app#${t}`)])
+  for (const t of tests) expect(await read(`app/dist/${t}`)).toBe(await read('app/gen/v'))
 }, 60_000)
 
 it('shows what a task had printed when its run was stopped', async () => {

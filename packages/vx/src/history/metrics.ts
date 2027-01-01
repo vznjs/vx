@@ -1259,6 +1259,15 @@ export function rootCauses(
     } else {
       d = cacheKeyDiff(db, runId, task).entries
     }
+    // What an uncached task made is keyed over its own key: both are its news.
+    const inner = d.find((x) => x.kind === 'upstream' && x.name === task)
+    if (inner !== undefined) {
+      const under =
+        inner.before === null || inner.after === null
+          ? undefined
+          : keptDiff(db, inner.before, inner.after)
+      d = [...d.filter((x) => x !== inner), ...(under ?? [])]
+    }
     const own = d.filter((x) => x.kind !== 'upstream')
     if (own.length > 0) roots.push(new Cause(reach, task, own))
     stack.push({ from: reach, moved: d, i: 0 })

@@ -5,6 +5,7 @@
 import type { CacheFlags, CachePolicy, RemoteCacheLayer } from '../cache/index.js'
 import type { TaskOutcome } from '../graph/index.js'
 import type { AffectedReason } from './affected-tasks.js'
+import type { RunHost } from './hosted-run.js'
 import type { EventBus, Logger, RunEvent } from '../report/index.js'
 import type { TelemetrySink } from './telemetry.js'
 import type { CommandWindows } from './command-windows.js'
@@ -193,6 +194,8 @@ export interface RunOptions {
  * learned, and `vx watch`'s plumbing. Not on the façade's RunOptions.
  */
 export interface RunHandoff {
+  /** Another machine leads this run: it asks for each task, and this machine runs it (hosted-run.ts). */
+  host?: RunHost
   /** What `ctx.secret` prompts were answered, for every cycle of one watch (`SecretBroker`). */
   secretAnswers?: Map<string, Promise<string>>
   /**

@@ -1,12 +1,16 @@
 // The request one attempt hands its executor.
 
+import type { TaskInputComponent } from '../cache/index.js'
 import type {
   ExecuteRequest,
   GlobPattern,
+  KeyDiffers,
+  KeyFact,
   OutputOwnerOf,
   UncoveredRead,
   UnkeyedClaim,
 } from '../exec/index.js'
+import { diffKeyComponents } from '../history/index.js'
 import os from 'node:os'
 import path from 'node:path'
 import {
@@ -20,10 +24,9 @@ import {
 import { grantPrefix, normalizeBunGlob, relPosix } from '../util/index.js'
 import type { MissRun } from './miss-run.js'
 import { serverSpec } from './task-process.js'
-import { describeTaskInputs } from './task-hash.js'
+import { describeTaskInputs, probeAnswers } from './task-hash.js'
 import { hashArgsOf } from './execute-args.js'
 import { movedUpstreamOutput, upstreamMade } from './input-recheck.js'
-import { namedBeside } from './hit-restore.js'
 
 export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteRequest> {
   const { args, policy, stream, secrets } = m
@@ -52,17 +55,12 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
   // An input or a dependency's output written since a key was taken: what the
   // command builds is not what the key names, so an executor's own record
   // keeps nothing of it either.
+  const settles = args.executor.capabilities?.settles === true
   const unsaved =
     policy.unsaved ||
-    (!local && policy.cacheable && movedUpstreamOutput(args) !== undefined) ||
-    // An uncached task it depends on ran elsewhere over a file its key lacks.
-    (!local &&
-      policy.cacheable &&
-      args.run.keyedTasks?.declaredUnder(node, [], args.run.workspaceRoot) !== undefined) ||
-    (m.inputs.described !== undefined && m.inputs.described.hash !== m.hash) ||
-    (m.inputs.inputs?.folded !== undefined &&
-      (await args.run.closure?.moved(args, m.inputs.inputs.folded, false)) !== undefined)
-  const beside = namedBeside(args)
+    (settles && args.taintedUpstream === true) ||
+    // Where it runs, its inputs are read and held to its key.
+    (!settles && (await movedHere(m, local)))
   const base: ExecuteRequest = {
     taskId: node.id,
     ...(m.attempt > 1 ? { attempt: m.attempt } : {}),
@@ -94,27 +92,22 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
       : {}),
     ...(policy.timeout !== undefined ? { timeoutMs: policy.timeout } : {}),
     ...(m.inputs.inputs !== undefined ? { inputs: m.inputs.inputs } : {}),
-    ...(!local && m.inputs.inputs === undefined && node.config.inputs !== undefined
-      ? { describeInputs: async () => (await describeTaskInputs(hashArgsOf(args))).inputs }
-      : {}),
-    ...(policy.cacheable ? { cacheKey: m.hash } : {}),
+    ...(policy.cacheable || settles ? { cacheKey: m.hash } : {}),
     ...(unsaved ? { unsaved: true } : {}),
-    ...(local ? {} : { onKeptEdit: (file: string) => m.guard.keptEdit(file) }),
-    ...(policy.keepOutputs ? { keepOutputs: true } : {}),
-    ...(local
-      ? {}
-      : {
-          upstreamHolds: (abs) => beside(abs),
-        }),
-    ...(policy.stability.strategy === 'immutable' ? {} : { rewrites: policy.stability.strategy }),
     ...(policy.remoteOnly ? { remoteOnly: true } : {}),
     ...(node.platform !== undefined ? { platform: node.platform } : {}),
     ...(node.worker !== undefined ? { worker: node.worker } : {}),
     ...(policy.deferred ? { download: 'deferred' as const } : {}),
-    ...(args.download === 'trailing' && !local ? { download: 'trailing' as const } : {}),
     // `--force`/`--no-cache` reach a remote executor's private record
     // through this flag: the policy gates only cover vx's OWN cache.
     ...(policy.refresh ? { refresh: true } : {}),
+    ...(settles &&
+    (policy.stability.severity !== 'error' || policy.stability.strategy === 'unchecked')
+      ? { inputsMayMove: true as const }
+      : {}),
+    ...(settles && policy.cacheable && !policy.refresh && !policy.read
+      ? { unread: true as const }
+      : {}),
     outputs: {
       files: own(policy.outputs),
       workspaceFiles: own(policy.wsOutputs),
@@ -127,18 +120,15 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
           servers: args.servers.map((s) => serverSpec(s, args.run.workspaceRoot, args.run.timeout)),
         }),
   }
+  // That machine builds the walls: its paths, its installs, its OS.
+  if (settles)
+    return { ...base, keyDiffers: (there) => keyDiffers(m, there), signal: m.signal.request(local) }
   // The signal last: it arms a plugin's `exec.timeout`, and the sandbox's
   // arming above is vx's work, not the task's. Armed first, a 60 ms timeout
   // expired before the spawn and failed `echo` as timed out, unrun.
   if (!policy.sandboxed) return { ...base, signal: m.signal.request(local) }
-  // An executor that lists them where the task runs is handed the
-  // dependencies, not their files: walked here, a dependant waited for each
-  // upstream's files to come to this machine before it could be sent.
-  const there = !local && args.executor.capabilities?.dependencyOutputs === true
   const readable = args.run.readableDeps?.(node) ?? []
-  const deps = there
-    ? { reads: [], reported: [] }
-    : await dependencyReads(readable, args.run.workspaceRoot)
+  const deps = await dependencyReads(readable, args.run.workspaceRoot)
   const sb = await sandboxRequestFor(
     {
       projectDir: node.projectDir,
@@ -161,7 +151,6 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
   m.sandbox.made = sb.made
   m.sandbox.withheld = sb.withheld
   m.sandbox.upstreamOutputs = [...deps.reads, ...deps.reported]
-  m.sandbox.listedThere = there
   const c = sb.sandbox.config
   m.sandbox.writes = local
     ? [
@@ -196,25 +185,8 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
   const owners = args.run.outputOwners
   let made: ReadonlySet<string> | undefined
   let ownersOf: Promise<{ root: string; owners: readonly OutputOwnerOf[] }> | undefined
-  const sandbox = there
-    ? {
-        ...sb.sandbox,
-        readableDeps: readable.flatMap((d) =>
-          d.config.outputs === undefined
-            ? []
-            : [
-                {
-                  taskId: d.id,
-                  projectDir: d.projectDir,
-                  outputs: {
-                    files: [...d.config.outputs.files],
-                    workspaceFiles: [...(d.config.outputs.workspaceFiles ?? [])],
-                  },
-                },
-              ],
-        ),
-      }
-    : local && owners !== undefined
+  const sandbox =
+    local && owners !== undefined
       ? {
           ...sb.sandbox,
           // Asked before the spawn and again after it: walked once.
@@ -244,23 +216,43 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
   }
 }
 
-/**
- * The dependencies' outputs as this machine lists them, for a task whose
- * executor listed them where it ran (`dependencyOutputs`): read only once
- * that run refused something, to say which refusals were upstream's.
- */
-export async function upstreamOutputsHere(m: MissRun): Promise<string[]> {
-  const { args } = m
-  try {
-    const deps = await dependencyReads(
-      args.run.readableDeps?.(args.node) ?? [],
-      args.run.workspaceRoot,
-    )
-    return [...deps.reads, ...deps.reported]
-  } catch {
-    // quiet: more binds than a command line holds, which the run already said where it ran
-    return []
-  }
+/** Whether an input, or a dependency's output, was written since a key that folds it was taken. */
+async function movedHere(m: MissRun, local: boolean): Promise<boolean> {
+  const { args, policy } = m
+  const { node } = args
+  return (
+    (!local && policy.cacheable && movedUpstreamOutput(args) !== undefined) ||
+    // An uncached task it depends on ran elsewhere over a file its key lacks.
+    (!local &&
+      policy.cacheable &&
+      args.run.keyedTasks?.declaredUnder(node, [], args.run.workspaceRoot) !== undefined) ||
+    (m.inputs.described !== undefined && m.inputs.described.hash !== m.hash) ||
+    (m.inputs.inputs?.folded !== undefined &&
+      (await args.run.closure?.moved(args, m.inputs.inputs.folded, false)) !== undefined)
+  )
+}
+
+/** In what another machine's key facts for this task differ from this machine's. */
+async function keyDiffers(m: MissRun, there: readonly KeyFact[]): Promise<readonly KeyDiffers[]> {
+  const here: TaskInputComponent[] = []
+  const { inputs } = await describeTaskInputs({
+    ...hashArgsOf(m.args),
+    probesAfterWrites: m.args.run.probesAfterWrites,
+    captureInto: here,
+  })
+  const says = probeAnswers(inputs)
+  const said = new Map(there.map((f) => [`${f.kind}\0${f.name}`, f.says]))
+  return diffKeyComponents(here, there).entries.map(({ kind, name, change }) => {
+    const ours = says({ kind, name })
+    const theirs = said.get(`${kind}\0${name}`)
+    return {
+      kind,
+      name,
+      change,
+      ...(ours === undefined ? {} : { here: ours }),
+      ...(theirs === undefined ? {} : { there: theirs }),
+    }
+  })
 }
 
 /** Globs that may hold files. */

@@ -93,16 +93,6 @@ export interface ResolvedSandboxConfig {
   }
 }
 
-/** What a disk shows about outputs that matched nothing: the reasons the refusal names. */
-export interface OutputsMissingFacts {
-  /** No positive output's top folder is there: the command wrote nowhere near them. */
-  readonly wroteNone?: true
-  /** Trailing-slash outputs that name a file, not the folder they declare. */
-  readonly folderAsFile?: readonly string[]
-  /** A `[` that starts a character class where that literal path exists (the hint text). */
-  readonly bracket?: string
-}
-
 export interface SandboxViolation {
   /** Raw log line from SRT. Format differs between macOS / Linux. */
   line: string
@@ -207,12 +197,6 @@ export interface ExecuteSandbox {
    */
   readonly dependencyReported?: readonly string[]
   /**
-   * In place of the two above, for an executor with `dependencyOutputs`:
-   * the dependencies whose outputs it may read (`projectDir` absolute),
-   * listed where the task runs, once they are restored there.
-   */
-  readonly readableDeps?: readonly ReadableOutputs[]
-  /**
    * The other locked tasks' declared outputs (globs from `root`): a write
    * into one is its owner's, never a grant, and on Linux a granted read of
    * one with no `dependsOn` edge is noted (asked before the spawn). Only in
@@ -291,28 +275,12 @@ export interface OutputOwnerOf {
   readonly via?: string
 }
 
-/** A dependency whose declared outputs a sandboxed task may read (`ExecuteSandbox.readableDeps`). */
-export interface ReadableOutputs {
-  readonly taskId: string
-  readonly projectDir: string
-  readonly outputs: {
-    readonly files: readonly string[]
-    readonly workspaceFiles: readonly string[]
-  }
-}
-
 /** One declared input file, as the cache key saw it. */
 export interface InputFile {
-  /** Workspace-relative POSIX path. */
+  /** Workspace-relative POSIX path; `../` for one outside the workspace that a link leads to. */
   readonly path: string
   /** Git blob OID of the WORKTREE bytes — for a symlink, of its target string — the same digest the key folds. */
   readonly digest: string
-  /**
-   * For a symlink, the files whose bytes the key folds through it and the links
-   * on the way (those without a digest), workspace-relative, `../` outside it.
-   * The task's own outputs are left out, and what lies in a dependency's project.
-   */
-  readonly behind?: ReadonlyArray<{ readonly path: string; readonly digest?: string }>
 }
 
 /**
@@ -337,8 +305,8 @@ export interface TaskInputs {
    * output files and empty folders (workspace-relative POSIX), restored before
    * this task runs, for an executor shipping an input root. A non-cacheable
    * dependency's are its outputs on disk; a cacheable one without a local
-   * entry lists none. An executor with `dependencyOutputs` is handed the
-   * direct dependencies, with no outputs.
+   * entry lists none. A `settles` executor is handed the direct
+   * dependencies, with no outputs.
    */
   readonly upstream: ReadonlyArray<{
     readonly taskId: string
@@ -354,8 +322,7 @@ export interface TaskInputs {
    * The input files of every task this key folds, directly or through others:
    * a command here reads a library's sources from this disk, so an executor
    * shipping an input root ships them too. A task's list is one array for the
-   * whole run. Absent when there are none, and for an executor with
-   * `dependencyOutputs`.
+   * whole run. Absent when there are none, and for a `settles` executor.
    */
   readonly folded?: ReadonlyArray<{
     readonly taskId: string
@@ -391,12 +358,6 @@ export interface ExecuteRequest {
   /** Present for cacheable tasks (the miss path); absent for a task without `cache: true`. */
   readonly inputs?: TaskInputs
   /**
-   * The inputs an uncached task declares, described when asked: its
-   * dependants' keys fold them, so an executor with its own checkout can hold
-   * what it runs on to them. Absent for a task with `inputs` above, or none.
-   */
-  readonly describeInputs?: () => Promise<TaskInputs>
-  /**
    * The task's cache key (cacheable tasks): the stable address an executor
    * keeping its own remote record of executions needs.
    */
@@ -410,28 +371,24 @@ export interface ExecuteRequest {
    * write.
    */
   readonly unsaved?: boolean
-  /** `outputs.clean: false`: what an earlier run left under the outputs stays. */
-  readonly keepOutputs?: boolean
-  /** Whether a dependency's result of this run holds a file (absolute), or another task's outputs name it: a landing leaves it. */
-  readonly upstreamHolds?: (abs: string) => boolean
   /**
-   * `inputs.stability.strategy`, absent for the default `'immutable'`: whether
-   * a write to an input that left its bytes withholds the entry
-   * (`ExecuteResult.changed` names the file).
+   * For a `settles` executor: in what another machine's key facts for this
+   * task differ from this machine's.
    */
-  readonly rewrites?: 'mutable' | 'unchecked'
-  /**
-   * For an executor with its own checkout: it left `file` (absolute), an
-   * output someone wrote here while the command ran there, as it is here. Core
-   * then saves nothing from this disk.
-   */
-  readonly onKeptEdit?: (file: string) => void
+  readonly keyDiffers?: (there: readonly KeyFact[]) => Promise<readonly KeyDiffers[]>
   /**
    * Cache reads are off for this run (`--force` / `--no-cache`), or remote
    * reads are (`--cache-policy=remote:`). An executor with its own record of
    * executions must not serve this request from it.
    */
   readonly refresh?: boolean
+  /**
+   * This machine asked no cache under `cacheKey`: a task elsewhere changed a
+   * file it names. A `settles` executor's machine asks with the key it takes.
+   */
+  readonly unread?: true
+  /** An input another task changes meanwhile fails nothing (`inputs.stability`): a `settles` executor's machine runs on what it has. */
+  readonly inputsMayMove?: true
   /**
    * `exec.remote: 'only'`: the task produces a remote input tree. Do not
    * materialise outputs here; a previous execution under the key may answer.
@@ -463,12 +420,9 @@ export interface ExecuteRequest {
   /**
    * Whether outputs must land here now. 'eager' (or absent): materialise.
    * 'deferred': leave them remote and return `outputs: {kind:'deferred'}` with
-   * a closure core calls if a local consumer needs them. 'trailing': the task
-   * is done once it ran, so return `outputs: {kind:'trailing'}` and bring
-   * them here meanwhile; asked only where nothing on this machine reads them
-   * before they land. Core saves a cached one from this disk once they have. A local executor ignores it.
+   * a closure core calls if a local consumer needs them. A local executor ignores it.
    */
-  readonly download?: 'eager' | 'deferred' | 'trailing'
+  readonly download?: 'eager' | 'deferred'
   /** The declared output globs — project-relative `files`, root-relative `workspaceFiles`. */
   readonly outputs: {
     readonly files: readonly string[]
@@ -521,7 +475,46 @@ export interface ExecuteRequest {
   readonly servers?: readonly ServerSpec[]
 }
 
+/** What a vx on another machine said of a task it ran (`HostedRun.run`), as JSON carries it. */
+export interface SettledElsewhere {
+  /** Its outcome there: core writes it there and reads it here. */
+  readonly facts: Readonly<Record<string, unknown>>
+  /** The cache entry its files and output lie under; absent when it left none. */
+  readonly entry?: string
+  /** The one build of `entry` it saved, where a cache may hold several (`TaskArtifacts.copyOf`). */
+  readonly copy?: string
+  /** Committed files under its outputs its command removed, from the workspace root: an entry holds no word of one. */
+  readonly gone?: readonly string[]
+  /**
+   * Files an uncached task left otherwise than git has them, and declares as no output, from the
+   * workspace root: they stay there, so no key this machine takes names them.
+   */
+  readonly changed?: readonly string[]
+  /** vx's own lines about it, said there. */
+  readonly said?: readonly string[]
+}
+
+/** One fact a task's key folds: a file, a variable, a probe's answer. */
+export interface KeyFact {
+  readonly kind: string
+  readonly name: string
+  readonly hash: string
+  /** What a probe (`inputs.runtime`) printed. */
+  readonly says?: string
+}
+
+/** One key fact another machine has otherwise than this one. */
+export interface KeyDiffers extends Pick<KeyFact, 'kind' | 'name'> {
+  /** `added` is there alone, `removed` here alone. */
+  readonly change: 'added' | 'removed' | 'changed'
+  /** What a probe printed on this machine, and on that one. */
+  readonly here?: string
+  readonly there?: string
+}
+
 export interface ExecuteResult extends RunResult {
+  /** A `settles` executor's: what the vx that ran it said. Its output was handed to the request's callbacks. */
+  readonly settled?: SettledElsewhere
   /** Sandbox violations (empty when unsandboxed). */
   readonly violations: readonly SandboxViolation[]
   /**
@@ -535,33 +528,9 @@ export interface ExecuteResult extends RunResult {
    * `deferred`: not on disk; core calls `materialize()` lazily, at most once,
    * then saves an ordinary entry, so nothing stays deferred. An executor may
    * answer `deferred` to an `eager` request when it cannot bring them: core
-   * then saves nothing from this disk. `trailing`, only to a `trailing`
-   * request: on their way here; `landed` settles once they are on this disk,
-   * the run waits for it before it ends, and a rejection fails the run.
+   * then saves nothing from this disk.
    */
-  readonly outputs?:
-    | { kind: 'disk' }
-    | { kind: 'deferred'; materialize: () => Promise<void> }
-    | { kind: 'trailing'; landed: Promise<void> }
-  /**
-   * Tracked files the command changed where it ran, and untracked ones it
-   * found there (workspace-relative POSIX), since this disk shows none of it.
-   * One the key read or the inputs declare withholds the save, as a local
-   * change does.
-   */
-  readonly changed?: readonly string[]
-  /**
-   * Those of `changed` that were so before the command started, as a task
-   * before it there left them. Its result is not saved, yet no input moved
-   * while it ran: `inputs.stability` fails nothing for them.
-   */
-  readonly changedBefore?: readonly string[]
-  /**
-   * A file its key folds, from this disk, that the machine which ran it did not
-   * have (workspace-relative POSIX): an older run's, in a folder its task
-   * keeps. Core does not save the result.
-   */
-  readonly lacked?: string
+  readonly outputs?: { kind: 'disk' } | { kind: 'deferred'; materialize: () => Promise<void> }
   /**
    * A `remote` executor's: the declared output globs that matched nothing
    * where the command ran and exited 0 (`missingOutputs`). Core fails the
@@ -569,11 +538,6 @@ export interface ExecuteResult extends RunResult {
    * itself. The executor saves no entry under the task's key for it.
    */
   readonly outputsMissing?: readonly string[]
-  /**
-   * Why `outputsMissing` matched nothing, as the disk where the command ran
-   * shows it (`outputsMissingFacts`): this machine's disk lacks the files.
-   */
-  readonly outputsMissingFacts?: OutputsMissingFacts
   /**
    * Nothing ran: an earlier run's result, from the executor's own store. Core
    * counts the task as a remote hit, so these milliseconds never become its
@@ -685,13 +649,6 @@ export interface ExecutorCapabilities {
    */
   readonly runtime?: boolean
   /**
-   * A `remote` executor that lists the dependencies' outputs a sandboxed
-   * task may read where it runs it, from `ExecuteSandbox.readableDeps`.
-   * Core then walks none of them here, so the request needs no
-   * dependency's files on this machine.
-   */
-  readonly dependencyOutputs?: boolean
-  /**
    * A `remote` executor that runs every task of the run; only hits restore
    * here. Nothing is pinned for it: it gets `exec.remote: false` and
    * `exec.interactive` tasks too and starts every needed server. A task it
@@ -711,6 +668,13 @@ export interface ExecutorCapabilities {
    * off this machine.
    */
   readonly platforms?: readonly string[]
+  /**
+   * A `remote` executor whose machines run vx: each runs the task through
+   * core's own path (`hostRun`) and answers with what that vx said of it
+   * (`ExecuteResult.settled`). Core then reads, judges and saves nothing of
+   * the run here, and brings its files as a hit's.
+   */
+  readonly settles?: boolean
   /**
    * How many tasks it runs at once: its tasks occupy a pool of this size, not
    * the local slots, so a remote pool is not throttled by local CPUs. A
@@ -933,7 +897,6 @@ export function assertExecuteResult(
   executor: string,
   taskId: string,
   res: unknown,
-  download?: ExecuteRequest['download'],
 ): asserts res is ExecuteResult {
   const fail = (what: string): never => {
     throw new UserError(
@@ -1011,13 +974,8 @@ export function assertExecuteResult(
     else if (outputs.kind === 'deferred') {
       if (typeof outputs.materialize !== 'function')
         fail('outputs.kind is deferred without a materialize()')
-    } else if (outputs.kind === 'trailing') {
-      // Unasked, something on this machine may read the files before they land.
-      if (download !== 'trailing') fail('outputs.kind is trailing, which the request did not ask')
-      if (!(outputs.landed instanceof Promise))
-        fail('outputs.kind is trailing without a landed promise')
     } else if (outputs.kind !== 'disk')
-      fail(`outputs.kind is ${String(outputs.kind)} (expected disk, deferred or trailing)`)
+      fail(`outputs.kind is ${String(outputs.kind)} (expected disk or deferred)`)
   }
   const dead = r['deadServers']
   if (
@@ -1042,20 +1000,28 @@ export function assertExecuteResult(
       ))
   )
     fail('deadServers is not an array of { taskId, exitCode, began }')
-  const changed = r['changed']
-  if (
-    changed !== undefined &&
-    (!Array.isArray(changed) || changed.some((f) => typeof f !== 'string' || path.isAbsolute(f)))
-  )
-    fail('changed is not an array of paths relative to the workspace root')
+  const settled = r['settled'] as Record<string, unknown> | null | undefined
+  if (settled !== undefined) {
+    const facts = settled?.['facts'] as Record<string, unknown> | null | undefined
+    if (typeof facts?.['status'] !== 'string') fail('settled has no facts.status')
+    for (const key of ['entry', 'copy'])
+      if (!['undefined', 'string'].includes(typeof settled![key]))
+        fail(`settled.${key} is ${shown(settled![key])} (expected a string)`)
+    // Joined onto the root: a full path, or one that leaves it, names another file.
+    const inRoot = (f: unknown): boolean =>
+      typeof f === 'string' && !path.isAbsolute(f) && path.normalize(f).split(path.sep)[0] !== '..'
+    for (const key of ['gone', 'changed']) {
+      const list = settled![key]
+      if (list !== undefined && !(Array.isArray(list) && list.every(inRoot)))
+        fail(`settled.${key} is not an array of paths relative to the workspace root`)
+    }
+  }
   const foreign = r['foreignOutputs']
   if (
     foreign !== undefined &&
     (!Array.isArray(foreign) || foreign.some((f) => typeof f !== 'string' || !path.isAbsolute(f)))
   )
     fail('foreignOutputs is not an array of absolute paths')
-  if (r['lacked'] !== undefined && typeof r['lacked'] !== 'string')
-    fail(`lacked is ${shown(r['lacked'])} (expected a string)`)
   const replayed = r['replayed']
   if (replayed !== undefined && (typeof replayed !== 'object' || replayed === null))
     fail(`replayed is ${shown(replayed)} (expected an object)`)

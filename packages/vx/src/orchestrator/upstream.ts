@@ -42,22 +42,38 @@ export function keylessServer(node: TaskNode, depended: ReadonlySet<string>): bo
   return node.config.exec?.persistent !== undefined && !depended.has(node.id)
 }
 
-/** A dependency as a key reads it: only `node` and `hash` matter. */
+/** A dependency as a key reads it: only `node` and `foldedKey` matter. */
 export function keyedOutcome(node: TaskNode, hash: string | undefined): TaskOutcome {
   const o: TaskOutcome = { node, status: 'success', exitCode: 0, durationMs: 0 }
   if (hash !== undefined) o.hash = hash
   return o
 }
 
+/** What a dependant's key folds for `o`: what an uncached task made (`TaskOutcome.made`), else its key. */
+export const foldedKey = (o: TaskOutcome): string | undefined => o.made ?? o.hash
+
+/**
+ * Whether what `node` folds into its dependants' keys is known only once it
+ * ran: nothing else says what an uncached task's outputs hold.
+ */
+export function keyedByOutputs({ config }: TaskNode): boolean {
+  const { files = [], workspaceFiles = [] } = config.outputs ?? {}
+  return (
+    config.cache !== true &&
+    config.exec !== undefined &&
+    config.exec.persistent === undefined &&
+    files.length + workspaceFiles.length > 0
+  )
+}
+
 /**
  * Pick which upstream task hashes participate in the current task's
- * cache key, filtered by `inputs.tasks`. The folded value is the
- * upstream's own cache key (its input-based task hash) — pure-input
- * transitive hashing, like Turbo/Nx. An upstream change propagates
- * through its key into every dependent's key. There is deliberately NO
- * output-content folding: an upstream that re-runs but emits identical
- * output still re-runs its dependents (early cutoff was removed —
- * rare in practice, not worth the cascade complexity).
+ * cache key, filtered by `inputs.tasks`. The folded value is a cached
+ * upstream's own cache key (its input-based task hash): pure-input
+ * transitive hashing. An upstream change propagates through its key into
+ * every dependent's key, and one that re-runs but emits identical output
+ * still re-runs its dependents. An uncached upstream's key vouches for no
+ * output, so where it declares some, what it made is folded (`foldedKey`).
  *
  * The selection itself is `selectFoldedDeps`, which the sandbox's keyed
  * set (keyed-projects.ts) walks over the graph before any hash exists:
@@ -78,7 +94,10 @@ export function filterUpstreamHashes(
   standIns?: StandIns,
 ): Array<[upstreamTaskId: string, hash: string]> {
   const candidates: FoldCandidate[] = []
-  for (const u of upstream) if (u.hash) candidates.push({ node: u.node, unit: u.hash })
+  for (const u of upstream) {
+    const unit = foldedKey(u)
+    if (unit) candidates.push({ node: u.node, unit })
+  }
   return selectFoldedDeps(candidates, filter, selfProjectName, selfTaskId, standIns).map((c) => [
     idOfTask(c.node),
     c.unit,

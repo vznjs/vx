@@ -803,7 +803,7 @@ describe('vx lock prints a config refusal with its frame', () => {
   }
 
   // Each requested task was built alone to name the rest: a 1,500-task chain,
-  // each task reading the one before it, rebuilt and rechecked its whole
+  // each task reading the one before it with no `dependsOn`, rebuilt and rechecked its whole
   // closure per task and asked git once per task, 295 s. One build names all.
   it('names every input overlap of a chain from one graph build', async () => {
     const root = await realpath(await makeWorkspace({ prefix: 'vx-frame-chain-' }))
@@ -819,7 +819,7 @@ describe('vx lock prints a config refusal with its frame', () => {
       const tasks = Array.from(
         { length: 40 },
         (_, i) =>
-          `t${i}: { ${i > 0 ? `dependsOn: ['t${i - 1}'], ` : ''}exec: { command: 'x' }, ` +
+          `t${i}: { exec: { command: 'x' }, ` +
           `inputs: { files: [${i > 0 ? `'out/t${i - 1}/**'` : "'src/**'"}] }, outputs: { files: ['out/t${i}/**'] } }`,
       )
       await mkdir(path.join(root, 'a'), { recursive: true })

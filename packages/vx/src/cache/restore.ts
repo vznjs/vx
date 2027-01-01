@@ -71,7 +71,6 @@ import {
   wideDirMode,
   onSourceDisk,
 } from '../memo/index.js'
-import { linkTarget } from './inputs.js'
 import { tarEntries } from './tar-stream.js'
 import { decodedTar, decodedTarBytes } from './zstd.js'
 import {
@@ -1022,10 +1021,11 @@ export async function discardEntry(ix: StoreIndex, hash: string): Promise<void> 
 }
 
 /**
- * Take away a file or link that stands where the entry has a folder. The clean
- * keeps a committed one: the file failed every hit, and the link took the
- * entry's files to its target, over the sources there. Each is moved aside,
- * into `aside`, until the restore ends (`settleAside`).
+ * Take away a file or link that stands where the entry has a folder, where the
+ * outputs name it: the clean keeps a committed one. Each is moved aside,
+ * into `aside`, until the restore ends (`settleAside`). One they do not name
+ * (`dist/assets` under `dist/**\/*.css`) stays, and the restore refuses to
+ * write through it.
  */
 function clearFolderPlaces(
   rows: readonly OutputFileRow[],
@@ -1075,42 +1075,11 @@ function clearFolderPlaces(
     const st = lstatOrAbsent(at)
     if (st === undefined) return false
     if (st.isDirectory()) return true
-    if (!accept(ws ? WORKSPACE_OUTPUT_PREFIX + rel : `outputs/${rel}`))
-      if (!st.isSymbolicLink() || (!intoOutputs(rel, ws) && !intoSources(rel, ws))) return true
-    // A link that is the declared output folder itself is the user's: followed.
-    // Not one into the task's other outputs (`current -> rel/2`): its build made it.
-    const declared = ws ? outputs.workspaceFiles : outputs.files
-    if (
-      st.isSymbolicLink() &&
-      declared?.some((g) => g === rel || g === `${rel}/`) &&
-      !intoOutputs(rel, ws)
-    )
-      return true
+    if (!accept(ws ? WORKSPACE_OUTPUT_PREFIX + rel : `outputs/${rel}`)) return true
     const to = siblingTemp(at)
     renameSync(at, to)
     aside.set(at, to)
     return false
-  }
-
-  /**
-   * Whether the link leads into what the task reads: `dist/**\/*.css` names
-   * no folder, and its files went through `dist/assets -> ../src/assets` onto
-   * the sources.
-   */
-  function intoSources(rel: string, ws: boolean): boolean {
-    if (outputs.readsBelow === undefined) return false
-    const target = linkTarget(path.join(ws ? workspaceRoot! : projectDir, rel))
-    return target !== undefined && outputs.readsBelow(target)
-  }
-
-  /** Whether a file of this entry below the link would land on another output of the task. */
-  function intoOutputs(rel: string, ws: boolean): boolean {
-    const base = ws ? workspaceRoot! : projectDir
-    const target = linkTarget(path.join(base, rel))
-    if (target === undefined) return false
-    const under = `${ws ? WORKSPACE_OUTPUT_PREFIX : ''}${rel}/`
-    const to = `${ws ? WORKSPACE_OUTPUT_PREFIX : 'outputs/'}${relPosix(base, target)}/`
-    return rows.some((r) => r.path.startsWith(under) && accept(to + r.path.slice(under.length)))
   }
 }
 

@@ -4,7 +4,7 @@ import { expect, it } from 'bun:test'
 import { lstat, mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { CORE_BIN, DTE, LOCAL } from './local-e2e-fixture.js'
-import { namesPastLinks } from '../src/outputs.js'
+import { namesPastLinks } from '../src/declared.js'
 import { CACHED, commit, dte, root, sh, task, withStore, workspace } from './worker-fixture.js'
 import { warned } from './warned.js'
 
@@ -32,11 +32,11 @@ for (const [as, reads] of [
   ['that link', 'lib/dist/**'],
   ['its real folder', 'lib/gen/**'],
 ] as const)
-  it(`saves a build of an output declared through a link, read by ${as}`, async () => {
+  it(`saves a build of an uncached output that a link leads to, read by ${as}`, async () => {
     await workspace({
       '.gitignore': 'app/dist\ngen\n.vx/cache\n',
       'lib/schema': 'one\n',
-      'lib/vx.config.mjs': `export default { name: 'lib', tasks: { gen: ${task('mkdir -p gen && cat schema > gen/v', "outputs: { files: ['dist/**'] }")} } }`,
+      'lib/vx.config.mjs': `export default { name: 'lib', tasks: { gen: ${task('mkdir -p gen && cat schema > gen/v', "outputs: { files: ['gen/**'] }")} } }`,
       'app/src/a': 'a',
       'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
         'mkdir -p dist && cat ../lib/dist/v > dist/o',
@@ -219,7 +219,7 @@ it('refuses an output that is a link into another task’s, as one machine does'
     'lib/vx.config.mjs': `export default { name: 'lib', tasks: { gen: ${gen}, link: ${link} } }`,
   })
   await expect(dte('lib#link')).rejects.toThrow(
-    'so the output "current" lands at "gen", inside lib#gen\'s "gen/**"',
+    "vx never clears, saves or restores a task's outputs through a link",
   )
 }, 60_000)
 
@@ -260,29 +260,32 @@ export default { plugins: [dte({ workers: { linux: { machines: { small: { max: 1
 }, 60_000)
 
 // Told by the link's own name, which the glob does not match, the first text was every later run's hit.
-it('saves no build that linked a shared folder into its sources', async () => {
-  await workspace({
-    'shared/deep/x.txt': 'one\n',
-    'app/src/in.txt': 'a\n',
-    'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
-      'ln -sfn ../../shared src/v && mkdir -p dist && cat src/v/deep/x.txt > dist/o',
-      CACHED.replace('src/**', 'src/**/*.txt'),
-    )} } }`,
-  })
-  expect(await dte('app#build')).toContain('app/src/v/deep/x.txt')
-  expect(await read('app/dist/o')).toBe('one\n')
-  await sh(['git', 'clean', '-fdq', 'app'])
-  await writeFile(path.join(root, 'shared/deep/x.txt'), 'two\n')
-  await commit()
-  await dte('app#build')
-  expect(await read('app/dist/o')).toBe('two\n')
-}, 60_000)
+it(
+  'saves no build that linked a shared folder into its sources',
+  warned(async () => {
+    await workspace({
+      'shared/deep/x.txt': 'one\n',
+      'app/src/in.txt': 'a\n',
+      'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
+        'ln -sfn ../../shared src/v && mkdir -p dist && cat src/v/deep/x.txt > dist/o',
+        CACHED.replace('src/**', 'src/**/*.txt'),
+      )} } }`,
+    })
+    expect(await dte('app#build')).toContain('`app/src/v` changed after its key was taken')
+    expect(await read('app/dist/o')).toBe('one\n')
+    await sh(['git', 'clean', '-fdq', 'app'])
+    await writeFile(path.join(root, 'shared/deep/x.txt'), 'two\n')
+    await commit()
+    await dte('app#build')
+    expect(await read('app/dist/o')).toBe('two\n')
+  }),
+  60_000,
+)
 
-// The output was told as an undeclared change of the task, so no key that reads it was saved.
 it.each([
-  ['an uncached output declared through a link', 'lib#gen', ''],
+  ['an uncached output read through a link', 'lib#gen', ''],
   [
-    'an uncached task after one whose output is declared through a link',
+    'an uncached task after one whose output is read through a link',
     'lib#more',
     ", cache: true, inputs: { files: ['schema'] }",
   ],
@@ -292,7 +295,7 @@ it.each([
     await workspace({
       '.gitignore': 'app/dist\n.vx/cache\n',
       'lib/schema': 'one\n',
-      'lib/vx.config.mjs': `export default { name: 'lib', tasks: { gen: ${task('mkdir -p build && cat schema > build/v', `outputs: { files: ['dist/**'] }${cache}`)}, more: ${task('mkdir -p other && cat schema > other/o', "dependsOn: ['gen'], outputs: { files: ['other/**'] }")} } }`,
+      'lib/vx.config.mjs': `export default { name: 'lib', tasks: { gen: ${task('mkdir -p build && cat schema > build/v', `outputs: { files: ['build/**'] }${cache}`)}, more: ${task('mkdir -p other && cat schema > other/o', "dependsOn: ['gen'], outputs: { files: ['other/**'] }")} } }`,
       'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
         'mkdir -p dist && cat ../lib/dist/v > dist/o',
         `dependsOn: ['${dep}'], inputs: { files: [], workspaceFiles: ['lib/dist/**'], tasks: [] }, outputs: { files: ['dist/**'] }, cache: true`,
@@ -332,21 +335,17 @@ it(
   60_000,
 )
 
-it(
-  'saves no build that adds a file its inputs name behind the output link it makes',
-  warned(async () => {
-    await workspace({
-      '.gitignore': '.vx/cache\n',
-      'app/src/a': 'one\n',
-      'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
-        'cat src/a > src/gen && ln -sfn src dist',
-        `inputs: { files: ['src/**'] }, outputs: { files: ['dist/gen'] }, cache: true`,
-      )} } }`,
-    })
-    expect(await dte('app#build')).toContain('`app/src/gen`')
-  }),
-  60_000,
-)
+it('fails a task that made its output folder a link to its sources', async () => {
+  await workspace({
+    '.gitignore': '.vx/cache\n',
+    'app/src/a': 'one\n',
+    'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
+      'cat src/a > src/gen && ln -sfn src dist',
+      `inputs: { files: ['src/a'] }, outputs: { files: ['dist/gen'] }, cache: true`,
+    )} } }`,
+  })
+  await expect(dte('app#build')).rejects.toThrow('Declare "src/gen" instead')
+}, 60_000)
 
 // Read through the new link, the committed files seemed to be there still: the
 // run was not told they went, and laid the link on the folder it held.

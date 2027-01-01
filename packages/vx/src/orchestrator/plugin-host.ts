@@ -1194,7 +1194,7 @@ const EXECUTOR_FLAGS = [
   'sandbox',
   'servers',
   'runtime',
-  'dependencyOutputs',
+  'settles',
   'exclusive',
   'timeouts',
 ] as const

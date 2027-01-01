@@ -16,7 +16,6 @@ protos/google/rpc/status.proto
 src/cache.ts
 src/executor.ts
 src/index.ts
-src/input-links.ts
 src/merkle.ts
 src/output-globs.ts
 src/record-outputs.ts

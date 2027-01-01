@@ -90,14 +90,12 @@ it('outputs that are part of its inputs: a change to the rest fails it', async (
   expect(await go('build')).toEqual({ format: 'failed', build: 'skipped' })
 }, 30_000)
 
-it('outputs beyond its inputs: a reader of the rest is refused, as of any other output', async () => {
+it('outputs beyond its inputs: a reader of the rest reads it through the key it folds', async () => {
   const more = `inputs: { files: ['src/**'] }, outputs: { files: ['src/**', 'made/**'], clean: false }`
   await project({ format: format(more), build: BUILD })
   expect(await go('build')).toEqual({ format: 'success', build: 'success' })
   await project({ format: format(more), build: BUILD.replace("'src/**'", "'src/**', 'made/**'") })
-  await expect(go('build')).rejects.toThrow(
-    'a#build reads "made/**" in inputs.files, which matches a#format\'s output "made/**"',
-  )
+  expect(await go('build')).toEqual({ format: 'success', build: 'cache-hit' })
 }, 30_000)
 
 it.each([

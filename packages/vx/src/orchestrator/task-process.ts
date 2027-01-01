@@ -2,6 +2,7 @@
 // undeclared write costs the run's memos. Shared by the one-shot path
 // (execute-task.ts) and the server path (persistent-task.ts).
 
+import type { ExecuteArgs } from './execute-task.js'
 import path from 'node:path'
 import type { ExecConfig } from '../config.js'
 import type { GitFilesCache } from '../cache/index.js'
@@ -93,7 +94,7 @@ export function taskEnv(
     ],
     excluded: envExclusions(step.env?.passThrough ?? []),
     define: step.env?.define ?? {},
-    source: taskEnvSource(),
+    source: taskEnvSource({ keyed: node.config.inputs?.env ?? [] }),
     binPaths: bins,
     workspaceRoot,
   })
@@ -145,3 +146,7 @@ export function serverSpec(
 export function isAborted(signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true
 }
+
+/** What stops `args`'s task: its own stop, else the run's. */
+export const stopOf = (args: ExecuteArgs): AbortSignal | undefined =>
+  args.led?.stop ?? args.run.stopSignal

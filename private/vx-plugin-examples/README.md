@@ -44,6 +44,7 @@ export default defineWorkspace({ plugins: [envKey(['NODE_ENV'])] })
 
 [`distribute/`](distribute/distribute.ts) spreads one run over worker
 processes using only `@vzn/vx`. The executor declares `capabilities`
-and fills the `distribution` hooks. Each worker runs its tasks through
-`workerRuntime()`, as the local floor would. `@vzn/vx-dte` is the full
-one: workers on other machines, files through the cache.
+and fills the `distribution` hooks. Each worker has a checkout of its
+own and joins the run with `hostRun()`: it is sent a task's name, and vx
+runs and saves it there as `vx run` would. `@vzn/vx-dte` is the full one:
+workers on other machines, files through the remote cache.

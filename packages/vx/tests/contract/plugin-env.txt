@@ -64,7 +64,6 @@
 @vzn/vx-dte GIT_INDEX_FILE
 @vzn/vx-dte GIT_WORK_TREE
 @vzn/vx-dte HOME
-@vzn/vx-dte PATH
 @vzn/vx-dte VX_BASE_BRANCH
 @vzn/vx-dte VX_CACHE_DIR
 @vzn/vx-dte VX_DTE_IDS

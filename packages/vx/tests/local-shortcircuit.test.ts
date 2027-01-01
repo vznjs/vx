@@ -1,4 +1,3 @@
-import { symlinkSync } from 'node:fs'
 import { readFile, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
@@ -400,18 +399,17 @@ describe('local cache short-circuit', () => {
   )
 
   // A folder no task's inputs lie in is in no key, so the reader of its
-  // producer keeps its place; through a link the folder is another.
-  for (const [out, link, early, globs = `'${out}/**'`] of [
-    ['packages/wapp/gen', undefined, false],
-    ['shared/gen', 'packages/wapp', false],
-    ['shared/gen', undefined, true],
+  // producer keeps its place.
+  for (const [out, early, globs = `'${out}/**'`] of [
+    ['packages/wapp/gen', false],
+    ['shared/gen', true],
     // A `!` writes nothing, and each brace alternative has its own place.
-    ['shared/gen', undefined, true, "'shared/gen/**', '!**/*.map'"],
-    ['shared/gen', undefined, true, "'{shared,dist}/gen/**'"],
-    ['packages/wapp/gen', undefined, false, "'{dist,packages/wapp}/gen/**'"],
+    ['shared/gen', true, "'shared/gen/**', '!**/*.map'"],
+    ['shared/gen', true, "'{shared,dist}/gen/**'"],
+    ['packages/wapp/gen', false, "'{dist,packages/wapp}/gen/**'"],
   ] as const)
     it(
-      `a producer of ${globs}${link === undefined ? '' : ` (shared a link to ${link})`} ${early ? 'leaves its dependents in' : 'takes its dependents out of'} BOTH tiers`,
+      `a producer of ${globs} ${early ? 'leaves its dependents in' : 'takes its dependents out of'} BOTH tiers`,
       async () => {
         // lib declares a WORKSPACE output (root-anchored, boundary-ignoring).
         //
@@ -450,8 +448,6 @@ describe('local cache short-circuit', () => {
             }
           `,
         })
-
-        if (link !== undefined) symlinkSync(link, path.join(fixture.root, 'shared'))
 
         const cold = await run({ cwd: fixture.root, tasks: ['build'], log: silentLogger(fixture) })
         expect(cold.ok).toBe(true)

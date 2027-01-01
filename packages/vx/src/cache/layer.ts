@@ -42,8 +42,8 @@ export interface CacheKeyInput {
    * listed path skips `hashFile`; the key is the same either way.
    */
   fileHashes?: ReadonlyMap<string, string>
-  /** What lies behind each linked input (`behindLink`), when the caller has read it. */
-  linked?: ReadonlyMap<string, string>
+  /** The name the key gives a file outside the workspace, reached through a link (`linkedInputs`). */
+  fileNames?: ReadonlyMap<string, string>
   /**
    * A plugin's `key` stage material as sorted `[name, value]` pairs. Folded
    * only when non-empty, so a workspace without one keeps its keys.
@@ -218,8 +218,6 @@ export interface DeclaredOutputs {
    * out newer than its dependant's, and `tsc -b` or make rebuilt it.
    */
   datedAt?: number
-  /** Whether the task's own inputs can match below a real directory: never written through a link. */
-  readsBelow?: (real: string) => boolean
 }
 
 /** Metadata supplied at ingest time — values the artifact does not carry. */

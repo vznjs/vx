@@ -28,6 +28,10 @@ const refusal = (p: Promise<unknown>): Promise<string> =>
     (e: Error) => e.message,
   )
 
+/** The git blob OID core hands a file by. */
+const blobOf = (text: string): string =>
+  new Bun.CryptoHasher('sha1').update(`blob ${text.length}\0${text}`).digest('hex')
+
 describe('an output the command removed', () => {
   const upstream = async (): Promise<Record<string, unknown>> => {
     await mkdir(at('pkg/dist/maps'), { recursive: true })
@@ -199,7 +203,10 @@ describe('an output that is a link', () => {
         ...files('current'),
         inputs: {
           ...rig.request().inputs,
-          files: [{ path: 'pkg/src/css', digest }],
+          files: [
+            { path: 'pkg/src/css', digest },
+            { path: 'shared/v.css', digest: blobOf('.a{}') },
+          ],
           upstream: [{ taskId: 'lib#build', hash: 'k-up', outputs: [] }],
         },
       })
@@ -251,22 +258,31 @@ it('what a `!` takes back is neither brought nor recorded', async () => {
 })
 
 describe('a linked input', () => {
-  const linked = (dir: string) => ({
+  const linked = (dir: string, ...behind: { path: string; digest: string }[]) => ({
     inputs: {
       ...rig.request().inputs,
-      files: [{ path: dir, digest: 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391' }],
+      files: [{ path: dir, digest: 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391' }, ...behind],
     },
   })
 
-  it('brings what lies behind it', async () => {
+  // Core names the real files behind a link, those outside the workspace by `../`.
+  it('is sent with the real files it leads to, none from outside the workspace', async () => {
     await mkdir(at('shared/css'), { recursive: true })
     await writeFile(at('shared/css/v.css'), '.a{}')
     await symlink('../../shared/css', at('pkg/src/css'))
-    await rig.run(linked('pkg/src/css'))
-    expect(rig.sent()).toMatchObject({
+    await rig.run(
+      linked(
+        'pkg/src/css',
+        { path: 'shared/css/v.css', digest: blobOf('.a{}') },
+        { path: '../not-there/w.css', digest: blobOf('w') },
+      ),
+    )
+    const sent = rig.sent()
+    expect(sent).toMatchObject({
       'pkg/src/css': '-> ../../shared/css',
       'shared/css/v.css': '.a{}',
     })
+    expect(JSON.stringify(sent)).not.toContain('w.css')
   })
 
   it('that leads through itself has nothing behind it', async () => {

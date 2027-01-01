@@ -2,7 +2,7 @@
 // (the relay never reads it): orders and status only. Every task's files
 // and output go through the workspace's cache, by the keys these name.
 
-import type { CacheFacts, CapturedChunk, ExecuteResult, SandboxConfig } from '@vzn/vx'
+import type { CacheFacts, CapturedChunk, ExecuteResult, KeyFact, SettledElsewhere } from '@vzn/vx'
 
 /** How many tracked files a worker's `changed` names: one past it says there are more. */
 export const CHANGED_NAMED = 3
@@ -25,26 +25,20 @@ export interface WorkerInfo {
   readonly booted?: number
 }
 
-/** A task whose files the worker restores before it runs one that needs them. */
-export interface DepOrder {
+/** What the run knows of a task that did not run on this worker. */
+export interface EndedOrder {
   task: string
-  /** Where its entry is: its cache key, or the run key it was saved under. */
-  key: string
-  /** The copy of `key` the run took (`TaskArtifacts.copyOf`): a worker that kept its cache may hold an older build of it. */
+  /** Its key. */
+  key?: string
+  /** What an uncached one made (`TaskOutcome.made`): its dependants' keys fold it. */
+  made?: string
+  /** The entry its files lie under: none for one that left none, or whose files go to no other machine. */
+  entry?: string
+  /** The copy of `entry` the run took (`TaskArtifacts.copyOf`): a worker that kept its cache may hold an older build of it. */
   copy?: string
-  /** Workspace-relative. */
-  project: string
-  outputs: { files: string[]; workspaceFiles: string[] }
-  /** Projects nested in its project, workspace-relative: their files are none of its outputs. */
-  nested: string[]
-  /** Workspace-relative files its run removed under its outputs: gone here too once its entry is laid. */
-  removed?: string[]
-  /** The found folders its run changed under its outputs (`WiredResult.folders`): changed here too. */
-  folders?: FolderChange[]
+  /** Committed files its command removed (`SettledElsewhere.gone`). */
+  gone?: readonly string[]
 }
-
-/** A folder, workspace-relative, and the rights it was left with, or that it is gone. */
-export type FolderChange = readonly [dir: string, mode: number | 'gone']
 
 /**
  * The settings a worker applies itself, from its own environment and its
@@ -53,129 +47,33 @@ export type FolderChange = readonly [dir: string, mode: number | 'gone']
  */
 export const SETTINGS = ['VX_CACHE_ARTIFACT_CEILING', 'VX_RUN_KILL_GRACE'] as const
 
-/** One task a worker is sent. */
+/** One task a worker is sent: its name, and what the run alone knows of it. */
 export interface RunOrder {
   task: string
-  /** Its cache key, which a success with no violation is saved under; absent, uncached. */
+  /** Its key as the run has it: a worker that derives another says what it read, and waits for `go`. */
   key?: string
-  /** What anything else is saved under: no hit ever serves it. */
+  /** The run keeps no entry of it under its key. */
+  unsaved?: true
+  /** What anything else it leaves is saved under: no hit ever serves it. */
   runKey: string
   /**
-   * The run reads no cache (`--force`): a success is saved under `key`, which
+   * The run reads no cache (`--force`): a success is saved under its key, which
    * keeps an entry it holds, and under `runKey`, whose fresh bytes this run's
    * machines restore.
    */
   fresh?: true
+  /** The run asked no cache for `key`: the worker asks. */
+  unread?: true
   /** The run's probe found `key` in no cache: its upload asks the remote nothing first. */
   absent?: true
-  /** The tasks it depends on, transitively, whose files the worker does not hold yet. */
-  deps: DepOrder[]
-  /**
-   * Its upstreams whose run the run took ran on this worker, by name: a file
-   * they wrote is no stray or edit of its own.
-   */
-  made?: string[]
-  /**
-   * The files its key may fold; absent, any. A tracked file another task
-   * changed that none of them names is no reason to save it under `runKey`.
-   */
-  keyedBy?: KeyedFiles[]
-  /** Its inputs, when one names a file or folder outright: a key holds what lies there though git ignores it. */
-  named?: { files: string[]; workspaceFiles: string[] }
-  /** Of `made`, the uncached ones whose files here are other than the ones the run took (`WiredResult.laid`). */
-  differs?: string[]
-  /** An uncached task's: what the tasks after it declare, of the files its outputs may be. */
-  readBy?: KeyedFiles[]
-  /** `ExecuteRequest.rewrites`. */
-  rewrites?: 'mutable' | 'unchecked'
-  /** Workspace-relative projects inside `project`, whose files are not its outputs. */
-  nested: string[]
-  /** The folders under its and `deps`' `workspaceFiles` that hold a project, whose `node_modules` is no output. */
-  projects?: string[]
-  command: string
-  /** Workspace-relative, as `project` is. */
-  cwd: string
-  project: string
-  env: Record<string, string>
-  /** `HOST_ENV` names its key folds as unset: the worker leaves them unset, not its own. */
-  unset?: string[]
-  /** The names `exec.env.define` sets, for a sandboxed task: a proxy variable of its own wins over the sandbox's. */
-  defined?: string[]
-  /** Its `env.define` sets PATH or its `inputs.env` keys it: the worker runs it as sent, not its own. */
-  path?: true
-  /** Its `exec.env.secret`: the names in `env` whose values its saved output masks. */
-  secret?: string[]
-  timeoutMs?: number
-  /** Its files may come to the orchestrator after its `end`, which then carries its output (`log`). */
-  trail?: true
+  /** It may run again if it fails: a failed try gives its outputs back as it found them. */
+  again?: true
+  /** An uncached task made again for a dependant there: its files go nowhere. */
+  copy?: true
   /** Nothing in the run reads its files, this machine included: one no remote can take is no failure. */
   spare?: true
-  outputs: { files: string[]; workspaceFiles: string[]; shared?: true }
-  /** Its recorded peak: the worker starts it when that much is free. */
-  cores: number
-  memory: number
-  /**
-   * Its `exec.sandbox`, and for a cached task the projects its key answers
-   * for (workspace-relative): the worker builds the request on its own
-   * paths and OS (`sandboxRequestFor`), as its orchestrator may run another;
-   * `readable`, the dependencies whose outputs it may read: the worker
-   * lists their files itself, once it has restored them. Listed by the
-   * orchestrator, a task waited for each dependency's files to reach that
-   * machine before it could be sent (2026-11-13).
-   */
-  sandbox?: { config: SandboxConfig; keyed?: string[]; readable?: ReadableOrder[] }
-  /** Its persistent dependencies (`ServerSpec`), `cwd` workspace-relative: the worker starts each once. */
-  servers?: ServerOrder[]
-  /** The runtime probes its key includes, as the orchestrator answered them: the worker's must answer the same. */
-  runtime?: RuntimeOrder[]
-}
-
-/** Files one or more tasks declare alike, each in its own of `projects` (workspace-relative). */
-export interface KeyedFiles {
-  /** Stands for more declarations than an order carries: any file of `projects`, ignored ones too. */
-  any?: true
-  projects: string[]
-  inputs: { files: string[]; workspaceFiles: string[] }
-  outputs?: { files: string[]; workspaceFiles: string[] }
-}
-
-/**
- * A dependency as an order carries it: whole the first time its worker is
- * sent it under that key, then by its task's name alone.
- */
-export type WiredDep = DepOrder | string
-
-/** A `RunOrder` as it travels: its deps `WiredDep`s, made whole again by the worker. */
-export type SentOrder = Omit<RunOrder, 'deps'> & { deps: WiredDep[] }
-
-/** A dependency whose declared outputs a sandboxed task may read, `project` workspace-relative. */
-export interface ReadableOrder {
-  task: string
-  project: string
-  files: string[]
-  workspaceFiles?: string[]
-}
-
-export interface RuntimeOrder {
-  command: string
-  output: string
-  /** A `workspaceRuntime` probe, run at the root; else in `project`. */
-  workspace?: true
-}
-
-export interface ServerOrder {
-  task: string
-  command: string
-  cwd: string
-  env: Record<string, string>
-  /** `HOST_ENV` names its `passThrough` takes back (`!SHELL`): the worker leaves them unset. */
-  unset?: string[]
-  /** Its `env.secret`: masked in the output the worker quotes. */
-  secret?: readonly string[]
-  /** Its `env.define` sets PATH: the worker runs it as sent (`RunOrder.path`). */
-  path?: true
-  readyWhen?: string
-  timeoutMs?: number
+  /** The tasks it depends on, transitively, that this worker was not told of yet, each after its own. */
+  deps: EndedOrder[]
 }
 
 export type ToWorker =
@@ -183,20 +81,13 @@ export type ToWorker =
    * Tasks that fit what it has free: taken, each runs at once. `n` counts
    * its batches, so its report says which it had read.
    */
-  | {
-      type: 'batch'
-      n: number
-      root: string
-      /** `root`'s real path, as sandbox paths spell it. */
-      realRoot: string
-      tasks: SentOrder[]
-      /** The run's sandboxed tasks' `exec.sandbox`, in a worker's first batch that has a sandboxed task. */
-      sandboxes?: SandboxConfig[]
-    }
+  | { type: 'batch'; n: number; tasks: RunOrder[] }
   /** Part of an order's `deps`, ahead of the batch whose order was too long for one frame. */
-  | { type: 'deps'; task: string; deps: WiredDep[] }
-  /** The tracked files a sparse checkout left off the run's disk, so in none of its keys; after the welcome. */
-  | { type: 'absent'; files: string[] }
+  | { type: 'deps'; deps: EndedOrder[] }
+  /** The run itself (core's `LedRequest`), as JSON in pieces; the welcome follows the last. */
+  | { type: 'led'; text: string }
+  /** Task `task` runs under the key its worker derived: only what an uncached task made there differs. */
+  | { type: 'go'; task: string; key: string }
   | { type: 'cancel'; task: string }
   /** No task left in the run uses persistent task `task`: it stops here. */
   | { type: 'unserve'; task: string }
@@ -268,32 +159,26 @@ export type ToOrchestrator =
   | { type: 'together'; messages: ToOrchestrator[] }
   /** It could not run a task it began, not a non-zero exit: a full disk, a failed unpack. */
   | { type: 'fault'; task: string; reason: string; load?: Load }
-  /** A runtime fact a task's key holds answers otherwise here: refuse this worker, as another tree. */
-  | { type: 'differs'; task: string; reason: string }
-  /** It ran the task and saved it under `key`; its output is in that entry. */
+  /** Its key here is another: what this worker derived it from. It waits for `go`. */
+  | { type: 'differs'; task: string; key: string; facts: readonly KeyFact[]; load?: Load }
+  /** It ran the task. */
   | ({
       type: 'end'
       task: string
-      key: string
       result: WiredResult
       endedAt: number
-      /** Where its time since its command went, ms: checking what it left, saving here, the remotes taking it. */
+      /** Where its time since its command went, ms: checking and saving here, the remotes taking it. */
       spent?: { check: number; save: number; upload: number }
-      /**
-       * Its output as its entry holds it, for a `trail` order that passed
-       * or one that declares no output: the orchestrator ends the task with
-       * it, the entry not read first. Absent when too long for a frame; the
-       * entry is then read first, as ever.
-       */
-      log?: CapturedChunk[]
+      /** Its output. Absent when too long for a frame: its entry has it. */
+      log?: readonly CapturedChunk[]
       load?: Load
     } & Ran)
   /**
-   * Ahead of an `end` too long for one relay frame, some of its lists: the
-   * `end` that follows adds its own to them. One `end` with a sandboxed task's
-   * 9000 violations was over the relay's 1 MiB, and the run waited for it.
+   * A piece of the JSON of a message too long for one relay frame; the `last`
+   * makes it whole. One `end` with a sandboxed task's 9000 violations was over
+   * the relay's 1 MiB, and the run waited for it.
    */
-  | ({ type: 'part'; task: string; load?: Load } & Partial<Pick<WiredResult, PartList>>)
+  | { type: 'part'; text: string; last?: true; load?: Load }
 
 /**
  * A message's JSON in UTF-8 bytes, what a relay frame holds: counted in UTF-16
@@ -305,62 +190,28 @@ export const bytesOf = (body: unknown): number => Buffer.byteLength(JSON.stringi
 /** The longest output an `end` carries (`log`): past it, the orchestrator reads the entry. */
 export const TRAIL_LOG_BYTES = 256 * 1024
 
-/** The lists a long result sends ahead of its `end`, in parts. */
-export const PART_LISTS = ['violations', 'changed', 'changedBefore', 'removed', 'folders'] as const
-export type PartList = (typeof PART_LISTS)[number]
+/** The most of a message one send carries: a relay frame is 1 MiB, which sealing grows by a third. */
+export const PART_BYTES = 256 * 1024
 
-/** A result as JSON carries it: its output stays in the cache entry, and a violation's time is a string. */
-export type WiredResult = Omit<
+/** `text` in pieces that each fit a frame, whatever JSON and UTF-8 make of a character. */
+export function pieces(text: string): string[] {
+  const out: string[] = []
+  for (let at = 0; at < text.length; at += PART_BYTES / 2)
+    out.push(text.slice(at, at + PART_BYTES / 2))
+  return out
+}
+
+/** What a worker says of a task it ran, as JSON carries it. */
+export interface WiredResult extends Pick<
   ExecuteResult,
-  'violations' | 'outputs' | 'stdout' | 'stderr' | 'foreignOutputs'
-> & {
-  violations?: (Omit<ExecuteResult['violations'][number], 'timestamp'> & { timestamp: string })[]
-  /** The copy of its entry it saved (`DepOrder.copy`). */
-  copy?: string
-  /** Its worker writes no remote: only a machine sharing its local cache reads the entry. */
-  unwritten?: true
+  'exitCode' | 'durationMs' | 'cpuMs' | 'peakRssBytes' | 'timedOut' | 'signal' | 'deadServers'
+> {
+  /** What core there said of it: its outcome, and the entry its files and output lie under. */
+  settled?: SettledElsewhere
   /** Why its files reached no other machine, of a `spare` order: the result stands. */
   unsent?: string
   /** The share of a core each runnable thread got on the worker while it ran (`ExecuteResult.machine.cpuShare`). */
   cpuShare?: number
-  /** Workspace-relative files under its outputs the task removed (an upstream's, a committed one): this machine removes them too. */
-  removed?: string[]
-  /** The folders it found there, and removed or gave other rights: its entry holds files, so says neither. */
-  folders?: FolderChange[]
-  /** The uncached upstreams whose files here its failed run changed, put away since: they are made again. */
-  spoiled?: string[]
-  /** A digest of the files `readBy` names that an uncached task left: two workers' copies of it may differ. */
-  laid?: string
-  /** A remote took the entry it names from that worker. */
-  sent?: true
-  /** Dependency keys whose remote copy did not read back: this machine sends its own over them. */
+  /** Dependency entries whose remote copy did not read back: this machine sends its own over them. */
   unread?: string[]
 }
-
-/**
- * Names whose value is the worker's own: the orchestrator sends one only
- * when a task's `env.define` sets it or its `inputs.env` keys it, a value
- * its key includes; a keyed one unset there is unset on the worker too
- * (`RunOrder.unset`).
- */
-export const HOST_ENV = [
-  'HOME',
-  'SHELL',
-  'USER',
-  'LOGNAME',
-  'TMPDIR',
-  'TEMP',
-  'TMP',
-  'PNPM_HOME',
-  'COREPACK_HOME',
-  'RUSTUP_HOME',
-  'CARGO_HOME',
-  'GOPATH',
-  'GOMODCACHE',
-  'GOCACHE',
-  'XDG_CONFIG_HOME',
-  'XDG_DATA_HOME',
-  'XDG_CACHE_HOME',
-  'XDG_STATE_HOME',
-  'XDG_RUNTIME_DIR',
-]

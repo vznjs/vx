@@ -14,9 +14,10 @@
 // once the graph is done (`sweep`). What ran over a moved input is dropped
 // from the cache, and fails unless `inputs.stability` says otherwise.
 
-import { lstatSync, readdirSync, readlinkSync, type Stats } from 'node:fs'
+import { lstatSync, readdirSync, type Stats } from 'node:fs'
 import path from 'node:path'
 import {
+  laidUnder,
   foldedDeps,
   isDefaultBuild,
   isGroupTask,
@@ -27,7 +28,6 @@ import {
 import {
   ABSENT_INPUT,
   type AnyMove,
-  behindLink,
   declaresInput,
   type DirReads,
   dirReads,
@@ -35,7 +35,6 @@ import {
   sameNames,
   SharedLooks,
   throughLooks,
-  type Reached,
   withDirReads,
 } from '../cache/index.js'
 import {
@@ -61,7 +60,7 @@ import {
   span,
   statOrAbsent,
 } from '../util/index.js'
-import { atOrUnder, commandWriteReach, toRealPath } from '../sandbox/index.js'
+import { atOrUnder, commandWriteReach } from '../sandbox/index.js'
 import { type Logger, warnOf } from '../report/index.js'
 import { hashArgsOf } from './execute-args.js'
 import type { ExecuteArgs, RunContext } from './execute-task.js'
@@ -172,24 +171,15 @@ interface Keyed {
   addedBefore?: string | undefined
 }
 
-/**
- * `lstatSync(file).ctimeMs`, or undefined when there is no file. A link
- * answers for what lies behind it too: the key folds the content it reaches.
- */
-interface CtimeOf {
-  (file: string): number | undefined
-  /** Whether that look found a link; left out: look now. */
-  isLink?: (file: string) => boolean
-}
+/** `lstatSync(file).ctimeMs`, or undefined when there is no file. */
+type CtimeOf = (file: string) => number | undefined
 
 /** When each file was written, or a folder above it renamed if that is later; each asked once. */
 function ctimesOnce(looks: FileLooks): CtimeOf {
-  const ctimeOf: CtimeOf = (file) => {
-    const own = looks.writtenThrough(file)
+  return (file) => {
+    const own = looks.at(file)?.writtenMs
     return own && Math.max(own, looks.folderMovedMs(file))
   }
-  ctimeOf.isLink = (file) => looks.at(file)?.link === true
-  return ctimeOf
 }
 
 /** A task whose command passed here, for the look at what lies under it. */
@@ -238,6 +228,8 @@ export class KeyedTasks {
   private links: ReadonlyMap<string, string> | undefined
   /** The tasks `keyedElsewhere` said yes of. */
   private readonly misnamed = new Set<string>()
+  /** The tasks another machine keyed (`keyedThere`). */
+  private readonly takenThere = new Set<string>()
 
   constructor(
     private readonly nodes: ReadonlyMap<string, TaskNode>,
@@ -304,7 +296,9 @@ export class KeyedTasks {
   private looksOf(args: ExecuteArgs): SharedLooks | undefined {
     // `saved` keeps none that ran on another machine for the end.
     const swept =
-      args.run.cache.discard !== undefined && args.executor.capabilities?.remote !== true
+      args.run.cache.discard !== undefined &&
+      args.executor.capabilities?.remote !== true &&
+      args.run.hosted !== true
     return swept ? this.looks : undefined
   }
 
@@ -315,12 +309,6 @@ export class KeyedTasks {
    */
   saveLooks(id: string): FileLooks {
     return this.looked.since(this.keyed.get(id)?.endedNo ?? this.looked.ended())
-  }
-
-  /** The files of task `id`, run on another machine, are here: its save looks again. */
-  landed(id: string): void {
-    const k = this.keyed.get(id)
-    if (k !== undefined) k.endedNo = this.looked.ended()
   }
 
   private readonly looked: FileLooks
@@ -794,12 +782,19 @@ export class KeyedTasks {
    */
   keyedElsewhere(node: TaskNode, folded: () => readonly TaskOutcome[], root: string): boolean {
     if (this.elsewhere.size === 0) return false
+    if (this.takenThere.has(node.id)) return false
     if (this.misnamed.has(node.id)) return true
     const found =
       folded().some((u) => this.misnamed.has(u.node.id)) ||
       this.readsElsewhere(node, relPosix(root, node.projectDir), root)
     if (found) this.misnamed.add(node.id)
     return found
+  }
+
+  /** The machine that ran `id` took its key: what folds it names the right bytes. */
+  keyedThere(id: string): void {
+    this.takenThere.add(id)
+    this.misnamed.delete(id)
   }
 
   private readsElsewhere(node: TaskNode, dir: string, root: string): boolean {
@@ -907,9 +902,13 @@ export class KeyedTasks {
     log: Logger,
     probesMoved?: ProbesMoved,
     outcomes?: ReadonlyMap<string, TaskOutcome>,
+    /** Only this task's: another machine waits for its result. */
+    only?: string,
   ): Promise<ReadonlySet<string>> {
     const removed = new Set<string>()
-    if (this.builtHere.length === 0) return removed
+    const builds =
+      only === undefined ? this.builtHere : this.builtHere.filter((b) => b.args.node.id === only)
+    if (builds.length === 0) return removed
     const over = new Set<Built>()
     /** Takes back what `hit` names, each once; the tasks by what it named. */
     const drop = async (
@@ -918,7 +917,7 @@ export class KeyedTasks {
       same?: (b: Built) => Promise<boolean>,
     ): Promise<Map<string, { dropped: string[]; failed: string[] }>> => {
       const by = new Map<string, { dropped: string[]; failed: string[] }>()
-      for (const b of this.builtHere) {
+      for (const b of builds) {
         const { id } = b.args.node
         // One dropped for a probe or a lockfile still fails over an input.
         if (this.failed.has(id) || (over.has(b) && moved === undefined)) continue
@@ -955,7 +954,7 @@ export class KeyedTasks {
             `${ids.length === 1 ? 'that task fails' : 'those tasks fail'}${hint}`,
         )
     }
-    const saves = this.builtHere.filter((b) => b.hash !== undefined)
+    const saves = builds.filter((b) => b.hash !== undefined)
     // A claimed file (a lockfile) a writer outside the run rewrote: every key
     // here folded its old bytes, and any command since may have read the new
     // install. Its time is unknown, so no entry this run saved stands.
@@ -1019,10 +1018,10 @@ export class KeyedTasks {
           ` — the results stand, but the entries of ${firstThree(away)} are dropped: a tool version` +
           ` their keys hold may have been another meanwhile`,
       )
-    const { moved, over: up } = await this.movedBelow(this.builtHere)
+    const { moved, over: up } = await this.movedBelow(builds)
     end()
     if (outcomes !== undefined) {
-      const outputs = await this.sweepOutputs(run, outcomes)
+      const outputs = await this.sweepOutputs(run, outcomes, builds)
       for (const [id, ids] of await drop(outputs.hit, (by) => outputs.moved.get(by)!)) {
         const { file, writer } = outputs.moved.get(id)!
         const what =
@@ -1057,6 +1056,7 @@ export class KeyedTasks {
         )
       fail(what, ids.failed, note)
     }
+    if (only !== undefined) this.passed((b) => builds.includes(b))
     return removed
   }
 
@@ -1071,12 +1071,13 @@ export class KeyedTasks {
   private async sweepOutputs(
     run: RunContext,
     outcomes: ReadonlyMap<string, TaskOutcome>,
+    builds: readonly Built[],
   ): Promise<{
     moved: ReadonlyMap<string, MovedOutputOf & { writer: string | undefined }>
     hit: (b: Built) => string | undefined
   }> {
     const end = span('upstream outputs sweep')
-    const found = await this.movedOutputs(run, this.builtHere, (id) => outcomes.get(id))
+    const found = await this.movedOutputs(run, builds, (id) => outcomes.get(id))
     end()
     const moved = new Map<string, MovedOutputOf & { writer: string | undefined }>()
     const reads = found.map((m) => {
@@ -1225,9 +1226,9 @@ export class KeyedTasks {
         unread !== undefined &&
         o.status === 'success' &&
         o.node.config.cache === true &&
-        run.cache.memo.stampedRowsOf?.(o.hash) === undefined
+        run.cache.memo.stampedRowsOf?.(laidUnder(o)!) === undefined
       if (!all && !unsaved && !look.has(id)) continue
-      asked.push({ id, hash: o.hash, projectDir: o.node.projectDir })
+      asked.push({ id, hash: laidUnder(o)!, projectDir: o.node.projectDir })
     }
     const { memo } = run.cache
     const folders = new FolderOnce(run.workspaceRoot)
@@ -1541,9 +1542,7 @@ export class KeyedTasks {
     const written = new Map<string, number>()
     for (const f of files) {
       const st = lstatNow(f)
-      // What lies behind a link has a time and writers of its own.
-      if (st === undefined || (f === file && st.isSymbolicLink())) return undefined
-      if (st.isSymbolicLink() && changedMs(toRealPath(f)) > k.at) return undefined
+      if (st === undefined) return undefined
       if (st.ctimeMs <= k.at && f !== file) continue
       written.set(f, offSourceDisk(writtenBy(f)))
       // Or its key would answer from git's list of before.
@@ -1692,7 +1691,6 @@ const ownRewrite = (k: Keyed, dependant: ExecuteArgs, file: string, ctimeMs: num
 function unwritten(facts: readonly InputFact[], at: number, ctimeOf: CtimeOf): boolean {
   noticeClockStep()
   for (const f of facts) {
-    if (f.behind !== undefined) return false
     const ctimeMs = ctimeOf(f.path)
     if (ctimeMs === undefined) {
       if (f.digest === ABSENT_INPUT) continue
@@ -1747,16 +1745,6 @@ async function movedFile(
     if (wrote === undefined || wrote <= indexedAtMs || wrote > k.atMs) return at
     return Math.min(k.at, Math.max(at, k.at - (k.atMs - wrote) + FS_CLOCK_TICK_MS))
   }
-  // A real path as the run spells it, where the workspace is itself behind a link.
-  let realRoot: string | undefined
-  const asRun = (real: string): string => {
-    const { workspaceRoot } = dependant.run
-    realRoot ??= toRealPath(workspaceRoot)
-    return realRoot === workspaceRoot
-      ? real
-      : path.join(workspaceRoot, path.relative(realRoot, real))
-  }
-  const readBehind = (real: string): number => readFrom(asRun(real))
   // Once a task that declares no outputs ran in the project, its files were
   // listed anew and read by content: judged since then. Not a root file, whose
   // listing may have stayed.
@@ -1765,41 +1753,23 @@ async function movedFile(
       ? Math.min(k.at, k.at - (k.atMs - k.listedMs) + FS_CLOCK_TICK_MS)
       : at
   for (const f of files) {
-    let from = Math.max(
+    const from = Math.max(
       listed(f) ? at : readFrom(f),
       f.startsWith(projectDir + path.sep) ? relisted : at,
     )
     const ctimeMs = ctimeOf(f)
-    // Read through a link to its folder, the run marked it under its own name.
-    if (ctimeMs !== undefined && ctimeMs > from && !listed(f))
-      from = Math.max(from, readBehind(toRealPath(f)))
     if (ctimeMs === undefined) {
       // Gone: since `from` only if its directory changed since.
       if (changedAfter(path.dirname(f), from)) return f
       continue
     }
-    // A link's time is its target's too, which is judged behind it.
-    if (ctimeMs > from && !((lstatNow(f)?.ctimeMs ?? Infinity) <= from && isLink(f))) {
+    if (ctimeMs > from) {
       const was = k.rewritten?.findLast((r) => r.at === k.at && r.digests.has(f))?.digests.get(f)
       if (was === undefined || (await cache.memo.hashFile(f).catch(() => undefined)) !== was)
         return f
       askOids()
       k.heldOver = f
       continue
-    }
-    // Git's list says what is a link: only a file it has no id for is asked.
-    if (oidOf(f)?.startsWith('120000:') ?? (ctimeOf.isLink ?? isLink)(f)) {
-      const { id } = k.args.node
-      const laid = (dir: string, ms: number): boolean =>
-        k.args.run.commandWindows?.writerDuring(
-          id,
-          path.join(asRun(dir), '_'),
-          // vx dates the outputs once the command is over; a coarse clock lags its start.
-          ms - 1000,
-          ms + FS_CLOCK_TICK_MS,
-        ) !== undefined
-      if (await behindSince(f, id, from, reads, readBehind, laid)) return f
-      askOids()
     }
     if (ctimeMs < from - stampGrainMs(ctimeMs)) continue
     // Its tick: the identity the run learned for it, if it learned one.
@@ -1915,40 +1885,6 @@ function addedOf(k: Keyed, added = k.added, reads?: DirReads): string | undefine
   return f
 }
 
-/**
- * Whether a file behind the link `f`, or a link on the way to it, was written
- * after `at`: neither moves the ctime of `f` or of the folder it leads to.
- * `readFrom`: for a file the run wrote before the key, when the key read it.
- * `laid`: whether a task of the run may have written in a folder then.
- */
-async function behindSince(
-  f: string,
-  taskId: string,
-  at: number,
-  reads?: DirReads,
-  readFrom?: (file: string) => number,
-  laid?: (dir: string, ms: number) => boolean,
-): Promise<boolean> {
-  // A folder many packages link to is walked once a sweep, for every task: a
-  // newer write there may be a task's own output, so only then its own walk.
-  if (reads !== undefined) {
-    let target
-    try {
-      target = path.resolve(path.dirname(f), readlinkSync(f))
-    } catch {
-      return true
-    }
-    let newest = reads.behind.get(target)
-    if (newest === undefined) reads.behind.set(target, (newest = newestBehind(f)))
-    if ((await newest) <= at) return false
-  }
-  // Judged file by file: a generator's file behind the link was read as it left
-  // it, one beside it that a person saved was not.
-  const since =
-    readFrom === undefined ? undefined : (p: string, ms: number) => (ms > readFrom(p) ? ms : 0)
-  return (await newestBehind(f, taskId, since, laid)) > at
-}
-
 /** An output of task `id` that is not as it left it, written `at`. */
 interface MovedOutputOf {
   readonly id: string
@@ -1971,54 +1907,6 @@ function lstatNow(p: string): Stats | undefined {
   } catch {
     return undefined
   }
-}
-
-const isLink = (p: string): boolean => lstatNow(p)?.isSymbolicLink() === true
-
-/**
- * The newest write at a file or link behind the link `f`; `taskId`'s own
- * outputs are left out. `judged`: what each write counts as.
- */
-async function newestBehind(
-  f: string,
-  taskId?: string,
-  judged: (file: string, ms: number) => number = (_, ms) => ms,
-  laid?: (dir: string, ms: number) => boolean,
-): Promise<number> {
-  const reached: Reached = new Map()
-  // The walk alone: a link is told by its mode, and no bytes are read.
-  await behindLink(
-    f,
-    async (p, seen) => {
-      const st = lstatNow(p)
-      if (st !== undefined) seen?.(st.ctimeMs, st.dev)
-      return st?.isSymbolicLink() === true ? '120000:' : ''
-    },
-    taskId,
-    reached,
-  )
-  let newest = 0
-  for (const [p, { ctimeMs }] of reached) newest = Math.max(newest, judged(p, ctimeMs))
-  // A file removed: its folder's own time.
-  if (statOrAbsent(f)?.isDirectory() !== true) return newest
-  // Made anew by the run, a file moves it as well.
-  const dirs = new Map<string, number>()
-  const own = toRealPath(f)
-  // One that holds folders alone is judged by what lies below it.
-  if (![...reached.keys()].some((p) => path.dirname(p) === own)) {
-    const ms = statOrAbsent(own)?.ctimeMs ?? Infinity
-    const below = [...reached.keys()].some((p) => p.startsWith(own + path.sep))
-    // Nothing there but what a folded task declares, laid when it ran: its key says it.
-    if (below || laid?.(own, ms) !== true)
-      newest = Math.max(newest, Math.min(ms, ...[...reached.keys()].map((p) => judged(p, ms))))
-  }
-  for (const p of reached.keys()) {
-    const dir = path.dirname(p)
-    const ms = dirs.get(dir) ?? statOrAbsent(dir)?.ctimeMs ?? Infinity
-    dirs.set(dir, Math.min(ms, judged(p, ms)))
-  }
-  for (const ms of dirs.values()) newest = Math.max(newest, ms)
-  return newest
 }
 
 function changedAfter(dir: string, at: number): boolean {

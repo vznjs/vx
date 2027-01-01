@@ -278,14 +278,27 @@ add` under a clean filter (`core.autocrlf=true`, a `text` rule)
     takes it all back (`!vendor/lib/**`) selects none.
 
     A task with **no `cache: true`** derives a key too, from its
-    `inputs` — its dependents fold it (step 8), as Turbo and Nx hash
-    every task. That key is for its dependents only: the task always
+    `inputs`: its dependents fold it (step 8). That key is for its dependents only: the task always
     runs, and no cache, local or remote, is asked about or handed
     anything under it; its log goes to the run's own store
     (`run/<id>/<task>/log`). A lookup follows `cache`, never a key
-    (`tests/uncached-no-lookup.test.ts`). One that also declares no
-    `inputs` is **keyless**: no
-    key can stand for what it read, so a key that folds it is this
+    (`tests/uncached-no-lookup.test.ts`).
+
+    That key vouches for no output: the task ran again and may have
+    written something else. So where it declares `outputs`, its dependents
+    fold what it made (`TaskOutcome.made`, `made-key.ts`): the files it
+    left and their hashes, over its key, or over what its dependencies
+    fold when it has no `inputs`. They hit while it writes the same bytes
+    and run when it does not (`tests/uncached-generator.test.ts`). Their
+    keys are known once it ended, so none is looked up ahead of it, and
+    the files are read only where a task that saves folds them.
+
+    A task that writes a date or its own path each time makes its
+    dependents run each time. Take that file out with a `!` entry in
+    `outputs`, or declare `inputs` and no `outputs`: then its key alone counts.
+
+    One that declares neither `inputs` nor `outputs` is **keyless**: nothing
+    stands for what it did, so a key that folds it is this
     run's alone, and every task behind it misses and saves nothing.
     A task reading `**` with no `cache` folds its own outputs too,
     since it declared none: its key moves whenever it writes a file
@@ -459,18 +472,22 @@ add` under a clean filter (`core.autocrlf=true`, a `text` rule)
     reads a boolean: `false`, `no`, `off`, the empty value or a zero
     integer (`0`, `00`) is false, and a bare key is true.
 
-    A **symlink** folds as git folds it, the blob of its target
-    _string_ (its mode-120000 index OID), and then the content behind
-    it, as Nx reads a linked file where it points: a file's identity, or
-    for a directory every file beneath it at any depth, tracked or not
-    (`.git`, `node_modules`, `.vx/cache` and `.yarn/cache` aside, as Nx's walker skips them), a link
-    among them followed in turn. The target may be in the project,
-    elsewhere in the workspace or outside it, but an `inputs.files` link
+    A **symlink** folds as git folds it: a small file that holds its
+    target _string_ (its mode-120000 index OID). The real files it leads
+    to are inputs of their own (`linked-inputs.ts`): vx adds each to the
+    task's list by its real path, for a directory every file beneath it at
+    any depth, tracked or not (`.git`, `node_modules`, `.vx/cache` and
+    `.yarn/cache` aside), and a link among them followed in turn. From
+    there on no rule knows of links: a file behind one is hashed, watched
+    for a change during the task, shipped to a worker and named by
+    `vx why` as any other. The target may be in the project, elsewhere in
+    the workspace or outside it. A file outside the workspace is named in
+    the key by the link and the way below it (`src/l -> v1/a.txt`), since
+    its own path differs by machine. An `inputs.files` link
     is never followed into another project. When a task its key folds
     (`dependsOn`, as `inputs.tasks` selects) declares the target there in
     its `inputs.files` or `outputs` (a generator elsewhere, in `outputs.workspaceFiles`),
-    the link keys its target string alone and a linked
-    directory's walk skips that project: what the task reads there
+    the link adds no file of that project: what the task reads there
     reaches its key as that task's input keys. Otherwise the run
     refuses it (`VX_E_NESTED_INPUT`), as it refuses a glob into another
     project. A project with no build of its own keys the file a link
@@ -480,26 +497,19 @@ add` under a clean filter (`core.autocrlf=true`, a `text` rule)
     the refusal asks for a declared `build` that takes the link back and
     names its target in `inputs.workspaceFiles`. Followed, `b/src/a -> ../../a` keyed `a`'s git-ignored
     `dist`, so `a`'s restore re-keyed `b`, which was never saved
-    (2026-11-24). A link in the project to an output of the task, or of
-    a task there its key folds (`www -> dist`), keys its target string
-    alone too: the build writes it, and the key already holds that task.
-    So does a link the outputs are spelled through (`dist -> build` under
-    `outputs: ['dist/**']`): followed, each build re-keyed its own task,
-    which was saved only once its output stood (2026-12-12).
-    A directory those outputs fill only in part keys its other files, and
-    keys as unbuilt while it holds none. Outputs at the root
-    (`workspaceFiles`) count the same. An `inputs.workspaceFiles` link has no boundary and
+    (2026-11-24). An output of the task, or of a task its key folds
+    (`www -> dist`, root `workspaceFiles` too), is no input through a link
+    either: the build writes it, and the key already holds that task. An
+    `inputs.workspaceFiles` link has no boundary and
     is followed anywhere, a root task's included (a root `README.md` linked
     into a member). Retargeting a link
     changes the key, to equal bytes too; an edit behind it changes the
-    key. A dangling link, or a loop of links, keys its target string
-    alone. `--affected` selects a link whose target changed (a file
+    key. A link that leads nowhere, or a loop of links, adds nothing.
+    `--affected` selects a link whose target changed (a file
     the diff names, or one under a linked directory) as a changed path of
     its project, and a target git cannot diff (outside the workspace,
-    git-ignored) on every run, but a link only its target moved is no input
-    of a task whose own outputs hold it (`dist -> build` under `dist/**`):
-    its key reads the target string alone; `vx watch` arms each link's target and
-    names the link when it changes (`linked-inputs.ts`). Nx does not
+    git-ignored) on every run; `vx watch` arms each link's target and
+    names the link when it changes. Nx does not
     enter a linked directory; vx does, since the task reads it. A glob
     whose static directory passes through a link (`lib/**` over
     `lib -> ../shared`) takes the link as an input: git lists a linked
@@ -963,7 +973,7 @@ before exec only when `willWrite`. That clear renames each file into
 the file's blocks, 0.6 ms for one 220 KB output under a cold run's load;
 a rename is 0.02 ms); on another file system it unlinks in place, and a
 run first empties what a killed one left there. A keyless task runs a command and
-declares no `inputs`: its key is unknown, so a task that folds it
+declares no `inputs` and no `outputs`: its key is unknown, so a task that folds it
 (through `dependsOn`, directly or through a group) always misses, and
 a cached one warns that it is not saved, naming the task with no
 `inputs` its key folds. Remote-only is an `exec.remote: 'only'` task placed on a
@@ -1081,10 +1091,8 @@ before or the command's just after: it is the upstream's when the
 describe's stat of the file saw that ctime already, else the command's
 (a tracked clean file, keyed by its index OID, is not stat'ed there).
 The residual: an upstream's write, the describe and an edit by the
-command all inside one tick, which a kernel since 6.13 stamps apart. A symlinked input is also followed again: the key folds the
-content behind it, which an edit changes without touching the link, and
-a different digest there has moved, as has a file there written during
-the command, whatever it holds by the save (an edit put back). When one moved, no entry is saved and the task fails; under `'warn'` its
+command all inside one tick, which a kernel since 6.13 stamps apart. The real files behind a linked input are entries of the
+list, so an edit there is found the same way. When one moved, no entry is saved and the task fails; under `'warn'` its
 result stands. One status line names the file (``[vx] app#format: `packages/app/a.ts`
 changed after its key was taken — …``), and the run forgets what it
 knew about the project, as after an uncached task (§ Cache key
@@ -1508,12 +1516,7 @@ folds case too (macOS), and a
 file inside a submodule counts as committed (for a project in one, a
 file the submodule's own git tracks). A file under a committed file
 later replaced by a folder (`dist` committed, now `dist/out.js`) does
-not: it is cleaned and saved like any untracked output. A file past a committed
-symbolic link (`dist -> real`) does not: git tracks none through one, so
-it is asked by its target's name (`real/x`), by the clean before a run
-and by a hit's restore alike. A result holding such a file is not
-saved: no key names it, so a hit would write the saved bytes over a newer
-commit of it. Declare the outputs at the link's target to cache it.
+not: it is cleaned and saved like any untracked output.
 Workspace outputs take the same rules, and a path an output `!` entry
 takes back is off the wipe, the artifact and the restore alike.
 Skipped when:
@@ -1677,7 +1680,9 @@ is never granted. A granted package's nested projects are walled unless
 the key folds them too: its own key stops at them.
 Any exec task counts, cached or not: its key includes its project's files
 through its `inputs`, and one with no `inputs` is keyless, so a key that
-folds it is never stored or read. A persistent task counts the same way,
+folds it is never stored or read. One with `outputs` and no `inputs` does not
+count: a key that folds it holds those outputs, which its dependants may read,
+and no other file there. A persistent task counts the same way,
 so a cached e2e behind a dev server keyed on its sources re-runs when
 they change.
 The grant is per package, not per file: an edge to `ui#build`
@@ -2354,35 +2359,19 @@ copies it is not saved: `outputs/dist/a.js changed while it was saved:
 it is not the file the task left`. The save checks each file again after
 the copy, so the entry never stores a link's target as the file. The clean before exec and restore removes every
 file, symlink, FIFO, socket and device the output globs cover (a link is unlinked, never
-followed). An output directory that is a symlink (`dist -> real-out`) is
-followed by the clean as by the save and restore, named by a glob
-(`dist/**`) or a literal (`dist`) alike, so its target is the
-output and an entry holds only what its run wrote. Where its target is an output
-of the task under its own name (`current -> rel/2` beside `rel/**`), a link
-an entry names (`current`) is stored as the link: followed, a hit wrote one
-version's files into another's folder (until v57; until v58 for the link
-named `current/**`). Where the other entries
-name only part of the target (`rel/*.txt`), the link is followed by the save,
-and a hit lays a folder in its place. So does a hit for a link below a
-wildcard (`dist/**/*.css`, `dist/assets -> ../src/assets`) that leads where
-an entry of the task's inputs can match: its files went over the sources. One that
-resolves outside the project refuses the task, naming the link, and
-nothing is deleted through it; so does one, in either scope, that
-resolves into a directory an entry of the task's own `inputs.files` or
-`inputs.workspaceFiles` can match below (`dist -> src` under `src/**` or
-`**/*.ts`: the clean deleted every untracked source; `dist ->
-build-out` under `src/**` stays an output, as does `gen -> src/generated`
-under `src/**, !src/generated/**`, whose negation takes the tree back), and so does an
-`outputs.workspaceFiles` directory that resolves outside the workspace
-(it saved an empty entry under a warning), and so does a project's one
-that resolves into a nested project, whose files no scan walks (it
-saved an empty entry, and a hit left the output missing). So does one, in
-either scope, whose target holds the link itself (`dist -> .`: a clean
-deleted every file beside it). So does one, in either scope, that
-resolves into the root's own `.git` (any case) or its `.vx`: for the root
-project and `outputs.workspaceFiles` those are inside, and `dist -> .git`
-under `dist/**` had the clean delete the repository. A recorded row
-reached through such a link is never removed either. The clean prunes the directories it emptied (before a miss it keeps
+followed). **vx never clears, saves
+or restores through a link** (`output-links.ts`, 2027-01-01). An output
+glob whose fixed head passes one (`dist/**` over `dist -> real-out`, in the
+project or out of it, its target there or not) is refused, by `vx lock`
+where the link stands then and by the run where a task made it:
+`<dir>/dist is a symbolic link to <dir>/real-out: vx never clears, saves or
+restores a task's outputs through a link. Declare "real-out/**" instead, or
+remove the link.` So is one a wildcard meets on the way (`*/dist/**`).
+Followed, each place a link may lead needed a rule of its own: the sources
+(`dist -> src`), another task's outputs, the folder that holds the link, a
+nested project, `.git`. An entry that names the link itself (`current`,
+`current/**`) keeps it as a link where the folder it leads to is an output
+by its own name (`rel/**`) or is none. The clean prunes the directories it emptied (before a miss it keeps
 the directory a wildcard glob is rooted at, `dist` for `dist/**`, which may
 be mounted or watched, and removes one named itself, `dist` or `dist/`,
 unless it is a mount; a glob with no fixed directory, Turbo's `**/dist/**`,
@@ -2395,27 +2384,15 @@ do not cover, or a directory that holds something where the entry holds a
 file or a link (an empty one is taken away), that
 stands in an entry's way fails the restore naming it, not as a corrupt
 artifact (item 1094). A directory on the way that is a
-symbolic link OUT of the project (a `dist` made a link after the entry
-was saved) is never written through and never replaced — the link is
-the user's, and replacing it is the bug nx#37061 reports — so the
-restore refuses, naming it: `<dir>/dist is a symbolic link to
-<target>, outside <dir> — a cache restore never writes through a link
-that leaves its directory. Remove the link and re-run (the restore
-puts a real directory there), or stop declaring outputs under it.`
+symbolic link (a `dist` made a link after the entry
+was saved) is never written through and never replaced: the link is
+the user's, and replacing it is the bug nx#37061 reports. So the
+restore refuses with the same line, nothing created at its target.
 The check runs before each rename and again once all have landed: a
-directory swapped for such a link while the renames ran (another
+directory swapped for a link while the renames ran (another
 process, a concurrent restore) fails the restore the same way, and the
-entries that landed through it are removed from where they went. A
-link that stays inside the project is written through, and so is one
-whose target is gone: the restore creates the directory it names —
-following a chain of links to its end — and writes through it, the
-link kept. Whether a link stays inside is decided on where it resolves,
-so a dangling link to `../elsewhere` or to an absolute path out of the
-project is the same refusal, nothing created outside, and a cycle of
-links is refused by name. Nor is a link written through into Git's
-metadata: a path that resolves into the project's own `.git` (or the
-workspace's, for `outputs.workspaceFiles`), in any case, is refused naming the link (`dist/g -> ../.git` carried
-`dist/g/hooks/pre-commit` into `.git/hooks`), and an artifact's own link
+entries that landed through it are removed from where they went. An
+artifact's own link
 into `.git` fails its restore (vercel/turborepo#14808). (A link the output globs themselves cover,
 `dist/sub` under `dist/**`, is an output: the clean unlinks it.) Entry NAMES are
 validated by vx before anything decides where to write, and a bad

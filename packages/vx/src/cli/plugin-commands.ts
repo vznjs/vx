@@ -10,14 +10,7 @@
 import { indexDb } from '../cache/index.js'
 import type { CachePolicy, PluginCache, ResolvedRemote } from '../cache/index.js'
 import type { WorkspaceConfig } from '../config.js'
-import type {
-  BranchFacts,
-  VxPlugin,
-  PluginCommand,
-  CommandContext,
-  CacheFacts,
-  TaskArtifacts,
-} from '../orchestrator/index.js'
+import type { BranchFacts, VxPlugin, PluginCommand, CommandContext } from '../orchestrator/index.js'
 import { configuredBaseBranch, findWorkspaceRoot } from '../workspace/index.js'
 import {
   ciProvider,
@@ -26,7 +19,6 @@ import {
   printable,
   SecretBroker,
   thrownMessage,
-  UserError,
 } from '../util/index.js'
 import * as ui from '../ui/index.js'
 import { resolveSetting } from '../settings.js'
@@ -132,8 +124,6 @@ export async function resolvePluginCommand(
             [process.execPath, '--no-env-file', '--no-install', '--config=/dev/null', Bun.main],
         warn,
         cache: lazyCache(() => verbCache(ws, plugin.name)),
-        artifacts: lazyArtifacts(() => verbArtifacts(ws)),
-        artifactsFor: (facts) => lazyArtifacts(() => verbArtifacts(ws, facts)),
       },
     }
   }
@@ -193,88 +183,6 @@ async function verbCache(
 }
 
 /**
- * The verb's `ctx.artifacts`: the workspace's cache as a run opens it, its
- * policy and scope, a laptop writing no remote unless the policy names it.
- * With `facts` (`ctx.artifactsFor`), under another run's refs and lent access.
- */
-async function verbArtifacts(
-  ws: Exclude<Awaited<ReturnType<typeof workspacePlugins>>, UnresolvedPluginCommand | null>,
-  facts?: () => CacheFacts | undefined,
-): Promise<TaskArtifacts> {
-  const [
-    { Cache, FULL_CACHE_POLICY, parseCachePolicy },
-    {
-      cacheRefs,
-      namesRemote,
-      openRemotes,
-      resolveCache,
-      resolveCacheScope,
-      taskArtifacts,
-      workspaceCachePolicy,
-    },
-  ] = await Promise.all([import('../cache/index.js'), import('../orchestrator/index.js')])
-  // `VX_CACHE_POLICY` beats the workspace's `cache.policy`, as it does for a
-  // run, refused as `parseRunArgs` refuses it (cli/run.ts).
-  const envSpec = process.env['VX_CACHE_POLICY'] || undefined
-  let asked: CachePolicy
-  if (envSpec === undefined) {
-    asked = workspaceCachePolicy(ws.workspaceConfig) ?? FULL_CACHE_POLICY
-  } else {
-    if (!envSpec.split(',').some((seg) => seg.trim().length > 0))
-      throw new UserError(
-        'VX_CACHE_POLICY needs a spec like local:r, local:rw, remote:, or local:,remote:rw',
-        'VX_E_USAGE',
-      )
-    try {
-      asked = parseCachePolicy(envSpec)
-    } catch (err) {
-      throw new UserError(
-        `VX_CACHE_POLICY: ${err instanceof Error ? err.message : String(err)}`,
-        'VX_E_USAGE',
-      )
-    }
-  }
-  // A machine that runs another's tasks (`facts`) hands their files back
-  // through the remote, under the keys that run gives it: its policy says
-  // which, and a read-only one here failed every task it ran.
-  const policy: CachePolicy =
-    ciProvider() !== null || namesRemote(envSpec ?? ws.workspaceConfig?.cache?.policy)
-      ? { ...asked, remoteWrite: asked.remoteWrite || facts !== undefined }
-      : { ...asked, remoteWrite: false }
-  const scope = resolveCacheScope(
-    ws.workspaceRoot,
-    ws.branch.trusted === true ? null : ws.branch.scope,
-    ws.plugins.some((p) => p.cache !== undefined),
-    configuredBaseBranch(ws.workspaceConfig),
-  )
-  const localCache = new Cache(
-    ws.cacheDir,
-    { read: policy.localRead, write: policy.localWrite },
-    ws.workspaceRoot,
-    resolveSetting('cache.artifactCeiling', ws.workspaceConfig).value as number | undefined,
-    'open',
-    await ws.storeRoot(),
-  )
-  localCache.readsUnswept()
-  const remotes: ResolvedRemote[] = []
-  const cache = await resolveCache(ws.plugins, {
-    workspaceRoot: ws.workspaceRoot,
-    cacheDir: ws.cacheDir,
-    warn,
-    scope,
-    refs:
-      facts?.()?.refs ??
-      cacheRefs(ws.workspaceRoot, configuredBaseBranch(ws.workspaceConfig), ws.branch.refs),
-    localCache,
-    policy,
-    remotes,
-    ...(facts === undefined ? {} : { lentBy: () => facts()?.lent }),
-  })
-  await openVerbRemotes(remotes, openRemotes)
-  return taskArtifacts(cache, ws.workspaceRoot)
-}
-
-/**
  * Each remote's `open`, as a run's: a remote that takes its token there
  * (turboCache's OIDC exchange, a lent token) had none, so an agent's
  * uploads went nowhere and its run could not restore them.
@@ -285,37 +193,6 @@ async function openVerbRemotes(
 ): Promise<void> {
   const ci = ciProvider() !== null
   await open(remotes, ci, new SecretBroker(ci, warn))
-}
-
-/**
- * `Required`, so a member `TaskArtifacts` gains cannot be left out here: this
- * wrapper dropped `uploaded`, and `vx dte worker` took every upload a remote
- * reset as landed (CI).
- */
-function lazyArtifacts(open: () => Promise<TaskArtifacts>): Required<TaskArtifacts> {
-  let opened: Promise<TaskArtifacts> | undefined
-  let ready: TaskArtifacts | undefined
-  const artifacts = (): Promise<TaskArtifacts> => (opened ??= open().then((a) => (ready = a)))
-  return {
-    save: async (key, task, run) => (await artifacts()).save(key, task, run),
-    restore: async (key, task) => (await artifacts()).restore(key, task),
-    output: async (key) => (await artifacts()).output(key),
-    share: async (key) => (await artifacts()).share(key),
-    shareAs: async (key, as) => (await artifacts()).shareAs?.(key, as) ?? false,
-    copyOf: async (key) => (await artifacts()).copyOf?.(key),
-    refused: async (key) => (await artifacts()).refused?.(key),
-    // Its verbs save no entry another machine did: nothing to note before the cache is open.
-    savedElsewhere: (key) =>
-      void opened?.then(
-        (a) => a.savedElsewhere?.(key),
-        // quiet: a cache that would not open fails the call that asked it.
-        () => undefined,
-      ),
-    resend: async (key) => (await artifacts()).resend(key),
-    uploaded: async (key) => (await artifacts()).uploaded?.(key),
-    // Never opened, it laid nothing.
-    laid: (task, file) => ready?.laid?.(task, file),
-  }
 }
 
 function lazyCache(open: () => Promise<PluginCache>): PluginCache {

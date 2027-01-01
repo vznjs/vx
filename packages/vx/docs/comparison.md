@@ -565,14 +565,11 @@ in [`design/turbo-nx-test-gaps.md`](./design/turbo-nx-test-gaps.md).
 
 ### Glob walking
 
-- **A symlink is a link, not its target.** Turbo distinguishes
-  shallow-wildcard vs doublestar follow-link behavior explicitly. vx
-  scans with `followSymlinks: false` and folds a link's target STRING,
-  as git does (`cache/inputs.ts`); since Bun 1.4.0 a scan can still
-  descend a linked directory, so an output path whose directory
-  resolves outside the project is refused before any delete. The
-  symlink-cycle test (`tests/inputs.test.ts`) pins that the resolver
-  doesn't hang.
+- **A symlink is a small file.** It is hashed as git hashes it, and each
+  real file it leads to is an input of its own (`cache/linked-inputs.ts`).
+  Turbo distinguishes shallow-wildcard vs doublestar follow-link
+  behavior. Outputs never pass through a link: one on the way is
+  refused, by `vx lock` or the run (`cache/output-links.ts`).
 - **Standard globs.** As in Turbo and Nx, `[id]` in a task glob is a
   character class and `\[id\]` names a route directory, so a turbo.json
   or Nx input glob means the same files under `turbo()` and `nx()`.

@@ -136,7 +136,7 @@ describe('restore across an output-shape change (e2e)', () => {
 
 // turborepo#13042: an output directory that is itself a symlink (`dist ->
 // real-out`, both inside the package) cached nothing.
-describe('an output directory that is a symlink inside the project (e2e)', () => {
+describe('an output directory that is a symlink beside the folder it leads to, both declared (e2e)', () => {
   it(
     'saves through the link, hits, and a hit restores the file the link leads to',
     async () => {
@@ -148,7 +148,7 @@ describe('an output directory that is a symlink inside the project (e2e)', () =>
               tasks: {
                 build: {
                   exec: { command: 'mkdir -p real-out && ln -sfn real-out dist && cat src/in.txt > dist/out.js' },
-                  inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+                  inputs: { files: ['src/**'] }, outputs: { files: ['dist/**', 'real-out/**'] }, cache: true,
                 },
               },
             }
@@ -183,7 +183,7 @@ describe('an output directory that is a symlink inside the project (e2e)', () =>
               tasks: {
                 build: {
                   exec: { command: 'mkdir -p real-out && ln -sfn real-out dist && cat src/s.txt > dist/$(cat src/s.txt).js' },
-                  inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+                  inputs: { files: ['src/**'] }, outputs: { files: ['dist/**', 'real-out/**'] }, cache: true,
                 },
               },
             }
@@ -208,7 +208,7 @@ describe('an output directory that is a symlink inside the project (e2e)', () =>
     TIMEOUT,
   )
 
-  it.each([[['dist']], [['dist/', 'real-out/**']]])(
+  it.each([[['dist', 'real-out']], [['dist/', 'real-out/**']]])(
     'a literal output naming the link (%p) saves through it and hits',
     async (outputs: string[]) => {
       // A literal names the path and its tree: the save held `dist` as the

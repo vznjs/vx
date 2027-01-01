@@ -201,7 +201,7 @@ vx run build --all   # on the machine that starts the run
 vx dte worker        # on each worker, with the same two variables
 ```
 
-Workers hand files back through the remote cache. Off CI a machine only reads it, so set `VX_CACHE_POLICY=local:rw,remote:rw` on each worker that runs without `CI`.
+Workers hand files back through the remote cache. The machine that starts the run decides what later runs may use: off CI that is nothing, unless its cache policy names the remote.
 
 `VX_DTE_RUN` must be a random UUID, so no one can guess the run. Set but empty, the run is refused.
 

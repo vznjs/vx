@@ -2393,6 +2393,8 @@ interface Overlap {
   parts: string[]
   /** Whether what `reader` alone takes back (its own outputs) covers the output. */
   back: (reader: TaskNode) => boolean
+  /** How a reader's list leaves the output out; undefined where no entry says it. */
+  without: Without | undefined
   /**
    * `left`: what the reader's key would do with the writer left out of it (hash
    * the bytes), or only folded. `waits`: the writer runs after the reader.
@@ -2408,6 +2410,12 @@ interface Overlap {
   unkeyed: (reader: TaskNode, glob: string, unknown: boolean, fold: string) => UserError
   /** The error for a reader that leaves out of its key a writer whose files stay on another machine. */
   remote: (reader: TaskNode, fold: string) => UserError
+}
+
+/** The entries of an input list to drop, as it spells them, and the one to add. */
+interface Without {
+  readonly drop: readonly string[]
+  readonly add?: string
 }
 
 /** Each overlapped output, root-relative, and what reads it, by glob list and field. */
@@ -2495,10 +2503,13 @@ function refuseOverlaps(
         decouple(o, reader)
       }
   }
-  const refuseLeft = (o: Overlap, reader: TaskNode, left: 'keyed' | 'folded' | 'neither'): void =>
+  const settle = (o: Overlap, reader: TaskNode, left: 'keyed' | 'folded' | 'neither'): void => {
+    if (o.without !== undefined && folds(reader, o.writer))
+      return leaveOut(reader, o.field, o.without)
     refuse(
       o.refuse(reader, left, dependsOn(o.writer, reader), through(folds, reader, o.writer, nodes)),
     )
+  }
   /** The readers whose key folds the writer, or that do not depend on it. */
   const leftOf = function* (o: Overlap): Generator<TaskNode> {
     const out = decoupled.get(o)
@@ -2509,7 +2520,7 @@ function refuseOverlaps(
     for (const by of found.values())
       for (const o of by.values())
         for (const reader of leftOf(o))
-          if (!o.source || folds(o.writer, reader)) refuseLeft(o, reader, 'keyed')
+          if (!o.source || folds(o.writer, reader)) settle(o, reader, 'keyed')
     return
   }
   const asks = [...found.keys()].flatMap((g) => ignoreProbes(g) ?? [])
@@ -2579,8 +2590,8 @@ function refuseOverlaps(
             : 'neither'
       for (const reader of leftOf(o)) {
         if (source && !folds(o.writer, reader)) continue
-        // A reader whose key folds the writer needs none of its bytes.
-        if (reached || !dependsOn(reader, o.writer)) refuseLeft(o, reader, left)
+        // A reader whose key folds the writer needs none of its bytes: they come in through it.
+        if (reached || !dependsOn(reader, o.writer)) settle(o, reader, left)
       }
     }
   }
@@ -2600,6 +2611,16 @@ function refuseOverlaps(
       for (const reader of readers)
         refuse(o.unkeyed(reader, blind, !pass.has(g), foldWay(folds, reader, o.writer, nodes)))
     }
+}
+
+/** Takes another task's output out of `reader`'s own list: its key has it from that task. */
+function leaveOut(reader: TaskNode, field: Overlap['field'], { drop, add }: Without): void {
+  const inputs = reader.config.inputs!
+  const list = (inputs[field] ?? []).filter((g) => !drop.includes(g))
+  if (add !== undefined && !list.includes(add)) list.push(add)
+  // What is left only takes back: it names nothing.
+  const names = list.some((g) => !g.startsWith('!'))
+  reader.config = { ...reader.config, inputs: { ...inputs, [field]: names ? list : [] } }
 }
 
 /** The folders an output's literal start names, outermost first: `a`, `a/dist` of `a/dist/**`. */
@@ -2979,8 +3000,29 @@ function readsOutputs(
         if ([...met].every((alt) => gone.has(alt))) return drop
         return names.length === gone.size ? `${drop} and ${add}` : undefined
       }
+      const without = (): Without | undefined => {
+        if (at !== '' && !mine.startsWith(at)) return undefined
+        const gone = (alt: string): boolean => outputTakenBack(alt.slice(at.length), [out])
+        const drop: string[] = []
+        let left = false
+        for (const g of reader.globs) {
+          const alts = alternativesOf(g)
+          const met = alts.filter(meets)
+          const all = alts.every(gone)
+          // An entry half of which goes, or one of files the writer leaves alone.
+          if (all ? met.length < alts.length : alts.some(gone)) return undefined
+          if (all) drop.push(g.slice(at.length))
+          else if (met.length > 0) left = true
+          // `['gen/**', '!gen/index.ts']`: that one is the reader's own.
+          if (!all && writer.back?.some((b) => outputsOverlap(b, go) && outputsOverlap(g, b)))
+            return undefined
+        }
+        return left ? { drop, add: `!${out}` } : { drop }
+      }
+      const apart = without()
       if (by === undefined) found.set(rooted, (by = new Map()))
       by.set(who, {
+        without: apart,
         readers,
         field,
         writer: writer.node,
@@ -3016,11 +3058,13 @@ function readsOutputs(
                 ? leave
                 : waits
                   ? undefined
-                  : leave !== undefined
-                    ? `depend on ${w} and ${leave}`
-                    : left === 'folded'
-                      ? `depend on ${w}`
-                      : undefined
+                  : apart !== undefined
+                    ? `depend on ${w}`
+                    : leave !== undefined
+                      ? `depend on ${w} and ${leave}`
+                      : left === 'folded'
+                        ? `depend on ${w}`
+                        : undefined
           const fixes = [exclude(r), other].filter((f) => f !== undefined)
           const drop =
             via === undefined
@@ -3035,7 +3079,9 @@ function readsOutputs(
                 : waits
                   ? `${w} waits for it, so it reads what the run before wrote. `
                   : `a task's key must not read the outputs of a task it does not depend on, or whose key it already includes. `) +
-              `Exclude it: ${fixes.length > 0 ? fixes.join(', or ') : drop}.`,
+              (fixes.length === 1 && other === `depend on ${w}`
+                ? `Depend on ${w}.`
+                : `Exclude it: ${fixes.length > 0 ? fixes.join(', or ') : drop}.`),
             'VX_E_INPUT_IS_OUTPUT',
           )
         },

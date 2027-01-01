@@ -780,8 +780,6 @@ A verb that names a core verb, or that two packages declare, is refused.
 | `concurrency` | the worker count `vx run` uses here without `--concurrency` |
 | `vx` | the argv that runs this vx again: spawn `[...ctx.vx, 'run', …]` |
 | `cache` | your plugin's entries, read-only |
-| `artifacts` | task results by key, as a run here saves and restores them |
-| `artifactsFor(facts)` | `artifacts` as another machine's run reads them, under its refs and lent access |
 
 </Deeper>
 
@@ -926,7 +924,39 @@ From an executor that is not `remote`, the task fails and the error says so.
 
 ### Many machines
 
-For [Distributed task execution](../distributed-task-execution/), the executor also fills `distribution`: where each task runs, its footer rows, its machines. Each worker runs its tasks through `workerRuntime()`.
+For [Distributed task execution](../distributed-task-execution/), the executor also fills `distribution`: where each task runs, its footer rows, its machines.
+
+A worker needs no code of its own to run a task. It joins the run with `hostRun()`, and each task comes as its name:
+
+```ts
+import { type CacheFacts, hostRun, type LedRequest, type Logger, type RanHere } from '@vzn/vx'
+
+interface Lead {
+  led: LedRequest // what the executor's `ctx.led()` said
+  facts: CacheFacts // its `ctx.cacheFacts()`
+  orders: AsyncIterable<{ task: string; key?: string }>
+  answer(task: string, ran: RanHere): void
+}
+
+export const work = (lead: Lead, here: string, log: Logger) =>
+  hostRun({
+    ...lead.led,
+    cwd: here,
+    env: { env: lead.led.env, root: lead.led.root, here },
+    facts: () => lead.facts,
+    log,
+    async serve(run) {
+      for await (const { task, key } of lead.orders) {
+        const ran = await run.run(task, key === undefined ? {} : { key })
+        if ('settled' in ran) lead.answer(task, ran)
+      }
+    },
+  })
+```
+
+vx there takes the key from that machine's own files, runs the command and saves the result, as `vx run` would.
+
+Its `settled` goes back on your result, under the `settles` capability. [`distribute/`](https://github.com/vznjs/vx/tree/main/private/vx-plugin-examples/distribute) is a whole one.
 
 <Takeaway>keep sandboxed tasks safe, and hand back a task yours cannot run.</Takeaway>
 
@@ -942,6 +972,7 @@ vx asks `executor(ctx)` once per run. Per task, the first executor whose `accept
 | `concurrency` | the run's worker count |
 | `artifacts` | task results by key, for a task another machine ran |
 | `status(line)` | say a line that is no warning, such as a wait for a machine |
+| `led()` | the run as another machine is told of it: its tasks, arguments, variables and root, for `hostRun` |
 | `cacheFacts()` | what a machine running this run's tasks reads the cache under: refs and lent access. Ask again before it expires |
 
 | Executor field | What it does |
@@ -958,7 +989,7 @@ vx asks `executor(ctx)` once per run. Per task, the first executor whose `accept
 | `sandbox` | enforces `req.sandbox` and returns violations; offered sandboxed tasks |
 | `servers` | starts a task's persistent dependencies where it runs it (`req.servers`) |
 | `runtime` | answers `inputs.runtime` probes where it runs, failing on a different answer |
-| `dependencyOutputs` | lists the dependency outputs a sandboxed task may read where it runs |
+| `settles` | its machines run vx (`hostRun`): core takes `settled` as the outcome and saves nothing itself |
 | `exclusive` | runs every task of the run; only hits restore here |
 | `timeouts` | enforces `timeoutMs` itself and reports `timedOut` |
 | `platforms` | the platforms it runs on, matched to a task's `exec.platforms` |
@@ -975,9 +1006,7 @@ vx asks `executor(ctx)` once per run. Per task, the first executor whose `accept
 | `timeoutMs`, `attempt` | the task's timeout, and the attempt number from 2 on a retry |
 | `inputs`, `cacheKey` | a cached task's resolved inputs and key, to ship it |
 | `unsaved`, `refresh` | vx saves no entry this time; cache reads are off (`--force`) |
-| `remoteOnly`, `download` | `exec.remote: 'only'`; whether outputs must land now (`eager`, `deferred`, `trailing`) |
-| `keepOutputs` | `outputs.clean: false`: leave what an earlier run left under the outputs |
-| `upstreamHolds` | whether a dependency's result of this run holds a file; pass it to `restore`, which then leaves that file |
+| `remoteOnly`, `download` | `exec.remote: 'only'`; whether outputs must land now (`eager`) or may wait (`deferred`) |
 | `rewrites` | the task's `inputs.stability.strategy`, when it is not `'immutable'` |
 | `platform`, `worker` | the platform and worker type to run on |
 | `sandbox` | the sandbox to enforce, for a `sandbox` executor |
@@ -988,10 +1017,9 @@ vx asks `executor(ctx)` once per run. Per task, the first executor whose `accept
 | --- | --- |
 | `exitCode`, `durationMs`, `stdout`, `stderr` | what the command did |
 | `violations` | sandbox denials; `[]` when unsandboxed |
-| `outputs` | where they are: `disk` (default), `deferred` with `materialize()`, or `trailing` with `landed` |
+| `outputs` | where they are: `disk` (default), or `deferred` with `materialize()` |
 | `outputsMissing` | for `remote`: the declared outputs that matched nothing after exit 0. vx fails the task and names them |
-| `outputsMissingFacts` | why they matched nothing, as the disk where it ran shows it |
-| `changed` | files the command changed where it ran, which this disk cannot see: paths from the workspace root (`packages/a/src/x.ts`). A full path is refused |
+| `settled` | for `settles`: what `hostRun` said of it, on the machine that ran it |
 | `replayed` | nothing ran: the result came from the executor's own store. `ranMs` is how long the command once took |
 | `deadServers` | for `servers`: each server that failed where it ran, as `{ taskId, exitCode, began }` |
 | `where`, `machine` | which machine ran it, and its `cores`, `memoryBytes` and `cpuShare` |

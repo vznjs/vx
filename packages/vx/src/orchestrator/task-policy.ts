@@ -6,7 +6,7 @@ import { type CachePolicy, FULL_CACHE_POLICY } from '../cache/index.js'
 import { standInsOf, type TaskOutcome } from '../graph/index.js'
 import type { ExecuteArgs, RunContext } from './execute-task.js'
 import { isKeyless, keepsOutputs } from './task-hash.js'
-import { expandGroupUpstream, filterUpstreamHashes } from './upstream.js'
+import { expandGroupUpstream, filterUpstreamHashes, keyedByOutputs } from './upstream.js'
 import { taskTimeoutMs } from './task-process.js'
 
 export interface TaskPolicy {
@@ -72,6 +72,10 @@ export function forgetGroupVerdicts(): void {
   groupVerdicts = new WeakMap()
 }
 
+/** Whether nothing stands for what `node` made: no `inputs`, and no outputs its dependants fold. */
+const leavesKeyless = (node: TaskOutcome['node']): boolean =>
+  isKeyless(node.config) && !keyedByOutputs(node)
+
 /** The first keyless and the first unkeyed task among `outcomes`, groups looked through. */
 function verdictOf(outcomes: readonly TaskOutcome[]): Verdict {
   const sum = (members: readonly TaskOutcome[]): Verdict => {
@@ -81,7 +85,7 @@ function verdictOf(outcomes: readonly TaskOutcome[]): Verdict {
       v.keylessBy ??=
         g !== undefined
           ? g.keylessBy
-          : (u.cache?.keylessBy ?? (isKeyless(u.node.config) ? u.node.id : undefined))
+          : (u.cache?.keylessBy ?? (leavesKeyless(u.node) ? u.node.id : undefined))
       v.unkeyed ??= g !== undefined ? g.unkeyed : u.cache?.unkeyed === true ? u : undefined
     }
     return v
@@ -130,7 +134,7 @@ export function keylessOf(
   const first = verdictOf(chosen)
   return {
     foldedTasks: () => expandGroupUpstream(chosen),
-    keylessBy: isKeyless(cfg) ? node.id : first.keylessBy,
+    keylessBy: leavesKeyless(node) ? node.id : first.keylessBy,
     unkeyed: first.unkeyed,
   }
 }
@@ -154,8 +158,11 @@ export function taskPolicy(args: ExecuteArgs): TaskPolicy {
   const keyed = () => (key ??= keylessOf(node, upstream))
   const keyless = (): boolean => keyed().keylessBy !== undefined
   // Asked now, before the command: a yes marks the task for those that fold its key.
+  const mayRead =
+    // Sent here to run: the leader looked already, but for the key it knew.
+    args.led === undefined ? policy.localRead || policy.remoteRead : args.led.reads === true
   const reads =
-    (policy.localRead || policy.remoteRead) &&
+    mayRead &&
     args.run.keyedTasks?.keyedElsewhere(
       node,
       () => keyed().foldedTasks(),
@@ -183,7 +190,7 @@ export function taskPolicy(args: ExecuteArgs): TaskPolicy {
     cache.hasRemote === true && !policy[axis]
   const keepOutputs = keepsOutputs(args.node, args.run.cleanOutputs)
   const retriesSet = exec.retries !== undefined || args.run.retries !== undefined
-  const maxAttempts = 1 + (exec.retries ?? args.run.retries ?? 0)
+  const maxAttempts = args.run.hosted === true ? 1 : 1 + (exec.retries ?? args.run.retries ?? 0)
   return {
     exec,
     cache: policy,
@@ -230,7 +237,9 @@ export function taskPolicy(args: ExecuteArgs): TaskPolicy {
       return cacheable && ((!remoteOnly && !willSave()) || remoteOff('remoteWrite'))
     },
     get refresh() {
-      return cacheable && (!reads || remoteOff('remoteRead'))
+      // A machine that takes the key itself may read under it, where this one may not.
+      const there = args.executor.capabilities?.settles === true
+      return cacheable && (!(there ? mayRead : reads) || remoteOff('remoteRead'))
     },
   }
 }

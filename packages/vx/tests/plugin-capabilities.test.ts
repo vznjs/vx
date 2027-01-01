@@ -215,6 +215,7 @@ describe('plugin-host — capability consultation + fallbacks', () => {
       resend: async () => false,
     },
     cacheFacts: async () => ({ refs: [], lent: {} }),
+    led: () => ({ tasks: [], root: '', env: {}, salt: '' }),
   }
 
   it('resolveCache: every contributing remote is kept in order, each behind the local store', async () => {

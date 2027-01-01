@@ -27,6 +27,7 @@ const baseCtx = {
     resend: async () => false,
   },
   cacheFacts: async () => ({ refs: [], lent: {} }),
+  led: () => ({ tasks: [], root: '', env: {}, salt: '' }),
 }
 const policy = { localRead: true, localWrite: true, remoteRead: false, remoteWrite: false }
 

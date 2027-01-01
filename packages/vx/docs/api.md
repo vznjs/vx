@@ -150,14 +150,7 @@ export interface ArtifactTask {
     readonly workspaceFiles: readonly string[]
   }
   readonly nestedProjectDirs?: readonly string[]
-  readonly env?: Readonly<Record<string, string | undefined>>
-  readonly secret?: readonly string[]
-  readonly others?: ReadonlySet<string>
   readonly foreign?: readonly string[] | undefined
-  readonly keep?: boolean
-  readonly upstreamHolds?: ((abs: string) => boolean) | undefined
-  readonly copy?: string
-  readonly before?: () => Promise<void>
 }
 ```
 
@@ -232,7 +225,6 @@ export class Cache implements CacheLayer {
   set runId(runId: string | undefined)
   sweepsFor(root: string, sinceMs: number): void
   swept(): void
-  readsUnswept(): void
   unsweptOf(root: string, hashes: readonly string[]): Map<string, number>
   isUnswept(hash: string): boolean
   passSwept(hashes: readonly string[]): void
@@ -316,7 +308,7 @@ export interface CacheContext extends BaseContext {
 type · `src/orchestrator/task-artifacts.ts`
 
 What a run's cache is read under, for a machine that runs its tasks
-(`ExecutorContext.cacheFacts`, `CommandContext.artifactsFor`): the
+(`ExecutorContext.cacheFacts`, `HostRunOptions.facts`): the
 refs the run worked out, so that machine reads as the run would, and
 the access each remote lent, by plugin.
 
@@ -509,17 +501,6 @@ export interface CiContext {
 }
 ```
 
-## `clearsDir`
-
-function · `src/cache/inputs.ts`
-
-Whether a clean of `outputs` under `base` (both absolute) takes a directory
-it emptied: `dist` itself, only what is below it for `dist/**`.
-
-```ts
-export function clearsDir(base: string, outputs: readonly string[]): (dir: string) => boolean
-```
-
 ## `CommandContext`
 
 type · `src/orchestrator/plugin.ts`
@@ -529,8 +510,6 @@ export interface CommandContext extends BaseContext {
   readonly concurrency: number
   readonly vx: readonly string[]
   readonly cache: PluginCache
-  readonly artifacts: TaskArtifacts
-  artifactsFor(facts: () => CacheFacts | undefined): TaskArtifacts
 }
 ```
 
@@ -810,6 +789,23 @@ A helper's path per architecture, as its `with { type: 'file' }` imports name it
 export type EmbeddedBinary = Partial<Record<NodeJS.Architecture, string>>
 ```
 
+## `EndedElsewhere`
+
+type · `src/orchestrator/hosted-run.ts`
+
+A task that ended on another machine, or needs no machine, as the leader knows it.
+
+```ts
+export interface EndedElsewhere {
+  readonly key?: string
+  readonly made?: string
+  readonly entry?: string
+  readonly copy?: string
+  readonly gone?: readonly string[]
+  readonly unkeyed?: boolean
+}
+```
+
 ## `ExecConfig`
 
 type · `src/config.ts`
@@ -855,21 +851,19 @@ export interface ExecuteRequest {
   readonly taskId: string
   readonly workspaceRoot: string
   readonly inputs?: TaskInputs
-  readonly describeInputs?: () => Promise<TaskInputs>
   readonly cacheKey?: string
   readonly unsaved?: boolean
-  readonly keepOutputs?: boolean
-  readonly upstreamHolds?: (abs: string) => boolean
-  readonly rewrites?: 'mutable' | 'unchecked'
-  readonly onKeptEdit?: (file: string) => void
+  readonly keyDiffers?: (there: readonly KeyFact[]) => Promise<readonly KeyDiffers[]>
   readonly refresh?: boolean
+  readonly unread?: true
+  readonly inputsMayMove?: true
   readonly remoteOnly?: boolean
   readonly platform?: string
   readonly worker?: string
   readonly attempt?: number
   readonly mayRetry?: true
   readonly attempts?: number
-  readonly download?: 'eager' | 'deferred' | 'trailing'
+  readonly download?: 'eager' | 'deferred'
   readonly outputs: {
     readonly files: readonly string[]
     readonly workspaceFiles: readonly string[]
@@ -899,17 +893,11 @@ type · `src/exec/executor.ts`
 
 ```ts
 export interface ExecuteResult extends RunResult {
+  readonly settled?: SettledElsewhere
   readonly violations: readonly SandboxViolation[]
   readonly foreignOutputs?: readonly string[]
-  readonly outputs?:
-    | { kind: 'disk' }
-    | { kind: 'deferred'; materialize: () => Promise<void> }
-    | { kind: 'trailing'; landed: Promise<void> }
-  readonly changed?: readonly string[]
-  readonly changedBefore?: readonly string[]
-  readonly lacked?: string
+  readonly outputs?: { kind: 'disk' } | { kind: 'deferred'; materialize: () => Promise<void> }
   readonly outputsMissing?: readonly string[]
-  readonly outputsMissingFacts?: OutputsMissingFacts
   readonly replayed?: { readonly ranMs?: number }
   readonly where?: string
   readonly queuedMs?: number
@@ -946,7 +934,6 @@ export interface ExecuteSandbox {
   readonly keyNested?: readonly string[]
   readonly dependencyReads?: readonly string[]
   readonly dependencyReported?: readonly string[]
-  readonly readableDeps?: readonly ReadableOutputs[]
   readonly outputOwners?: () => Promise<{ root: string; owners: readonly OutputOwnerOf[] }>
   readonly dependencyMade?: (abs: string) => boolean
   readonly inputFiles?: () => Promise<readonly string[]>
@@ -968,10 +955,10 @@ export interface ExecutorCapabilities {
   readonly sandbox?: boolean
   readonly servers?: boolean
   readonly runtime?: boolean
-  readonly dependencyOutputs?: boolean
   readonly exclusive?: boolean
   readonly timeouts?: boolean
   readonly platforms?: readonly string[]
+  readonly settles?: boolean
   readonly capacity?: number
 }
 ```
@@ -986,6 +973,7 @@ export interface ExecutorContext extends BaseContext {
   status(message: string): void
   readonly artifacts: TaskArtifacts
   cacheFacts(): Promise<CacheFacts>
+  led(): LedRequest
 }
 ```
 
@@ -1164,26 +1152,6 @@ export interface FingerprintDigests {
 }
 ```
 
-## `fsClockNow`
-
-function · `src/memo/fs-clock.ts`
-
-"Now" as the file system will stamp the next write, not as `Date.now()`
-reads it: a stamp read off a file written in `dir` (the run's cache
-dir), and every later write's mtime and ctime is at or after it. Linux before 6.13 stamps from its coarse clock, a tick behind the
-fine clock `Date.now()` reads — on a Linux box, 2 of
-3,000 tight writes carried an mtime 5.8 ms EARLIER than a `Date.now()`
-taken before the write, and more under CPU load. That lag is under the
-one `measureFsClockLag` applies, so a window that asks "written after
-this moment?" takes the moment from here: `vx watch`'s arm and cycle
-start (an edit right after the ready line was dropped as "before the
-arm"), and the re-check's command start. A dir that cannot take the
-file falls back to `Date.now()` less the measured lag.
-
-```ts
-export function fsClockNow(dir: string): number
-```
-
 ## `fsRefusal`
 
 function · `src/util/errors.ts`
@@ -1315,6 +1283,21 @@ export interface HostContext {
 }
 ```
 
+## `HostedRun`
+
+type · `src/orchestrator/hosted-run.ts`
+
+```ts
+export interface HostedRun {
+  readonly nodes: ReadonlyMap<string, TaskNode>
+  readonly artifacts: TaskArtifacts
+  ended(id: string, how: EndedElsewhere, after?: Promise<unknown>): Promise<boolean>
+  run(id: string, order?: LedOrder): Promise<RanHere | OtherFacts>
+  keep(id: string, as: string, ran: RanHere, files: boolean): Promise<readonly CapturedChunk[]>
+  stop(id: string): Promise<void>
+}
+```
+
 ## `hostPlatform`
 
 function · `src/exec/executor.ts`
@@ -1323,6 +1306,39 @@ This machine as `exec.platforms` names it: `os-arch` as Bun reports them, `linux
 
 ```ts
 export function hostPlatform(): string
+```
+
+## `hostRun`
+
+function · `src/orchestrator/host-run.ts`
+
+Joins the run another machine leads, until `serve` resolves.
+
+```ts
+export async function hostRun(opts: HostRunOptions): Promise<void>
+```
+
+## `HostRunOptions`
+
+type · `src/orchestrator/host-run.ts`
+
+```ts
+export interface HostRunOptions extends Omit<RunHost, 'floor' | 'led' | 'onSpawn' | 'serve'> {
+  readonly cwd: string
+  readonly tasks: readonly string[]
+  readonly forwardArgs?: readonly string[] | undefined
+  readonly excludeDependencies?: 'all' | readonly string[] | undefined
+  readonly cache?: CachePolicy | undefined
+  readonly timeout?: number | undefined
+  readonly env: LeadEnv
+  readonly salt: string
+  readonly log: Logger
+  readonly signal?: AbortSignal
+  readonly serve: (run: HostedRun) => Promise<void>
+  readonly onRan?: (taskId: string, result: ExecuteResult) => void
+  readonly onSpawn?: (taskId: string, pid: number) => void
+  readonly onServer?: (taskId: string, pid: number | undefined) => void
+}
 ```
 
 ## `InputChanges`
@@ -1348,7 +1364,6 @@ One declared input file, as the cache key saw it.
 export interface InputFile {
   readonly path: string
   readonly digest: string
-  readonly behind?: ReadonlyArray<{ readonly path: string; readonly digest?: string }>
 }
 ```
 
@@ -1509,6 +1524,35 @@ The 1-based `line:column` of the first syntax error in `text`, or undefined when
 export function jsonErrorAt(text: string, jsonc = false): string | undefined
 ```
 
+## `KeyDiffers`
+
+type · `src/exec/executor.ts`
+
+One key fact another machine has otherwise than this one.
+
+```ts
+export interface KeyDiffers extends Pick<KeyFact, 'kind' | 'name'> {
+  readonly change: 'added' | 'removed' | 'changed'
+  readonly here?: string
+  readonly there?: string
+}
+```
+
+## `KeyFact`
+
+type · `src/exec/executor.ts`
+
+One fact a task's key folds: a file, a variable, a probe's answer.
+
+```ts
+export interface KeyFact {
+  readonly kind: string
+  readonly name: string
+  readonly hash: string
+  readonly says?: string
+}
+```
+
 ## `KeyHookContext`
 
 type · `src/orchestrator/plugin.ts`
@@ -1516,6 +1560,55 @@ type · `src/orchestrator/plugin.ts`
 ```ts
 export interface KeyHookContext extends BaseContext {
   locked(file: string): Promise<LockedFile | undefined>
+}
+```
+
+## `LeadEnv`
+
+type · `src/util/essential-env.ts`
+
+The variables of the machine that leads this run, in place of this machine's.
+
+```ts
+export interface LeadEnv {
+  readonly env: Readonly<Record<string, string>>
+  readonly root: string
+  readonly here: string
+}
+```
+
+## `LedOrder`
+
+type · `src/orchestrator/hosted-run.ts`
+
+A task the leader wants run here.
+
+```ts
+export interface LedOrder {
+  readonly key?: string
+  readonly unsaved?: boolean
+  readonly absent?: boolean
+  readonly reads?: boolean
+  readonly again?: boolean
+  readonly stop?: AbortSignal
+}
+```
+
+## `LedRequest`
+
+type · `src/orchestrator/led-request.ts`
+
+The run as another machine's `hostRun` joins it.
+
+```ts
+export interface LedRequest {
+  readonly tasks: readonly string[]
+  readonly forwardArgs?: readonly string[] | undefined
+  readonly excludeDependencies?: 'all' | readonly string[] | undefined
+  readonly timeout?: number | undefined
+  readonly root: string
+  readonly env: LeadEnv['env']
+  readonly salt: string
 }
 ```
 
@@ -1889,6 +1982,19 @@ inner `/./`, doubled `//`, a trailing `/` on a pattern (`src/*\/` becomes
 export function normalizeGlob(glob: string): string
 ```
 
+## `OtherFacts`
+
+type · `src/orchestrator/hosted-run.ts`
+
+A task whose key here is not the leader's: not run.
+
+```ts
+export interface OtherFacts {
+  readonly key: string
+  readonly facts: readonly KeyFact[]
+}
+```
+
 ## `OutcomeAttempts`
 
 type · `src/graph/outcome.ts`
@@ -1916,6 +2022,7 @@ export interface OutcomeCache {
   restored?: boolean
   saved?: true
   inputFiles?: number
+  entry?: string
   artifactBytes?: number
   outputBytes?: number
   inputChanges?: InputChanges
@@ -2059,20 +2166,6 @@ may write in), which a tracked file is not: `**\/*.xml` reaches no
 export function outputCovers(glob: string, file: string): boolean
 ```
 
-## `outputDirPrefixes`
-
-function · `src/util/paths.ts`
-
-The directories whose snapshot covers every path the positive `globs` can
-match, or null when one leaves the project: a whole subtree or literal is its
-own tree, other globs the tree under their static prefix, a root-anchored one
-the whole project (`''`). The snapshot's file list is held to the entry's
-rows through the globs, so a source file beside outputs is no stray.
-
-```ts
-export function outputDirPrefixes(globs: readonly string[]): string[] | null
-```
-
 ## `OutputOwner`
 
 type · `src/sandbox/types.ts`
@@ -2097,35 +2190,6 @@ export interface OutputOwnerOf {
   readonly folded?: true
   readonly unkeyed?: 'here' | 'upstream'
   readonly via?: string
-}
-```
-
-## `outputsMissingFacts`
-
-function · `src/orchestrator/attempt.ts`
-
-Why outputs `missing` matched nothing, as this disk shows it: what a
-refusal names beside them. An executor that ran the command elsewhere
-asks it where the files are (`ExecuteResult.outputsMissingFacts`).
-
-```ts
-export function outputsMissingFacts(
-  missing: readonly string[],
-  sets: readonly { readonly base: string; readonly globs: readonly string[] }[],
-): OutputsMissingFacts
-```
-
-## `OutputsMissingFacts`
-
-type · `src/exec/executor.ts`
-
-What a disk shows about outputs that matched nothing: the reasons the refusal names.
-
-```ts
-export interface OutputsMissingFacts {
-  readonly wroteNone?: true
-  readonly folderAsFile?: readonly string[]
-  readonly bracket?: string
 }
 ```
 
@@ -2520,19 +2584,6 @@ export interface PreparedRun {
 }
 ```
 
-## `PreparedTask`
-
-type · `src/orchestrator/worker-runtime.ts`
-
-A task whose sandbox is built: the folders made for it stand until `sweep`.
-
-```ts
-export interface PreparedTask {
-  run(): Promise<ExecuteResult & { readonly output: CapturedChunk[] }>
-  sweep(): Promise<void>
-}
-```
-
 ## `prepareRun`
 
 function · `src/orchestrator/prepare.ts`
@@ -2585,17 +2636,6 @@ export interface ProjectEntry {
   dir: string
   config: ProjectConfig
 }
-```
-
-## `projectFoldersOf`
-
-function · `src/util/paths.ts`
-
-The folders the root globs `globs` start in that hold a project: what
-another machine, which loads no projects, passes to `setProjectRels`.
-
-```ts
-export function projectFoldersOf(globs: readonly string[]): string[]
 ```
 
 ## `ProjectHookContext`
@@ -2656,6 +2696,22 @@ newlines/CR, so values with newlines or quotes round-trip through the loader.
 export function quoteTsLiteral(s: string): string
 ```
 
+## `RanHere`
+
+type · `src/orchestrator/hosted-run.ts`
+
+What came of a task run here.
+
+```ts
+export interface RanHere {
+  readonly settled: SettledElsewhere
+  readonly key?: string
+  readonly saved: boolean
+  readonly output: readonly CapturedChunk[]
+  readonly result?: ExecuteResult
+}
+```
+
 ## `RawExpr`
 
 type · `src/workspace/migration.ts`
@@ -2687,23 +2743,6 @@ O(nodes + edges), where one traversal per member is O(members × nodes).
 export function reachDigests(g: ReachGraph): string[]
 ```
 
-## `reachedFolders`
-
-function · `src/orchestrator/miss-save.ts`
-
-The folders a wildcard with no `**` reached that hold a file the save
-leaves out: it takes such a folder only while empty, so `dist/*` over
-`dist/index.html` and `dist/assets/a.js` saved the page alone, and a hit
-elsewhere restored no assets under a green run. `saved` holds the
-absolute paths the save takes; null counts every file.
-
-```ts
-export function reachedFolders(
-  set: OutputSet,
-  saved: Pick<ReadonlySet<string>, 'has'> | null,
-): ReachedFolder[]
-```
-
 ## `ReachGraph`
 
 type · `src/orchestrator/lockfile-claim.ts`
@@ -2732,23 +2771,6 @@ export interface ReadableDep {
       readonly files: readonly string[]
       readonly workspaceFiles?: readonly string[]
     }
-  }
-}
-```
-
-## `ReadableOutputs`
-
-type · `src/exec/executor.ts`
-
-A dependency whose declared outputs a sandboxed task may read (`ExecuteSandbox.readableDeps`).
-
-```ts
-export interface ReadableOutputs {
-  readonly taskId: string
-  readonly projectDir: string
-  readonly outputs: {
-    readonly files: readonly string[]
-    readonly workspaceFiles: readonly string[]
   }
 }
 ```
@@ -3247,6 +3269,19 @@ export interface RunSummaryRecord {
   idealMs?: number
   advice?: readonly WorkerAdvice[]
 }
+```
+
+## `sampleTrees`
+
+function · `src/exec/proc-sample.ts`
+
+Each root's tree usage; a root no longer alive has no entry.
+
+```ts
+export async function sampleTrees(
+  roots: readonly number[],
+  skip?: ReadonlySet<string>,
+): Promise<Map<number, TreeUsage>>
 ```
 
 ## `SandboxArmer`
@@ -3858,6 +3893,23 @@ export interface ServerSpec {
 }
 ```
 
+## `SettledElsewhere`
+
+type · `src/exec/executor.ts`
+
+What a vx on another machine said of a task it ran (`HostedRun.run`), as JSON carries it.
+
+```ts
+export interface SettledElsewhere {
+  readonly facts: Readonly<Record<string, unknown>>
+  readonly entry?: string
+  readonly copy?: string
+  readonly gone?: readonly string[]
+  readonly changed?: readonly string[]
+  readonly said?: readonly string[]
+}
+```
+
 ## `SkippedOutcome`
 
 type · `src/graph/outcome.ts`
@@ -3869,6 +3921,7 @@ export interface SkippedOutcome extends OutcomeBase, None<FailureFacts>, BlockFa
   status: 'skipped'
   exitCode?: never
   hash?: string
+  made?: never
   serverExit?: never
 }
 ```
@@ -3917,19 +3970,13 @@ type · `src/orchestrator/task-artifacts.ts`
 ```ts
 export interface TaskArtifacts {
   save(key: string, task: ArtifactTask, run: ArtifactRun): Promise<readonly CapturedChunk[] | void>
-  restore(key: string, task: ArtifactTask): Promise<CapturedChunk[] | null>
   output(key: string): Promise<CapturedChunk[] | null>
   share(key: string): Promise<boolean>
   shareAs?(key: string, as: string): Promise<boolean>
   copyOf?(key: string): Promise<string | undefined>
   resend(key: string): Promise<boolean>
-  savedElsewhere?(key: string): void
   uploaded?(key: string): Promise<boolean | 'held' | undefined>
   refused?(key: string): Promise<string | undefined>
-  laid?(
-    task: { readonly id: string; readonly projectDir: string },
-    file: string,
-  ): boolean | undefined
 }
 ```
 
@@ -4554,18 +4601,6 @@ export interface WatchSettings {
 }
 ```
 
-## `wholeTreeOf`
-
-function · `src/orchestrator/miss-save.ts`
-
-What to write to save a reached folder: the glob down to the folder's
-parent, whole. The fixed head alone said `**` for `{dist,out}/*` and
-`ww/*\/*`, which takes the project's config.
-
-```ts
-export function wholeTreeOf(glob: string, folder: string): string
-```
-
 ## `withForwardArgs`
 
 function · `src/exec/runner.ts`
@@ -4614,80 +4649,6 @@ export interface WorkerAdvice {
     size?: string
   }[]
 }
-```
-
-## `workerRuntime`
-
-function · `src/orchestrator/worker-runtime.ts`
-
-```ts
-export function workerRuntime(opts: {
-  readonly root: string
-  readonly onServer?: (taskId: string, pid: number | undefined) => void
-  readonly tasks?: () => Iterable<{
-    readonly task: string
-    readonly project: string
-    readonly outputs: {
-      readonly files: readonly string[]
-      readonly workspaceFiles: readonly string[]
-    }
-  }>
-}): WorkerRuntime
-```
-
-## `WorkerRuntime`
-
-type · `src/orchestrator/worker-runtime.ts`
-
-```ts
-export interface WorkerRuntime {
-  prepare(task: WorkerTask): Promise<PreparedTask>
-  probe(command: string, dir: string, workspace: boolean, path?: string): Promise<string>
-  sample(roots: readonly number[]): Promise<ReadonlyMap<number, TreeUsage>>
-  rearm(sandboxes: readonly SandboxConfig[]): Promise<void>
-  declares(
-    project: string,
-    config: Pick<TaskConfig, 'inputs' | 'outputs'>,
-    file: string,
-    untracked?: boolean | 'ignored',
-  ): boolean
-  writes(task: {
-    readonly projectDir: string
-    readonly nested: readonly string[]
-    readonly sandbox?: SandboxConfig | undefined
-  }): WriteReach
-  projects(folders: readonly string[]): void
-  stop(taskId: string): Promise<void>
-  close(): Promise<void>
-}
-```
-
-## `WorkerSandbox`
-
-type · `src/orchestrator/worker-runtime.ts`
-
-A task's `exec.sandbox` as a worker receives it: built into walls on this machine.
-
-```ts
-export interface WorkerSandbox {
-  readonly config: SandboxConfig
-  readonly keyed?: readonly string[]
-  readonly reads?: readonly string[]
-  readonly reported?: readonly string[]
-  readonly readable?: readonly ReadableOutputs[]
-}
-```
-
-## `WorkerTask`
-
-type · `src/orchestrator/worker-runtime.ts`
-
-A task to run here: the request core would build, with its sandbox not yet built.
-
-```ts
-export interface WorkerTask extends Omit<
-  ExecuteRequest,
-  'sandbox' | 'capture' | 'onStdout' | 'onStderr' | 'workspaceRoot'
 ```
 
 ## `WorkspaceConfig`
@@ -4779,18 +4740,6 @@ export interface WorkspaceRules {
 }
 ```
 
-## `writeIndexBlobs`
-
-function · `src/cache/git-inputs.ts`
-
-Writes what git holds for each file (absolute path → its index OID, as
-`stagedOid` answers), through the checkout's filters. Throws when git cannot
-give them.
-
-```ts
-export function writeIndexBlobs(files: ReadonlyMap<string, string>): void
-```
-
 ## `WriteReach`
 
 type · `src/sandbox/reach.ts`
@@ -4799,19 +4748,4 @@ Where a command may have written: nothing a key reads, its own project, or any p
 
 ```ts
 export type WriteReach = 'none' | 'project' | 'workspace'
-```
-
-## `writtenMs`
-
-function · `src/memo/written.ts`
-
-When `file`'s content was last written, for a check that asks whether it
-moved: its ctime, which an edit undone with its mtime put back moves too.
-Another name made for the file elsewhere (a hard link), or taken away with
-the outputs vx clears, moves the ctime and leaves the content: told by
-`nameMoved`, by an mtime that stayed, and by its folder, which a file moved
-away and back changes.
-
-```ts
-export function writtenMs(file: string, st: Stats): number
 ```

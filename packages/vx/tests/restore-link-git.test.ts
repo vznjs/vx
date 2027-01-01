@@ -88,7 +88,7 @@ for (const [what, to] of [
         (e: Error) => e.message,
       )
       expect(err).toStartWith(`${path.join(dest, 'dist', 'g')} is a symbolic link to `)
-      expect(err).toContain("Git's metadata")
+      expect(err).toContain("vx never clears, saves or restores a task's outputs through a link")
       expect(readdirSync(path.join(dest, '.git', 'hooks'))).toEqual([])
       expect(existsSync(path.join(dest, '.git', 'new'))).toBe(false)
     } finally {
@@ -120,10 +120,10 @@ it('a .git-like name and a link to one restore', async () => {
     'outputs/dist/h/.gitignore': 'x',
   })
   mkdirSync(path.join(dest, '.github'))
-  symlinkSync('../.github', path.join(dest, 'dist', 'h'))
   try {
     await cache.restoreOutputs(HASH, dest, dest, OUT)
-    expect(readdirSync(path.join(dest, '.github'))).toEqual(['.gitignore'])
+    expect(readdirSync(path.join(dest, '.github'))).toEqual([])
+    expect(readdirSync(path.join(dest, 'dist', 'h'))).toEqual(['.gitignore'])
     expect(existsSync(path.join(dest, 'dist', '.gitkeep'))).toBe(true)
   } finally {
     cache.close()

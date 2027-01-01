@@ -29,9 +29,15 @@ export function isLocalExecutor(executor: TaskExecutor): boolean {
   return locals.has(executor)
 }
 
+/** `executor`, which runs its tasks on this machine as core's own does. */
+export function asLocal(executor: TaskExecutor): TaskExecutor {
+  locals.add(executor)
+  return executor
+}
+
 /** The local executor. Accepts every task. */
 export function localExecutor(): TaskExecutor {
-  const executor: TaskExecutor = {
+  return asLocal({
     name: 'local',
     async execute(req) {
       if (startup) {
@@ -102,9 +108,7 @@ export function localExecutor(): TaskExecutor {
         ],
       })
     },
-  }
-  locals.add(executor)
-  return executor
+  })
 }
 
 /** The directories an output claims whole (`dist`, `dist/`, `dist/**` or `dist/**` then `/*`), absolute. */

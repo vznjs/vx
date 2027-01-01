@@ -91,15 +91,15 @@ it('a directory holding negated outputs where the entry holds a file: refused, n
   expect(await readFile(path.join(app, 'dist', 'keep', 'precious.txt'), 'utf8')).toBe('mine')
 })
 
-it('CONTROL: a link inside the project at a glob parent is written through, as the task does', async () => {
+it('a link at a glob parent is refused, never written through', async () => {
   await config('mkdir -p dist/a && echo x > dist/a/x.js', ['dist/*/x.js'])
   expect((await build()).ok).toBe(true)
   await rm(path.join(app, 'dist', 'a'), { recursive: true })
   await mkdir(path.join(app, 'other'))
   await symlink('../other', path.join(app, 'dist', 'a'))
-  expect(await build()).toMatchObject({ ok: true, restored: true })
+  expect((await build()).ok).toBe(false)
   expect((await lstat(path.join(app, 'dist', 'a'))).isSymbolicLink()).toBe(true)
-  expect(await readdir(path.join(app, 'other'))).toEqual(['x.js'])
+  expect(await readdir(path.join(app, 'other'))).toEqual([])
 })
 
 // `dist/**/*.css` names no folder, so the link stayed and the built page went over the source.
@@ -111,8 +111,6 @@ it("a link into the task's sources below a wildcard is no way for its files", as
   expect((await build()).ok).toBe(true)
   await rm(path.join(app, 'dist/assets'), { recursive: true })
   await symlink('../src/assets', path.join(app, 'dist/assets'))
-  expect(await build()).toMatchObject({ ok: true, restored: true })
+  expect((await build()).ok).toBe(false)
   expect(await readFile(source, 'utf8')).toBe('source')
-  expect((await lstat(path.join(app, 'dist/assets'))).isDirectory()).toBe(true)
-  expect(await readFile(path.join(app, 'dist/assets/a.css'), 'utf8')).toBe('built\n')
 })
