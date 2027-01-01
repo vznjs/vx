@@ -878,7 +878,9 @@ async function copyTree(
       const to = target(r.path)
       // What is staged lies where the staging folder does: each of its new folders was asked of.
       const far = networkedDir(
-        staging?.dir !== undefined && to.startsWith(staging.dir + path.sep) ? staging.dir : path.dirname(to),
+        staging?.dir !== undefined && to.startsWith(staging.dir + path.sep)
+          ? staging.dir
+          : path.dirname(to),
       )
       const n = await copy(to, r.path, far).catch(written(r.path))
       if (n !== r.size)

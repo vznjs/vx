@@ -1758,6 +1758,8 @@ export async function resolveOutputTree(args: {
   special?: boolean | 'later'
   /** The walk feeds a clean or a restore (`refuseUndecodableOutput`). */
   clearing?: boolean
+  /** Filled with the `lstat` of each file found. */
+  stats?: Map<string, Stats>
 }): Promise<OutputTree> {
   const emptyDirs = new Set<string>()
   const probe: SpecialProbe | undefined =
@@ -1929,18 +1931,19 @@ export async function cleanOutputs(args: {
   sweepRestoreTemps(args.projectDir, args.outputs, committed)
   // An empty directory under the outputs goes too (a save keeps it), and a
   // FIFO, socket or device: writing a FIFO's path blocks forever.
+  const stats = new Map<string, Stats>()
   const tree =
     args.resolved === undefined
-      ? await resolveOutputTree({ ...args, special: true, clearing: true })
+      ? await resolveOutputTree({ ...args, special: true, clearing: true, stats })
       : { files: args.resolved, emptyDirs: [], special: [] }
   const matched = tree.files
   const doomed = [...matched, ...tree.special].filter(
     (f) => !keptCommitted(f, committed, args.kept),
   )
-  if (args.written !== undefined) reportWritten(doomed, args.written)
+  if (args.written !== undefined) reportWritten(doomed, args.written, stats)
   // `force: true` tolerates ENOENT from overlapping globs. A symlink is
   // unlinked, never followed.
-  const removed = await removeAll(doomed, args.projectDir, args.beforeRun)
+  const removed = await removeAll(doomed, args.projectDir, args.beforeRun, stats)
   await pruneEmptiedDirs(
     args.projectDir,
     removed,
@@ -1958,12 +1961,13 @@ export async function cleanOutputs(args: {
 function reportWritten(
   files: readonly string[],
   w: NonNullable<Parameters<typeof cleanOutputs>[0]['written']>,
+  stats: ReadonlyMap<string, Stats>,
 ): void {
   if (files.length === 0) return
   const { windows } = w
   if (windows.length === 0) return
   for (const f of files) {
-    const at = lstatOrAbsent(f)?.mtimeMs
+    const at = (stats.get(f) ?? lstatOrAbsent(f))?.mtimeMs
     if (at === undefined) continue
     const i = windows.findIndex(([from, to]) => at >= from && at <= to)
     if (i >= 0) w.onWritten(f, i)
@@ -2331,6 +2335,8 @@ async function removeAll(
   all: readonly string[],
   root: string,
   keepOpen = false,
+  /** What the walk that found them saw of each. */
+  stats?: ReadonlyMap<string, Stats>,
 ): Promise<string[]> {
   const files = insideRoot(all, root)
   if (files.length === 0) return files
@@ -2350,7 +2356,7 @@ async function removeAll(
   try {
     if (files.length <= SYNC_CLEAN_MAX) {
       for (const f of files) {
-        removed.going(f)
+        removed.going(f, stats?.get(f))
         if (keepOpen && trashed(f)) continue
         try {
           rmSync(f, { force: true })
@@ -2367,7 +2373,7 @@ async function removeAll(
     }
     await Promise.all(
       files.map((f) => {
-        removed.going(f)
+        removed.going(f, stats?.get(f))
         return rm(f, { force: true })
           .catch((err: NodeJS.ErrnoException) => {
             if (!denied(err, f)) throw err
@@ -2552,6 +2558,7 @@ export async function resolveWorkspaceOutputs(
     workspaceRoot: string
     outputs: readonly string[]
     clearing?: boolean
+    stats?: Map<string, Stats>
   },
   emptyDirs?: Set<string>,
   special?: SpecialProbe,
@@ -2571,6 +2578,7 @@ export async function resolveWorkspaceOutputs(
       special,
       heads,
       args.clearing,
+      args.stats,
     )),
   ]
   // Same containment as the project twin, one level out: these globs may cross
@@ -2586,6 +2594,7 @@ export async function resolveWorkspaceOutputTree(args: {
   /** As `resolveOutputTree`'s. */
   special?: boolean | 'later'
   clearing?: boolean
+  stats?: Map<string, Stats>
 }): Promise<OutputTree> {
   const emptyDirs = new Set<string>()
   const probe: SpecialProbe | undefined =
@@ -2613,18 +2622,19 @@ export async function cleanWorkspaceOutputs(args: {
 }): Promise<string[]> {
   const committed = args.committed ?? committedFiles(undefined, args.workspaceRoot)
   sweepRestoreTemps(args.workspaceRoot, args.outputs, committed)
+  const stats = new Map<string, Stats>()
   const tree =
     args.resolved === undefined
-      ? await resolveWorkspaceOutputTree({ ...args, special: true, clearing: true })
+      ? await resolveWorkspaceOutputTree({ ...args, special: true, clearing: true, stats })
       : { files: args.resolved, emptyDirs: [], special: [] }
   const matched = tree.files
   const doomed = [...matched, ...tree.special].filter(
     (f) => !keptCommitted(f, committed, args.kept),
   )
-  if (args.written !== undefined) reportWritten(doomed, args.written)
+  if (args.written !== undefined) reportWritten(doomed, args.written, stats)
   await pruneEmptiedDirs(
     args.workspaceRoot,
-    await removeAll(doomed, args.workspaceRoot, args.beforeRun),
+    await removeAll(doomed, args.workspaceRoot, args.beforeRun, stats),
     pruneScope(args.workspaceRoot, args.outputs),
     undefined,
     tree.emptyDirs,

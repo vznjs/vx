@@ -592,8 +592,38 @@ describe.skipIf(strace === null)('what vx asks the kernel once', () => {
       // one after the copy that proves it was not swapped.
       expect(on(calls, tree)).toEqual(['stat', 'lstat', 'lstat', 'lstat', 'lstat'])
       expect(on(calls, proj)).toEqual(['stat', 'stat'])
-      // The first restore makes it and stats it; the second only stats it.
-      expect(on(calls, own?.path ?? '').filter((c) => c !== 'mkdir')).toEqual(['stat', 'stat'])
+      // The first restore makes it and stats it; the second only stats it. What
+      // disk it is on is asked once a process, for every folder staged there.
+      expect(on(calls, own?.path ?? '').filter((c) => c !== 'mkdir')).toEqual([
+        'stat',
+        'statfs',
+        'stat',
+      ])
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'an output cleared before a command: looked at once, by the walk that finds it',
+    async () => {
+      const proj = path.join(dir, 'cleared')
+      await mkdir(path.join(proj, 'dist'), { recursive: true })
+      const files = ['a.js', 'b.js'].map((f) => path.join(proj, 'dist', f))
+      for (const f of files) await writeFile(f, 'x')
+      const calls = await trace(
+        dir,
+        `
+        import { cleanOutputs } from '$SRC/cache/index.js'
+        await cleanOutputs({
+          projectDir: ${JSON.stringify(proj)},
+          outputs: ['dist/**'],
+          nestedProjectDirs: [],
+          committed: () => false,
+        })
+        `,
+      )
+      // The walk's, and the one `rmSync` takes of its own.
+      for (const f of files) expect(on(calls, f)).toEqual(['lstat', 'lstat', 'unlink'])
     },
     TIMEOUT,
   )
