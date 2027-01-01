@@ -105,6 +105,7 @@ export function resolveNxCacheConfig(
 export class NxRemoteCache implements RemoteCacheLayer {
   private disabled = false
   private readonly breaker = new OutageBreaker()
+  private readonly uploadBreaker = new OutageBreaker(Date.now, this.breaker)
   private readonly uploads = new UploadGate()
   private readonly reach: Reach
   /** Core's `answerMs`: how long a download may take to start (`Reach`). */
@@ -179,7 +180,7 @@ export class NxRemoteCache implements RemoteCacheLayer {
         : uploadDeadlineMs(this.config.timeoutMs, body.size)
     let limit: Deadline | undefined
     const res = await hidingErrors(
-      this.breaker.send(
+      (method === 'PUT' ? this.uploadBreaker : this.breaker).send(
         () =>
           withRetry(
             () =>

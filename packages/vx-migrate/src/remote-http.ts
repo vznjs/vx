@@ -451,13 +451,24 @@ export class Reach {
  * and cost every task its full deadline. The body's error is the outage;
  * its end or a cancel is the success. A body nobody reads or cancels
  * leaves its verdict open.
+ *
+ * Uploads go out while the run still downloads, so they have a breaker of
+ * their own: a server that refuses big bodies still answers reads. One the
+ * reads (`over`) found gone is not asked for uploads either.
  */
 export class OutageBreaker {
   private failures = 0
   private openUntil: number | undefined
   private probing = false
   private generation = 0
-  constructor(private readonly now: () => number = Date.now) {}
+  constructor(
+    private readonly now: () => number = Date.now,
+    private readonly over?: OutageBreaker,
+  ) {}
+
+  private get cooling(): boolean {
+    return this.openUntil !== undefined && this.now() < this.openUntil
+  }
 
   async send(
     request: () => Promise<Response>,
@@ -465,14 +476,12 @@ export class OutageBreaker {
     /** `Deadline.waits`, for a body judged here. */
     waits: (on: boolean) => void = () => {},
   ): Promise<Response> {
-    let probe = false
-    if (this.openUntil !== undefined) {
-      if (this.now() < this.openUntil || this.probing)
-        throw new Error(
-          `unavailable after ${FAILURE_THRESHOLD} failures in a row; not asked again for ${COOLDOWN_MS / 1000} s`,
-        )
-      this.probing = probe = true
-    }
+    if (this.cooling || this.probing || this.over?.cooling === true)
+      throw new Error(
+        `unavailable after ${FAILURE_THRESHOLD} failures in a row; not asked again for ${COOLDOWN_MS / 1000} s`,
+      )
+    const probe = this.openUntil !== undefined
+    this.probing = probe
     const generation = this.generation
     let res: Response
     try {
