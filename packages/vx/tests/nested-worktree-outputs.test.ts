@@ -3,7 +3,8 @@
 // files too, on every run and in silence.
 
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it } from 'bun:test'
 import { workerRuntime } from '../src/orchestrator/worker-runtime.js'
@@ -263,9 +264,9 @@ it(
   TIMEOUT,
 )
 
-it('a root output is asked anew once other projects are loaded', () => {
+it('a root output is asked anew once other projects are loaded', async () => {
   const take = (): boolean => restorableOutput(['tools/**'], 'workspace')('tools/node_modules/a')
-  root = '/nowhere-vx-reach'
+  root = await mkdtemp(path.join(os.tmpdir(), 'vx-reach-'))
   expect(take()).toBe(true)
   // A project there: its installed packages are no output.
   setProjectRels(root, ['tools/x'])
