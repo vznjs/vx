@@ -253,10 +253,13 @@ describe('groups below a task', () => {
   // Each build walked every group below it: packages times packages.
   it('are looked through once a run, not once per task on them', () => {
     const { top, looks } = groups(1_000, task())
-    policyOver(top)
+    // Most callers ask of the outputs: those look at no task below.
+    expect(policyOver(top).outputs).toEqual(['dist/**'])
+    expect(looks()).toBe(0)
+    expect(policyOver(top).save).toBe(true)
     const first = looks()
     expect(first).toBeGreaterThan(0)
-    for (let i = 0; i < 100; i++) policyOver(top)
+    for (let i = 0; i < 100; i++) expect(policyOver(top).save).toBe(true)
     expect(looks() - first).toBeLessThan(1_000)
   })
 
