@@ -253,7 +253,7 @@ const BAD_VALUES: Record<string, readonly unknown[]> = {
   policy: ['', '   ', 3],
   localBinding: [0, 70_000],
   tags: [''],
-  passThrough: ['A=B', 'my.var', '*', '!HOME'],
+  passThrough: ['A=B', 'my.var', '*', '!!X'],
   secret: ['A=B', 'TOKEN_*', '!X'],
   env: ['A?', 'A=B', ''],
   files: ['', '/abs/**', '../x', 'a\\b'],

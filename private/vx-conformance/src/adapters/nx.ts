@@ -42,6 +42,8 @@ export const nx: Adapter = {
   // and nothing keeps a command from what it never declared. Every host
   // variable reaches a task, keying none it does not name.
   lacks: {
+    'env-exclusion':
+      'An Nx `env` input is one variable’s name; nothing takes a name back from a list.',
     'folder-output':
       'Nx’s `outputs` name a file or directory path; its docs give a trailing slash no meaning, so nothing declares an output a folder.',
     'idle-timeout': 'Nx has no limit on how long a task may print nothing.',

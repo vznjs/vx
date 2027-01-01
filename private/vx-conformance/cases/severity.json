@@ -1636,6 +1636,7 @@
   "env/second-of-two-declared-changes-reruns": "critical",
   "env/newly-declared-variable-reaches-task": "critical",
   "env/declared-name-is-not-a-prefix": "major",
+  "env/excluded-from-a-pattern-not-seen-not-keyed": "major",
   "env/undefined-and-null-text-not-unset": "critical",
   "env/dollar-text-in-value-reaches-unexpanded": "critical",
   "env/backslash-escape-text-not-control-character": "minor",

@@ -1829,8 +1829,10 @@ is a pattern. `envPatternProblem` says why the schema refuses one (a bare
 `*`, a character no variable name has, a leading digit), or null.
 
 `expandEnvNames` replaces each pattern by the shell-name variables of
-`taskEnvSource()` it matches, sorted, each once. A list with no `*` comes
-back as it is, so a config with no pattern keys as before.
+`taskEnvSource()` it matches, sorted, each once, and drops every name a `!`
+entry takes back (`envExclusions`). It takes one list: a `!` is its own
+list's, so `inputs.env` and `passThrough` are never joined first. A list with
+no `*` and no `!` comes back as it is, so a config with neither keys as before.
 
 Matches are learned once per run: `forgetEnvMatches` opens the next run
 (`prepare.ts`, beside `beginRun()`) and runs when `setVxOnlyEnv` changes

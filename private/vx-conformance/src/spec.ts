@@ -362,6 +362,8 @@ export type Feature =
   | 'pass-through-env'
   /** Variables a task does not declare kept out of its environment. */
   | 'env-hidden'
+  /** A name taken back from a pattern of declared variables (`!API_HOST` beside `API_*`). */
+  | 'env-exclusion'
   /** A declared variable whose name is not upper case (`__proto__`). */
   | 'env-any-name'
   /** A task whose name holds a `:` (`test:unit`). */
