@@ -44,6 +44,7 @@ async function project(): Promise<{
       workspaceRoot: root!,
       listed,
       isInput: (rel) => rel.startsWith('test/'),
+      isOwn: () => false,
       linked: () => false,
       nested: () => false,
       prefixes: ['test'],
