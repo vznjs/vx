@@ -18,6 +18,10 @@ Pick the vx you run, from `vx --version`. The list keeps only the releases after
 
 <Deeper level="details" title="In the next release">
 
+### Compile vx ahead of time with Bun 1.5
+
+`VX_JIT_TIERED` → removed, as vx does not restart itself with a JIT option. Running vx or a plugin from source needs Bun 1.5.0.
+
 ### Fail a task whose inputs changed while it ran
 
 A task fails when one of its `inputs` changed while it ran. `vx watch` builds it again instead.
