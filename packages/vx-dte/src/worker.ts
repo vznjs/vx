@@ -1170,7 +1170,7 @@ async function serve(
               taskId: s.task,
               command: s.command,
               cwd: path.join(opts.root, s.cwd),
-              env: localEnv(s.env, root, opts.root, [], s.path === true),
+              env: localEnv(s.env, root, opts.root, s.unset, s.path === true),
               ...(s.secret === undefined ? {} : { secret: s.secret }),
               ...(s.readyWhen === undefined ? {} : { readyWhen: s.readyWhen }),
               ...(s.timeoutMs === undefined ? {} : { timeoutMs: s.timeoutMs }),

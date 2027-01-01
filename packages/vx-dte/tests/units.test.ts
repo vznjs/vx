@@ -3974,6 +3974,45 @@ it('leaves unset a host name an inputs.env pattern covers and the orchestrator l
   }
 })
 
+// A `!` in the task's own lists: TEMP is no longer keyed, so it is the
+// worker's again; HOME its passThrough takes back, so no machine's reaches it.
+it('reads a `!` of an env list as this machine does', async () => {
+  const [id, n] = node('t1')
+  const excluding = {
+    ...n,
+    config: {
+      exec: { command: 'x', env: { passThrough: ['!HO*', '!PATH'] } },
+      inputs: { files: [], env: ['T*MP*', '!TEMP'] },
+    },
+  } as unknown as TaskNode
+  const [dev, d] = node('dev')
+  const server = {
+    ...d,
+    config: { exec: { command: 'x', persistent: {}, env: { passThrough: ['!SHELL', '!PATH'] } } },
+  } as unknown as TaskNode
+  const h = await harness(
+    new Map([
+      [id, excluding],
+      [dev, server],
+    ]),
+  )
+  try {
+    const a = await h.worker(1)
+    await Bun.sleep(50)
+    void h.o.execute({
+      ...h.req('t1'),
+      env: { TEMP: '/orc/tmp', X: '1' },
+      servers: [{ taskId: dev, command: 'x', cwd: h.req('t1').cwd, env: {} }],
+    })
+    expect(await a.batches()).toEqual([['t1']])
+    expect(a.orders[0]!.env).toEqual({ X: '1' })
+    expect(a.orders[0]!.unset).toEqual(['HOME', 'TMPDIR', 'TMP'])
+    expect(a.orders[0]!.servers![0]!.unset).toEqual(['SHELL'])
+  } finally {
+    await h.stop()
+  }
+})
+
 // A worker swapped a defined or keyed PATH for its own: the task ran
 // without the defined tools and saved that under the key (2026-11-10).
 it('marks an order whose PATH the task defines or keys', async () => {

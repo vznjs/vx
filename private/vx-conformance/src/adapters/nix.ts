@@ -408,6 +408,8 @@ export const nix: Adapter = {
     retries: 'Nix does not retry a failed build.',
     'allow-failure': 'A failed build fails the Nix run: no build may fail and the run still pass.',
     'runtime-inputs': 'Evaluation reads files and variables, never a command’s output.',
+    'env-exclusion':
+      'A Nix expression reads each variable by name (`builtins.getEnv`): no pattern to take one back from.',
     'pass-through-env': 'A variable reaches a build only as an attribute, which keys it.',
     'dependency-inputs-off':
       'A dependency’s output path is its dependant’s input: it always keys it.',

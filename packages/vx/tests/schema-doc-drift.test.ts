@@ -259,6 +259,18 @@ const CASES: Array<[string, () => string | null | Promise<string | null>]> = [
     () => validated({ tasks: { b: { ...ok, inputs: { files: [], env: ['A?'] } } } }),
   ],
   [
+    '<list> only takes names back ("!<name>"), so it lists none',
+    () => validated({ tasks: { b: { ...ok, inputs: { files: [], env: ['!A'] } } } }),
+  ],
+  [
+    '<list>: "<entry>" is no exclusion',
+    () => validated({ tasks: { b: { ...ok, inputs: { files: [], env: ['A', '!!A'] } } } }),
+  ],
+  [
+    'exec.env.secret: "!<name>" takes nothing back',
+    () => validated({ tasks: { b: { exec: { command: 'x', env: { secret: ['!A'] } } } } }),
+  ],
+  [
     '<list> lists "<name>" twice',
     () => validated({ tasks: { b: { ...ok, inputs: { files: [], env: ['A', 'A'] } } } }),
   ],

@@ -55,6 +55,7 @@ import {
   FRAMEWORK_ENV,
   keyable,
   mayOverlap,
+  VX_ALWAYS_PASSED,
   microfrontendsConfigs,
   ROOT,
   TURBO_BUILTIN_PASS_THROUGH,
@@ -108,31 +109,41 @@ const TSHY = /(?:^|[\s;&|(/])tshy(?=$|[\s;&|)])/
 /** A Turbo `*` name core takes as is: letters, digits, `_` and `*`, not `*` alone. */
 const VX_PATTERN = /^(?!\*+$)[A-Za-z_*][A-Za-z0-9_*]*$/
 
+/** One Turbo env list in vx's terms: the names and `*` patterns it gives, and its `!` entries' bodies. */
+interface EnvList {
+  readonly names: readonly string[]
+  readonly taken: readonly string[]
+}
+
+/** Whether `pattern` (a name, or one with `*`) matches every name `entry` does. */
+const envCovers = (pattern: string, entry: string): boolean =>
+  new RegExp(`^${pattern.split('*').map(RegExp.escape).join('.*')}$`).test(entry)
+
 /**
  * A Turbo env list as vx env names, read as Turbo reads them
  * (`wildcard_to_regex_pattern`): `*` is the one wildcard, `\*` a literal
  * `*`, a leading `\!` a literal `!`, and every other character (`?`, `[`)
  * itself. A `*` name is kept as written: core matches it each run, as Turbo
- * does. A `!` entry takes the list's own names back (openstatus drops
- * `!NEXT_PUBLIC_VERCEL_URL`); one a kept pattern still matches is
- * `gap(entry, null, pattern)`'s to report, since core has no exclusion. A
+ * does. A `!` entry takes the list's own names back, wherever it stands. A
  * literal core cannot key (unkey's `NEXT_PUBLIC_\*`), or a pattern it cannot
  * take, is `gap(entry, literal)`'s.
  */
 function explicitEnv(
   entries: readonly string[],
-  gap: (entry: string, literal: string | null, kept?: string) => void,
-): string[] {
+  gap: (entry: string, literal: string | null) => void,
+): EnvList {
   const out: string[] = []
-  const excluded: [string, RegExp][] = []
+  const excluded: RegExp[] = []
+  const taken: string[] = []
   // Literal runs split at each unescaped `*`; one run is a literal name.
   const runs = (p: string): string[] => p.split(/(?<!\\)\*/).map((r) => r.replaceAll('\\*', '*'))
-  const regex = (parts: readonly string[]): RegExp =>
-    new RegExp(`^${parts.map(RegExp.escape).join('.*')}$`)
   // A name listed twice (assistant-ui's "ASSISTANT_*") is one entry, so one todo.
   for (const e of new Set(entries)) {
     if (e.startsWith('!') && e.length > 1) {
-      excluded.push([e, regex(runs(e.slice(1)))])
+      const body = e.slice(1)
+      excluded.push(new RegExp(`^${runs(body).map(RegExp.escape).join('.*')}$`))
+      // Any other body matches no shell name, so none a pattern gives.
+      if (SHELL_NAME.test(body) || /^[A-Za-z_*][A-Za-z0-9_*]*$/.test(body)) taken.push(body)
       continue
     }
     // Every variable: a list vx refuses, so the task stays written as Turbo's
@@ -149,12 +160,46 @@ function explicitEnv(
     } else if (!e.includes('\\') && VX_PATTERN.test(e)) out.push(e)
     else gap(e, null)
   }
-  const kept = out.filter((n) => n.includes('*') || !excluded.some(([, re]) => re.test(n)))
-  for (const [e] of excluded) {
-    const wide = kept.find((n) => n.includes('*') && mayOverlap(n, e.slice(1)))
-    if (wide !== undefined) gap(e, null, wide)
-  }
-  return kept
+  const names = out.filter((n) =>
+    n.includes('*') ? !taken.some((t) => envCovers(t, n)) : !excluded.some((re) => re.test(n)),
+  )
+  return { names, taken }
+}
+
+/** `names` with each `!` of `taken` that one of their patterns needs: a dead one is left out. */
+const withTaken = (names: readonly string[], taken: readonly string[]): string[] => [
+  ...names,
+  ...new Set(
+    taken.filter((t) => names.some((n) => n.includes('*') && mayOverlap(n, t))).map((t) => `!${t}`),
+  ),
+]
+
+/**
+ * Two Turbo lists as vx's one. Turbo resolves each list alone, so a `!` takes
+ * nothing back from the other; in vx's list it would. One that reaches a name
+ * the other list gives is dropped: what the other gives back whole is exact,
+ * and `gap(entry, name, its list)` reports the rest, where the task gets more than under
+ * Turbo, never less (a name missing from the key is a stale hit).
+ */
+function joinEnv(
+  a: readonly string[],
+  b: readonly string[],
+  gap: (entry: string, name: string, from: 'a' | 'b') => void,
+): string[] {
+  const split = (list: readonly string[]): EnvList => ({
+    names: list.filter((n) => !n.startsWith('!')),
+    taken: list.flatMap((n) => (n.startsWith('!') ? [n.slice(1)] : [])),
+  })
+  const [la, lb] = [split(a), split(b)]
+  const kept = (own: EnvList, other: EnvList, from: 'a' | 'b'): string[] =>
+    own.taken.filter((t) => {
+      if (other.taken.some((o) => envCovers(o, t))) return true
+      const given = other.names.filter((n) => mayOverlap(n, t))
+      if (given.length === 0) return true
+      if (!given.some((n) => envCovers(n, t))) gap(`!${t}`, given[0]!, from)
+      return false
+    })
+  return withTaken([...la.names, ...lb.names], [...kept(la, lb, 'a'), ...kept(lb, la, 'b')])
 }
 
 /**
@@ -166,21 +211,19 @@ const BUILTIN_PASS_THROUGH = TURBO_BUILTIN_PASS_THROUGH.filter(
   (e) => SHELL_NAME.test(e) || VX_PATTERN.test(e),
 )
 
-/** A gap's message: an exclusion core cannot make, a pattern it cannot take, or a literal it cannot key. */
-const envGap = (
-  field: string,
-  entry: string,
-  literal: string | null,
-  kept: string | undefined,
-): string =>
-  kept !== undefined
-    ? `${field} ${JSON.stringify(entry)}: vx has no exclusion, so ${JSON.stringify(kept)} still ` +
-      `takes ${entry.slice(1)} — narrow the pattern to leave it out`
-    : literal === null
-      ? `${field} ${JSON.stringify(entry)}: a vx env pattern is letters, digits, _ and * — list ` +
-        'the names instead'
-      : `${field} ${JSON.stringify(entry)}: Turbo reads this as the one variable ` +
-        `${JSON.stringify(literal)} (only \`*\` is a wildcard), a name vx cannot key — dropped`
+/** A gap's message: a pattern core cannot take, or a literal it cannot key. */
+const envGap = (field: string, entry: string, literal: string | null): string =>
+  literal === null
+    ? `${field} ${JSON.stringify(entry)}: a vx env pattern is letters, digits, _ and * — list ` +
+      'the names instead'
+    : `${field} ${JSON.stringify(entry)}: Turbo reads this as the one variable ` +
+      `${JSON.stringify(literal)} (only \`*\` is a wildcard), a name vx cannot key — dropped`
+
+/** `joinEnv`'s gap: an exclusion that would take a name back from the other list too. */
+const joinGap = (field: string, entry: string, name: string): string =>
+  `${field} ${JSON.stringify(entry)}: another Turbo list gives this task ${JSON.stringify(name)}, ` +
+  `which the exclusion would take back too — dropped, so the task gets every name ` +
+  `${JSON.stringify(entry.slice(1))} matches`
 
 const KNOWN_TASK_KEYS = new Set([
   'dependsOn',
@@ -1092,8 +1135,12 @@ export async function mapTurboWorkspace(
     }
   }
   // A global list's gaps are said once, a task's own per task.
-  const envNames = (field: string, names: readonly string[]): string[] =>
-    explicitEnv(names, (e, literal, kept) => notes.push(envGap(field, e, literal, kept)))
+  const envNames = (field: string, names: readonly string[], more: readonly string[]): string[] => {
+    const own = explicitEnv(names, (e, literal) => notes.push(envGap(field, e, literal)))
+    return joinEnv(withTaken(own.names, own.taken), more, (e, name) =>
+      notes.push(joinGap(field, e, name)),
+    )
+  }
   // Turbo 1's `globalDotEnv` files are hashed as `globalDependencies` are. A
   // `.env`-shaped one is gitignored as a rule, and a glob over git's files
   // keyed nothing: the workspace probe keys them. It stays named as a file
@@ -1121,15 +1168,17 @@ export async function mapTurboWorkspace(
     ? { inputs: [], env: [], pass: [] }
     : {
         inputs: globalFiles,
-        env: [
-          // Turbo's defaults sit before the user's list, so its `!` takes them back.
-          ...envNames('globalEnv', [...TURBO_DEFAULT_ENV, ...(rootCfg.globalEnv ?? [])]),
-          ...globalDeps.flatMap((d) => envDependency(d) ?? []),
-        ],
-        pass: [
-          ...envNames('globalPassThroughEnv', rootCfg.globalPassThroughEnv ?? []),
-          ...BUILTIN_PASS_THROUGH,
-        ],
+        // Turbo's defaults are in the user's list, so its `!` takes them back.
+        env: envNames(
+          'globalEnv',
+          [...TURBO_DEFAULT_ENV, ...(rootCfg.globalEnv ?? [])],
+          globalDeps.flatMap((d) => envDependency(d) ?? []),
+        ),
+        pass: envNames(
+          'globalPassThroughEnv',
+          rootCfg.globalPassThroughEnv ?? [],
+          BUILTIN_PASS_THROUGH,
+        ),
       }
 
   // A written config passes only what a task lists; Turbo passes its
@@ -2264,21 +2313,45 @@ function buildTask(
     if (!deps.includes(edge)) deps.push(edge)
   }
 
-  const envNames: string[] = explicitEnv(
-    [...inferred, ...envDeps, ...(def.env ?? [])],
-    (e, literal, kept) => todos.push(envGap('env', e, literal, kept)),
+  const ownEnv = explicitEnv([...inferred, ...envDeps, ...(def.env ?? [])], (e, literal) =>
+    todos.push(envGap('env', e, literal)),
   )
-  const passNames: string[] = explicitEnv(def.passThroughEnv ?? [], (e, literal, kept) =>
-    todos.push(envGap('passThroughEnv', e, literal, kept)),
+  const ownPass = explicitEnv(def.passThroughEnv ?? [], (e, literal) =>
+    todos.push(envGap('passThroughEnv', e, literal)),
   )
+  // A list with its globals: joined where either takes a name back, else spliced.
+  const withGlobals = (kind: 'env' | 'pass', own: readonly string[]): unknown[] => {
+    const [field, globalField] =
+      kind === 'env' ? ['env', 'globalEnv'] : ['passThroughEnv', 'globalPassThroughEnv']
+    const spliced = global(kind)
+    if (![...globals[kind], ...own].some((n) => n.startsWith('!')))
+      return uniq([...spliced, ...own], hidden(kind))
+    const values = hidden(kind).length > 0 ? globals[kind] : (spliced as readonly string[])
+    return uniq(
+      joinEnv(values, own, (e, name, from) =>
+        todos.push(joinGap(from === 'a' ? globalField : field, e, name)),
+      ),
+    )
+  }
 
   // Turbo's `env` is core's `inputs.env`, passed and keyed; its
   // `passThroughEnv` is `exec.env.passThrough`, passed only. A name that is no
   // shell identifier never reached a task (`sh` drops it) and core refuses it
   // in passThrough.
-  const passThrough = uniq([...global('pass'), ...passNames], hidden('pass')).filter(
-    (n) => typeof n !== 'string' || SHELL_NAME.test(n) || VX_PATTERN.test(n) || /^\*+$/.test(n),
+  const passed = withGlobals('pass', ownPass.names).filter(
+    (n) => typeof n !== 'string' || SHELL_NAME.test(n) || /^!?[A-Za-z_*][A-Za-z0-9_*]*$/.test(n),
   )
+  // A task's own `!` takes back from its globals and Turbo's builtins too, and
+  // from the variables vx gives every task.
+  const back = ownPass.taken.filter(
+    (t) =>
+      VX_ALWAYS_PASSED.some((n) => envCovers(t, n)) ||
+      passed.some((n) => typeof n === 'string' && n.includes('*') && mayOverlap(n, t)),
+  )
+  const passThrough = uniq([
+    ...passed.filter((n) => typeof n !== 'string' || !ownPass.taken.some((t) => envCovers(t, n))),
+    ...back.map((t) => `!${t}`),
+  ])
 
   const exec: Record<string, unknown> = { command }
   if (passThrough.length > 0) exec['env'] = { passThrough }
@@ -2404,7 +2477,7 @@ function buildTask(
   // `**/*` names them already.
   if (!files.includes('**/*')) files.push(...asNamed(false, dotenvFiles))
 
-  const keyEnv = uniq([...global('env'), ...envNames], hidden('env'))
+  const keyEnv = withGlobals('env', withTaken(ownEnv.names, ownEnv.taken))
 
   // Turbo hashes a root task over the whole repo; core stops a root project's
   // own globs at every member, so as `files` a root `oxlint` over the repo

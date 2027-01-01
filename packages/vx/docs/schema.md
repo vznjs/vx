@@ -1041,11 +1041,11 @@ exec: {
 }
 ```
 
-| Field         | Type                     | Default | What it does                                                                                                                                 |
-| ------------- | ------------------------ | ------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `passThrough` | `string[]`               | `[]`    | Names copied from your shell: `['API_URL']`, or a pattern: `['VITE_*']`. Not in the cache key; use `inputs.env` when they change the output. |
-| `define`      | `Record<string, string>` | `{}`    | Fixed values set for the task: `{ NODE_ENV: 'production' }`. In the cache key.                                                               |
-| `secret`      | `string[]`               | `[]`    | Names whose values vx prints as `***`, whatever the name: `['DEPLOY_TOKEN']`.                                                                |
+| Field         | Type                     | Default | What it does                                                                                                                                                                           |
+| ------------- | ------------------------ | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `passThrough` | `string[]`               | `[]`    | Names copied from your shell: `['API_URL']`, a pattern: `['VITE_*']`, or all but one: `['VITE_*', '!VITE_DRAFT']`. Not in the cache key; use `inputs.env` when they change the output. |
+| `define`      | `Record<string, string>` | `{}`    | Fixed values set for the task: `{ NODE_ENV: 'production' }`. In the cache key.                                                                                                         |
+| `secret`      | `string[]`               | `[]`    | Names whose values vx prints as `***`, whatever the name: `['DEPLOY_TOKEN']`.                                                                                                          |
 
 Default: none, the task sees only the essential list below.
 
@@ -1055,7 +1055,7 @@ Default: none, the task sees only the essential list below.
 
 ```ts
 interface ExecEnv {
-  passThrough?: readonly string[] // names or `*` patterns taken from host process.env, each once
+  passThrough?: readonly string[] // names, `*` patterns and `!` exclusions, taken from host process.env, each once
   define?: Record<string, string> // explicit name=value pairs
   secret?: readonly string[] // names whose values are masked (`***`) whatever the name, each once; see Masking
 }
@@ -1146,6 +1146,12 @@ interface ExecEnv {
   `*` is the one wildcard and matches letters, digits and `_`.
 - A pattern matches names only, never values. Each run matches it once
   against your environment; the lock keeps the pattern as written.
+- `!NAME` and `!PREFIX_*` take names back from `passThrough`, in any order.
+  One `inputs.env` lists is still passed.
+- They take back the essential names too: `passThrough: ['!CI']` runs the
+  task without `CI`. `PATH` always stays, and vx sets `FORCE_COLOR` when
+  neither it nor `NO_COLOR` is there.
+- Refused: a list of `!` entries that take nothing back, `!!NAME`, and a `!` in `secret`.
 - Refused: `*` alone, a pattern with a character no name has (`A-*`),
   one that starts with a digit, and `?`, `[]` or `{}` anywhere.
 - Nothing else reaches the task. A host credential (`SSH_AUTH_SOCK`,
@@ -1584,14 +1590,14 @@ Default: `[]`, no files outside the project.
 The environment variables the command gets and whose values decide whether the task runs again.
 
 ```ts
-inputs: { files: ['src/**'], env: ['NODE_ENV', 'NEXT_PUBLIC_*'] }
+inputs: { files: ['src/**'], env: ['NODE_ENV', 'NEXT_PUBLIC_*', '!NEXT_PUBLIC_DRAFT'] }
 ```
 
-| Write           | Means                                     |
-| --------------- | ----------------------------------------- |
-| `NODE_ENV`      | `NODE_ENV`, passed and keyed              |
-| `NEXT_PUBLIC_*` | every variable named so, passed and keyed |
-| `!CI`           | refused: there is no exclusion            |
+| Write                | Means                                     |
+| -------------------- | ----------------------------------------- |
+| `NODE_ENV`           | `NODE_ENV`, passed and keyed              |
+| `NEXT_PUBLIC_*`      | every variable named so, passed and keyed |
+| `!NEXT_PUBLIC_DRAFT` | all but this one: not passed, not keyed   |
 
 Default: `[]`, no variables.
 
@@ -1606,7 +1612,9 @@ To pass a variable without keying it, list it in `exec.env.passThrough` instead.
 - `NEXT_PUBLIC_*` keys each variable it matches, sorted by name: one set, changed or unset moves the key, and one it does not match never does.
 - `*` is the one wildcard; it matches letters, digits and `_`. Each run matches it once, and the lock keeps the pattern as written.
 - `*` alone is refused, and so are `?`, `[]`, `{}` and a character no variable name has.
-- `!NAME` is refused here, in `exec.env.passThrough` and in `exec.env.secret`: vx has no exclusion, so it named a variable `!NAME` and excluded nothing.
+- `!NAME` and `!PREFIX_*` take names back from their own list, in any order: `['API_*', '!API_TOKEN']` passes and keys every `API_` variable but `API_TOKEN`.
+- A name this list takes back still reaches the command when `exec.env.passThrough` lists it. That passes it without keying it.
+- A list of only `!` entries is refused: it takes nothing back.
 - `exec.env.secret` takes names only, no pattern.
 - A name holding `=` or a NUL is refused.
 - `X` unset, `X=` empty, and `X` never listed are three different keys. The command tells unset from empty too: `process.env.X ?? 'dflt'`, `${X-dflt}`.
@@ -4261,6 +4269,9 @@ The messages you meet most:
 | `<list>: "<pattern>" holds a character no variable name has`                                                                                                        | A pattern with a character other than letters, digits, `_` and `*`.                                                                                                                                                                                                            |
 | `<list>: "<pattern>" starts with a digit, as no variable name does`                                                                                                 | A pattern no variable name can match.                                                                                                                                                                                                                                          |
 | `<list>: "<name>" — * is the only wildcard in env names`                                                                                                            | `?`, `[]` or `{}` in an env name.                                                                                                                                                                                                                                              |
+| `<list> only takes names back ("!<name>"), so it lists none`                                                                                                        | `inputs.env` or `exec.env.passThrough` with only `!` entries: add the names or patterns they come from, or drop the list.                                                                                                                                                      |
+| `<list>: "<entry>" is no exclusion`                                                                                                                                 | `!` alone or `!!NAME`: write `!` and one name or pattern.                                                                                                                                                                                                                      |
+| `exec.env.secret: "!<name>" takes nothing back`                                                                                                                     | `secret` holds exact names: leave the name out.                                                                                                                                                                                                                                |
 | `inputs.runtime must be an array of non-empty shell command strings with no NUL`                                                                                    | An entry that is not a string, is blank (whitespace alone runs as a no-op) or holds a NUL.                                                                                                                                                                                     |
 | `inputs.workspaceRuntime must be an array of non-empty shell command strings with no NUL`                                                                           | An entry that is not a string, is blank (whitespace alone runs as a no-op) or holds a NUL.                                                                                                                                                                                     |
 | `inputs.external must be an array of dependency names`                                                                                                              | A non-array, or an entry that is not a string.                                                                                                                                                                                                                                 |

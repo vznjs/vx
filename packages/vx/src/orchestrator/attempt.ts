@@ -36,6 +36,7 @@ import {
   span,
   splitNegations,
   staticPrefix,
+  envExclusions,
   taskEnvSource,
   UserError,
   runTime,
@@ -792,6 +793,10 @@ async function classifyExit(
             taskEnvSource(),
             policy.exec.command,
             sandbox !== undefined,
+            envExclusions([
+              ...(policy.exec.env?.passThrough ?? []),
+              ...(node.config.inputs?.env ?? []),
+            ]),
           )
     if (unpassed !== undefined)
       log.taskStderr(node, `${stream.nl()}${vxLine(m, secrets.text(unpassed))}\n`)

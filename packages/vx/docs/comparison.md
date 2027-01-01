@@ -602,9 +602,8 @@ in [`design/turbo-nx-test-gaps.md`](./design/turbo-nx-test-gaps.md).
   requires explicit `inputs.env` declarations. "Explicit over
   magical" (architecture principle #1).
 - **`*` is the only env wildcard.** `inputs.env` and
-  `exec.env.passThrough` take `VERCEL_*`, as Turbo's `env` and
-  `passThroughEnv` do; `?`, `[]`, `{}` and `!` exclusions are
-  refused at load.
+  `exec.env.passThrough` take `VERCEL_*` and `!VERCEL_URL`, as Turbo's
+  `env` and `passThroughEnv` do; `?`, `[]` and `{}` are refused at load.
 
 ### Concurrency model
 
