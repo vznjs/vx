@@ -14,7 +14,7 @@
 // once the graph is done (`sweep`). What ran over a moved input is dropped
 // from the cache, and fails unless `inputs.stability` says otherwise.
 
-import { lstatSync, readlinkSync, type Stats } from 'node:fs'
+import { lstatSync, readdirSync, readlinkSync, type Stats } from 'node:fs'
 import path from 'node:path'
 import {
   foldedDeps,
@@ -204,6 +204,13 @@ interface Built {
   readonly no: number
 }
 
+/** What a task may fail over: `file` changed at `at`; an input of `task`, else an output. */
+interface FailedOver {
+  readonly file: string
+  readonly at: number
+  readonly task?: string
+}
+
 /** The probes that answer otherwise now, by asker (`movedProbes`). */
 export type ProbesMoved = (askers: ReadonlySet<string>) => Promise<ReadonlyMap<string, string>>
 
@@ -276,6 +283,7 @@ export class KeyedTasks {
    * Whether a folder that moved at `ctimeMs` with nothing new in it held a
    * file no key names: nothing of this run was writing there, so somebody
    * else put it there and took it away, and what ran meanwhile may have read it.
+   * A file still there that moved the folder (an ignored one) says why it did.
    */
   private cameAndWent(k: Keyed | undefined, dir: string, ctimeMs: number): boolean {
     const at = offSourceDisk(ctimeMs)
@@ -284,7 +292,11 @@ export class KeyedTasks {
     const inside = path.join(dir, 'file')
     return (
       this.windows !== undefined &&
-      this.windows.writerDuring('', inside, at - window, at + window) === undefined
+      this.windows.writerDuring('', inside, at - window, at + window) === undefined &&
+      !namesOf(dir).some((name) => {
+        const st = lstatNow(path.join(dir, name))
+        return [st?.ctimeMs, st?.birthtimeMs].some((ms) => Math.abs((ms ?? 0) - ctimeMs) <= window)
+      })
     )
   }
 
@@ -526,11 +538,14 @@ export class KeyedTasks {
     this.lostOutputs.set(id, file)
   }
 
-  /** A command passed here, its entry saved under `hash`: a look at what lies under it is due. */
-  saved(args: ExecuteArgs, hash: string | undefined, from: number): void {
+  /**
+   * A command that ran `from` `at` passed here, its entry saved under `hash`:
+   * a look at what lies under it is due.
+   */
+  saved(args: ExecuteArgs, hash: string | undefined, from: number, at = Date.now()): void {
     if (args.executor.capabilities?.remote === true) return
     const no = this.keyed.get(args.node.id)?.endedNo ?? this.looked.ended()
-    this.builtHere.push({ args, hash, from, at: Date.now(), no })
+    this.builtHere.push({ args, hash, from, at, no })
   }
 
   /**
@@ -578,13 +593,69 @@ export class KeyedTasks {
     const under = this.under([args.node], (node) => node.deps)
     const builds = this.builtHere.filter((b) => under.has(b.args.node.id))
     if (builds.length === 0) return undefined
-    for (const [task, input] of await this.movedUnder(builds)) {
-      const over = this.builtOver([task])
-      const at = changedMs(input.file)
-      const by = builds.find((b) => over.has(b.args.node.id) && this.failsOver(b, at, task))
-      if (by !== undefined) return { ...input, by: by.args.node.id }
+    const { moved, over } = await this.movedBelow(builds)
+    for (const b of builds) {
+      const input = moved.get(over.get(b.args.node.id) ?? '')
+      // One written after `b` ended too: an earlier write to it no time shows.
+      if (
+        input !== undefined &&
+        this.failsOver({ ...b, at: Infinity }, changedMs(input.file), input.task)
+      )
+        return { ...input, by: b.args.node.id }
     }
     return undefined
+  }
+
+  /**
+   * The inputs that moved under `builds`, by task, and each build over one
+   * with the task it is over.
+   */
+  private async movedBelow(
+    builds: readonly Built[],
+  ): Promise<{ moved: Map<string, MovedInput>; over: Map<string, string> }> {
+    const moved = await this.movedUnder(builds)
+    const late = new Set<string>()
+    const looks = new SharedLooks(() => false)
+    const reads = dirReads(looks)
+    for (const b of builds) {
+      const { id } = b.args.node
+      const file = moved.has(id) ? undefined : this.addedLate(b, looks, reads)
+      if (file === undefined) continue
+      late.add(id)
+      const sinceMs = this.keyed.get(id)?.atMs ?? this.keysFromMs
+      moved.set(id, { task: id, file, sinceMs, ownWrite: false })
+    }
+    const over = this.builtOver(moved.keys())
+    // One that read a file while it was rewritten, with what is built on it.
+    for (const k of this.keyed.values()) {
+      const task = k.args.node.id
+      if (k.heldOver === undefined || moved.has(task)) continue
+      const beside = this.besideWriters(k)
+      if (beside.size === 0) continue
+      moved.set(task, { task, file: k.heldOver, sinceMs: k.atMs, ownWrite: false })
+      for (const id of [...beside, ...this.builtOver(beside).keys()])
+        if (!over.has(id)) over.set(id, task)
+    }
+    for (const id of late) over.set(id, id)
+    return { moved, over }
+  }
+
+  /** `input`, or another of its task's that moved by `at` where that one moved later: the edit `at` had read. */
+  private async firstWrite(input: MovedInput, at: number): Promise<{ file: string; at: number }> {
+    const last = { file: input.file, at: changedMs(input.file) }
+    const k = this.keyed.get(input.task)
+    if (last.at <= at || k === undefined || bytesJudge(k)) return last
+    for (const file of k.facts?.map((f) => f.path) ?? (await k.files)?.files ?? []) {
+      const ms = lstatNow(file)?.ctimeMs
+      if (ms !== undefined && ms > k.at && offSourceDisk(ms) <= at)
+        return { file, at: offSourceDisk(ms) }
+    }
+    return last
+  }
+
+  /** Whether a command of `args`, begun at `from` and over now, fails over `moved` (`failsOver`). */
+  failsOverInput(args: ExecuteArgs, from: number, moved: MovedInput): boolean {
+    return this.failsOver({ args, from, at: Infinity }, changedMs(moved.file), moved.task)
   }
 
   /** Task `id`'s input written since its key was taken, whoever wrote it. */
@@ -773,19 +844,22 @@ export class KeyedTasks {
     /** Takes back what `hit` names, each once; the tasks by what it named. */
     const drop = async (
       hit: (b: Built) => string | undefined,
-      moved?: (hit: string) => { file: string; at: number; task?: string },
+      moved?: (hit: string, b: Built) => FailedOver | Promise<FailedOver>,
     ): Promise<Map<string, { dropped: string[]; failed: string[] }>> => {
       const by = new Map<string, { dropped: string[]; failed: string[] }>()
       for (const b of this.builtHere) {
-        const named = over.has(b) ? undefined : hit(b)
-        if (named === undefined) continue
         const { id } = b.args.node
-        const what = moved?.(named)
+        // One dropped for a probe or a lockfile still fails over an input.
+        if (this.failed.has(id) || (over.has(b) && moved === undefined)) continue
+        const named = hit(b)
+        if (named === undefined) continue
+        const what = await moved?.(named, b)
         const fails = what !== undefined && this.failsOver(b, what.at, what.task)
-        if (b.hash === undefined && !fails) continue
+        const dropped = over.has(b) || b.hash === undefined
+        if (dropped && !fails) continue
         over.add(b)
-        if (b.hash !== undefined)
-          await run.cache.discard?.(b.hash).then(
+        if (!dropped)
+          await run.cache.discard?.(b.hash!).then(
             () => removed.add(id),
             () => {},
           )
@@ -828,7 +902,6 @@ export class KeyedTasks {
           ` — the results stand, but the ${saves.length} entries this run saved are dropped:` +
           ` their keys do not name the install they were built against`,
       )
-      return removed
     }
     const aboveAny = (ids: Iterable<string>): ((b: Built) => string | undefined) => {
       const named = new Set(ids)
@@ -874,18 +947,7 @@ export class KeyedTasks {
           ` — the results stand, but the entries of ${firstThree(away)} are dropped: a tool version` +
           ` their keys hold may have been another meanwhile`,
       )
-    const moved = await this.movedUnder(this.builtHere)
-    const late = new Set<string>()
-    const looks = new SharedLooks(() => false)
-    const reads = dirReads(looks)
-    for (const b of this.builtHere) {
-      const { id } = b.args.node
-      const file = moved.has(id) ? undefined : this.addedLate(b, looks, reads)
-      if (file === undefined) continue
-      late.add(id)
-      const sinceMs = this.keyed.get(id)?.atMs ?? this.keysFromMs
-      moved.set(id, { task: id, file, sinceMs, ownWrite: false })
-    }
+    const { moved, over: up } = await this.movedBelow(this.builtHere)
     end()
     if (outcomes !== undefined) {
       const outputs = await this.sweepOutputs(run, outcomes)
@@ -898,20 +960,9 @@ export class KeyedTasks {
         fail(what, ids.failed)
       }
     }
-    const up = this.builtOver(moved.keys())
-    // One that read a file while it was rewritten, with what is built on it.
-    for (const k of this.keyed.values()) {
-      const task = k.args.node.id
-      if (k.heldOver === undefined || moved.has(task)) continue
-      const beside = this.besideWriters(k)
-      if (beside.size === 0) continue
-      moved.set(task, { task, file: k.heldOver, sinceMs: k.atMs, ownWrite: false })
-      for (const id of [...beside, ...this.builtOver(beside).keys()])
-        if (!up.has(id)) up.set(id, task)
-    }
     const by = await drop(
-      ({ args: { node } }) => (late.has(node.id) ? node.id : up.get(node.id)),
-      (id) => ({ file: moved.get(id)!.file, at: changedMs(moved.get(id)!.file), task: id }),
+      ({ args: { node } }) => up.get(node.id),
+      async (id, b) => ({ ...(await this.firstWrite(moved.get(id)!, b.at)), task: id }),
     )
     for (const [task, ids] of by) {
       const input = moved.get(task)!
@@ -1115,7 +1166,7 @@ export class KeyedTasks {
         if (pause !== undefined) await pause
         const lost = this.lostOutputs.get(id)
         if (lost !== undefined) {
-          moved.push({ id, file: lost, at: lstatNow(lost)?.ctimeMs ?? goneAt(lost) })
+          moved.push({ id, file: lost, at: changedMs(lost) })
           continue
         }
         const known = stamped.get(hash) ?? read.get(hash)
@@ -1130,8 +1181,7 @@ export class KeyedTasks {
           if (outputHeld(r, abs, st, rows)) continue
           // Rewritten in the very second a whole-second disk stamped it: no time says by whom.
           if (cached && inStampedSecond(r, st)) continue
-          const at = st?.ctimeMs ?? goneAt(abs)
-          moved.push({ id, file: abs, at })
+          moved.push({ id, file: abs, at: offSourceDisk(st?.ctimeMs ?? goneAt(abs)) })
           break
         }
         const added = this.addedOutput(run, id, rows, outcomeOf, folders, aheadMs)
@@ -1347,7 +1397,11 @@ export class KeyedTasks {
    * inputs (`severity: 'warn'`, a formatter) and did before `b` began: `b`
    * read the bytes it left.
    */
-  private failsOver({ args, from, at }: Built, ms: number, task?: string): boolean {
+  private failsOver(
+    { args, from, at }: Pick<Built, 'args' | 'from' | 'at'>,
+    ms: number,
+    task?: string,
+  ): boolean {
     const { severity, strategy } = inputStabilityOf(args.node.config.inputs, args.run)
     if (severity !== 'error' || strategy === 'unchecked' || ms > at) return false
     const below = task === undefined ? undefined : this.keyed.get(task)?.args
@@ -1757,6 +1811,14 @@ interface MovedOutputOf {
   readonly id: string
   readonly file: string
   readonly at: number
+}
+
+function namesOf(dir: string): readonly string[] {
+  try {
+    return readdirSync(dir)
+  } catch {
+    return []
+  }
 }
 
 /** `lstatSync`, or undefined where it cannot be asked. */

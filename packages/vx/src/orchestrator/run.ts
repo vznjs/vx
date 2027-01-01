@@ -2209,7 +2209,10 @@ async function runOnBus(
     }
     for (const [id, inputMoved] of keyedTasks.failed) {
       const o = outcomes.get(id)
-      if (o !== undefined) Object.assign(o, { status: 'failed', exitCode: 1, inputMoved })
+      if (o === undefined) continue
+      Object.assign(o, { status: 'failed', exitCode: 1, inputMoved })
+      // Its row, its annotation and its record said it passed.
+      log.taskComplete(o.node, o)
     }
     // A dependency's kept outputs a dependant rebuilt over an edit (`tsc -b`
     // builds its references) were dated after it: its next tool run judged

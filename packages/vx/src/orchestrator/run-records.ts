@@ -53,10 +53,14 @@ export function foldOutcomes(
   each: ((o: TaskOutcome) => void) | undefined,
 ): OutcomeFold {
   const outcomes: TaskOutcome[] = []
+  const ended = new Set<TaskNode>()
   return {
     outcomes,
     subscriber: (e) => {
       if (e.kind !== 'task:complete' || nodes.get(e.node.id) !== e.node || isTwin(e.node)) return
+      // Told again, as failed at the run's end: the same outcome.
+      if (ended.has(e.node)) return
+      ended.add(e.node)
       outcomes.push(e.outcome)
       if (each === undefined) return
       // The bus would swallow it unsaid: a lost keep or history row is told.

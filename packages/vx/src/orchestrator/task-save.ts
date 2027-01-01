@@ -192,7 +192,7 @@ export async function applySave(
       // Its outputs went before the save packed them: the key names bytes no
       // longer on disk, so a dependant folding it saves nothing built on them.
       if (gone === true) check.unkeyed = true
-      args.run.keyedTasks?.saved(args, hash, m.startedMs)
+      args.run.keyedTasks?.saved(args, hash, m.startedMs, m.endedMs)
       // A run that settles the outcome on `landed` learns there whether the
       // entry is in; without one, the save is done (a `--force` save may
       // have kept the entry it found).

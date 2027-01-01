@@ -4081,7 +4081,9 @@ Each streaming record carries `v` and `kind`, and:
 | `task.end`    | `runId`, `ts`, every `TaskTelemetry` field                         |
 
 A task the stop reached before it started gets neither `task.start` nor
-`task.end`, as it is not in the summary's `tasks`. A persistent task's
+`task.end`, as it is not in the summary's `tasks`. A task that passed and
+fails at the run's end, over an input that changed below it, sends a second
+`task.end`, `failed`: the last one stands. A persistent task's
 `task.end` (its `ts` still its ready) waits for its final outcome: the
 end of the graph, or, for a server the foreground keeps, the end of
 that session, with the summary, whose `endedAt` is then the session's.

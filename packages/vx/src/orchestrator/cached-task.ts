@@ -321,6 +321,7 @@ async function runMiss(
     load: {},
     attempt: 0,
     startedMs: 0,
+    endedMs: 0,
   }
   // A stop that landed during the awaits above (the key, the probe, the
   // input description): the first attempt would wipe the last build and
@@ -484,6 +485,7 @@ async function runMiss(
   )
     args.run.keepKeyRows?.(hash, inputs.captured)
   if ('outcome' in ran) return ran.outcome
+  m.endedMs = Date.now()
   if (keyedTasks !== undefined) {
     m.endedAt = fsClockNow(runClockDir(args.run.cacheDir, args.run.workspaceRoot))
     const described = inputs.described
@@ -500,7 +502,7 @@ async function runMiss(
     )
     // It fails over a move under it as a saved one does.
     if (failsOnMove && !policy.save && ran.exitCode === 0)
-      keyedTasks.saved(args, undefined, m.startedMs)
+      keyedTasks.saved(args, undefined, m.startedMs, m.endedMs)
   }
   if (ran.exitCode === 0 && (ran.result.changed?.length ?? 0) > 0)
     keyedTasks?.changedElsewhere(node, ran.result.changed!, args.run.gitFilesCache?.readerLinks)

@@ -196,6 +196,81 @@ it('an edit after every task ended drops what was built from it and fails nothin
   expect(await readFile(at('lib/dist/o'), 'utf8')).toBe('edit\n')
 }, 30_000)
 
+it('an ignored file left in a folder a build reads is no change', async () => {
+  await project('lib', LIB)
+  await project('app', `${held('app')} ${READS('lib')}`)
+  await commit()
+  await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist/\n.DS_Store\n')
+  const running = go()
+  await started('app')
+  await Bun.sleep(SETTLED_MS)
+  await writeFile(at('lib', 'src/.DS_Store'), '')
+  await release('app')
+  expect(stateOf(await running)).toEqual({ lib: 'success', app: 'success' })
+  expect(status.filter((l) => l.startsWith('[vx]'))).toEqual([])
+})
+
+it('of two edits below a build the one it ran over fails it, though the other came after', async () => {
+  await project('lib', LIB)
+  await writeFile(at('lib', 'src/b'), 'b\n')
+  await project('app', `${held('app')} ${READS('lib')}`)
+  await addProject(root, 'slow', {
+    config: `export default { tasks: { build: { exec: { command: ${JSON.stringify(held('slow'))} } } } }`,
+  })
+  await commit()
+  const running = go()
+  await started('app')
+  await Bun.sleep(SETTLED_MS)
+  await writeFile(at('lib', 'src/b'), 'edited\n')
+  await release('app')
+  while (!existsSync(at('app', 'dist/o'))) await Bun.sleep(5)
+  await Bun.sleep(SETTLED_MS)
+  await writeFile(at('lib', 'src/a'), 'edited\n')
+  await release('slow')
+  expect(stateOf(await running)).toMatchObject({ lib: 'success', app: 'failed' })
+})
+
+it('a task that saves nothing does not start over a build whose input was written again since', async () => {
+  await project('lib', LIB)
+  await project('app', `${held('app')} ${READS('lib')}`)
+  await addProject(root, 'top', {
+    config: `export default { tasks: {
+      wait: { exec: { command: ${JSON.stringify(held('wait'))} } },
+      build: { dependsOn: ['app#build', 'wait'], exec: { command: 'touch ${marks}/shipped' } } } }`,
+  })
+  await commit()
+  const running = go()
+  await started('app')
+  await writeFile(at('lib', 'src/a'), 'one\n')
+  await release('app')
+  while (!existsSync(at('app', 'dist/o'))) await Bun.sleep(5)
+  await Bun.sleep(SETTLED_MS)
+  await writeFile(at('lib', 'src/a'), 'two\n')
+  await release('wait')
+  const r = await running
+  expect([r.ok, existsSync(path.join(marks, 'shipped'))]).toEqual([false, false])
+})
+
+it('a task failed at the end of the run is told again, as failed', async () => {
+  await project('lib', LIB)
+  await project('app', `${held('app')} ${READS('lib')}`)
+  await commit()
+  const told: string[] = []
+  logger.taskComplete = (node, o) => {
+    told.push(`${node.id} ${o.status}`)
+  }
+  const running = go()
+  await started('app')
+  await Bun.sleep(SETTLED_MS)
+  await writeFile(at('lib', 'src/a'), 'edited\n')
+  await release('app')
+  const r = await running
+  logger.taskComplete = () => {}
+  expect(told.at(-1)).toBe('app#build failed')
+  expect(r.outcomes).toHaveLength(2)
+  expect(status.join('\n')).toMatch(/1 failed · 1 success · 2 total/)
+})
+
 it("a task told `severity: 'warn'` may rewrite its own input: what is built after it passes, an edit while that runs fails it", async () => {
   await addProject(root, 'lib', {
     config: `export default { tasks: { build: { exec: { command: 'echo formatted >> src/a; mkdir -p dist && cat src/a > dist/o' },

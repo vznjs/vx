@@ -790,6 +790,8 @@
   "stop-with-shell.test.ts": 7281,
   "store-deleted-preview.test.ts": 58,
   "store-schema-race.test.ts": 52,
+  "strict-chaos.test.ts": 14592,
+  "strict-inputs.test.ts": 8781,
   "submodule-committed-outputs.test.ts": 26559,
   "submodule-unchecked-config.test.ts": 8852,
   "summary-meters.test.ts": 48,

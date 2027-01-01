@@ -1261,8 +1261,7 @@ export async function upstreamInputsHeld(m: MissRun, check: KeyCheck): Promise<b
     writtenBy(moved.file),
     args.node.id,
   )
-  const { strategy, severity } = m.policy.stability
-  const fails = severity === 'error' && strategy !== 'unchecked'
+  const fails = args.run.keyedTasks?.failsOverInput(args, m.startedMs, moved) === true
   if (fails) check.movedFails = rel
   warnOf(args.log)(
     `[vx] ${args.node.id}: \`${rel}\`, an input of ${moved.task}, changed after that task's key was taken` +
