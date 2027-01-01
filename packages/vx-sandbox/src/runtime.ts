@@ -1518,6 +1518,7 @@ async function attemptDenials(
                 prepared.wrap.staged,
                 args.cwd,
                 prepared.wrap.stageable,
+                args.keyRoot ?? args.baseDenyRead[0],
               )
             : []),
         ]

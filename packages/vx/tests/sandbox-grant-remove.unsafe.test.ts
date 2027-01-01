@@ -833,6 +833,22 @@ describe.skipIf(!available || process.platform !== 'linux')(
       expect(line?.line).toEndWith(", or grant the folder above: `allow: { write: ['a/'] }`.")
     })
 
+    it('names it beside the project too, and none outside the workspace or around the project', async () => {
+      const dir = await app('true', "'dist/'")
+      const ends = [`${root}/target/doc/p`, `${root}/target`, `${path.dirname(root)}/o/p`].map(
+        (to) =>
+          removedMounts([`deny rmdir ${to}`], [to], [], dir, () => [], root)[0]!.line.split(
+            ', or ',
+          )[1],
+      )
+      const rel = path.relative(dir, `${root}/target/doc`)
+      expect(ends).toEqual([
+        `grant the folder above: \`allow: { write: ['${rel}/'] }\`.`,
+        undefined,
+        undefined,
+      ])
+    })
+
     // A command that survives the refusal ends as it would outside: nothing to say.
     it('CONTROL: a removal the command survives is not named', async () => {
       await app('rm -rf dist 2>/dev/null; echo new > dist/new.js', "'dist/'")

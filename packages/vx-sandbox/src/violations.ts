@@ -1520,6 +1520,8 @@ export function removedMounts(
   cwd: string,
   /** The grants claiming whole in outputs would stage (`stageableGrants`). */
   stageable: () => readonly string[],
+  /** The workspace's root: no folder above a grant is named outside it. */
+  root = cwd,
 ): SandboxViolation[] {
   const real = realPathOnce()
   const free = new Set(staged.map((d) => real(d)))
@@ -1534,6 +1536,7 @@ export function removedMounts(
   }
   if (hit.size === 0) return []
   const home = real(cwd)
+  const top = real(root)
   const shown = (abs: string): string => {
     const rel = path.relative(home, abs)
     return printable(rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`) ? abs : rel)
@@ -1545,7 +1548,8 @@ export function removedMounts(
   const advice = [...hit].map((abs) => {
     // The delete may lie in a tool or a test's helper, where no command can change.
     const parent = path.dirname(abs)
-    if (parent !== home && atOrUnder(parent, home)) parents.add(`'${path.relative(home, parent)}/'`)
+    if (!atOrUnder(home, parent) && atOrUnder(parent, top))
+      parents.add(`'${path.relative(home, parent)}/'`)
     if (lstatOrAbsent(abs)?.isDirectory() !== true) return `write over \`${shown(abs)}\``
     // Pasted as is: `rm -rf my out/*` removes `my` and all of `out`.
     const at = /^[\w./@+-]+$/.test(shown(abs))
