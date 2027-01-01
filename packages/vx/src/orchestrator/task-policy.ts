@@ -161,6 +161,7 @@ export function taskPolicy(args: ExecuteArgs): TaskPolicy {
       () => keyed().foldedTasks(),
       args.run.workspaceRoot,
     ) !== true
+  const willRead = (): boolean => !remoteOnly && cacheable && !keyless() && reads
   const willWrite = !remoteOnly && cacheable && (policy.localWrite || policy.remoteWrite)
   // This key folds the key of an upstream that ran over moved inputs, while
   // the bytes on disk are not the ones that key names. With `a.txt` edited
@@ -195,7 +196,7 @@ export function taskPolicy(args: ExecuteArgs): TaskPolicy {
       return keyed().unkeyed
     },
     get read() {
-      return !remoteOnly && cacheable && !keyless() && reads
+      return willRead()
     },
     write: willWrite,
     cleans: !remoteOnly,
