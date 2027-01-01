@@ -1709,6 +1709,10 @@ async function runOnBus(
     if (options.handoff?.watch === true) scope.watch = true
     if (sandboxArmer !== null) scope.armSandbox = () => sandboxArmer.arm()
     if (demand.any) scope.executing = demand.executing
+    // Nothing trails where every task runs here.
+    const away =
+      placements.carried.size > 0 ||
+      [...placements.executors.values()].some((e) => e.capabilities?.remote === true)
     const argsOf = executeArgsOf(scope, {
       log: (node) => (node.config.exec?.persistent !== undefined ? serverOut.log(node.id) : log),
       placements,
@@ -1716,7 +1720,7 @@ async function runOnBus(
       downloadModeOf: download?.modeOf,
       shortCircuit,
       // Under a download policy the run's outputs stay where the policy says.
-      ...(download === undefined
+      ...(download === undefined && away
         ? {
             trailable: trailable(
               nodes,

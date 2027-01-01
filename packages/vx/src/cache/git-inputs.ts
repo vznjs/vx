@@ -1161,11 +1161,21 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     const since = this.trackedSince(dir)
     // Folders git was asked of already: a file there needs no list of all under `dir`.
     const asked = new Set<string>()
+    // Of one burst: a task may clone a repository between two.
+    const outside = new Set<string>()
+    let outsideMs = 0
     const wasAsked = (at: string): boolean => {
       if (asked.has(at)) return true
-      if (this.top === null || !this.covers(at) || nestedRepoOf(at, this.top) !== undefined)
-        return false
-      asked.add(at)
+      if (this.top === null || !this.covers(at)) return false
+      const now = performance.now()
+      if (now - outsideMs > 5) {
+        outside.clear()
+        outsideMs = now
+      }
+      // Kept for good only where no folder above was taken from the burst.
+      const fresh = outside.size === 0
+      if (nestedRepoOf(at, this.top, outside) !== undefined) return false
+      if (fresh) asked.add(at)
       return true
     }
     return (abs) => {
@@ -2358,11 +2368,11 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    * An editor's `git status` rewrites it too, with every blob as it was.
    */
   get stagedOids(): ReadonlyMap<string, string> {
-    if (!this.stagedChecked) {
+    if (!this.stagedChecked && this.staged.size > 0) {
       this.stagedChecked = true
       const index = this.stagedIndex
       const stamp = indexStampOf(index?.file)
-      if (this.staged.size > 0 && stamp !== index?.stamp) {
+      if (stamp !== index?.stamp) {
         this.staged = stillStaged(this.staged)
         if (index !== undefined && stamp !== undefined) this.stagedIndex = { ...index, stamp }
       }
@@ -3147,9 +3157,19 @@ function gitFolderOf(repo: string): string {
 }
 
 /** The repository nested below `workspaceRoot` that `dir` (absent or not) is or lies in: the nearest `.git`. */
-function nestedRepoOf(dir: string, workspaceRoot: string): string | undefined {
-  for (let at = dir; at.startsWith(workspaceRoot + path.sep); at = path.dirname(at))
-    if (existsSync(path.join(at, '.git'))) return at
+function nestedRepoOf(
+  dir: string,
+  workspaceRoot: string,
+  /** Folders just found in none, which this look adds to: the folders of one output share the walk up. */
+  outside?: Set<string>,
+): string | undefined {
+  const under = workspaceRoot + path.sep
+  const looked: string[] = []
+  for (let at = dir; at.startsWith(under) && outside?.has(at) !== true; at = path.dirname(at)) {
+    if (existsSync(`${at}/.git`)) return at
+    looked.push(at)
+  }
+  if (outside !== undefined) for (const at of looked) outside.add(at)
   return undefined
 }
 

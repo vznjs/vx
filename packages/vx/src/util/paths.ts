@@ -888,7 +888,25 @@ function isDeclaredSubmodule(dir: string): boolean {
   }
 }
 
+/** What `outputReach` answers until a run loads other projects: a hit asks it of the same globs several times. */
+let reaches = new WeakMap<object, Map<string, (rel: string) => boolean>>()
+const REACHES_MAX = 10_000
+
 function outputReach(
+  globs: readonly string[],
+  scope: 'project' | 'workspace',
+): (rel: string) => boolean {
+  const key = `${scope}\0${globs.join('\0')}`
+  const memo = memoFor(reaches)
+  let reach = memo.get(key)
+  if (reach === undefined) {
+    if (memo.size >= REACHES_MAX) memo.clear()
+    memo.set(key, (reach = reachOf(globs, scope)))
+  }
+  return reach
+}
+
+function reachOf(
   globs: readonly string[],
   scope: 'project' | 'workspace',
 ): (rel: string) => boolean {
@@ -929,6 +947,7 @@ const worktreeRels = new Map<string, readonly string[]>()
  * checkout's, and a root output writes there.
  */
 export function setNestedWorktrees(workspaceRoot: string, rels: readonly string[]): void {
+  reaches = new WeakMap()
   if (rels.length === 0) worktreeRels.delete(workspaceRoot)
   else
     worktreeRels.set(
@@ -942,6 +961,7 @@ const projectRels = new Map<string, ReadonlySet<string>>()
 
 /** Set as a run loads its projects: each one's folder, relative to `workspaceRoot`. */
 export function setProjectRels(workspaceRoot: string, rels: readonly string[]): void {
+  reaches = new WeakMap()
   const holds = new Set<string>()
   for (const rel of rels)
     for (
