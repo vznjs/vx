@@ -348,6 +348,8 @@ export function unpassedEnv(
   command = '',
   /** A sandboxed task: the sandbox's own variables are no passThrough's to give. */
   sandboxed = false,
+  /** A name a `!` of the task's own lists takes back: meant, and not to be added. */
+  excluded: (name: string) => boolean = () => false,
 ): string | undefined {
   const named = new Set(tail.match(/(?<![A-Za-z0-9_])[A-Z][A-Z0-9_]{3,}(?![A-Za-z0-9_])/g) ?? [])
   for (const m of command.matchAll(/\$\{?([A-Z][A-Z0-9_]{3,})(?![A-Za-z0-9_])/g))
@@ -357,6 +359,7 @@ export function unpassedEnv(
       (n) =>
         Object.hasOwn(host, n) &&
         !Object.hasOwn(given, n) &&
+        !excluded(n) &&
         !(sandboxed && SANDBOX_SET_ENV.has(n)),
     )
     .sort()

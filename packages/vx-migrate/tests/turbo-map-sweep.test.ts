@@ -195,8 +195,8 @@ describe('turbo-map: what the sweep found unheld', () => {
 
   // openstatus: `env: ["RESEND_API_KEY", "!NEXT_PUBLIC_VERCEL_URL",
   // "!NEXT_PUBLIC_VERCEL_GIT_*", …]`. An exclusion removes the list's own
-  // names; one a kept pattern still matches is a todo, as core has none.
-  it('a `!` env entry removes the names it matches; one a pattern keeps is a todo', async () => {
+  // names; one a kept pattern matches is core's `!`.
+  it('a `!` env entry removes the names it matches, and stays beside a pattern', async () => {
     const m = await map(
       {
         tasks: {
@@ -214,12 +214,103 @@ describe('turbo-map: what the sweep found unheld', () => {
       pass: (t.task!['exec'] as { env?: { passThrough?: unknown } }).env?.passThrough,
       todos: t.todos,
     }).toEqual({
-      env: ['API', 'URLS', 'NEXT_*'],
+      env: ['API', 'URLS', 'NEXT_*', '!NEXT_SECRET'],
       pass: ['HOME_DIR'],
-      todos: [
-        'env "!NEXT_SECRET": vx has no exclusion, so "NEXT_*" still takes NEXT_SECRET — narrow the pattern to leave it out',
-      ],
+      todos: [],
     })
+  })
+
+  // Each row run on Turbo 2.11.19 in strict mode: a list's `!` takes back from
+  // that list alone, but a task's passThroughEnv one from the global list and
+  // Turbo's builtins too. In vx's one list a `!` that would reach another
+  // list's name must go, or the name leaves the key: a stale hit.
+  it.each([
+    ['globalEnv keeps what the task drops', { g: ['MY_*'], e: ['!MY_S'] }, { env: ['MY_*'] }],
+    ['the task adds back', { g: ['MY_*', '!MY_S'], e: ['MY_S'] }, { env: ['MY_*', 'MY_S'] }],
+    ['both drop it', { g: ['MY_*', '!MY_S'], e: ['MY_*', '!MY_S'] }, { env: ['MY_*', '!MY_S'] }],
+    [
+      'two lists of their own',
+      { g: ['A_*', '!A_S'], e: ['B_*', '!B_S'] },
+      { env: ['A_*', 'B_*', '!A_S', '!B_S'] },
+    ],
+    [
+      'env drops, passThroughEnv passes',
+      { e: ['MY_*', '!MY_S'], p: ['MY_S'] },
+      { env: ['MY_*', '!MY_S'], pass: ['MY_S'] },
+    ],
+    [
+      'a task passThroughEnv ! on a global',
+      { gp: ['MY_*'], p: ['!MY_S'] },
+      { pass: ['MY_*', '!MY_S'] },
+    ],
+    ['the same on a global name', { gp: ['MY_A', 'MY_S'], p: ['!MY_S'] }, { pass: ['MY_A'] }],
+    [
+      'a task passThroughEnv adds back',
+      { gp: ['MY_*', '!MY_S'], p: ['MY_S'] },
+      { pass: ['MY_*', 'MY_S'] },
+    ],
+    ['a dead one', { e: ['!OTHER', 'API'] }, { env: ['API'] }],
+    ['a pattern taken back whole', { e: ['MY_*', '!MY*', 'API'] }, { env: ['API'] }],
+    [
+      'a partial overlap keeps more, and says so',
+      { g: ['MY_*', '!MY_S_*'], e: ['MY_S_A'] },
+      {
+        env: ['MY_*', 'MY_S_A'],
+        todos: [
+          'globalEnv "!MY_S_*": another Turbo list gives this task "MY_S_A", which the exclusion would take back too — dropped, so the task gets every name "MY_S_*" matches',
+        ],
+      },
+    ],
+  ] as [string, Record<'g' | 'e' | 'gp' | 'p', string[]>, object][])(
+    'a `!` across env lists: %s',
+    async (_, { g, e, gp, p }, want) => {
+      const m = await map(
+        {
+          ...(g && { globalEnv: g }),
+          ...(gp && { globalPassThroughEnv: gp }),
+          tasks: { build: { ...(e && { env: e }), ...(p && { passThroughEnv: p }) } },
+        },
+        { a: { scripts: { build: 'b' } } },
+        true,
+      )
+      const t = m.projects[0]!.tasks[0]!
+      const env = (t.task!['inputs'] as { env?: string[] }).env
+      const exec = t.task!['exec'] as { env?: { passThrough: string[] } }
+      const pass = notTurbos(exec.env?.passThrough ?? [])
+      expect({
+        ...(env && { env }),
+        ...(pass.length > 0 && { pass }),
+        ...(t.todos.length > 0 && { todos: t.todos }),
+        notes: m.notes,
+      }).toEqual({ ...want, notes: [] } as never)
+    },
+  )
+
+  it("a task's `!` takes one of Turbo's builtins back, a global one does not", async () => {
+    const passOf = async (cfg: object) => {
+      await map(cfg, { a: { scripts: { build: 'b' } } })
+      const packageJson = { name: 'a', scripts: { build: 'b' } }
+      const m = await mapTurboWorkspace(
+        root,
+        [
+          {
+            name: 'a',
+            dir: path.join(root, 'packages', 'a'),
+            packageJson: packageJson as never,
+            configPath: null,
+          },
+        ],
+        { ...opts, splice: (_kind, values) => values },
+      )
+      const exec = m.projects[0]!.tasks[0]!.task!['exec'] as { env: { passThrough: string[] } }
+      return exec.env.passThrough.filter((n) => /^!|^(CI|TZ|GITHUB_\*)$/.test(n))
+    }
+    expect(
+      await passOf({ tasks: { build: { passThroughEnv: ['!CI', '!TZ', '!GITHUB_TOKEN'] } } }),
+    ).toEqual(['GITHUB_*', '!CI', '!GITHUB_TOKEN'])
+    expect(
+      await passOf({ globalPassThroughEnv: ['!CI', '!GITHUB_TOKEN'], tasks: { build: {} } }),
+    ).toEqual(['TZ', 'CI', 'GITHUB_*'])
   })
 
   // Item 937: Turbo 1 hashes `globalDotEnv` into every task and a task's
@@ -656,10 +747,10 @@ describe('turbo-map: what the sweep found unheld', () => {
     ])
   })
 
-  // A task's own `!` entry against the inferred prefix is a todo: core has
-  // no exclusion (openstatus' `!NEXT_PUBLIC_VERCEL_URL`). CONTROL: a package
-  // without the framework gets no prefix.
-  it('a framework prefix joins the task env; a `!` against it is a todo', async () => {
+  // A task's own `!` entry takes names back from the inferred prefix too
+  // (openstatus' `!NEXT_PUBLIC_VERCEL_URL`). CONTROL: a package without the
+  // framework gets no prefix, so nothing to take back from.
+  it('a framework prefix joins the task env, and a `!` takes back from it', async () => {
     await writeFile(
       path.join(root, 'turbo.json'),
       JSON.stringify({ tasks: { build: { env: ['!NEXT_PUBLIC_VERCEL_URL', 'API'] } } }),
@@ -682,10 +773,14 @@ describe('turbo-map: what the sweep found unheld', () => {
       lib: (of(1).task!['inputs'] as { env?: unknown }).env,
       notes: m.notes,
     }).toEqual({
-      web: ['NEXT_PUBLIC_*', 'NEXT_DEPLOYMENT_ID', 'VERCEL_DEPLOYMENT_ID', 'API'],
-      webTodos: [
-        'env "!NEXT_PUBLIC_VERCEL_URL": vx has no exclusion, so "NEXT_PUBLIC_*" still takes NEXT_PUBLIC_VERCEL_URL — narrow the pattern to leave it out',
+      web: [
+        'NEXT_PUBLIC_*',
+        'NEXT_DEPLOYMENT_ID',
+        'VERCEL_DEPLOYMENT_ID',
+        'API',
+        '!NEXT_PUBLIC_VERCEL_URL',
       ],
+      webTodos: [],
       lib: ['API'],
       notes: [],
     })
