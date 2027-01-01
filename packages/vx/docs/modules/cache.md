@@ -140,7 +140,7 @@ export interface TaskMemo {
   hashFile(filePath: string): Promise<string>
   loadOutputFilesBatch(hashes: readonly string[]): Map<string, OutputFileRow[]>
   stampedRowsOf?(hash: string): readonly OutputFileRow[] | undefined // as this process last stamped them: no query
-  foldedStamps?(files: readonly StampProbe[]): Set<string> // each of files (`rel\0ino:ctime`) a stamp holds under an entry whose key folded the file's OID: bytes vx left under git's version (one scan, once a run)
+  foldedStamps?(files: readonly StampProbe[]): FoldedStamps // what the key of each entry behind a file's bytes folded for it (`OutputIndex.foldedStamps`; one scan, once a run)
   // `workspaceRoot`: where a row or prefix under `workspace-outputs/` anchors.
   isOutputsCurrent(
     projectDir: string,
@@ -1688,17 +1688,15 @@ export async function cleanWorkspaceOutputs(args: {
 }): Promise<string[]>
 
 // A committed file under the task's own outputs that no input glob names,
-// by the index OID git holds where its bytes on disk differ. The key folds
-// them only while each holds the bytes stamped under that key
-// (orchestrator `heldOutputs`, caching.md, 2026-11-23).
-export function committedOutputOids(
+// where its bytes on disk differ from git's. The key folds another build's
+// input for it while it holds the bytes that build left (caching.md, 2026-11-23).
+export function changedCommittedOutputs(
   task: TaskConfig,
   projectDir: string,
   workspaceRoot: string, // an inputs.workspaceFiles glob naming the file keeps its bytes too
   files: readonly string[],
   staged: ReadonlyMap<string, string>, // GitFilesCache.stagedOids
-  gone?: boolean, // `files` are the committed ones not on disk
-): Map<string, string> | undefined
+): string[] | undefined
 // `staged`'s paths in order, sorted once a map; those under `base` (ends in a
 // separator) only. A task asks for its own project's, never all of them.
 export function changedNames(map: ReadonlyMap<string, string>, base?: string): readonly string[]
@@ -2174,6 +2172,7 @@ in a linked worktree (its rev-parse spawn), 2026-10-29.
 ```ts
 // Per-project file snapshots (the Map), with what the resolver needs beside them.
 export class GitFilesCache extends Map<string, readonly string[]> {
+  runsAll: boolean // the run reads no cache (--force): keys fold what lies there, never the last build's start
   setWorkspaceRoot(root: string): void
   setWorktreeDirty(dirty: boolean | null): void // what `git status` said, for the run context
   get worktreeDirty(): boolean | null
@@ -2196,7 +2195,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   deleteReached(globs: readonly string[]): void // the partition of each project root outputs may lie in; all of them behind a link
   clear(): void // every partition AND its OIDs and pending marks (a write that reached the workspace)
   oidsFor(projectDir: string): ReadonlyMap<string, string> | undefined // trusted index OIDs by path
-  stagedOid(abs: string): string | undefined // what git holds for a tracked file status named changed (`committedOutputOids`)
+  stagedOid(abs: string): string | undefined // what git holds for a tracked file status named changed (`changedCommittedOutputs`)
   get stagedOids(): ReadonlyMap<string, string> // every stagedOid answer; after a clear or delete, none once the index's stamp moved (a task's git add)
   setStaged(staged: Map<string, string>, index: { file: string; stamp: string } | undefined): void // the enumeration's `staged`, by absolute path
   setOids(projectDir: string, oids: Map<string, string>): void
@@ -2254,9 +2253,7 @@ export interface GitEnumeration {
   trusted: Map<string, string> // path → index OID, for the tracked-clean ones
   links: readonly string[] // every tracked symlink, trusted or not: --affected checks what each points to
   staged: Map<string, string> // path → index OID, for the tracked ones status named changed; folded into filesDigest
-  filtered: ReadonlySet<string> // those of staged a checkout writes other bytes for than the blob's
   stagedIndex?: { file: string; stamp: string } // the index staged was read from, and its stamp
-  indexMoved: boolean // git wrote its index while it was listed
   flagged: readonly string[] // tracked paths git does not look at on disk (assume-unchanged, skip-worktree)
   dirty: boolean | null
   vars: string | null // `git var -l` output, read once for config lookups
@@ -2291,38 +2288,9 @@ export interface LazyGitEnumeration {
   readonly started: Promise<GitEnumeration> | undefined
 }
 export function lazyGitEnumeration(workspaceRoot: string): LazyGitEnumeration
-export function broughtByGit(
-  workspaceRoot: string,
-  was: ReadonlyMap<string, string>,
-  found: readonly string[],
-  moved: (abs: string, oid: string | undefined) => boolean, // whether the commit brought the file, which git now holds as `oid`: one of what the command wrote there did not
-  sinceMs: number, // when the run began: a merge that stopped since brought what is staged
-): string[] // the ones a commit that came in (a pull) changed, added or removed since `was` (path to index OID), or left in conflict
-export function indexOids(workspaceRoot: string, files: readonly string[]): Map<string, string> // what the index holds now for each absolute path, as stagedOid
-export function stagedDeletions(workspaceRoot: string): string[] // the absolute paths HEAD holds and the index does not (`git rm`)
 export function storedOids(files: readonly string[]): Map<string, string> // the blob OID `git add` would give each absolute path, through its filters
-export function writeBlobsTo(files: ReadonlyMap<string, string>, to: (abs: string) => string): void // any version git has of each, as writeIndexBlobs, into the file `to` names
-export function recordedByGit(
-  workspaceRoot: string,
-  files: Iterable<string>,
-  index?: number,
-): Promise<Map<string, { oid: string; written: string; ctimeMs: number }>> // the version the index holds of each, with the ctime and inode of the file as git last wrote it or found it to hold that version
-export function liesAsRecorded(abs: string, written: string): boolean // whether the file on disk is still the one `recordedByGit` names
 export function sameNames(listed: readonly string[]): readonly string[] // the first listing of the same names in the same order: what depends on names alone is remembered by it
-export function stagedOnly(workspaceRoot: string, files: Iterable<string>): Set<string> // the ones whose staged version is in no commit checked out: a `git add` put it there
-export function ofACommit(
-  workspaceRoot: string,
-  staged: ReadonlyMap<string, string>,
-  sinceMs: number,
-): Set<string> // the ones of `staged` (absolute path to the version staged) some commit holds, or a merge stopped since `sinceMs` brought, not a `git add`
-export function writtenByGit(
-  workspaceRoot: string,
-  files: ReadonlyMap<string, readonly string[] | undefined>,
-): Promise<string | undefined> // the first of these (path to the index OIDs it had, undefined for any) that git itself put on disk, by the inode and ctime its index records
-export function writeIndexBlobs(
-  files: ReadonlyMap<string, string>,
-  mayWrite?: (abs: string) => boolean,
-): void // what git holds for each (absolute path → stagedOid), through the checkout's filters, in place: a miss keyed by it starts there; throws when git cannot; mayWrite, asked right before each write, leaves a file
+export function writeIndexBlobs(files: ReadonlyMap<string, string>): void // what git holds for each (absolute path → stagedOid), through the checkout's filters, in place: an executor with its own checkout puts back what a failed attempt changed; throws when git cannot
 /** Whether no `.gitignore` over `dir`, nor its own, takes a path back (`!`). */
 export const ignoresAllIn: (dir: string) => boolean
 export function newFilesIgnoredIn(root: string, dirs: readonly string[]): Set<string> // which root-relative dirs git ignores a new file directly in, one check-ignore (`newFilesIgnored`'s probe)

@@ -52,8 +52,6 @@ export interface AttemptSandbox {
 }
 
 export interface MissRun {
-  /** The committed outputs written back before the command, for a task nothing described (`heldOutputsUnkeyed`). */
-  heldUnkeyed?: ReadonlyMap<string, string> | undefined
   readonly args: ExecuteArgs
   readonly policy: TaskPolicy
   readonly hash: string

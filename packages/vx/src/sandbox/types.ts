@@ -101,8 +101,6 @@ export interface SandboxedRunArgs {
   liveChildren?: Set<ReturnType<typeof Bun.spawn>>
   /** See `RunOptions.onSpawn`. */
   onSpawn?: (pid: number) => void
-  /** See `ExecuteRequest.beforeSpawn`. */
-  beforeSpawn?: () => Promise<void>
   /** `ExecuteRequest.signal`: once aborted, the tracer retry spawns nothing. */
   signal?: AbortSignal
   /** See `RunOptions.timeoutMs` — SIGTERM the child after this many ms. */
@@ -142,8 +140,6 @@ export interface SandboxedRunArgs {
    * task may write or rely on what is in them while it runs.
    */
   readonly ownedOutputs?: readonly string[]
-  /** `ExecuteSandbox.committedOutputs`. */
-  readonly committedOutputs?: ReadonlyMap<string, string | undefined>
   /** `ExecuteSandbox.outputOwners`. */
   readonly outputOwners?: ExecuteSandbox['outputOwners']
   /** `ExecuteSandbox.dependencyMade`. */

@@ -1086,6 +1086,7 @@ async function enumerateGit(
   const { nodes } = graph
   const gitFilesCache = new GitFilesCache()
   gitFilesCache.vxDirs = withinRoot(workspaceRoot, cacheDir)
+  gitFilesCache.runsAll = !store.policy.localRead && !store.policy.remoteRead
   // One `git ls-files` at the root, partitioned by project: a spawn per project
   // is the dominant cold-start cost. `inputs.workspaceFiles` makes it unscoped,
   // with a workspace-wide partition. Only over projects that own a task: a

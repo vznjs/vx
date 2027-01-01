@@ -23,7 +23,7 @@ export interface TaskNode {
   requested: boolean // user-requested vs dep-pulled
   surfaced?: boolean // display-only: a task a requested group stands for (markSurfacedDeps)
   keyParts?: ReadonlyArray<readonly [name: string, value: string]> // the `key` stage's material, sorted
-  platform?: string // the platform this run runs it on, when it names `exec.platforms`: set by placement, keyed
+  platform?: string // the platform this run runs it on, when it or a server started beside it names `exec.platforms`: set by placement, keyed when its own
   worker?: string // the worker type its executor runs it on (`TaskExecutor.workers`): set by placement, unkeyed
   sharesOutputs?: 'first' | 'after' // another task writes its outputs too (`exclusiveOutputs: false`): run each time, never saved; `after` clears none
   excludedUpstream?: TaskOutcome[] // dependencies --exclude-dependencies dropped, with their keys

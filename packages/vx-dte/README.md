@@ -227,6 +227,12 @@ vx run build --all                                                       # the r
 vx dte worker                                                             # a worker, as many as you like
 ```
 
+Workers hand files back through the remote cache, which a machine off CI only
+reads.
+
+Start a worker on another machine with `CI` set, or with
+`VX_CACHE_POLICY=local:rw,remote:rw`. The run says which worker only reads.
+
 A worker started before its run finds no run on the relay: it says so
 and exits. So does one the run ends before taking (a warm run takes none).
 
@@ -650,6 +656,9 @@ a worker of the platform core placed it on.
   `exec.worker` name.
 - It refuses it too when none of that type's machines runs one of the
   task's platforms.
+- A server starts on the worker of the task that needs it, so its
+  `exec.platforms` and `exec.worker` bind that task too. Where no worker fits
+  both, core refuses the run.
 - A worker that joins on its own is of the first type with its platform.
 - So with no adapter, a task whose `exec.worker` names another type
   refuses the run before a worker starts: no worker could ever take it.
@@ -676,8 +685,7 @@ whatever ran on its worker before.
 
 <details><summary>Details</summary>
 
-- A committed output starts as the commit has it, or as edited here: the
-  run sends an edited one with the task.
+- A committed output starts as the run's checkout has it, edits included.
 - A retry starts from what the first try found.
 - A file its dependency deleted is gone on every worker that runs a
   dependant.

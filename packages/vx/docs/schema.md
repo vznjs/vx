@@ -528,12 +528,9 @@ as flaky still gets one more attempt.
   answer) is not retried: no attempt ran. The next run asks the probe again.
 - Declared outputs are cleaned before each retry, as before the first
   attempt. A failed attempt's partial outputs cannot leak into the next.
-- What a failed attempt changed or removed of the files it found is put back
-  first, so each attempt starts from the same files.
-- No clean deletes a committed file. What you may have saved in one while
-  the failed attempt ran is [kept](caching.md#strict-output-ownership).
-- A failed attempt is not retried when a `git pull` meanwhile changed one of
-  the task's committed outputs: starting over would undo the pull on disk.
+- No clean deletes or resets a committed file. The next attempt starts from
+  what the failed one left in it, and that result is
+  [not saved](caching.md#strict-output-ownership).
 - A process a failed attempt left running may still write into the next
   attempt's outputs. That pass is not saved, with the same warning as a
   passing attempt's leftover.
@@ -756,6 +753,8 @@ Default: none, the task runs on any machine.
   on the first listed platform the executor has.
 - A task none of whose platforms the executor runs refuses the run before
   anything starts. Other remote executors are never offered it.
+- A server started beside it (`persistent`) binds it too, by its own
+  `platforms` and `worker`. Where no worker fits both, the run is refused.
 - A task naming no platforms: `@vzn/vx-dte` runs it on this machine's
   platform when its worker type has machines of it.
 - So a worker of another platform runs only the tasks that name it, and
@@ -1961,8 +1960,8 @@ interface TaskOutputs {
   once more from clean outputs instead.
 - `clean: false` over a file another run of this task did not leave (a later
   task's, a restore's) starts clean too.
-- `clean: false` where git tracks an output the last build changed: that file
-  starts from git's version again, so the others are deleted too.
+- `clean: false` where git tracks an output: that file stays as it lies, like
+  the others.
 - `clean: false` still starts a retry clean, and a hit still restores the
   cached files bit-identically.
 - `clean: false` and an input edited mid-run: nothing is saved, and the

@@ -3745,29 +3745,26 @@ function linkTakenBack(
 
 /**
  * The committed files under the task's own outputs that no input glob names,
- * each by the index OID git holds for it, where its bytes on disk differ: a
- * build that rewrites `dist/index.js.map` with new bytes each run moved its
- * own next key by its bytes, and never hit. What git holds still moves the
- * key on a staged or committed edit (turborepo#14831). The caller keys by
- * these only where the bytes on disk are the ones stamped under that key, so
- * a hand edit still moves it. A file an input glob names keeps its bytes:
+ * where their bytes on disk differ from git's: a build that rewrites
+ * `dist/index.js.map` with new bytes each run moved its own next key by its
+ * bytes, and never hit. The caller keys one a build left by what that build's
+ * key folded for it, so a hand edit still moves the key. A file an input glob names keeps its bytes:
  * `src/**` over `src/gen.ts` is the user's to edit. Undefined when none.
  */
-export function committedOutputOids(
+export function changedCommittedOutputs(
   task: TaskConfig,
   projectDir: string,
   workspaceRoot: string,
-  /** In order: what the task's inputs resolved to, or, with `gone`, files no longer there. */
+  /** In order: what the task's inputs resolved to. */
   files: readonly string[],
   staged: ReadonlyMap<string, string>,
-  gone = false,
-): Map<string, string> | undefined {
+): string[] | undefined {
   const outputs = task.outputs?.files ?? []
   const rootOutputs = task.outputs?.workspaceFiles ?? []
   if (outputs.length === 0 && rootOutputs.length === 0) return undefined
   const plan = filesPlan(task.inputs?.files, outputs)
   const base = projectDir.endsWith(path.sep) ? projectDir : projectDir + path.sep
-  let out: Map<string, string> | undefined
+  let out: string[] | undefined
   const ws = task.inputs?.workspaceFiles
   const named = ws === undefined || ws.length === 0 ? undefined : workspaceMatcher(ws)
   const offer = (abs: string): void => {
@@ -3775,21 +3772,17 @@ export function committedOutputOids(
     if (rel !== undefined && plan?.isPositive(rel) === true && !plan.isExcluded(rel)) return
     if (named?.(relPosix(workspaceRoot, abs), false) === true) return
     if (files[lowerBoundOf(files, abs)] !== abs && !files.includes(abs)) return
-    // With `gone`, git may hold it no more: a `git add -A` beside the run
-    // staged its deletion, and the task's start was then `undefined`.
-    const oid = staged.get(abs)
-    if (oid !== undefined) (out ??= new Map()).set(abs, oid)
+    ;(out ??= []).push(abs)
   }
   // The changed set is a handful of files beside a task's thousands: each is
   // asked whether it is an own output first, then found among the inputs.
-  const names = gone ? files : []
   if (plan !== null && outputs.length > 0)
-    for (const abs of gone ? files.filter((f) => f.startsWith(base)) : changedNames(staged, base))
+    for (const abs of changedNames(staged, base))
       if (ownOnly(plan, abs.slice(base.length))) offer(abs)
   if (rootOutputs.length > 0) {
     const takes = outputMatcher(rootOutputs)
-    const near = gone ? names : changedUnder(staged, workspaceRoot, rootOutputs)
-    for (const abs of near) if (takes(relPosix(workspaceRoot, abs))) offer(abs)
+    for (const abs of changedUnder(staged, workspaceRoot, rootOutputs))
+      if (takes(relPosix(workspaceRoot, abs))) offer(abs)
   }
   return out
 }

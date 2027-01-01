@@ -296,7 +296,7 @@ Every key starts closed: no paths, no hosts, `false`.
 | `machLookup` | macOS services a tool looks up; a `*` at the end takes any that start so. `machLookup: ['com.apple.FSEvents']` |
 | `machRegister` | macOS services a tool offers to its own processes, as a browser does. `machRegister: ['org.chromium.*']` |
 | `pty` | a terminal, for a tool that needs one. `pty: true` |
-| `gitConfig` | write `.git/config` of a repository inside a write grant, for this task only. The workspace's own `.git` stays read-only. `gitConfig: true` |
+| `gitConfig` | write `.git/config` of a repository inside a write grant, for this task only. The workspace's own `.git` stays read-only. On Linux, a repository two or more folders down, such as `packages/app`, is writable without it. `gitConfig: true` |
 | `writeRoot` | write anywhere in the workspace root, for a task of the root's own project (a `make` writing objects beside its sources). Linux only. `.git`, `.vx` and the other projects stay read-only. `writeRoot: true` |
 
 `deny` takes `network`, the same host patterns, plus a bare `*` (every host). `ignore` takes patterns per kind of violation; relative ones start at the project folder.
@@ -306,7 +306,7 @@ Every key starts closed: no paths, no hosts, `false`.
 - **Relative** paths start at the project folder. `~/` is your home. `~user/` is refused.
 - **Globs** work in `read` and `write`. `[id]` is a character class: grant `pages/\\[id\\].tsx` escaped.
 - **A glob matches exactly what it says.** `src/*` gives the folder `src/sub`, not the files in it. Write `src/**` for a folder's contents.
-- **A literal write path is a file.** vx creates it empty before the task starts. Spell a folder `coverage/`, or the task's `mkdir` fails.
+- **End a folder's write path in a slash:** `coverage/`. Until the folder exists, `coverage` is taken for a file.
 - **A write glob outside the project** covers only files there when the task starts on Linux. Grant its folder instead.
 
 <Aside type="caution" title="On Linux a file write grant opens its folder">

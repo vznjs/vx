@@ -1054,8 +1054,6 @@ type StageOpts = {
   linked?: readonly { link: string; target: string }[] | undefined
   /** Directories the task's outputs claim whole: nothing else is staged. */
   owned: readonly string[]
-  /** `ExecuteSandbox.committedOutputs`: one replaced on the host meanwhile stays (`settleInto`). */
-  committed?: ReadonlyMap<string, string | undefined> | undefined
   /** Folders the command starts without, while empty (`startsWithout`). */
   without?: readonly string[] | undefined
   /** The task's directory, where `cwd` is another: the stage lies in its `.vx`, never one beside an output. */
@@ -1248,19 +1246,6 @@ function wroteIn(dir: string, laid: Laid): boolean {
   })
 }
 
-/** Whether the host's `at` is another file than the one laid in the stage as `from`, with another text than git's `oid`. */
-function anotherNow(from: string, at: string, laid: Laid, oid: string | undefined): boolean {
-  const host = laid.get(from)?.host
-  const st = lstatOrAbsent(at)
-  if (host === undefined || st === undefined) return false
-  if (st.ino === host.ino && st.birthtimeMs === host.birthtimeMs) return false
-  if (oid === undefined || !st.isFile()) return true
-  // Written anew as it was (`git switch other && git switch -`): no one's text is lost.
-  const bytes = readFileSync(at)
-  const now = new Bun.CryptoHasher(oid.length === 64 ? 'sha256' : 'sha1')
-  return now.update(`blob ${bytes.length}\0`).update(bytes).digest('hex') !== oid
-}
-
 /** Removes from the host's `at` what the task removed from the stage's `from`: what lay there as it started, and nothing put there since, which `theirs` takes. A save in place goes with it: a task's own write before the removal looks the same. */
 function takeAway(from: string, at: string, laid: Laid, theirs: string[]): void {
   const st = lstatOrAbsent(at)
@@ -1295,13 +1280,7 @@ function takeAway(from: string, at: string, laid: Laid, theirs: string[]): void 
  * or a person may have replaced, added or removed files in `to` while it ran,
  * and a `git pull` during a docs build was undone.
  */
-function settleInto(
-  from: string,
-  to: string,
-  laid: Laid,
-  theirs: string[],
-  committed?: ReadonlyMap<string, string | undefined>,
-): void {
+function settleInto(from: string, to: string, laid: Laid, theirs: string[]): void {
   // The task may have left either read-only (`chmod 555`), and its mode is an output's.
   const mode = lstatSync(from).mode & 0o7777
   chmodSync(from, mode | 0o700)
@@ -1312,7 +1291,7 @@ function settleInto(
     const new_ = kept.get(e.name)
     if (new_ === undefined) takeAway(at, path.join(to, e.name), laid, theirs)
     else if (new_.isDirectory() && e.isDirectory()) {
-      settleInto(at, path.join(to, e.name), laid, theirs, committed)
+      settleInto(at, path.join(to, e.name), laid, theirs)
       kept.delete(e.name)
     } else if (new_.isDirectory() !== e.isDirectory()) {
       const there = path.join(to, e.name)
@@ -1325,20 +1304,15 @@ function settleInto(
     const at = path.join(from, name)
     if (!e.isDirectory()) {
       if (asLaid(at, laid)) continue
-      const there = path.join(to, name)
-      // A committed page is another file since (a `git pull`): the task wrote from
-      // the one before, and its result would undo that. A file git does not hold
-      // is the last writer's, as with no sandbox.
-      if (committed?.has(there) === true && anotherNow(at, there, laid, committed.get(there)))
-        theirs.push(there)
-      else renameSync(at, there)
+      // Changed on both sides, it is the last writer's, as with no sandbox.
+      renameSync(at, path.join(to, name))
       continue
     }
     if (!wroteIn(at, laid)) continue
     if (laidFolder(at, laid)) {
       // The host's was removed meanwhile: only what the task wrote comes back.
       mkdirSync(path.join(to, name))
-      settleInto(at, path.join(to, name), laid, theirs, committed)
+      settleInto(at, path.join(to, name), laid, theirs)
       continue
     }
     const held = lstatSync(at).mode & 0o7777
@@ -1403,14 +1377,14 @@ export function stagedOutputs(wrapped: string, opts: StageOpts): Staged | undefi
         // The host's folder stays the folder it was: a server standing in it,
         // or a watcher of it, held the old, deleted one after a rename.
         else if (lstatOrAbsent(d)?.isDirectory() === true) {
-          settleInto(fresh, d, laid, theirs, opts.committed)
+          settleInto(fresh, d, laid, theirs)
           // Made by the task, and vx's only while untouched (`sweepMadeFolders`).
           if (opts.without?.includes(d) === true) utimesSync(d, made.atime, new Date())
         } else if (!laid.has(fresh)) renameDirAcross(fresh, d)
         else if (wroteIn(fresh, laid)) {
           // Refused where a link or a file took its place: the task may write neither.
           mkdirSync(d)
-          settleInto(fresh, d, laid, theirs, opts.committed)
+          settleInto(fresh, d, laid, theirs)
         }
       } catch {
         failed.push(d)

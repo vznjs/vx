@@ -1358,7 +1358,6 @@ export class Dated extends Map<string, number> {
   constructor(
     readonly at: number | undefined,
     readonly savedOver?: (abs: string) => boolean,
-    readonly laid?: (abs: string) => void,
   ) {
     super()
   }
@@ -2111,8 +2110,6 @@ class Extractor {
     await this.assertStillContained(t.base, path.dirname(top), checked)
     try {
       await this.opening(top, () => renameNew(t.at, top))
-      if (dated?.laid !== undefined)
-        for (const s of this.staged) if (s.tree === top) dated.laid(s.target)
       return
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code
@@ -2128,7 +2125,6 @@ class Extractor {
       await this.assertStillContained(t.base, dir, checked)
       if (dated?.savedOver?.(s.target) === true) continue
       await this.renameInto(s.tmp, s.target)
-      dated?.laid?.(s.target)
     }
     await rm(t.at, { recursive: true, force: true })
   }
@@ -2263,7 +2259,6 @@ class Extractor {
       }
       await unlink(s.tmp).catch(() => undefined)
     }
-    dated?.laid?.(s.target)
   }
 
   /**

@@ -11,7 +11,6 @@ import { lstatSync, readdirSync, renameSync } from 'node:fs'
 import path from 'node:path'
 import {
   type CacheEntry,
-  type GitFilesCache,
   cleanOutputPaths,
   ArtifactVanishedError,
   committedFiles,
@@ -26,9 +25,9 @@ import {
   OUTPUT_DIRS_OVER_CAP,
   type OutputFileRow,
   WORKSPACE_OUTPUT_PREFIX,
-  stampGrainMs,
   onSourceDisk,
   FS_CLOCK_TICK_MS,
+  stampGrainMs,
 } from '../memo/index.js'
 import {
   isCacheHit,
@@ -43,6 +42,7 @@ import {
   restorableOutput,
   maskStreams,
   noteOutputsHeld,
+  printable,
   takenElsewhere,
   secretMask,
   span,
@@ -51,37 +51,11 @@ import {
   outputTreePrefixes,
 } from '../util/index.js'
 import type { ExecuteArgs } from './execute-task.js'
-import {
-  identityOf,
-  savedSince,
-  holdsStart,
-  isFileOrLink,
-  keepUnsure,
-  cleanStill,
-  dropRunning,
-  noteAt,
-  noteUndone,
-  noteCommitted,
-  type OwnStart,
-  ownStart,
-  unvouched,
-  settleUnsure,
-  noteWiped,
-  noteGone,
-} from './committed-notes.js'
 import { noteKept, noteRan, noteWhole, dropCut, noteOwnFiles, noteHollow } from './kept-notes.js'
 
 import { entryHolds } from './miss-save.js'
 import { decodeOutputLog } from './output-log.js'
-import {
-  goneOutputs,
-  goneSources,
-  heldStarts,
-  heldAtStart,
-  heldStat,
-  keepsOutputs,
-  asFirstSeen,
-} from './task-hash.js'
+import { heldStat } from './task-hash.js'
 import { taskPolicy } from './task-policy.js'
 import { expandGroupUpstream } from './upstream.js'
 
@@ -94,6 +68,8 @@ export interface RestoreHitArgs {
   cacheOpStart: number
   /** ns offset from run start for the outcome's wallclock window. */
   taskStartNs: bigint
+  /** This task's own run here, which failed: what it wrote is no person's. */
+  failed?: TaskOutcome
 }
 
 /**
@@ -322,32 +298,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
     ]
 
     await noteKept(args, hash, true)
-    // Finer than `identityOf`: a save in the millisecond a file was laid shares its whole-ms ctime.
-    const idOf = (abs: string): string | undefined => {
-      const st = lstatOrAbsent(abs)
-      return st === undefined ? undefined : `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`
-    }
-    const seen = new Map(mayHold.map((abs) => [abs, idOf(abs)]))
-    // Saved while the restore ran, which takes a second over 4,000 files: the user's, as one saved right after it.
-    const kept = new Set<string>()
-    const git = args.run.gitFilesCache
-    const savedOver = (abs: string): boolean => {
-      if (!seen.has(abs)) return false
-      const now = idOf(abs)
-      if (now === seen.get(abs)) return false
-      // Gone, it stays so where git took it away (a `git merge`): the restore itself
-      // clears what blocks it, and an `rm -rf dist` is what a hit puts back.
-      // A lock whose index is written lays no more files (`git commit -a` in its editor).
-      if (
-        now === undefined &&
-        indexTaken(git)?.until !== Number.POSITIVE_INFINITY &&
-        git?.droppedSince(abs) !== true
-      )
-        return false
-      kept.add(abs)
-      return true
-    }
-    const changed = changedSince(args, mayHold)
+    const changed = changedSince(args, mayHold, given.failed)
     if (changed !== undefined)
       throw new ArtifactVanishedError(
         hash,
@@ -397,6 +348,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         respell(node.projectDir, foundRels, heldRels)
         respellOwn(node.projectDir, heldRels, cleanArgs.committed)
         const blocking = inTheWay(foundRels, heldRels)
+        refuseCommitted(hash, node.projectDir, blocking, heldRels, cleanArgs.committed)
         staleRels = notHeld(foundRels, heldRels).filter((f) => !blocking.has(f))
         const dirs = splitDirs(node.projectDir, tree.emptyDirs, heldRels)
         staleDirs = dirs.stale
@@ -418,6 +370,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         respell(args.run.workspaceRoot, foundWsRels, heldWsRels)
         respellOwn(args.run.workspaceRoot, heldWsRels, wsCleanArgs.committed)
         const blocking = inTheWay(foundWsRels, heldWsRels)
+        refuseCommitted(hash, args.run.workspaceRoot, blocking, heldWsRels, wsCleanArgs.committed)
         staleWsRels = notHeld(foundWsRels, heldWsRels).filter((f) => !blocking.has(f))
         const dirs = splitDirs(args.run.workspaceRoot, tree.emptyDirs, heldWsRels)
         staleWsDirs = dirs.stale
@@ -431,12 +384,6 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
           })
         }
       }
-      const committedAt = await committedStarts(args, [
-        ...heldRels.map((r) => path.join(node.projectDir, r)).filter(cleanArgs.committed),
-        ...heldWsRels
-          .map((r) => path.join(args.run.workspaceRoot, r))
-          .filter(wsCleanArgs.committed),
-      ])
       // Kept for the next run's command (`outputs.clean: false`) and dated now,
       // they are newer than an input edited after the keys were taken (an
       // editor's save while this restored): a tool judging by mtime (`tsc -b`,
@@ -444,73 +391,13 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
       const dated = datedAt(args)
       if (dated.datedAt === undefined && taskPolicy(args).keepOutputs)
         args.run.keyedTasks?.restoredLate(args)
-      const unsure = keepUnsure(
-        args.run,
-        committedAt.map((c) => c.abs),
-      )
       await args.run.cache.restoreOutputs(hash, node.projectDir, args.run.workspaceRoot, {
         files: outputs,
         workspaceFiles: wsOutputs,
         ...(absent !== undefined ? { absent } : {}),
         ...dated,
-        savedOver,
         readsBelow: (real) => inputsReadBelow(real, ownInputs),
-        ...(seen.size > 0
-          ? { laid: (abs: string) => void (seen.has(abs) && seen.set(abs, idOf(abs))) }
-          : {}),
       })
-      noteCommitted(
-        args.run.workspaceRoot,
-        committedAt.flatMap(({ abs, at, start }) => {
-          const st = lstatOrAbsent(abs)
-          if (st === undefined || kept.has(abs)) return []
-          // One of the entry's bytes is not written: saved since, it is asked of here alone.
-          if (savedOver(abs)) return []
-          if (identityOf(st) !== at) return [{ abs, start, left: 'laid' as const }]
-          noteUndone(args.run.workspaceRoot, abs)
-          return []
-        }),
-        args.run.gitFilesCache,
-        taskPolicy(args).clearsAlone,
-      )
-      if (kept.size > 0)
-        args.run.cache.memo.leaveUnstamped?.(
-          hash,
-          [
-            ...heldRels.filter((r) => kept.has(path.join(node.projectDir, r))),
-            ...heldWsRels
-              .filter((r) => kept.has(path.join(args.run.workspaceRoot, r)))
-              .map((r) => WORKSPACE_OUTPUT_PREFIX + r),
-          ],
-          args.run.workspaceRoot,
-        )
-      const git = args.run.gitFilesCache
-      const out = goneOutputs({ node, ...args.run })
-      if (committedAt.length + out.length > 0 && git !== undefined)
-        noteGone(args.run.workspaceRoot, node.id, goneSources({ node, ...args.run }), out, git)
-      if (committedAt.length > 0)
-        dropRunning(
-          args.run.workspaceRoot,
-          node.id,
-          committedAt.map((c) => c.abs),
-        )
-      if (unsure.length > 0) {
-        // Where the entry holds what the command started from, it leaves the
-        // file alone, and what stood there was typed.
-        const { gitFilesCache: git, cache } = args.run
-        const startOf = new Map(committedAt.map(({ abs, start }) => [abs, start?.id]))
-        const now = await Promise.all(
-          unsure.map((k) => cache.memo.hashFile(k.abs).catch(() => undefined)),
-        )
-        const alone = new Set(
-          unsure.filter(({ abs }, i) => {
-            const start = startOf.get(abs) ?? git?.stagedOids.get(abs)
-            return start === undefined || git?.isFiltered(abs) === true || start === now[i]
-          }),
-        )
-        settleUnsure(args, unsure, (k) => alone.has(k))
-      }
-
       if (staleRels.length > 0 || staleDirs.length > 0) {
         await cleanOutputPaths({
           projectDir: node.projectDir,
@@ -602,6 +489,16 @@ interface RanBefore {
   readonly undeclared: boolean
 }
 
+/** When a task's command ran, in the disk's wall-clock ms; undefined for none. */
+function windowOf(args: ExecuteArgs, { timing: t }: TaskOutcome): [number, number] | undefined {
+  if (t?.startNs === undefined || t.endNs === undefined || t.endNs <= t.startNs) return undefined
+  const from = onSourceDisk(args.run.runStartedAtMs)
+  return [from + Number(t.startNs) / 1e6, from + Number(t.endNs) / 1e6]
+}
+
+const within = ([from, to]: readonly [number, number], ms: number): boolean =>
+  ms >= from - FS_CLOCK_TICK_MS && ms <= to
+
 /**
  * The same-project dependencies that ran a command earlier in this run, with
  * their wall-clock windows (ms): a file the clean deletes stamped inside one
@@ -610,20 +507,18 @@ interface RanBefore {
  */
 export function ranBefore(args: ExecuteArgs): RanBefore[] {
   const out: RanBefore[] = []
-  const from = onSourceDisk(args.run.runStartedAtMs)
-  const toWall = (ns: bigint): number => from + Number(ns) / 1e6
   const seen = new Set<string>()
   const visit = (outcomes: readonly TaskOutcome[]): void => {
     for (const o of outcomes) {
       if (seen.has(o.node.id)) continue
       seen.add(o.node.id)
       if (o.groupUpstream !== undefined) visit(o.groupUpstream)
-      const t = o.timing
       if (o.status !== 'success' || o.node.projectDir !== args.node.projectDir) continue
-      if (t?.startNs === undefined || t.endNs === undefined || t.endNs <= t.startNs) continue
+      const window = windowOf(args, o)
+      if (window === undefined) continue
       out.push({
         id: o.node.id,
-        window: [toWall(t.startNs), toWall(t.endNs)],
+        window,
         undeclared: o.node.config.outputs === undefined,
       })
     }
@@ -638,84 +533,71 @@ export function ranBefore(args: ExecuteArgs): RanBefore[] {
  * declares no outputs: a generator's work. One that declares them, or none
  * (`files: []`), did not write it, so a person did.
  */
-export function wroteBefore(
-  args: ExecuteArgs,
-  /** Also where a whole-second time leaves it open: for what puts no text of a person's at stake. */
-  maybe = false,
-): (st: { ctimeMs: number }) => boolean {
+function wroteBefore(args: ExecuteArgs): (st: { ctimeMs: number }) => boolean {
   let windows: readonly (readonly [number, number])[] | undefined
   return ({ ctimeMs }) => {
     windows ??= ranBefore(args)
       .filter((w) => w.undeclared)
       .map((w) => w.window)
-    const late = maybe ? stampGrainMs(ctimeMs) : 0
-    return windows.some(([from, to]) => ctimeMs + late >= from - FS_CLOCK_TICK_MS && ctimeMs <= to)
+    return windows.some((w) => within(w, ctimeMs))
   }
 }
 
 /**
- * The first of `files`, committed outputs a hit would lay, that no longer
- * holds the committed bytes the key names: a user's save, or a `git pull`,
- * while the task waited its turn. The hit is of other files, and laid over
- * it the text was gone.
+ * The first of `files`, committed outputs a hit would lay, changed since the run
+ * began: a user's save, or a `git pull`, while the task waited its turn. The hit
+ * is of other files, and laid over it the text was gone.
  */
-function changedSince(args: ExecuteArgs, files: readonly string[]): string | undefined {
-  const { gitFilesCache: git, workspaceRoot } = args.run
-  if (git === undefined) return undefined
-  const theirs = wroteBefore(args)
-  const maybeTheirs = wroteBefore(args, true)
-  // Edited before the run and saved once more since: the key names the first edit.
-  const startedMs = onSourceDisk(args.run.runStartedAtMs)
-  const again = files.find((abs) => {
-    if (git.cleanAtListing(abs) !== undefined) return false
-    const st = heldStat(abs)
-    return (
-      st !== undefined &&
-      (st.ctimeMs >= startedMs ||
-        // Of the run's first second: saved before it, or since.
-        (st.ctimeMs + stampGrainMs(st.ctimeMs) >= startedMs &&
-          !asFirstSeen(git, workspaceRoot, abs) &&
-          !maybeTheirs(st))) &&
-      !theirs(st) &&
-      savedSince(workspaceRoot, abs) &&
-      !(heldAtStart(git, args.run.cache.memo, workspaceRoot, abs) && holdsStart(workspaceRoot, abs))
-    )
-  })
-  if (again !== undefined) return again
-  const touched = files.filter((abs) => {
-    if (git.cleanAtListing(abs) === undefined) return false
-    const st = heldStat(abs)
-    if (st === undefined || !st.isFile() || cleanStill(git, abs, st) || theirs(st)) return false
-    return noteAt(workspaceRoot, abs, st) === undefined
-  })
-  if (touched.length === 0) return undefined
-  const now = storedOids(touched)
-  return touched.find((abs) => {
-    const was = git.cleanAtListing(abs)!
-    return now.has(abs) && now.get(abs) !== was.slice(was.indexOf(':') + 1)
-  })
-}
-
-/**
- * The committed files a hit is about to lay, with what the run behind it
- * started from: its key folded that, so the next one must too.
- */
-async function committedStarts(
+function changedSince(
   args: ExecuteArgs,
   files: readonly string[],
-): Promise<{ abs: string; at: string | undefined; start: OwnStart | undefined }[]> {
-  const { gitFilesCache: git, cache, workspaceRoot } = args.run
-  if (git === undefined || files.length === 0) return []
-  const held = heldStarts(git, cache.memo, workspaceRoot, files)
-  const now = unvouched(args, files)
-  const out = []
-  for (const abs of files) {
+  failed: TaskOutcome | undefined,
+): string | undefined {
+  const { gitFilesCache: git, workspaceRoot, cache } = args.run
+  if (git === undefined) return undefined
+  const before = wroteBefore(args)
+  const startedMs = onSourceDisk(args.run.runStartedAtMs)
+  const own = failed === undefined ? undefined : windowOf(args, failed)
+  const theirs = (st: { ctimeMs: number }): boolean =>
+    before(st) || (own !== undefined && within(own, st.ctimeMs))
+  const wrote = files.flatMap((abs) => {
     const st = heldStat(abs)
-    if (st !== undefined && !isFileOrLink(st)) continue
-    const start = st === undefined ? undefined : await ownStart(args, abs, st, held.get(abs), now)
-    out.push({ abs, at: st === undefined ? undefined : identityOf(st), start })
-  }
-  return out
+    if (st === undefined || !(st.isFile() || st.isSymbolicLink()) || theirs(st)) return []
+    // A whole-second stamp may be of a save after the start.
+    if (st.ctimeMs + stampGrainMs(st.ctimeMs) < startedMs) return []
+    return [{ abs, ino: st.ino, ctimeMs: st.ctimeMs, rel: relPosix(workspaceRoot, abs) }]
+  })
+  if (wrote.length === 0) return undefined
+  // A hit laid ahead of its dependencies is asked again after them: its own files.
+  const laid = cache.memo.foldedStamps?.(wrote)
+  const since = wrote.flatMap((f) =>
+    laid?.has(`${f.rel}\0${f.ino}:${Math.floor(f.ctimeMs)}`) === true ? [] : [f.abs],
+  )
+  if (since.length === 0) return undefined
+  const links = new Set(since.filter((abs) => heldStat(abs)?.isSymbolicLink() === true))
+  const now = storedOids(since.filter((abs) => !links.has(abs)))
+  return since.find((abs) => {
+    const was = git.cleanAtListing(abs)
+    if (was === undefined) return true
+    // A link written since is another one: taken as such, its target unread.
+    return links.has(abs) || (now.has(abs) && now.get(abs) !== was.slice(was.indexOf(':') + 1))
+  })
+}
+
+/** A file git holds in a folder the entry has a link or file for: only the command takes the folder away. */
+function refuseCommitted(
+  hash: string,
+  dir: string,
+  blocking: ReadonlySet<string>,
+  held: readonly string[],
+  committed: (abs: string) => boolean,
+): void {
+  for (const rel of blocking)
+    if (held.some((h) => rel.startsWith(`${h}/`)) && committed(path.join(dir, rel)))
+      throw new ArtifactVanishedError(
+        hash,
+        `${printable(rel)}, a committed output, stands in the way of the entry's files`,
+      )
 }
 
 /** The moment a run's hits are dated, and the tasks dated later than it, by run. */
@@ -747,17 +629,6 @@ function datedAt(args: ExecuteArgs): { datedAt?: number } {
     return { datedAt: at }
   late.add(args.node.id)
   return {}
-}
-
-/** An older lock is one a killed git left: no checkout goes on under it. */
-const INDEX_LOCK_LEFT_MS = 60_000
-
-/** The git command that holds the index's lock now (`indexLocked`). */
-export function indexTaken(
-  git: GitFilesCache | undefined,
-): { at: number; until: number } | undefined {
-  const locked = git?.indexLocked()
-  return locked === undefined || Date.now() - locked.at > INDEX_LOCK_LEFT_MS ? undefined : locked
 }
 
 /**
@@ -902,9 +773,6 @@ export function currentHit(restore: RestoreHitArgs): (() => TaskOutcome) | undef
 function hitOutcome(restore: RestoreHitArgs, restored: boolean): TaskOutcome {
   const { args, hash, hit, cacheOpStart, taskStartNs } = restore
   const { node, log } = args
-  // Its outputs are whole again: a page a person deletes later stays away.
-  if (keepsOutputs(node, args.run.cleanOutputs) && hit.exitCode === 0)
-    noteWiped(args.run.workspaceRoot, node.id, false)
   // Read here, once: a local entry reads its log from the index on access.
   const stored =
     hit.exitCode === 0 && args.run.replayHeard?.(node) === false ? undefined : hit.stdout

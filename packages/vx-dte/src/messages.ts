@@ -46,16 +46,6 @@ export interface DepOrder {
 /** A folder, workspace-relative, and the rights it was left with, or that it is gone. */
 export type FolderChange = readonly [dir: string, mode: number | 'gone']
 
-/** A committed output a task starts from other than its checkout holds it (`ToWorker`'s `start`). */
-export interface StartFile {
-  /** Workspace-relative. */
-  file: string
-  /** What it is on the run's machine: `exec` an executable, `gone` no file. */
-  as: 'file' | 'exec' | 'link' | 'gone'
-  /** Its bytes in base64 (a link's target); the next message of the same file goes on with them. */
-  bytes?: string
-}
-
 /**
  * The settings a worker applies itself, from its own environment and its
  * checkout's `.vx/workspace`: given to the run's alone, a worker's upload
@@ -98,8 +88,6 @@ export interface RunOrder {
   readBy?: KeyedFiles[]
   /** `ExecuteRequest.rewrites`. */
   rewrites?: 'mutable' | 'unchecked'
-  /** Outputs to put back to the commit's bytes first: workspace-relative path to git blob, as its key folds them. */
-  committed?: Record<string, string>
   /** Workspace-relative projects inside `project`, whose files are not its outputs. */
   nested: string[]
   /** The folders under its and `deps`' `workspaceFiles` that hold a project, whose `node_modules` is no output. */
@@ -209,8 +197,6 @@ export type ToWorker =
   | { type: 'deps'; task: string; deps: WiredDep[] }
   /** The tracked files a sparse checkout left off the run's disk, so in none of its keys; after the welcome. */
   | { type: 'absent'; files: string[] }
-  /** What a task's command starts from, ahead of its batch (`ExecuteRequest.editedOutputs`). */
-  | { type: 'start'; task: string; files: StartFile[] }
   | { type: 'cancel'; task: string }
   /** No task left in the run uses persistent task `task`: it stops here. */
   | { type: 'unserve'; task: string }
@@ -331,6 +317,8 @@ export type WiredResult = Omit<
   violations?: (Omit<ExecuteResult['violations'][number], 'timestamp'> & { timestamp: string })[]
   /** The copy of its entry it saved (`DepOrder.copy`). */
   copy?: string
+  /** Its worker writes no remote: only a machine sharing its local cache reads the entry. */
+  unwritten?: true
   /** Why its files reached no other machine, of a `spare` order: the result stands. */
   unsent?: string
   /** The share of a core each runnable thread got on the worker while it ran (`ExecuteResult.machine.cpuShare`). */

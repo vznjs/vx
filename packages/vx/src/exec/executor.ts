@@ -226,13 +226,6 @@ export interface ExecuteSandbox {
    */
   readonly dependencyMade?: (abs: string) => boolean
   /**
-   * The outputs git holds (absolute), as the command starts from them: one git or
-   * an editor replaces meanwhile is kept, not the task's version of it, unless
-   * it is the same text: the blob id beside it, where it starts as git has it.
-   * Only in this process, like `outputOwners`.
-   */
-  readonly committedOutputs?: ReadonlyMap<string, string | undefined>
-  /**
    * An uncached task's input files (workspace-relative), resolved only when
    * the note on a pass that never saw its inputs asks: no file list is
    * keyed for it up front. Only in this process, like `outputOwners`.
@@ -428,18 +421,6 @@ export interface ExecuteRequest {
    */
   readonly rewrites?: 'mutable' | 'unchecked'
   /**
-   * Committed outputs an earlier build left with other bytes, by absolute
-   * path with the git blob the key folds. This disk holds the blobs already;
-   * an executor with its own checkout writes them (`writeIndexBlobs`).
-   */
-  readonly committedOutputs?: ReadonlyMap<string, string>
-  /**
-   * Committed outputs the command starts from bytes git does not hold (a
-   * user's edit), absolute: this disk holds them, and an executor with its own
-   * checkout sends them.
-   */
-  readonly editedOutputs?: readonly string[]
-  /**
    * For an executor with its own checkout: it left `file` (absolute), an
    * output someone wrote here while the command ran there, as it is here. Core
    * then saves nothing from this disk.
@@ -526,12 +507,6 @@ export interface ExecuteRequest {
    * so telemetry can sample its tree. Absent when nobody samples.
    */
   readonly onSpawn?: (pid: number) => void
-  /**
-   * For an executor that runs the command in this checkout: awaited once all
-   * is ready, right before the command starts. vx looks once more at the
-   * files a user may have saved meanwhile.
-   */
-  readonly beforeSpawn?: () => Promise<void>
   readonly sandbox?: ExecuteSandbox
   /**
    * The task holds vx's terminal (`exec.interactive` on a TTY): its stdio is

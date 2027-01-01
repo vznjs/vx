@@ -18,6 +18,10 @@ Pick the vx you run, from `vx --version`. The list keeps only the releases after
 
 <Deeper level="details" title="In the next release">
 
+### Leave outputs kept in git alone before a run
+
+A command that appends to an output kept in git adds its text on each build. Have it write the whole file. A tool that keeps its record in git but not its pages needs `outputs.clean: false`.
+
 ### Refuse two Nx or Turbo tasks on one output
 
 Under `nx()` and `turbo()`, `vx lock` refuses two Nx targets or Turbo tasks that share an output. Give each its own `outputs`.

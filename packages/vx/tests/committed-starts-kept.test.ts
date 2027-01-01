@@ -1,132 +1,13 @@
 // The second half of committed-starts.test.ts, in a file of its own for its time.
 
 import { existsSync } from 'node:fs'
-import { readdir, readFile, rm, stat } from 'node:fs/promises'
+import { readFile, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { adder, at, build, freshEach, HIT, list, root, TIMEOUT } from './helpers/committed-adder.js'
-import { BIN } from './helpers/vx.js'
 import { git } from './helpers/workspace.js'
 
 freshEach()
-
-it(
-  'text saved while an attempt fails is among the last versions when the retry writes the file',
-  async () => {
-    // The first attempt stands in for the user, then fails.
-    await adder(
-      ', retries: 1',
-      'cat src/a.txt >> out/list; if [ -f .type ]; then rm .type; echo typed >> out/list; exit 1; fi',
-    )
-    build()
-    await Bun.write(at('src/a.txt'), 'b\n')
-    await Bun.write(at('.type'), '')
-    build()
-    expect(await list()).toBe('base b')
-    const dir = at('.vx/cache/committed/overwritten/out')
-    const kept = await Promise.all(
-      (await readdir(dir)).map((n) => readFile(path.join(dir, n), 'utf8')),
-    )
-    expect(kept.join('')).toContain('typed')
-  },
-  TIMEOUT,
-)
-
-it(
-  'text saved while the first of two failing attempts runs is among the last versions too',
-  async () => {
-    await adder(
-      ', retries: 2',
-      'cat src/a.txt >> out/list; if [ -f .again ]; then rm .again; exit 1; fi; if [ -f .type ]; then mv .type .again; echo typed >> out/list; exit 1; fi',
-    )
-    build()
-    await Bun.write(at('src/a.txt'), 'b\n')
-    await Bun.write(at('.type'), '')
-    build()
-    expect(await list()).toBe('base b')
-    const dir = at('.vx/cache/committed/overwritten/out')
-    const kept = await Promise.all(
-      (await readdir(dir)).map((n) => readFile(path.join(dir, n), 'utf8')),
-    )
-    expect(kept.join('')).toContain('typed')
-  },
-  TIMEOUT,
-)
-
-it(
-  'text saved while an attempt fails is among the last versions when vx is killed during the retry',
-  async () => {
-    await adder(
-      ', retries: 1',
-      'cat src/a.txt >> out/list; if [ -f .again ]; then rm .again; : > .retry; sleep 5; fi; if [ -f .type ]; then mv .type .again; echo typed >> out/list; exit 1; fi',
-    )
-    build()
-    await Bun.write(at('src/a.txt'), 'b\n')
-    await Bun.write(at('.type'), '')
-    const vx = Bun.spawn([process.execPath, BIN, 'run', 'build'], {
-      cwd: root,
-      env: { ...process.env, HOME: at('.thome') },
-      stdio: ['ignore', 'ignore', 'ignore'],
-    })
-    while (!existsSync(at('.retry'))) await Bun.sleep(5)
-    vx.kill('SIGKILL')
-    await vx.exited
-    build()
-    expect(await list()).toBe('base b')
-    const dir = at('.vx/cache/committed/overwritten/out')
-    const kept = await Promise.all(
-      (await readdir(dir)).map((n) => readFile(path.join(dir, n), 'utf8')),
-    )
-    expect(kept.join('')).toContain('typed')
-  },
-  TIMEOUT,
-)
-
-it(
-  'an edit not committed, saved again while an attempt fails, is there after the retry',
-  async () => {
-    await adder(
-      ', retries: 1',
-      'cat src/a.txt > out/list; if [ -f .type ]; then rm .type; echo more >> out/page; exit 1; fi; if [ -f .late ]; then echo later >> out/page; fi',
-    )
-    await Bun.write(at('out/page'), 'edit\n')
-    build()
-    await Bun.write(at('src/a.txt'), 'b\n')
-    await Bun.write(at('.type'), '')
-    build()
-    expect(await readFile(at('out/page'), 'utf8')).toBe('edit\nmore\n')
-    expect(await list()).toBe('b')
-    // The page is still one the task leaves alone: a save there is kept.
-    await Bun.write(at('src/a.txt'), 'c\n')
-    await Bun.write(at('.late'), '')
-    build()
-    await rm(at('.late'))
-    await Bun.write(at('src/a.txt'), 'd\n')
-    expect(build()).toContain('.vx/cache/committed/replaced/out/page')
-  },
-  TIMEOUT,
-)
-
-it(
-  'files linked aside while a command runs, as a sandbox does, are still ones it leaves alone',
-  async () => {
-    await adder(
-      '',
-      'ln out/page .tp; rm .tp; cat src/a.txt > out/list; if [ -f .type ]; then echo typed >> out/page; fi',
-    )
-    build()
-    await Bun.write(at('src/a.txt'), 'b\n')
-    await Bun.write(at('.type'), '')
-    build()
-    await rm(at('.type'))
-    await Bun.write(at('src/a.txt'), 'c\n')
-    expect(build()).toContain('.vx/cache/committed/replaced/out/page')
-    expect(await readFile(at('.vx/cache/committed/replaced/out/page'), 'utf8')).toBe(
-      'page\ntyped\n',
-    )
-  },
-  TIMEOUT,
-)
 
 it(
   'a committed output git takes away and brings back is not said to hold a user’s text',
@@ -180,27 +61,6 @@ it(
   TIMEOUT,
 )
 
-for (const [does, tidy] of [
-  ['checks it out', 'git checkout -q -- out'],
-  ['resets', 'git reset -q --hard'],
-])
-  it(
-    `a committed output git puts back while the command runs is not saved (${does})`,
-    async () => {
-      // The command stands in for the other terminal.
-      await adder('', `cat src/a.txt > out/list; if [ -f .tidy ]; then ${tidy}; fi`)
-      await Bun.write(at('src/a.txt'), 'b\n')
-      git(root, 'commit', '-q', '-a', '-m', 'b')
-      await Bun.write(at('.tidy'), '')
-      expect(build()).toContain('git put out/list back while it ran')
-      await rm(at('.tidy'))
-      expect(build()).not.toMatch(HIT)
-      expect(await list()).toBe('b')
-      expect(build()).toMatch(HIT)
-    },
-    TIMEOUT,
-  )
-
 it(
   'a command that adds its own committed output to git is saved',
   async () => {
@@ -226,49 +86,6 @@ it(
 )
 
 it(
-  'a page saved while a dependency builds is kept by the next builds and in no entry',
-  async () => {
-    await adder()
-    await Bun.write(
-      at('vx.config.mjs'),
-      `export default { tasks: {
-         lib: { exec: { command: 'if [ -f .type ]; then echo typed > out/page; fi; cat src/a.txt > .tlib' },
-           inputs: { files: ['src/**'] }, outputs: { files: ['.tlib'] }, cache: true },
-         build: { dependsOn: ['lib'], exec: { command: 'cat src/a.txt > out/list' },
-           inputs: { files: ['src/**'] }, outputs: { files: ['out/**'] }, cache: true } } }`,
-    )
-    build()
-    git(root, 'add', '-A')
-    git(root, 'commit', '-q', '-m', 'lib')
-    await Bun.write(at('src/a.txt'), 'b\n')
-    await Bun.write(at('.type'), '')
-    build()
-    await rm(at('.type'))
-    // Another checkout of these sources gets the committed page, not the typed one.
-    await Bun.write(at('src/a.txt'), 'c\n')
-    build()
-    expect(await readFile(at('out/page'), 'utf8')).toBe('typed\n')
-    git(root, 'checkout', '-q', 'out')
-    await Bun.write(at('src/a.txt'), 'b\n')
-    build()
-    expect([await list(), await readFile(at('out/page'), 'utf8')]).toEqual(['b', 'page\n'])
-  },
-  TIMEOUT,
-)
-
-it(
-  'a first run copies no committed output git holds as it is',
-  async () => {
-    await adder('', 'cat src/a.txt > out/list; cat src/a.txt > out/page')
-    build()
-    expect((await readdir(at('.vx/cache/committed'))).filter((f) => f.endsWith('.start'))).toEqual(
-      [],
-    )
-  },
-  TIMEOUT,
-)
-
-it(
   'a command that writes a file only when it changes is not said to have written over a save',
   async () => {
     await adder('', '[ "$(cat src/a.txt)" = "$(cat out/list)" ] || cat src/a.txt > out/list')
@@ -279,25 +96,6 @@ it(
       expect(build(), v).not.toContain('replaced')
       expect(await list()).toBe(v)
     }
-  },
-  TIMEOUT,
-)
-
-it(
-  'a committed link a build points elsewhere is built once an edit',
-  async () => {
-    await adder('', 'ln -sfn $(cat src/a.txt)$(date +%N) out/link')
-    build()
-    git(root, 'add', '-A')
-    git(root, 'commit', '-q', '-m', 'link')
-    build()
-    expect(build()).toMatch(HIT)
-    await Bun.write(at('src/a.txt'), 'b\n')
-    expect(build()).not.toMatch(HIT)
-    expect(build()).toMatch(HIT)
-    await Bun.write(at('src/a.txt'), 'a\n')
-    expect(build()).toMatch(HIT)
-    expect(build()).toMatch(HIT)
   },
   TIMEOUT,
 )

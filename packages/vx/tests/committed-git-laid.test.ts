@@ -1,20 +1,9 @@
 // The second half of committed-git-during.test.ts, in a file of its own for its time.
 
-import {
-  cpSync,
-  existsSync,
-  lstatSync,
-  readFileSync,
-  rmSync,
-  readdirSync,
-  utimesSync,
-  writeFileSync,
-} from 'node:fs'
+import { cpSync, existsSync, rmSync, readdirSync } from 'node:fs'
 import { readFile, rm } from 'node:fs/promises'
 import { expect, it, spyOn } from 'bun:test'
 import { Cache } from '../src/cache/index.js'
-import { writeBlobsTo } from '../src/cache/git-inputs.js'
-import { identityOf } from '../src/orchestrator/committed-notes.js'
 import type { Logger } from '../src/report/index.js'
 import { adder, at, build, freshEach, HIT, list, root, TIMEOUT } from './helpers/committed-adder.js'
 import { writeLocalWorkspace } from './helpers/local-workspace.js'
@@ -90,24 +79,6 @@ it(
   },
   TIMEOUT,
 )
-
-// The task failed as an internal error before its command began.
-it('a committed output folder removed while git is asked for its files is made again', async () => {
-  await adder()
-  const clean = (): void => rmSync(at('out'), { recursive: true, force: true })
-  const oid = git(root, 'rev-parse', 'HEAD:out/page').trim()
-  class Cleaned extends Map<string, string> {
-    override *[Symbol.iterator](): MapIterator<[string, string]> {
-      yield* super[Symbol.iterator]()
-      clean()
-    }
-  }
-  writeBlobsTo(new Cleaned([[at('out/page'), `100644:${oid}`]]), (abs) => {
-    clean()
-    return abs
-  })
-  expect(readFileSync(at('out/page'), 'utf8')).toBe('page\n')
-})
 
 it(
   "a committed output git wrote after vx looked, laid before the task's dependency is over, is a hit",
@@ -212,57 +183,6 @@ for (const [what, command] of [
   )
 
 it(
-  'a page taken from another branch right after the command wrote it is not saved',
-  async () => {
-    // The command stands in for the user who runs git before it ends.
-    await adder(
-      '',
-      'cat src/a.txt > .t1; mv .t1 out/list; sleep 0.1; if [ -f .tgit ]; then rm .tgit; git checkout -q other -- out/list; fi',
-    )
-    git(root, 'branch', 'other')
-    build()
-    git(root, 'add', '-A')
-    git(root, 'commit', '-q', '-m', 'built')
-    await Bun.write(at('src/a.txt'), 'b\n')
-    await Bun.write(at('.tgit'), '')
-    expect(build()).toContain('not saved')
-    expect(await list()).toBe('base')
-    build()
-    expect(await list()).toBe('b')
-  },
-  TIMEOUT,
-)
-
-it(
-  'a page git puts back while an uncached task that keeps its folder runs is in no entry above it',
-  async () => {
-    // The command of `gen` stands in for the user who runs git before it ends.
-    const mine = `inputs: { files: ['src/a.txt'] }, outputs: { files: ['out/**'], clean: false }`
-    await writeLocalWorkspace(root)
-    await Bun.write(
-      at('vx.config.mjs'),
-      `export default { tasks: {
-         gen: { exec: { command: 'cat src/a.txt > out/list; sleep 0.1; if [ -f .tgit ]; then rm .tgit; git checkout -q -- out; fi' }, ${mine} },
-         build: { dependsOn: ['gen'], exec: { command: 'mkdir -p app; cat out/list > app/list' },
-           inputs: { files: ['src/b.txt'] }, outputs: { files: ['app/**'] }, cache: true } } }`,
-    )
-    for (const [f, text] of [
-      ['src/a.txt', 'b'],
-      ['src/b.txt', 'b'],
-      ['out/list', 'a'],
-    ] as const)
-      await Bun.write(at(f), `${text}\n`)
-    git(root, 'add', '-A')
-    git(root, 'commit', '-q', '-m', 'built')
-    await Bun.write(at('.tgit'), '')
-    expect(build()).toContain('nothing built on it is saved')
-    build()
-    expect(await readFile(at('app/list'), 'utf8')).toBe('b\n')
-  },
-  TIMEOUT,
-)
-
-it(
   'a page the command writes while `git add` holds the index lock is saved',
   async () => {
     await adder(
@@ -288,84 +208,17 @@ it(
 )
 
 it.each([
-  ['beside it', false, undefined],
-  ['with its deleted folder', true, undefined],
-  // Its change time is the laid page's, to the millisecond.
-  ['in the same millisecond', true, 'ctime' as const],
-  // Its date and length are: only its change time tells the two apart.
-  ['with its date', true, 'mtime' as const],
-])(
-  'a page saved while a hit is laid %s stays, also in the next run',
-  async (_, gone, same) => {
-    await adder()
-    await Bun.write(
-      at('vx.config.mjs'),
-      `export default { tasks: { build: { exec: { command: 'mkdir -p made; cat src/a.txt > made/x; cat src/a.txt > out/list' },
-         inputs: { files: ['src/**'] }, outputs: { files: ['made/**', 'out/**'] }, cache: true } } }`,
-    )
-    await Bun.write(at('.gitignore'), '.vx/cache/\nmade/\n')
-    await Bun.write(at('out/guide'), 'guide\n')
-    vxSync(root, ['lock'])
-    git(root, 'add', '-A')
-    git(root, 'commit', '-q', '-m', 'guide')
-    const a = await Bun.file(at('src/a.txt')).text()
-    await Bun.write(at('src/a.txt'), 'bb\n')
-    build()
-    await Bun.write(at('src/a.txt'), a)
-    build()
-    await Bun.write(at('src/a.txt'), 'bb\n')
-    if (gone) await rm(at('out'), { recursive: true })
-    const { restoreOutputs } = Cache.prototype
-    const spy = spyOn(Cache.prototype, 'restoreOutputs').mockImplementation(async function (
-      this: Cache,
-      ...args
-    ) {
-      await restoreOutputs.apply(this, args)
-      const { atime, mtime } = lstatSync(at('out/guide'))
-      const save = () => {
-        writeFileSync(at('out/guide'), 'typed\n')
-        if (same === 'mtime') utimesSync(at('out/guide'), atime, mtime)
-        return identityOf(lstatSync(at('out/guide')))
-      }
-      // Past the tick of a coarse clock, or in the millisecond the page is laid in.
-      if (same !== 'ctime') await Bun.sleep(20)
-      for (let tries = 0, laid = ''; save() !== laid && same === 'ctime' && tries < 1000; tries++) {
-        writeFileSync(at('out/guide'), 'guide\n')
-        utimesSync(at('out/guide'), atime, mtime)
-        args[3]!.laid!(at('out/guide'))
-        laid = identityOf(lstatSync(at('out/guide')))
-      }
-    })
-    try {
-      await run({ cwd: root, tasks: ['build'], log: nullLogger })
-    } finally {
-      spy.mockRestore()
-    }
-    const guide = () => readFile(at('out/guide'), 'utf8')
-    expect([await list(), await guide()]).toEqual(['bb', 'typed\n'])
-    build()
-    expect(await guide()).toBe('typed\n')
-    await Bun.write(at('src/a.txt'), 'cc\n')
-    build()
-    expect(await guide()).toBe('typed\n')
-  },
-  TIMEOUT,
-)
-
-it.each([
-  ['a pull removes stays gone', () => git(root, 'rm', '-qrf', 'out/old'), false],
-  ['an `rm` takes away comes back', () => rmSync(at('out/old'), { recursive: true }), true],
+  ['an `rm` takes away comes back', () => rmSync(at('out/old'), { recursive: true })],
   [
     'an `rm` takes away beside a commit still in its editor comes back',
     () => {
       cpSync(at('.git/index'), at('.git/index.lock'))
       rmSync(at('out/old'), { recursive: true })
     },
-    true,
   ],
 ])(
   'while a hit is laid, a page %s',
-  async (_, take, there) => {
+  async (_, take) => {
     await adder('', 'cat src/a.txt > out/list; mkdir -p out/old; cp src/a.txt out/old/page')
     build()
     git(root, 'add', '-A')
@@ -391,7 +244,7 @@ it.each([
     } finally {
       spy.mockRestore()
     }
-    expect([laid, await list(), existsSync(at('out/old/page'))]).toEqual([1, 'a', there])
+    expect([laid, await list(), existsSync(at('out/old/page'))]).toEqual([1, 'a', true])
   },
   TIMEOUT,
 )

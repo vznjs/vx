@@ -207,7 +207,7 @@ it(
     await put(installed[0]!, 'newer')
     await rm(path.join(root, 'sdks/one/src'), { recursive: true })
     await rm(path.join(root, 'sdks/two/src'), { recursive: true })
-    await rm(path.join(root, 'out/app/node_modules'), { recursive: true })
+    await put('out/app/node_modules/dep/index.js', 'v0')
     await rm(path.join(root, 'deploy/node_modules'), { recursive: true })
     expect(vx('run', 'build')).toContain('local 1↓')
     expect(await text('deploy/node_modules/dep/index.js')).toBe('v1')

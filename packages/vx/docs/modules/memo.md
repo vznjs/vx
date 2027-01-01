@@ -40,7 +40,7 @@ export interface StoreMemo {
   readonly folds: FoldMemo
   loadOutputFilesBatch(hashes: readonly string[]): Map<string, OutputFileRow[]>
   stampedRowsOf(hash: string): readonly OutputFileRow[] | undefined // as this process last stamped them: no query
-  foldedStamps(files: readonly StampProbe[]): Set<string> // each of files (`rel\0ino:ctime`) a stamp (pending or flushed) holds under an entry whose entry_inputs folded the file's oid at rel
+  foldedStamps(files: readonly StampProbe[]): FoldedStamps // by `rel\0ino:ctime` and entry hash: what that entry's key folded for the file, null where it was not there; no row where no entry left these bytes
   // `workspaceRoot`: where a row or prefix under `workspace-outputs/` anchors.
   isOutputsCurrent(
     projectDir: string,
@@ -293,12 +293,13 @@ export function rowAncestors(rows: readonly OutputFileRow[]): string[]
 export function digestOrAbsent(abs: string, size: number): number | bigint | undefined
 // `dir` and a slash: a row's path appended to it is the file's.
 export const baseOf: (dir: string) => string
-// A file `foldedStamps` asks about: its inode and ctime now, and what git holds for it.
+// By file (`rel\0ino:ctime`) and entry hash: what that entry's key folded for the file, null for nothing.
+export type FoldedStamps = ReadonlyMap<string, ReadonlyMap<string, string | null>>
+// A file `foldedStamps` asks about: its inode and ctime now.
 export interface StampProbe {
   ino: number
   ctimeMs: number
   rel: string // workspace-relative, POSIX: as an `entry_inputs` file component names it
-  oid: string
 }
 export interface OutputFileRow {
   path: string

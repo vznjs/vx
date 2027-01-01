@@ -835,10 +835,9 @@ which file is whose.
 
 A run that removed a committed file its clean left (`cleanOutputs`'s `kept`)
 saves nothing: no restore deletes a committed file, so no hit replays the
-removal (2026-11-11). Before a retry, a found or committed file the failed
-attempt changed or removed is put back from the copy `found-outputs.ts` took
-when a retry can follow (`stampCommitted` stamps the committed ones), so each
-attempt starts from the same files and its pass is saved.
+removal (2026-11-11). A retry starts from what the failed attempt left in a
+committed file (`stampCommitted` stamps them when a retry can follow): where
+it changed one, the pass is not saved.
 
 A process any attempt's shell left running (`ExecuteResult.leftRunning`)
 withholds the save, a failed attempt's too: it may write into the
@@ -1256,7 +1255,6 @@ export interface SaveMissArgs {
   keepsOutputs?: boolean | undefined // `outputs.clean: false`, its own or the workspace's
   measure?: boolean | undefined // a telemetry sink listens: time the save, stat its artifact
   outputsMissing?: (() => boolean) | undefined // the attempt's outputs check asked again: only empty folders it refuses save nothing
-  writtenOver?: (() => string | undefined) | undefined // a committed output written over since the save was decided: said, nothing saved
   onLost?: ((file: string) => void) | undefined // the save found an output changed: what is built on it is not saved either
 }
 export interface SaveFacts {
@@ -1672,6 +1670,7 @@ export interface RestoreHitArgs {
   cacheOpStart: number
   /** ns offset from run start for the outcome's wallclock window. */
   taskStartNs: bigint
+  failed?: TaskOutcome // this task's own run here, which failed: what it wrote is no person's
 }
 export function restoreHit(restore: RestoreHitArgs): Promise<TaskOutcome>
 // the hit's outcome as a thunk when its tree is current with no walk and no await, else undefined
@@ -2652,7 +2651,9 @@ export function workerRuntime(opts: {
   `sandbox`, no `exec.remote: false`, not requested): then
   `Placements.servers` names the servers each such task starts where it
   runs, and `Placements.carried` the ones no task placed here needs, which
-  are never spawned here; a
+  are never spawned here. Those servers' `exec.platforms` and `exec.worker`
+  bind the task with its own, and an `exclusive` executor with no worker for
+  all of them refuses the run; a
   sandboxed task and its dependants (the sandbox is this machine's
   machinery; a boundary "verified" where it is not enforced passes
   vacuously; an executor that declares `sandbox` enforces it where it
