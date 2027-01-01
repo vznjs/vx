@@ -1661,6 +1661,8 @@ Default: `[]`, no commands.
 - A probe with no answer within the task's timeout (`exec.timeout`, else the run's) fails the task.
 - It reads `inputs.runtime probe gave no answer in 3000ms: <command> (cwd: …)`, then whose limit it was.
 - The probe is killed when the run ends. With no timeout, a hung probe holds the run until Ctrl-C.
+- Keep it under 1 second. One still running after 10 seconds gets one line, and runs on:
+  `[vx] app#build: inputs.runtime has been running for over 10s, we recommend less than 1s: ./get-version.sh`.
 - What a leftover child prints later is not part of the answer.
 - The command sees only the essential environment every task sees (`PATH`, `HOME`, the locale; see `ExecEnv`), with vx's values.
 - It does not see the task's `exec.env.define` or `passThrough`, nor vx's other variables. One environment for every probe lets tasks share one spawn.

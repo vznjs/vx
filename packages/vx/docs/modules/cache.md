@@ -1458,6 +1458,7 @@ export interface ResolveInputsArgs {
   runtimeCache?: Map<string, Promise<string>> // per-run memo of `inputs.runtime`, keyed projectDir + '\0' + command
   workspaceRuntimeCache?: Map<string, Promise<string>> // per-run memo of `workspaceRuntime`, keyed by command
   probeTimeout?: ProbeTimeout | undefined // the task's timeout ({ ms, whose }): a probe with no answer by then fails the key
+  onProbeWait?: OnProbeWait | undefined // told (field, command) once per probe with no answer after 10 s
   runtimeScope?: string // a task id: both memos above answer this task's probes apart from every other's (X-34)
   runtimeAsker?: string // the task asking: the run's end asks its probes again (`movedProbes`)
   workspaceFilesCache?: WorkspaceFilesCache // per-run memo of `inputs.workspaceFiles` per declaration

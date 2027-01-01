@@ -207,7 +207,7 @@ Each task:
 | `download` | *sometimes*: `deferred` when its outputs would stay in the remote cache (`--cache-download`) |
 | `description` | *sometimes*: the task's `description` |
 | `otherPlatform` | *sometimes*: a skipped task's `needs` (its `exec.platforms`) and this machine's `host` |
-| `blockedBy` | *sometimes*: a skipped task's root, the task it waits on that needs another platform |
+| `blockedBy` | *sometimes*: a skipped task's root, the task it waits on that fails or needs another platform |
 | `affected` | *sometimes*: under `--affected`, why the task is in the run: `kind`, and `file`, `project` or `via` |
 
 `predicted`:
@@ -238,9 +238,10 @@ Each task:
 - <span style="color: var(--vx-link)">`no-cache`</span>: the task has no `cache: true`, so it runs.
 - `group`: a task with no command; it runs nothing itself.
 - `not-started`: a dev server every task after it restores from the cache, so it never starts.
-- `skipped`: it needs another platform, or waits on a task that does.
+- <span style="color: var(--vx-danger)">`fails`</span>: an `inputs.runtime` command of it fails, so the run fails it.
+- `skipped`: it needs another platform, or waits on a task that does or that fails.
 
-The explorer draws the first two green, the next two cyan, the rest grey.
+The explorer draws the first two green, the next two cyan, `fails` red, the rest grey.
 
 ### What the explorer reads
 

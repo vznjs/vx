@@ -1132,6 +1132,7 @@ export type CacheStatus =
   | 'no-cache'
   | 'group'
   | 'not-started'
+  | 'fails'
   | 'skipped'
 == type CaptureConfig (src/exec/runner.ts)
 export interface CaptureConfig {

@@ -344,17 +344,13 @@ describe('plan() — cache-status prediction', () => {
 })
 
 describe('plan() — a key that cannot be derived', () => {
-  it('degrades an underivable key AND its dependents to no-cache with an empty hash', async () => {
+  it('says an underivable key fails and its dependents are skipped, each with an empty hash', async () => {
     // Reachable in production: `inputs.runtime: ['<cmd>']` throws a
     // UserError when the probe command exits non-zero, so `computeTaskHash`
     // rejects. The scheduler then marks that task `failed` and SKIPS its
     // dependents without ever calling plan's execute closure — so neither
     // reaches `cacheStatusById`.
-    //
-    // KNOWN DEFECT, pinned as-is: the `?? 'no-cache'` fallback conflates
-    // "this task opted out of caching" with "we never got to probe it", and
-    // `hash: o.hash ?? ''` gives both an empty key; no status in the plan's
-    // closed set says "fails" or "skipped behind a failure". The plan
+    // The `?? 'no-cache'` fallback called both tasks that run. The plan
     // is marked (`isKeyFailed`), so `--dry` exits 1 as the run does
     // (tests/key-not-derived.test.ts). See the e2e counterpart below.
     const nodes = makeNodes([{ id: 'a#codegen' }, { id: 'a#build', deps: ['a#codegen'] }])
@@ -377,7 +373,7 @@ describe('plan() — a key that cannot be derived', () => {
 
     const p = await planUnit({ nodes, cache })
 
-    expect(statusById(p)).toEqual({ 'a#codegen': 'no-cache', 'a#build': 'no-cache' })
+    expect(statusById(p)).toEqual({ 'a#codegen': 'fails', 'a#build': 'skipped' })
     expect(p.tasks.map((t) => t.hash)).toEqual(['', ''])
     expect(isKeyFailed(p)).toBe(true)
   })
@@ -1039,14 +1035,13 @@ describe('planRun() — unresolved requests', () => {
   )
 
   it(
-    'reports an underivable cache key as no-cache with an empty hash (known defect)',
+    'reports an underivable cache key as fails with an empty hash',
     async () => {
       // The production reachability of the unit pin above: a
       // `inputs.runtime` probe that exits non-zero is a documented
       // fail-loud UserError. `vx run` turns it into a FAILED run (exit 1);
       // `vx run --dry` exits 1 too, with the run's `[vx] p#codegen: cache key
-      // not derived: …` line, but its rows still say "not cacheable" for two
-      // tasks that both declare a cache block.
+      // not derived: …` line.
       const broken = await makeWorkspace()
       try {
         await addProject(broken, 'p', {
@@ -1071,17 +1066,19 @@ describe('planRun() — unresolved requests', () => {
         })
 
         const p = await planRun({ cwd: broken, tasks: ['build'], log: quietLogger })
-        expect(statusById(p)).toEqual({ 'p#codegen': 'no-cache', 'p#build': 'no-cache' })
+        expect(statusById(p)).toEqual({ 'p#codegen': 'fails', 'p#build': 'skipped' })
         expect(p.tasks.map((t) => t.hash)).toEqual(['', ''])
-        // Both are counted as would-run work of unknown cost, which is the
-        // most visible symptom in `--dry`'s footer.
-        expect(p.predicted?.unknownCount).toBe(2)
+        // Neither command runs, so neither is work of unknown cost.
+        expect(p.predicted?.unknownCount).toBe(0)
         expect(isKeyFailed(p)).toBe(true)
 
-        // The control that makes it a defect rather than a convention: the
-        // real run does NOT quietly proceed.
+        // As the run: one fails, one is skipped.
         const r = await run({ cwd: broken, tasks: ['build'], log: quietLogger })
         expect(r.ok).toBe(false)
+        expect(Object.fromEntries(r.outcomes.map((o) => [o.node.id, o.status]))).toEqual({
+          'p#codegen': 'failed',
+          'p#build': 'skipped',
+        })
       } finally {
         await rm(broken, { recursive: true, force: true })
       }

@@ -165,6 +165,8 @@ export interface ResolveInputsArgs {
    * (said after the failure): the task's timeout. Unset, it waits.
    */
   probeTimeout?: ProbeTimeout | undefined
+  /** Told once per probe, when one gave no answer for `PROBE_NOTICE_MS`. */
+  onProbeWait?: OnProbeWait | undefined
   /**
    * Answer this task's probes apart in both memos: they may read what its
    * upstream wrote this run. The task id.
@@ -580,6 +582,7 @@ export async function resolveInputs(args: ResolveInputsArgs): Promise<ResolvedIn
             definedPath,
             args.probeTimeout,
             args.runtimeAsker,
+            args.onProbeWait,
           ),
           resolveRuntimeValues(
             wsRuntimeDecl,
@@ -592,6 +595,7 @@ export async function resolveInputs(args: ResolveInputsArgs): Promise<ResolvedIn
             definedPath,
             args.probeTimeout,
             args.runtimeAsker,
+            args.onProbeWait,
           ),
         ])
   return {
@@ -1391,6 +1395,8 @@ let probeExitHooked = false
 type RuntimeMemo = Map<string, Promise<string>>
 /** The field a probe is declared under, as its errors name it. */
 type RuntimeField = 'runtime' | 'workspaceRuntime'
+/** Says which probe a task has waited on for `PROBE_NOTICE_MS`. */
+export type OnProbeWait = (field: RuntimeField, command: string) => void
 /** The probes each run started, by the run's memo: one run's stop is not another's. */
 const probesOf = new WeakMap<RuntimeMemo, Set<ReturnType<typeof Bun.spawn>>>()
 
@@ -1467,6 +1473,7 @@ async function resolveRuntimeValues(
   definedPath: string | undefined,
   timeout?: ProbeTimeout,
   asker?: string,
+  onWait?: OnProbeWait,
 ): Promise<Array<[string, string]>> {
   if (commands.length === 0) return []
   const unique = [...new Set(commands)].sort()
@@ -1506,10 +1513,15 @@ async function resolveRuntimeValues(
         }
       }
       if (asker !== undefined && memo !== undefined) askedOf.get(memo)?.get(key)?.askers.add(asker)
-      return [cmd, timeout === undefined ? await p : await within(p, timeout, field, cmd, cwd)] as [
-        string,
-        string,
-      ]
+      const quiet = onWait === undefined ? undefined : sayWait(p, () => onWait(field, cmd))
+      try {
+        return [
+          cmd,
+          timeout === undefined ? await p : await within(p, timeout, field, cmd, cwd),
+        ] as [string, string]
+      } finally {
+        quiet?.()
+      }
     }),
   )
 }
@@ -1589,6 +1601,31 @@ export async function movedProbes(
 export interface ProbeTimeout {
   readonly ms: number
   readonly whose: string
+}
+
+/** How long a probe may take before the run says it waits for it. */
+const PROBE_NOTICE_MS = 10_000
+/** The probes said to be slow: one line each, however many tasks wait. */
+const saidSlow = new WeakSet<Promise<string>>()
+
+/**
+ * Calls `say` once the probe has run `PROBE_NOTICE_MS`: with no timeout a hung
+ * one held the run in silence. Each waiting task has its own timer, as the
+ * first may give up while another waits on. Returns the clear.
+ */
+function sayWait(answer: Promise<string>, say: () => void): (() => void) | undefined {
+  if (probeTook.has(answer) || saidSlow.has(answer)) return undefined
+  const ran = performance.now() - (probeStarts.get(answer) ?? performance.now())
+  const timer = setTimeout(
+    () => {
+      if (saidSlow.has(answer)) return
+      saidSlow.add(answer)
+      say()
+    },
+    Math.max(0, testTimerMs('PROBE_NOTICE', PROBE_NOTICE_MS) - ran),
+  )
+  timer.unref()
+  return () => clearTimeout(timer)
 }
 
 /** When each probe started: a task's limit counts from there, however often its key is asked. */

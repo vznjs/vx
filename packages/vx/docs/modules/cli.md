@@ -1252,7 +1252,7 @@ export interface PlanTaskJson {
   description?: string
   affected?: AffectedReason // why `--affected` kept it (affected-tasks.md)
   otherPlatform?: { readonly needs: readonly string[]; readonly host: string } // a `skipped` task's own platforms, and this machine's
-  blockedBy?: string // a `skipped` task's root: the task off this machine's platform it depends on
+  blockedBy?: string // a `skipped` task's root: the task it depends on that fails or is off this machine's platform
   command?: string // the command as the run would run it, forwarded args included; absent on a group
 }
 export function formatPlanJson(plan: RunPlan, affectedBase?: string): string
@@ -1266,7 +1266,8 @@ caller writes it to stdout or a file (`Bun.write(path, out)`).
 The `Plan` panel: one row per real task (groups are hidden, as the live
 runner hides them) on the running list's grid (`planList`, the same
 component and header the run draws): the status and cache words the run
-would print (`cached` `local` or `remote`, `run` `miss` or `no-cache`), its
+would print (`cached` `local` or `remote`, `run` `miss` or `no-cache`), `run`
+`fails` for a task whose key cannot be derived, its
 usual time from history on a task that would run (`~p50`), a remote
 hit's download size under `outputs`, how many tasks are downstream of
 it under `blocks` (as the run counts them), and where it would run
@@ -1294,6 +1295,7 @@ outcome, and an empty cell shows `—`:
 | `cached`  | `remote`   | `hit-remote`  |
 | `run`     | `miss`     | `miss`        |
 | `run`     | `no-cache` | `no-cache`    |
+| `run`     | `fails`    | `fails`       |
 | `noop`    | `—`        | `@noop`       |
 | `skipped` | `—`        | `skipped`     |
 | `not run` | `—`        | `not-started` |
@@ -1325,7 +1327,7 @@ and the counts name it `noop`, never would-run. See
 locally and what `'only'` means.
 
 **`skipped`** is what the run skips here: a task whose `exec.platforms`
-leave this machine out, and each task that depends on one. Its row
+leave this machine out, and each task that depends on one, or on one that `fails`. Its row
 says why after the id, as the run's frame does (`needs darwin-arm64,
 this is linux-x64`, `blocked by mac#build`), and the counts name it
 `skipped`.

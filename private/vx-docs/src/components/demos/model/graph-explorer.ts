@@ -112,14 +112,16 @@ const STATUS_WORDS: Record<string, string> = {
   'no-cache': 'not cached: runs',
   group: 'group: runs nothing itself',
   'not-started': 'not run: every task after it restores from the cache',
-  skipped: 'skipped: needs another platform, or waits on a task that does',
+  fails: 'fails: its inputs.runtime command fails',
+  skipped: 'skipped: needs another platform, or waits on a task that does or that fails',
 }
 
 /**
  * The picture's tone for a predicted status, as the terminal's plan colours
- * it: green `cached`, cyan `run` (the theme's link colour).
+ * it: green `cached`, cyan `run` (the theme's link colour), red `fails`.
  */
-export function statusTone(status: string): 'ok' | 'link' | 'muted' {
+export function statusTone(status: string): 'ok' | 'link' | 'danger' | 'muted' {
+  if (status === 'fails') return 'danger'
   if (status === 'hit-local' || status === 'hit-remote') return 'ok'
   if (status === 'miss' || status === 'no-cache') return 'link'
   return 'muted'

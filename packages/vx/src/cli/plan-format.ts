@@ -37,10 +37,12 @@ export function planReport(plan: RunPlan): ui.Block {
   let nocache = 0
   let noop = 0
   let idle = 0
-  let platform = 0
+  let skips = 0
+  let fails = 0
   for (const t of real) {
-    // `@noop`: the run succeeds it without running, whatever its key says.
-    const skipped = t.executor === 'noop' && t.cacheStatus !== 'skipped'
+    // `@noop`: the run succeeds it without running, unless it has no key.
+    const skipped =
+      t.executor === 'noop' && t.cacheStatus !== 'skipped' && t.cacheStatus !== 'fails'
     const notes: string[] = []
     if (t.cacheStatus === 'skipped') notes.push(skippedReason(t))
     const desc = shownDescription(t)
@@ -58,7 +60,7 @@ export function planReport(plan: RunPlan): ui.Block {
       // Placement by executor name; a task that will not run reaches no
       // machine, as a skip's row in the run has none.
       worker:
-        skipped || t.cacheStatus === 'skipped' || t.cacheStatus === 'not-started'
+        skipped || ['skipped', 'not-started', 'fails'].includes(t.cacheStatus)
           ? ''
           : (t.executor ?? 'local'),
       note: notes.join(' · '),
@@ -69,7 +71,8 @@ export function planReport(plan: RunPlan): ui.Block {
     else if (t.cacheStatus === 'miss') miss++
     else if (t.cacheStatus === 'no-cache') nocache++
     else if (t.cacheStatus === 'not-started') idle++
-    else if (t.cacheStatus === 'skipped') platform++
+    else if (t.cacheStatus === 'skipped') skips++
+    else if (t.cacheStatus === 'fails') fails++
   }
 
   const hitParts: string[] = []
@@ -86,7 +89,8 @@ export function planReport(plan: RunPlan): ui.Block {
   if (nocache > 0) summary.push(`${nocache} no-cache`)
   if (noop > 0) summary.push(`${noop} noop`)
   if (idle > 0) summary.push(`${idle} not started`)
-  if (platform > 0) summary.push(`${platform} skipped`)
+  if (fails > 0) summary.push(`${fails} fail${fails === 1 ? 's' : ''}`)
+  if (skips > 0) summary.push(`${skips} skipped`)
   const facts: ui.FieldRow[] = [['tasks', summary.join(' · ')]]
 
   // `--cache-download` is invisible without this: the eligibility gate silently
@@ -167,6 +171,7 @@ const LOOK: Record<CacheStatus, Look> = {
   },
   group: { status: 'group', tone: 'muted', cache: '', cacheTone: '' },
   'not-started': { status: 'not run', tone: 'muted', cache: '', cacheTone: '' },
+  fails: { status: 'run', tone: 'error', cache: 'fails', cacheTone: 'error' },
   skipped: { status: 'skipped', tone: 'warn', cache: '', cacheTone: '' },
 }
 const NOOP: Look = { status: 'noop', tone: 'muted', cache: '', cacheTone: '' }

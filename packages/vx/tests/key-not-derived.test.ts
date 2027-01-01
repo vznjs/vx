@@ -45,11 +45,22 @@ it("--dry exits 1 with the run's error line when a task's key cannot be derived"
   const json = await vx('run', 'test', '--all', '--dry', '--format', 'json')
   expect({ code: json.code, err: json.err }).toEqual({ code: 1, err: line })
   // The plan document is still printed whole on stdout.
+  // It read `no-cache`, as a task that runs, for both.
+  type Row = { id: string; cacheStatus: string; blockedBy?: string; hash: string }
   expect(
-    JSON.parse(json.out)
-      .tasks.map((t: { id: string }) => t.id)
-      .sort(),
-  ).toEqual(['app#build', 'app#test'])
+    (JSON.parse(json.out).tasks as Row[])
+      .map((t) => [t.id, t.cacheStatus, t.blockedBy, t.hash])
+      .sort((a, b) => (a[0]! < b[0]! ? -1 : 1)),
+  ).toEqual([
+    ['app#build', 'fails', undefined, ''],
+    ['app#test', 'skipped', 'app#build', ''],
+  ])
+  const words = dry.out.split('\n').map((l) => l.trim().split(/\s+/))
+  const row = (id: string) => words.find((w) => w[10] === id || w[9] === id)
+  expect(row('app#build')!.slice(0, 2)).toEqual(['run', 'fails'])
+  expect(row('app#test')![0]).toBe('skipped')
+  expect(dry.out).toContain('app#test  blocked by app#build')
+  expect(dry.out).toContain('2 planned · 1 fails · 1 skipped')
   const run = await vx('run', 'test', '--all')
   expect(run.code).toBe(1)
   expect(run.out + run.err).toContain(line)
@@ -123,4 +134,43 @@ it("a probe that outlives the task's timeout fails the key, naming whose limit",
     `[vx] app#build: cache key not derived: inputs.runtime probe gave no answer in 1000ms: sleep 300 (cwd: ${cwd}); the run's timeout (--timeout, VX_RUN_TIMEOUT or run.timeout); raise it, or set the task's exec.timeout`,
   )
   expect(await Bun.file(path.join(cwd, 'ran.txt')).exists()).toBe(false)
+}, 60_000)
+
+// With no timeout a hung probe held a CI run with no output at all.
+it('a probe over 10 seconds is named once, and the run goes on', async () => {
+  const say = (args: string[], notice = '300ms') =>
+    spawnVx(root, args, { env: { VX_TEST_PROBE_NOTICE: notice, CI: '1' } })
+  const line = (field: string, command: string): string =>
+    `[vx] app#build: inputs.${field} has been running for over 10s, we recommend less than 1s: ${command}\n`
+  await project(`runtime: ['sleep 1.5\\n  echo v1']`)
+  for (const flags of [['--dry'], []]) {
+    const r = await say(['run', 'build', '--all', ...flags])
+    expect({ code: r.code, err: r.err }).toEqual({
+      code: 0,
+      err: line('runtime', 'sleep 1.5 echo v1'),
+    })
+  }
+  // A quick one says nothing, and the answer above was the key's: a hit.
+  const quick = await say(['run', 'build', '--all'], '20s')
+  expect({ code: quick.code, err: quick.err }).toEqual({ code: 0, err: '' })
+  expect(quick.out).toContain('local 1✓')
+}, 60_000)
+
+it('a probe two tasks wait for is named once', async () => {
+  const slow = (name: string): string =>
+    `${name}: { exec: { command: 'true' }, inputs: { files: [], workspaceRuntime: ['sleep 1.5'] }, outputs: { files: [] }, cache: true }`
+  await addProject(root, 'app', `export default { tasks: { ${slow('build')}, ${slow('test')} } }`)
+  const r = await spawnVx(root, ['run', 'build', 'test', '--all'], {
+    env: { VX_TEST_PROBE_NOTICE: '300ms' },
+  })
+  expect(r.code).toBe(0)
+  expect(r.err.match(/inputs\.workspaceRuntime has been running/g)).toHaveLength(1)
+}, 60_000)
+
+it('a secret in the named command is masked', async () => {
+  await project(`runtime: ['sleep 1.5; : hunter2hunter2']`)
+  const r = await spawnVx(root, ['run', 'build', '--all'], {
+    env: { VX_TEST_PROBE_NOTICE: '300ms', API_TOKEN: 'hunter2hunter2' },
+  })
+  expect(r.err).toContain('less than 1s: sleep 1.5; : ***\n')
 }, 60_000)
