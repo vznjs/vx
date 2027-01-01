@@ -90,7 +90,11 @@ every signal is blocked, `SIGCHLD` reaps, and any other is passed on to vx
   Bun does), the CPU and the peak.
 - **Kill.** `kill()` on a child is `{2, id, signal, pid}`: the helper
   signals only a pid it has not reaped, so never a reused one.
-- **End.** vx's exit closes the socket; the helper exits.
+- **End.** vx's exit closes the socket; the helper SIGKILLs each group it
+  still holds and exits. It holds a group from the fork until the group is
+  empty or vx lets it go (`{3, id}`), so a `kill -9` of vx needs no guard
+  line per task (2027-01, `docs/modules/exec.md`). Its process name is
+  `task-measure`, so a `pkill -9 vx` does not take it along.
 
 The reading is `ru_maxrss` of the shell's wait: the largest single
 process among the shell and every descendant it reaped, the meaning

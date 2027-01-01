@@ -60,7 +60,6 @@ import {
   lstatEach,
   lstatOrAbsent,
   rawEncode,
-  readUmask,
   renameNew,
   restoredMode,
   settleEach,
@@ -1397,7 +1396,6 @@ export async function extractArtifactStream(
 ): Promise<Set<string>> {
   // No `mkdir -p` of the destination: `stage` makes each entry's chain, the
   // destination included.
-  readUmask()
   const x = new Extractor(destDir, workspaceDest, stageRoot, absentDirs)
   const provided = new Set<string>()
   const headerMtime = new Map<string, number>()
@@ -2410,6 +2408,8 @@ export function stagingRoot(root: string): string {
  * sits beside its target.
  */
 export function copyStaging(root: string | undefined): {
+  /** The staging folder; undefined where a temp lies beside its target. */
+  dir?: string
   stats: Stats | undefined
   temp: (target: string) => string
 } {
@@ -2421,7 +2421,7 @@ export function copyStaging(root: string | undefined): {
     dir = stagingDir(root)
     stats = statSync(dir)
   }
-  return { stats, temp: () => path.join(dir, (tmpSeq++).toString(36)) }
+  return { dir, stats, temp: () => path.join(dir, (tmpSeq++).toString(36)) }
 }
 
 /**

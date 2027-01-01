@@ -274,7 +274,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
       projectDir: node.projectDir,
       outputs,
       nestedProjectDirs: outputNested,
-      committed: committedFiles(args.run.gitFilesCache, node.projectDir),
+      committed: committedFiles(args.run.gitFilesCache, node.projectDir, walked?.proj.absent),
     }
     const wsCleanArgs = {
       workspaceRoot: args.run.workspaceRoot,

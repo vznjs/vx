@@ -1332,6 +1332,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'logger-output-file',
     'logger-output-spool',
     'logger-paced-output',
+    'measure-guard',
     'measure-helper',
     'memo-parts',
     'memory-ceiling-cache.unsafe',

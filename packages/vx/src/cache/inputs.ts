@@ -1845,13 +1845,15 @@ async function scanOutputs(
 
 /**
  * Whether git tracks a file under `dir`. No clean deletes a committed or staged
- * file; the task may rewrite it, and it stays in the key.
+ * file; the task may rewrite it, and it stays in the key. `gone`: folders a walk just
+ * found absent.
  */
 export function committedFiles(
   cache: GitFilesCache | undefined,
   dir: string,
+  gone?: ReadonlySet<string>,
 ): (abs: string) => boolean {
-  return (cache ?? new GitFilesCache()).committedIn(dir)
+  return (cache ?? new GitFilesCache()).committedIn(dir, gone)
 }
 
 /**

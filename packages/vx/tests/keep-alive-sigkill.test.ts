@@ -138,7 +138,8 @@ Bun.spawn = (cmd, opts) => {
 }
 `,
     )
-    // Two tasks, one guard: it is the process's, not the spawn's.
+    // Two tasks, one guard: it is the process's, not the spawn's. On Linux
+    // `vx-measure` holds what it forks, and no shell is needed for it.
     for (const name of ['app', 'lib'])
       await addProject(
         root,
@@ -160,7 +161,7 @@ Bun.spawn = (cmd, opts) => {
     }
     // The tasks' own shells spawn on the spawn thread (spawn-off.ts),
     // which the preload does not reach; the guard spawns here.
-    expect(await guards()).toEqual(['vx-group-guard'])
+    expect(await guards()).toEqual(process.platform === 'linux' ? [] : ['vx-group-guard'])
     expect(await guards()).toEqual([])
   }, 30_000)
 

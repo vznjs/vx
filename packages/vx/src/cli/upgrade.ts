@@ -20,7 +20,6 @@ import {
   realpathSync,
   writeFileSync,
 } from 'node:fs'
-import { createPublicKey, verify } from 'node:crypto'
 import { access, chmod, chown, link, mkdtemp, rename, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { flagHint, refuse, seeHelp } from './help.js'
@@ -323,6 +322,8 @@ export function verifiedRelease(
       `vx upgrade: ${pkg}@${version} is signed with an npm key this vx does not know (${[...new Set(signatures.map((s) => s.keyid))].join(', ')}) — if npm rotated its signing key, this vx's installer needs updating: install the new release from https://github.com/vznjs/vx/releases, or with your package manager. Nothing replaced`,
     )
   }
+  // At the top it cost every vx run 7 ms: Bun loads all of it at once.
+  const { createPublicKey, verify } = process.getBuiltinModule('node:crypto')
   const publicKey = createPublicKey({
     key: Buffer.from(key.spki, 'base64'),
     format: 'der',

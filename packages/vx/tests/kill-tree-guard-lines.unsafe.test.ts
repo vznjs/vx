@@ -1,8 +1,7 @@
 // The guard's lines go one write per turn (2026-11-03): a write per task,
 // and a wake of the guard's shell per line, held a cold run's main thread.
-// Groups released in one turn are struck in one write, and vx lists a
-// spare shell's group itself, beside the turn's other lines, before the
-// spare runs a line of its task. strace counts the writes, so this runs
+// Groups released in one turn are struck in one write, and a shell
+// `vx-measure` forked is its own to hold (2027-01-01): no line at all. strace counts the writes, so this runs
 // in the unsafe suite (ptrace does not nest in the sandbox).
 
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -43,7 +42,7 @@ it.skipIf(process.platform !== 'linux' || strace === null)(
 )
 
 it.skipIf(process.platform !== 'linux' || strace === null)(
-  "vx lists a spare shell's group: the shell writes no line of its own",
+  'a task on a spare shell costs the guard no line: `vx-measure` holds its group',
   async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'vx-listing-'))
     try {
@@ -80,10 +79,8 @@ it.skipIf(process.platform !== 'linux' || strace === null)(
         if (m === null) return []
         return [...m[2]!.matchAll(/\+(\d+)/g)].map((p) => ({ writer: m[1], listed: p[1] }))
       })
-      // A task on a fresh shell lists itself; a spare is listed by vx. At
-      // most the first task runs on a fresh shell.
-      const self = listings.filter((l) => l.writer === l.listed)
-      expect([listings.length >= 4, self.length <= 1]).toEqual([true, true])
+      // At most the first task runs on a fresh shell, which lists itself.
+      expect(listings.length).toBeLessThanOrEqual(1)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

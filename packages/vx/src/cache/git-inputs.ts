@@ -1160,9 +1160,9 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    * it kept every file past it, so each miss saved the earlier runs'
    * files. The
    * lstat is fresh per clean (a task may replace the link) and only for
-   * a tracked ancestor.
+   * a tracked ancestor. `gone`: folders just found absent, which hold no repository.
    */
-  committedIn(dir: string): (abs: string) => boolean {
+  committedIn(dir: string, gone?: ReadonlySet<string>): (abs: string) => boolean {
     let listed = false
     let repo: string | undefined
     let lookedMs = 0
@@ -1179,7 +1179,14 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     let outsideMs = 0
     // The topmost folder there that is not on disk: a restore asks of each folder it will make.
     let absent: string | undefined
-    const wasAsked = (at: string): boolean => {
+    const standing = (at: string): string => {
+      if (gone !== undefined)
+        for (let up = at; up.length > dir.length; up = path.dirname(up))
+          if (gone.has(up)) return path.dirname(up)
+      return at
+    }
+    const wasAsked = (folder: string): boolean => {
+      const at = standing(folder)
       if (asked.has(at)) return true
       if (this.top === null || !this.covers(at)) return false
       const now = performance.now()

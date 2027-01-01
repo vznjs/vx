@@ -8,7 +8,7 @@ import { mkdir } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it } from 'bun:test'
-import { readUmask } from '../src/util/index.js'
+import { peekUmask } from '../src/util/index.js'
 
 let dir = ''
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
@@ -20,7 +20,7 @@ it('reading the umask never widens a directory made meanwhile', async () => {
     let reading = true
     const reader = (async () => {
       while (reading) {
-        for (let i = 0; i < 200; i++) readUmask()
+        for (let i = 0; i < 200; i++) peekUmask()
         await new Promise((r) => setImmediate(r))
       }
     })()

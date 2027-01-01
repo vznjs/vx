@@ -371,12 +371,30 @@ function flushGuard(): void {
 }
 
 /**
+ * The groups `vx-measure` forked and kills itself once vx's socket to it ends: how to
+ * tell it vx is done with one, and whether the guard lists it too.
+ */
+const helped = new Map<number, { free: () => void; listed: boolean }>()
+
+/** `vx-measure` forked `pid`, whose group it ends should vx die; `free`: vx is done with it. */
+export function guardedByHelper(pid: number, free: () => void): void {
+  // One the guard may have been told of by its own first line, until `listGroup` says not.
+  helped.set(pid, { free, listed: true })
+}
+
+/**
  * List `pid`'s group from vx's side, for a child running nothing until vx hands
  * it work (a spare shell): the line goes with the turn's others, flushed before
  * the hand-over. A spare whose vx died reads its script pipe's end and exits.
- * Starts the guard.
+ * Starts the guard, unless `vx-measure` holds the group: a write to the guard per
+ * task was 7 % of vx's thread over 600 uncached commands.
  */
 export function listGroup(pid: number): void {
+  const help = helped.get(pid)
+  if (help !== undefined) {
+    help.listed = false
+    return
+  }
   startGuard()
   if (typeof guardFd !== 'number' || !(pid > 0)) return
   pending += `+${pid}\n`
@@ -464,7 +482,18 @@ function strike(child: Child): boolean {
     hold.released = true
     return false
   }
-  pending += `-${child.pid}\n`
+  return letGo(child.pid)
+}
+
+/** Strike `pid`'s group wherever it is listed; whether a line of it now waits in `pending`. */
+function letGo(pid: number): boolean {
+  const help = helped.get(pid)
+  if (help !== undefined) {
+    helped.delete(pid)
+    help.free()
+    if (!help.listed) return false
+  }
+  pending += `-${pid}\n`
   return true
 }
 
@@ -508,7 +537,7 @@ export function holdGroups(children: readonly Child[]): () => void {
       if (hold === undefined) continue
       if (--hold.count > 0) continue
       holds.delete(pid)
-      if (owed.delete(pid) || hold.released) guardWrite(`-${pid}\n`)
+      if ((owed.delete(pid) || hold.released) && letGo(pid)) flushGuard()
     }
   }
 }
@@ -520,6 +549,9 @@ export function holdGroups(children: readonly Child[]): () => void {
  * with a member left keeps its number and is signalled as before.
  */
 const goneGroups = new WeakSet<Child>()
+
+/** `child`'s group was empty once its leader was reaped, as the process that reaped it saw. */
+export const groupEnded = (child: Child): void => void goneGroups.add(child)
 
 /** Server groups that outlived their leader: struck when a teardown next lets them go. */
 const owed = new Set<number>()

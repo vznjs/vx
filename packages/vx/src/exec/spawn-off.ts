@@ -14,9 +14,11 @@
 // usage. Where it cannot start, declines a spawn or dies, the thread spawns
 // as before. docs/design/peak-memory-exact-2026-11.md.
 
+import { closeSync, writeSync } from 'node:fs'
 import type { ResourceUsage } from 'bun'
 
 import { beforeExit } from '../util/index.js'
+import { type Child, groupEnded, guardedByHelper } from './kill-tree.js'
 
 /** What `runCommand` reads of a child spawned here. */
 export interface OffChild {
@@ -151,7 +153,7 @@ function told(v, at) {
     asked.delete(id)
     const pid = v.getInt32(at + 8, true)
     forked.set(id, pid)
-    postMessage({ id, pid })
+    postMessage({ id, pid, sock: z.sock })
     return
   }
   if (kind === DECLINED) {
@@ -173,6 +175,7 @@ function told(v, at) {
     signalCode: sig === 0 ? null : (SIGNAL_NAME[sig] ?? sig),
     usage: { cpuTime: { user, system, total: user + system }, maxRSS: kib * 1024 },
     peak: kib * 1024,
+    left: v.getInt32(at + 8, true) !== 0,
   })
 }
 
@@ -182,7 +185,8 @@ function told(v, at) {
 function ended() {
   if (z === undefined || z.dead) return
   z.dead = true
-  if (z.sock >= 0) closeSync(z.sock)
+  // vx's own thread closes it: it writes there too.
+  if (z.sock >= 0) postMessage({ gone: z.sock })
   z.sock = -1
   for (const [id, m] of asked) {
     asked.delete(id)
@@ -306,13 +310,15 @@ self.onmessage = (e) => {
 
 interface Pending {
   held: () => boolean
-  spawned: (pid: number) => void
+  /** `forked`: by `vx-measure`, which ends its group should vx die. */
+  spawned: (pid: number, forked: boolean) => void
   failed: (err: Error) => void
   exit: (m: {
     exitCode: number | null
     signalCode: NodeJS.Signals | null
     usage?: ResourceUsage
     peak?: number
+    left?: boolean
   }) => void
 }
 
@@ -322,6 +328,23 @@ const pending = new Map<number, Pending>()
 let liveCount = 0
 let closed: (() => void) | undefined
 let closing = false
+/** The socket to `vx-measure`, while it is up and not being closed. */
+let helperSock = -1
+/** `closeHelper` ran: a spawn answered since names a socket about to close. */
+let ending = false
+
+/**
+ * Tell `vx-measure` vx is done with the group of spawn `id`. Written from here, not
+ * by the thread: vx may exit at once, and what a task left running would end with it.
+ */
+function freeGroup(id: number): void {
+  if (helperSock < 0) return
+  try {
+    writeSync(helperSock, new Uint32Array([3, id, 0, 0, 0, 0]))
+  } catch {
+    // The helper is gone: it holds no group.
+  }
+}
 
 /**
  * Before vx exits, once a shell went through `vx-measure`: end the helper and
@@ -337,6 +360,8 @@ function closeHelper(): Promise<void> {
       resolve()
     }
     w.ref()
+    helperSock = -1
+    ending = true
     w.postMessage({ close: true })
   }).finally(() => worker?.unref())
 }
@@ -347,6 +372,11 @@ function thread(): Worker {
   w.onmessage = (e: MessageEvent) => {
     const m = e.data
     if (m.closed === true) return closed?.()
+    if (m.gone !== undefined) {
+      helperSock = -1
+      closeSync(m.gone)
+      return
+    }
     const p = pending.get(m.id)
     if (p === undefined) return
     if (m.error !== undefined) {
@@ -357,7 +387,8 @@ function thread(): Worker {
       p.failed(err)
     } else if (m.pid !== undefined) {
       if (!p.held()) settleLive(-1)
-      p.spawned(m.pid)
+      if (m.sock !== undefined && !ending) helperSock = m.sock
+      p.spawned(m.pid, m.sock !== undefined)
     } else {
       pending.delete(m.id)
       if (p.held()) settleLive(-1)
@@ -396,13 +427,18 @@ export function spawnOff(opts: OffSpawn): Promise<OffChild> {
     let signalCode: NodeJS.Signals | null = null
     let usage: ResourceUsage | undefined
     let peak: number | undefined
+    /** Until its exit says nothing of its group is left. */
+    let left = true
+    let child!: OffChild
     let onExit!: (code: number) => void
     const exited = new Promise<number>((r) => (onExit = r))
     pending.set(id, {
       held: () => held,
       failed: reject,
-      spawned: (pid) =>
-        resolve({
+      spawned: (pid, forked) => {
+        // Told only of a group that outlived its shell: an empty one the helper let go itself.
+        if (forked) guardedByHelper(pid, () => left && freeGroup(id))
+        child = {
           pid,
           exited,
           get exitCode() {
@@ -419,12 +455,16 @@ export function spawnOff(opts: OffSpawn): Promise<OffChild> {
             held = true
             settleLive(1)
           },
-        }),
+        }
+        resolve(child)
+      },
       exit: (m) => {
         exitCode = m.exitCode
         signalCode = m.signalCode
         usage = m.usage
         peak = m.peak
+        left = m.left === true
+        if (m.left === false) groupEnded(child as unknown as Child)
         onExit(exitCode ?? 1)
       },
     })

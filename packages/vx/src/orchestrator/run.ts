@@ -86,6 +86,7 @@ import {
 import { serveHosted } from './hosted-run.js'
 import { graphCounts } from './graph-memo.js'
 import {
+  forgetUmask,
   mark,
   stageTimes,
   wallNow,
@@ -575,6 +576,7 @@ async function runOnBus(
   signals: { held?: HeldSignals },
   takeOutput?: (claimed: { logger: Logger; owner: string }) => void,
 ): Promise<RunSummary> {
+  forgetUmask()
   const log = busLogger(bus)
   const host = options.handoff?.host
   const steps = createSteps(log, showsSteps)

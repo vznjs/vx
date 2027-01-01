@@ -27,6 +27,7 @@ import {
   packArtifact,
   scanArtifact,
 } from '../src/cache/archive.js'
+import { forgetUmask } from '../src/util/index.js'
 import { tarPack, type TarInput } from '../src/cache/tar-stream.js'
 import { streamOf } from './helpers/stream.js'
 import { withSum } from './helpers/artifact-sum.js'
@@ -97,10 +98,12 @@ describe('extractArtifactStream', () => {
     const tar = await packArtifact({ stdout: '', outputs: new Map([['outputs/a.txt', src]]) })
     const dest = fresh()
     const saved = process.umask(0o002)
+    forgetUmask()
     try {
       await extractArtifactStream(streamOf(tar), dest, undefined)
     } finally {
       process.umask(saved)
+      forgetUmask()
     }
     expect(statSync(path.join(dest, 'a.txt')).mode & 0o777).toBe(0o644)
   })
@@ -127,10 +130,12 @@ describe('extractArtifactStream', () => {
       })
       const dest = fresh()
       const saved = process.umask(0)
+      forgetUmask()
       try {
         await extractArtifactStream(streamOf(tar), dest, undefined)
       } finally {
         process.umask(saved)
+        forgetUmask()
       }
       expect(order.map((f) => statSync(path.join(dest, f)).mode & 0o777)).toEqual([mode, mode])
     })

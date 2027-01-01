@@ -75,7 +75,7 @@ describe.skipIf(!linux)('a task lighter than vx reports its own peak', () => {
       // No task spawned its own shell: the only spawns are the pool's refills.
       expect(spy.mock.calls.filter(([o]) => o.cmd.join(' ').includes('comm'))).toEqual([])
       for (const r of wave) {
-        expect(r.stdout).toStartWith('vx-measure')
+        expect(r.stdout).toStartWith('task-measure')
         expect(r.peakRssBytes).toBeGreaterThan(0)
         expect(r.peakRssBytes!).toBeLessThan(16 * MB)
       }
