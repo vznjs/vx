@@ -12,6 +12,7 @@ import { mkdir, rename } from 'node:fs/promises'
 import path from 'node:path'
 import { isLiteralPattern, outputsOverlap, VERSION } from '@vzn/vx'
 import type { Gaps } from './plugin-gaps.js'
+import type { SharedOutput } from './refused-outputs.js'
 
 /** What the stage uses of a mapping: tags and tasks per package name, and the gaps to report once. */
 export interface AdoptionMapping {
@@ -26,6 +27,8 @@ export interface AdoptionMapping {
     }
   >
   readonly gaps: Gaps
+  /** Two tasks the adopted config gives one output: `vx lock` refuses them. */
+  readonly shared: readonly SharedOutput[]
 }
 
 let code: Promise<string> | undefined
@@ -65,6 +68,7 @@ interface Held {
   readonly notes: string[]
   readonly todos: [string, string[]][]
   readonly live: string[]
+  readonly shared: readonly SharedOutput[]
 }
 
 /** `map()`, or the mapping it returned last under the same `parts`. */
@@ -84,6 +88,7 @@ export async function cachedMapping(
     return {
       byName: new Map(held.byName),
       gaps: { notes: held.notes, todos: new Map(held.todos), live: held.live },
+      shared: held.shared,
     }
   }
   const mapping = await map()
@@ -99,6 +104,7 @@ export async function cachedMapping(
     notes: [...mapping.gaps.notes],
     todos: [...mapping.gaps.todos].map(([todo, ids]) => [todo, [...ids]]),
     live: [...mapping.gaps.live],
+    shared: mapping.shared,
   }
   // Best-effort, and whole or absent: a reader never sees half a file, and
   // a cache dir it cannot write costs the next run a mapping, not the run.

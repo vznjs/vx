@@ -20,6 +20,7 @@ import { memberProjects, withManifests } from '../manifests.js'
 import { refuseUnknownOptions, UserError, type PluginOptionKinds } from '@vzn/vx'
 import { type AdoptionRun, adoptionPlugin } from '../adoption-plugin.js'
 import type { AdoptionMapping } from '../mapping-cache.js'
+import { collectShared } from '../refused-outputs.js'
 import { collectGaps } from '../plugin-gaps.js'
 import { trackedKinds } from '../tracked-outputs.js'
 import { packageScripts, relPosix } from '../paths.js'
@@ -335,5 +336,13 @@ async function mapAll(
   })
   const byName = new Map<string, TurboMappedProject>()
   for (const project of mapped.projects) byName.set(project.name, project)
-  return { byName, gaps: collectGaps(mapped.projects, mapped.notes) }
+  const rootDir = path.resolve(root)
+  const shared = collectShared(mapped.projects, {
+    // As turbo.json names them: a root task is `//#task`, one package's a bare name.
+    id: (p, t) =>
+      metas.length === 1 ? t.name : `${path.resolve(p.dir) === rootDir ? '//' : p.name}#${t.name}`,
+    output: (glob, place) => (place === 'workspace' ? `$TURBO_ROOT$/${glob}` : glob),
+    fix: 'give each task its own `outputs` in turbo.json, then run `vx lock` again',
+  })
+  return { byName, gaps: collectGaps(mapped.projects, mapped.notes), shared }
 }
