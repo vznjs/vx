@@ -149,6 +149,14 @@ describe('a hostile hook answer is refused naming the plugin', () => {
           ctx,
         ),
       ),
+      // A Map has no entries of its own, so every digest in it would be missed.
+      await said(() =>
+        claimedDigests(
+          claim({ digests: () => ({ hash: 'h', projects: new Map([['a', 'd']]) }) as never }),
+          'pnpm-lock.yaml',
+          ctx,
+        ),
+      ),
       // A digest read as a string to the check and as a number after it.
       await claimedDigests(
         claim({
@@ -168,6 +176,7 @@ describe('a hostile hook answer is refused naming the plugin', () => {
       "UserError: plugin 'org/h' failed in fingerprint: trap",
       "UserError: plugin 'org/h' failed in fingerprint: trap",
       "UserError: plugin 'org/h' failed in fingerprint: trap",
+      expect.stringContaining("plugin 'org/h' failed in fingerprint: digests returned"),
       { hash: 'h', projects: { a: 'd' } },
     ])
   })
