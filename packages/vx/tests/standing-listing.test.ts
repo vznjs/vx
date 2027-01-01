@@ -179,3 +179,27 @@ it("git's own list is read after an edit of the user's ignore file, whichever it
   }
   expect((await after(() => writeFile(rules('two'), 'none\n#\n'))).asked).toBe(true)
 })
+
+it("where the user's ignore file lies is read from the config the run has: git is asked of a path it expands only", async () => {
+  const spawned = spyOn(Bun, 'spawnSync')
+  const configAsked = (): boolean =>
+    spawned.mock.calls.some(([o]) => JSON.stringify(o).includes('core.excludesFile'))
+  try {
+    for (const [value, asks] of [
+      [undefined, false],
+      ['.git/mine', false],
+      ['~/vx-no-such-ignore', true],
+    ] as const) {
+      if (value !== undefined) git(root, 'config', 'core.excludesFile', value)
+      await Bun.sleep(150)
+      cache = new GitFilesCache()
+      await populateGitFilesCache(root, [app], cache)
+      await Bun.sleep(30)
+      spawned.mockClear()
+      await after(() => {})
+      expect([value, configAsked()]).toEqual([value, asks])
+    }
+  } finally {
+    spawned.mockRestore()
+  }
+})

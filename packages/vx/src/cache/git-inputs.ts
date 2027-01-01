@@ -165,8 +165,14 @@ function globalGitFiles(): string[] {
   return files
 }
 
-/** The file `core.excludesFile` names for the repository at `root`, `''` for none. */
-function excludesFile(root: string): string {
+/**
+ * The file `core.excludesFile` names for the repository at `root`, `''` for none.
+ * `listed`: its value as `configValue` has it. A plain path needs no git of its
+ * own; one git expands (`~/x`, `%(prefix)/x`, `:(optional)x`) is asked.
+ */
+function excludesFile(root: string, listed: string | null | undefined): string {
+  if (listed === null || listed === '') return ''
+  if (listed !== undefined && !/^[~%:]/.test(listed)) return path.resolve(root, listed)
   const proc = Bun.spawnSync({
     cmd: [executablePath('git'), 'config', '--type=path', '--get', 'core.excludesFile'],
     env: gitEnv(),
@@ -2549,7 +2555,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     const { marks } = this
     if (marks === undefined || marks.rules.some((p, i) => markOf(p) !== marks.rulesWere[i]))
       return false
-    const excludes = (marks.excludes ??= excludesFile(root!))
+    const excludes = (marks.excludes ??= excludesFile(root!, this.configValue('core.excludesfile')))
     if (excludes !== '') {
       const st = lstatOrAbsent(excludes)
       if (st === undefined || moved(st)) return false
