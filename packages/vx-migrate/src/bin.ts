@@ -13,6 +13,13 @@ import * as core from '@vzn/vx'
 import { isUserError, UserError, VERSION } from '@vzn/vx'
 import { ownVersion } from './adopt.js'
 
+// A reader that leaves is no failure: `vx-migrate --dry | head -1` ended in a
+// stack. As `vx` does (its src/bin.ts); any other refusal still throws.
+for (const stream of [process.stdout, process.stderr])
+  stream.on('error', (err: NodeJS.ErrnoException) => {
+    if (err.code !== 'EPIPE') throw err
+  })
+
 try {
   const own = ownVersion()
   if (own !== null && VERSION !== '0.0.0' && VERSION !== own) {
