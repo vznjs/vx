@@ -151,7 +151,7 @@ function markOf(p: string): string {
 
 /** A file's size, -1 when there is none. */
 function sizeOf(p: string): number {
-  return lstatOrAbsent(p)?.size ?? -1
+  return unlessBarred(() => lstatOrAbsent(p))?.size ?? -1
 }
 
 /** The user's own git files: their config, and what they have git ignore everywhere. */
@@ -3135,7 +3135,7 @@ function movedLately(
   windowMs = FS_CLOCK_TICK_MS,
 ): boolean {
   return files.some((file) => {
-    const st = lstatOrAbsent(file)
+    const st = unlessBarred(() => lstatOrAbsent(file))
     return st !== undefined && writtenSince(st, sinceMs, windowMs)
   })
 }
