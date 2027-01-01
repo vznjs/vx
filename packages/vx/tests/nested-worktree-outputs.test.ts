@@ -7,7 +7,12 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, expect, it } from 'bun:test'
 import { workerRuntime } from '../src/orchestrator/worker-runtime.js'
-import { restorableOutput, setNestedWorktrees, takenElsewhere } from '../src/util/index.js'
+import {
+  restorableOutput,
+  setNestedWorktrees,
+  setProjectRels,
+  takenElsewhere,
+} from '../src/util/index.js'
 import { git, gitInitCommit, makeWorkspace } from './helpers/workspace.js'
 import { vxSync } from './helpers/vx.js'
 
@@ -257,3 +262,14 @@ it(
   },
   TIMEOUT,
 )
+
+it('a root output is asked anew once other projects are loaded', () => {
+  const take = (): boolean => restorableOutput(['tools/**'], 'workspace')('tools/node_modules/a')
+  root = '/nowhere-vx-reach'
+  expect(take()).toBe(true)
+  // A project there: its installed packages are no output.
+  setProjectRels(root, ['tools/x'])
+  expect(take()).toBe(false)
+  setProjectRels(root, [])
+  expect(take()).toBe(true)
+})

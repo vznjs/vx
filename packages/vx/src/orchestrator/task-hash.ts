@@ -1358,9 +1358,11 @@ function goneStarts(
 ): ReadonlyMap<string, string> | undefined {
   const run = args.gitFilesCache
   const { config } = args.node
-  if (run === undefined || run.stagedOids.size === 0) return undefined
-  if (config.cache !== true && !uncached) return undefined
-  if (config.outputs === undefined || config.exec === undefined) return undefined
+  // Before git's index is looked at, a stat after each command: most name no outputs or are cached.
+  if (run === undefined || (config.cache !== true && !uncached)) return undefined
+  const { files = [], workspaceFiles = [] } = config.outputs ?? {}
+  if (files.length + workspaceFiles.length === 0 || config.exec === undefined) return undefined
+  if (run.stagedOids.size === 0) return undefined
   const gone = goneFrom(run).files
   if (gone.length === 0) return undefined
   const { projectDir, id } = args.node
