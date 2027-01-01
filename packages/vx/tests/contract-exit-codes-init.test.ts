@@ -33,7 +33,7 @@ afterAll(async () => {
 const vx = (cwd: string, ...args: string[]) => vxSync(cwd, args, { bin: BIN }).code
 
 it('each vx init outcome exits as tests/contract/exit-codes-init.json records', () => {
-  const live: Record<string, number> = {}
+  const live: Record<string, number | null> = {}
   live['init: an unknown flag: vx init --bogus'] = vx(root, 'init', '--bogus')
   live['init: no turbo.json or nx.json, --keep: vx init --keep'] = vx(root, 'init', '--keep')
   live['init: --dry: vx init --dry'] = vx(dry, 'init', '--dry')

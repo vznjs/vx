@@ -2956,7 +2956,7 @@ function belowPassedBy(cwd: string): boolean {
 
 function lsFilesResult(
   cwd: string,
-  exitCode: number,
+  exitCode: number | null,
   stdout: Uint8Array,
   stderr: Uint8Array,
 ): GitLsResult {

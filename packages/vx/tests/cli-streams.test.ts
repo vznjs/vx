@@ -44,7 +44,7 @@ function aged(): void {
   db.close()
 }
 
-function vx(...args: string[]): [number, string, string] {
+function vx(...args: string[]): [number | null, string, string] {
   const p = Bun.spawnSync({ cmd: [process.execPath, BIN, ...args], cwd: root })
   return [p.exitCode, p.stdout.toString(), p.stderr.toString()]
 }

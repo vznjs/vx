@@ -75,7 +75,7 @@ So vx has very few dependencies.
 
 None of that reaches you. A workspace on Node 18 with pnpm works under
 vx as it does under Turborepo. Only running vx *from source* needs
-Bun ≥ 1.4.5.
+Bun ≥ 1.5.0.
 
 ## No daemon, no service
 

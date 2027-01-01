@@ -30,10 +30,11 @@ import {
 import os from 'node:os'
 import path from 'node:path'
 import { launchVersion } from './binary-launch.ts'
+import { compileFlags, HOST_TARGET } from './compile-flags.ts'
 import { LOCKFILE_VERSION } from '../src/workspace/index.ts'
 
 const root = path.resolve(import.meta.dir, '..')
-const host = `${process.platform === 'darwin' ? 'darwin' : 'linux'}-${process.arch === 'arm64' ? 'arm64' : 'x64'}`
+const host = HOST_TARGET
 // Not dist/vx-<host>: `release` runs compile.bun.<host> beside this on one
 // worker, and its compile rewrote the file this was launching (EACCES).
 const out = path.join(root, 'dist', 'check-binary', `vx-${host}`)
@@ -117,16 +118,7 @@ run(
     'bun',
     'build',
     '--compile',
-    '--no-compile-autoload-dotenv',
-    '--compile-exec-argv=--define=process.env.NODE_ENV:process.env.NODE_ENV',
-    '--no-compile-autoload-bunfig',
-    '--compile-autoload-package-json',
-    '--compile-autoload-tsconfig',
-    '--minify',
-    '--bytecode',
-    '--compile-jit-policy=16',
-    '--format=esm',
-    '--splitting',
+    ...compileFlags(host),
     `--target=bun-${host}`,
     'src/bin.ts',
     '--outfile',
@@ -195,9 +187,9 @@ if (probe.exitCode !== 0 || probed !== 'unset') {
 }
 console.log(`${path.relative(root, out)} leaves a workspace .env out of its environment`)
 
-// Bun 1.4.5 compiled with --no-compile-autoload-dotenv writes "development"
-// over the text `process.env.NODE_ENV` of every file it imports while the
-// variable is unset: a config's `?? 'production'` locked a development build.
+// A binary must leave `process.env.NODE_ENV` alone in the files it imports:
+// one with the JIT wrote "development" over an unset one (compile-flags.ts),
+// and a config's `?? 'production'` locked a development build.
 const nodeEnv = workspace(
   'node-env',
   oneProject(

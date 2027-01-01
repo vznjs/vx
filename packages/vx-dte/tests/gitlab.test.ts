@@ -145,7 +145,7 @@ it("names a worker by its matrix slot in the wave's ids", () => {
 
 it('says a trigger GitLab refused, by status and body', async () => {
   reply = () => new Response('{"message":"403 Forbidden"}', { status: 403 })
-  expect(gitlab().spawn(worker)).rejects.toThrow(
+  await expect(gitlab().spawn(worker)).rejects.toThrow(
     `gitlab(): triggering small#2: 403 {"message":"403 Forbidden"}`,
   )
 })
@@ -186,7 +186,7 @@ it('says where to let the job set pipeline variables when GitLab refuses them', 
 
 it("writes the controls in GitLab's words as escapes", async () => {
   reply = () => new Response('\x1b]0;PWNED\x07', { status: 403 })
-  expect(gitlab().spawn(worker)).rejects.toThrow(
+  await expect(gitlab().spawn(worker)).rejects.toThrow(
     'gitlab(): triggering small#2: 403 \\x1b]0;PWNED\\x07',
   )
 })
@@ -196,7 +196,7 @@ it('names a run only in a GitLab job, and starts no worker outside one', async (
   delete process.env['GITLAB_CI']
   expect(gitlab().runId!()).toBeUndefined()
   delete process.env['CI_JOB_TOKEN']
-  expect(gitlab().spawn(worker)).rejects.toThrow('gitlab(): not in a GitLab job')
+  await expect(gitlab().spawn(worker)).rejects.toThrow('gitlab(): not in a GitLab job')
   expect(() => gitlab({ include: 'x' } as never)).toThrow('include')
 })
 
@@ -223,7 +223,7 @@ it("triggers on the target branch once a merged request's source branch is gone"
 
 it('says a missing ref with no target branch to fall back to', async () => {
   reply = () => Response.json({ message: { base: ['Reference not found'] } }, { status: 400 })
-  expect(gitlab().spawn(worker)).rejects.toThrow('gitlab(): triggering small#2: 400')
+  await expect(gitlab().spawn(worker)).rejects.toThrow('gitlab(): triggering small#2: 400')
   await Bun.sleep(0)
 })
 

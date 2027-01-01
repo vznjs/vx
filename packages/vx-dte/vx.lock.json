@@ -164,7 +164,7 @@
     "test.bun.wire": {
       "description": "bun test ./tests/wire.test.ts",
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 ./tests/wire.test.ts",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --isolate=modules --timeout=30000 ./tests/wire.test.ts",
         "env": {
           "define": {
             "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
@@ -210,7 +210,7 @@
     "test.bun.wire-faults": {
       "description": "bun test ./tests/wire-faults.test.ts",
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 ./tests/wire-faults.test.ts",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --isolate=modules --timeout=30000 ./tests/wire-faults.test.ts",
         "env": {
           "define": {
             "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
@@ -256,7 +256,7 @@
     "test.bun.wire-dials": {
       "description": "bun test ./tests/wire-dials.test.ts",
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 ./tests/wire-dials.test.ts",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --isolate=modules --timeout=30000 ./tests/wire-dials.test.ts",
         "env": {
           "define": {
             "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
@@ -302,7 +302,7 @@
     "test.bun.local-e2e": {
       "description": "bun test ./tests/local-e2e.test.ts",
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 ./tests/local-e2e.test.ts",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --isolate=modules --timeout=30000 ./tests/local-e2e.test.ts",
         "env": {
           "define": {
             "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
@@ -348,7 +348,7 @@
     "test.bun.local-e2e-workers": {
       "description": "bun test ./tests/local-e2e-workers.test.ts",
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 ./tests/local-e2e-workers.test.ts",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --isolate=modules --timeout=30000 ./tests/local-e2e-workers.test.ts",
         "env": {
           "define": {
             "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
@@ -394,7 +394,7 @@
     "test.bun.local-e2e-saves": {
       "description": "bun test ./tests/local-e2e-saves.test.ts",
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 ./tests/local-e2e-saves.test.ts",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --isolate=modules --timeout=30000 ./tests/local-e2e-saves.test.ts",
         "env": {
           "define": {
             "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
@@ -440,7 +440,7 @@
     "test.bun.local-e2e-worktrees": {
       "description": "bun test ./tests/local-e2e-worktrees.test.ts",
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 ./tests/local-e2e-worktrees.test.ts",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --isolate=modules --timeout=30000 ./tests/local-e2e-worktrees.test.ts",
         "env": {
           "define": {
             "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
@@ -486,7 +486,7 @@
     "test.bun.local-e2e-artifacts": {
       "description": "bun test ./tests/local-e2e-artifacts.test.ts",
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 ./tests/local-e2e-artifacts.test.ts",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --isolate=modules --timeout=30000 ./tests/local-e2e-artifacts.test.ts",
         "env": {
           "define": {
             "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
@@ -532,7 +532,7 @@
     "test.bun.local-e2e-lifecycle": {
       "description": "bun test ./tests/local-e2e-lifecycle.test.ts",
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 ./tests/local-e2e-lifecycle.test.ts",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --isolate=modules --timeout=30000 ./tests/local-e2e-lifecycle.test.ts",
         "env": {
           "define": {
             "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
@@ -578,7 +578,7 @@
     "test.bun.units": {
       "description": "bun test ./tests/units.test.ts",
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 ./tests/units.test.ts",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --isolate=modules --timeout=30000 ./tests/units.test.ts",
         "env": {
           "define": {
             "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
@@ -624,7 +624,7 @@
     "test.bun.gitlab": {
       "description": "bun test ./tests/gitlab.test.ts",
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 ./tests/gitlab.test.ts",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --isolate=modules --timeout=30000 ./tests/gitlab.test.ts",
         "env": {
           "define": {
             "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
@@ -670,7 +670,7 @@
     "test.bun.github": {
       "description": "bun test ./tests/github.test.ts",
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 ./tests/github.test.ts",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --isolate=modules --timeout=30000 ./tests/github.test.ts",
         "env": {
           "define": {
             "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
@@ -716,7 +716,7 @@
     "test.bun.sim": {
       "description": "bun test ./tests/sim.test.ts",
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 ./tests/sim.test.ts",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --isolate=modules --timeout=30000 ./tests/sim.test.ts",
         "env": {
           "define": {
             "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
@@ -762,7 +762,7 @@
     "test.bun.sim-theory": {
       "description": "bun test ./tests/sim-theory.test.ts",
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 ./tests/sim-theory.test.ts",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --isolate=modules --timeout=30000 ./tests/sim-theory.test.ts",
         "env": {
           "define": {
             "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
@@ -808,7 +808,7 @@
     "test.bun.docker": {
       "description": "bun test ./tests/docker.test.ts",
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 ./tests/docker.test.ts",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --isolate=modules --timeout=30000 ./tests/docker.test.ts",
         "env": {
           "define": {
             "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
@@ -854,7 +854,7 @@
     "test.bun.seal": {
       "description": "bun test ./tests/seal.test.ts",
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 ./tests/seal.test.ts",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --isolate=modules --timeout=30000 ./tests/seal.test.ts",
         "env": {
           "define": {
             "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
@@ -900,7 +900,7 @@
     "test.bun.landings": {
       "description": "bun test ./tests/landings.test.ts",
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 ./tests/landings.test.ts",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --isolate=modules --timeout=30000 ./tests/landings.test.ts",
         "env": {
           "define": {
             "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
@@ -946,7 +946,7 @@
     "test.bun.worker-dist": {
       "description": "bun test ./tests/worker-dist.test.ts",
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 ./tests/worker-dist.test.ts",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --isolate=modules --timeout=30000 ./tests/worker-dist.test.ts",
         "env": {
           "define": {
             "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
@@ -992,7 +992,7 @@
     "test.bun.worker-inputs": {
       "description": "bun test ./tests/worker-inputs.test.ts",
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 ./tests/worker-inputs.test.ts",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --isolate=modules --timeout=30000 ./tests/worker-inputs.test.ts",
         "env": {
           "define": {
             "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
@@ -1038,7 +1038,7 @@
     "test.bun.worker-keys": {
       "description": "bun test ./tests/worker-keys.test.ts",
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 ./tests/worker-keys.test.ts",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --isolate=modules --timeout=30000 ./tests/worker-keys.test.ts",
         "env": {
           "define": {
             "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
@@ -1084,7 +1084,7 @@
     "test.bun.worker-links": {
       "description": "bun test ./tests/worker-links.test.ts",
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 ./tests/worker-links.test.ts",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --isolate=modules --timeout=30000 ./tests/worker-links.test.ts",
         "env": {
           "define": {
             "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
@@ -1130,7 +1130,7 @@
     "test.bun.worker-saves": {
       "description": "bun test ./tests/worker-saves.test.ts",
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 ./tests/worker-saves.test.ts",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --isolate=modules --timeout=30000 ./tests/worker-saves.test.ts",
         "env": {
           "define": {
             "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
@@ -1176,7 +1176,7 @@
     "test.bun.worker-starts": {
       "description": "bun test ./tests/worker-starts.test.ts",
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 ./tests/worker-starts.test.ts",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --isolate=modules --timeout=30000 ./tests/worker-starts.test.ts",
         "env": {
           "define": {
             "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
@@ -1222,7 +1222,7 @@
     "test.bun.rest": {
       "description": "bun test the files no other shard runs",
       "exec": {
-        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(ls tests/*.test.ts | grep -v -e /wire.test.ts -e /wire-faults.test.ts -e /wire-dials.test.ts -e /local-e2e.test.ts -e /local-e2e-workers.test.ts -e /local-e2e-saves.test.ts -e /local-e2e-worktrees.test.ts -e /local-e2e-artifacts.test.ts -e /local-e2e-lifecycle.test.ts -e /units.test.ts -e /gitlab.test.ts -e /github.test.ts -e /sim.test.ts -e /sim-theory.test.ts -e /docker.test.ts -e /seal.test.ts -e /landings.test.ts -e /worker-dist.test.ts -e /worker-inputs.test.ts -e /worker-keys.test.ts -e /worker-links.test.ts -e /worker-saves.test.ts -e /worker-starts.test.ts)",
+        "command": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --isolate=modules --timeout=30000 $(ls tests/*.test.ts | grep -v -e /wire.test.ts -e /wire-faults.test.ts -e /wire-dials.test.ts -e /local-e2e.test.ts -e /local-e2e-workers.test.ts -e /local-e2e-saves.test.ts -e /local-e2e-worktrees.test.ts -e /local-e2e-artifacts.test.ts -e /local-e2e-lifecycle.test.ts -e /units.test.ts -e /gitlab.test.ts -e /github.test.ts -e /sim.test.ts -e /sim-theory.test.ts -e /docker.test.ts -e /seal.test.ts -e /landings.test.ts -e /worker-dist.test.ts -e /worker-inputs.test.ts -e /worker-keys.test.ts -e /worker-links.test.ts -e /worker-saves.test.ts -e /worker-starts.test.ts)",
         "env": {
           "define": {
             "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",

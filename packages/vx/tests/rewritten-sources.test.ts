@@ -110,7 +110,7 @@ it.each([
     await writeFile(at('src/new'), 'mine\n')
     await mkdir(at('made'), { recursive: true })
     await writeFile(at('made/old'), 'old\n')
-    const cli = (...args: string[]): { exitCode: number } =>
+    const cli = (...args: string[]): { exitCode: number | null } =>
       Bun.spawnSync({
         cmd: [process.execPath, path.join(import.meta.dir, '../src/bin.ts'), ...args],
         cwd: root,

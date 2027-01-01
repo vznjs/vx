@@ -49,7 +49,7 @@ async function project(tasks: Record<string, unknown>): Promise<void> {
 const deps = (a: string, top = '. install=r1 z=1') =>
   writeFile(path.join(root, 'deps.lock'), `${top}\npackages/a ${a}\n`)
 
-function vx(...args: string[]): { code: number; out: string } {
+function vx(...args: string[]): { code: number | null; out: string } {
   const r = Bun.spawnSync({
     cmd: [process.execPath, CLI, ...args],
     cwd: root,

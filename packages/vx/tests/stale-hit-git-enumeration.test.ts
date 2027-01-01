@@ -531,7 +531,7 @@ describe('stale cache hits', () => {
 describe.skipIf(process.platform === 'darwin')('a name that is not UTF-8', () => {
   const BAD = Buffer.from([0x78, 0xff, 0x79]) // x, 0xFF, y
 
-  function vxExit(cwd: string, ...args: string[]): { code: number; out: string } {
+  function vxExit(cwd: string, ...args: string[]): { code: number | null; out: string } {
     const p = vxSync(cwd, args)
     return { code: p.code, out: p.text }
   }

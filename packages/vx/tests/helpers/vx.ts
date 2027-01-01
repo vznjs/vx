@@ -16,7 +16,7 @@ export interface VxOptions {
 }
 
 export interface VxResult {
-  code: number
+  code: number | null
   out: string
   err: string
   /** `out` then `err`. */

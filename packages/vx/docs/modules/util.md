@@ -1126,7 +1126,12 @@ export function isExecutableMissing(err: unknown): boolean // Bun's ENOENT for a
 export function gitSpawnRefusal(cwd: string, err?: unknown): UserError // a git not on PATH or not runnable (ENOEXEC), VX_E_NO_GIT; one the system would not start (EAGAIN), VX_E_GIT
 export function isSpawnRefused(err: unknown): boolean // a spawn the system answered with an errno (never a Node ERR_ code): git never ran
 export function notAWorkTree(cwd: string, stderr?: string): UserError // the one refusal for a directory git does not track, VX_E_NO_GIT
-export function gitFailure(cwd: string, args: string, exitCode: number, stderr: string): UserError // a git that failed in cwd: notAWorkTree, else VX_E_GIT
+export function gitFailure(
+  cwd: string,
+  args: string,
+  exitCode: number | null,
+  stderr: string,
+): UserError // a git that failed in cwd: notAWorkTree, else VX_E_GIT
 
 // src/util/config-frame.ts: a config refusal at its `line:col`, with the source under it; undefined when it names no field
 export function configErrorFrame(message: string, cwd: string, exact?: boolean): string | undefined
@@ -1377,13 +1382,13 @@ and beyond-two-edits controls); `tests/no-cache-word.test.ts`.
 
 ### Purpose
 
-`package.json` states `"engines": { "bun": ">=1.4.5" }`. An install may print
+`package.json` states `"engines": { "bun": ">=1.5.0" }`. An install may print
 that; a RUN never reads it. `bun src/bin.ts` on an older Bun starts fine and
 then answers wrongly, which is this repo's worst failure class — a green exit
 over a wrong answer.
 
 ```ts
-export const MIN_BUN = [1, 4, 5] as const
+export const MIN_BUN = [1, 5, 0] as const
 isUnsupportedBun(version): boolean
 unsupportedBunMessage(version): string
 ```
@@ -1428,7 +1433,7 @@ a machine surface that a test holds to `Bun.version` exactly. The prose
 appears only in the rendered row:
 
 ```
-  bun               1.3.11 — unsupported, vx needs >= 1.4.5; answers may be wrong
+  bun               1.3.11 — unsupported, vx needs >= 1.5.0; answers may be wrong
 ```
 
 Two designs were tried and measured against the repo before this one.

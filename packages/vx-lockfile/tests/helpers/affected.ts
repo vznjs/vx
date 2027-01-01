@@ -43,7 +43,10 @@ export function lockAt(root: string): void {
 }
 
 /** The same run, after `vx lock`, when it is refused: its exit code and stderr. */
-export function affectedRefusal(root: string, task: string): { exitCode: number; stderr: string } {
+export function affectedRefusal(
+  root: string,
+  task: string,
+): { exitCode: number | null; stderr: string } {
   lockAt(root)
   const r = Bun.spawnSync({
     cmd: [process.execPath, CORE_BIN, 'run', task, '--affected=HEAD', '--dry', '--format', 'json'],

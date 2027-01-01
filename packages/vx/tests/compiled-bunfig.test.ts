@@ -2,27 +2,19 @@
 // runs its `preload` in its own process unless built with
 // --no-compile-autoload-bunfig: `vx --version` in a cloned workspace ran
 // that workspace's code inside vx, before any config was asked for. The
-// binary is built here with the release's own flags (`compile.bun.*` in
-// vx.config.ts), so the test holds the binary users install.
+// binary is built here with the release's own flags (scripts/compile-flags.ts), so the test holds the binary users install.
 import { cp, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { fork } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, expect, it } from 'bun:test'
+import { compileFlags } from '../scripts/compile-flags.js'
 
 const root = path.resolve(import.meta.dir, '..')
 const dirs: string[] = []
 afterAll(async () => {
   for (const d of dirs) await rm(d, { recursive: true, force: true })
 })
-
-/** The release command's flags, less the target, the define and the paths. */
-async function releaseFlags(): Promise<string[]> {
-  const config = await Bun.file(path.join(root, 'vx.config.ts')).text()
-  const flags = /`bun build --compile ([^`]*?) --target=/.exec(config)?.[1]
-  expect(flags).toBeDefined()
-  return flags!.split(/\s+/)
-}
 
 let bin = ''
 beforeAll(async () => {
@@ -41,7 +33,7 @@ beforeAll(async () => {
       process.execPath,
       'build',
       '--compile',
-      ...(await releaseFlags()),
+      ...compileFlags(),
       'src/bin.ts',
       '--outfile',
       bin,

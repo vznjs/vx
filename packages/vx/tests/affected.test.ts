@@ -184,7 +184,7 @@ describe('affectedProjects', () => {
   })
 
   it('throws UserError when the ref does not resolve', async () => {
-    expect(
+    await expect(
       affectedProjects({ workspaceRoot: root, since: 'no-such-branch', projects }),
     ).rejects.toThrow(/did not resolve/)
   })

@@ -3383,7 +3383,10 @@ describe('sandbox probe', () => {
         expect(text).toContain(
           'sandbox not available: the sandbox runtime needs a writable temp directory and ',
         )
-        expect(text).toContain(`${missing} is not one (ENOENT:`)
+        // Bun 1.5's listen says EACCES on macOS for the folder that is not there.
+        expect(text).toMatch(
+          new RegExp(`${RegExp.escape(missing)} is not one \\((?:ENOENT|listen EACCES):`),
+        )
         expect(text).toContain('point TMPDIR at a writable directory')
       } finally {
         await rm(root, { recursive: true, force: true })

@@ -464,7 +464,9 @@ export async function migrateCmd(args: readonly string[]): Promise<number> {
  * ends with, through the core this repo resolves.
  */
 async function lockWorkspace(root: string): Promise<{ code: number; said: string }> {
-  const p = Bun.spawn([process.execPath, '--no-install', coreBin(root), 'lock'], {
+  // A released vx runs this as its own script, and takes no Bun flag before one.
+  const flags = Bun.isStandaloneExecutable ? [] : ['--no-install']
+  const p = Bun.spawn([process.execPath, ...flags, coreBin(root), 'lock'], {
     cwd: root,
     stdio: ['ignore', 'pipe', 'pipe'],
   })

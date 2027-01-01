@@ -32,7 +32,7 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
-function vx(cwd: string, ...args: string[]): [number, string] {
+function vx(cwd: string, ...args: string[]): [number | null, string] {
   const p = Bun.spawnSync({ cmd: [process.execPath, BIN, ...args], cwd })
   return [p.exitCode, p.stderr.toString()]
 }
@@ -158,7 +158,7 @@ describe('a task typed as a verb', () => {
   // `vx run app` at the root, a project's name where a task goes, said only
   // "not inside a project": as if `app` were a task the cwd lacked.
   it('a project typed as the task outside a project names its tasks', () => {
-    const run = (...args: string[]): [number, string] => {
+    const run = (...args: string[]): [number | null, string] => {
       const p = Bun.spawnSync({ cmd: [process.execPath, BIN, 'run', ...args], cwd: root })
       return [p.exitCode, p.stderr.toString()]
     }

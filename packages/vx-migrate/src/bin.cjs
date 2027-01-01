@@ -36,20 +36,19 @@ function releasedVx() {
 // musl has no loader for the released binary.
 const glibc = { x64: '/lib64/ld-linux-x86-64.so.2', arm64: '/lib/ld-linux-aarch64.so.1' }
 const starts = process.platform !== 'linux' || existsSync(glibc[process.arch] ?? '/')
-const bun = process.versions.bun ? process.execPath : (starts && releasedVx()) || 'bun'
+const released = process.versions.bun || !starts ? undefined : releasedVx()
+const script = [path.join(here, 'bin.ts'), ...process.argv.slice(2)]
 
-const child = spawn(
-  bun,
-  [
-    '--no-env-file',
-    '--no-install',
-    '--config=/dev/null',
-    path.join(here, 'bin.ts'),
-    ...process.argv.slice(2),
-  ],
-  // A released vx is a Bun only when told so.
-  { stdio: 'inherit', env: bun === 'bun' ? process.env : { ...process.env, BUN_BE_BUN: '1' } },
-)
+// A released vx runs a script it is given, and reads no `.env` or bunfig; a
+// Bun must be told not to.
+const child =
+  released === undefined
+    ? spawn(
+        process.versions.bun ? process.execPath : 'bun',
+        ['--no-env-file', '--no-install', '--config=/dev/null', ...script],
+        { stdio: 'inherit' },
+      )
+    : spawn(released, script, { stdio: 'inherit' })
 // Ctrl-C reaches the whole group; a stop sent to this process alone goes on.
 for (const sig of ['SIGTERM', 'SIGHUP']) process.on(sig, () => child.kill(sig))
 process.on('SIGINT', () => {})

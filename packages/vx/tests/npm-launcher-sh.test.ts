@@ -129,17 +129,4 @@ describe.skipIf(!loaderPresent)('npm launcher (sh)', () => {
     chmodSync(bin, 0o644)
     expect(run([path.join(pkg, 'launcher.sh')]).code).toBe(3)
   })
-
-  // handoff.ts retierJit: the binary would restart itself to set it.
-  it('execs the binary with JSC’s top JIT tier off, marked as set by vx; one the user set stays', () => {
-    const pkg = path.join(root, 'node_modules', '@vzn', 'vx')
-    const bin = path.join(root, 'node_modules', '@vzn', `vx-${KEY}`, 'vx')
-    install(pkg, bin)
-    exe(bin, 'echo "bin ${BUN_JSC_useFTLJIT-unset} ${VX_JIT_TIERED-unset}"')
-    expect(run([path.join(pkg, 'launcher.sh'), 'run'])).toEqual({ code: 0, out: 'bin false 1' })
-    expect(run([path.join(pkg, 'launcher.sh'), 'run'], { BUN_JSC_useFTLJIT: 'true' })).toEqual({
-      code: 0,
-      out: 'bin true unset',
-    })
-  })
 })

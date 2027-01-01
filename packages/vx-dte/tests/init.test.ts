@@ -272,7 +272,7 @@ it('keeps a workflow its owner changed unless --force, and says when it is up to
   await writeFile(path.join(root, 'bun.lock'), '')
   await mkdir(path.join(root, '.github/workflows'), { recursive: true })
   await writeFile(path.join(root, WORKFLOW), 'mine\n')
-  expect(init({ workers: sizes, adapter: github() })).rejects.toThrow(
+  await expect(init({ workers: sizes, adapter: github() })).rejects.toThrow(
     'vx dte init: .github/workflows/vx-worker.yml already exists with other contents',
   )
   expect(await readFile(path.join(root, WORKFLOW), 'utf8')).toBe('mine\n')
@@ -299,7 +299,7 @@ for (const [what, existing] of [
       await writeFile(path.join(root, 'bun.lock'), '')
       await mkdir(path.join(root, '.github/workflows'), { recursive: true })
       await symlink(victim, path.join(root, WORKFLOW))
-      expect(init({ workers: sizes, adapter: github() }, '--force')).rejects.toThrow(
+      await expect(init({ workers: sizes, adapter: github() }, '--force')).rejects.toThrow(
         `vx dte init: refusing to write ${WORKFLOW}: it is a symlink to ${victim}; remove the link and run again`,
       )
       expect(await readFile(victim, 'utf8').catch(() => null)).toBe(existing ? 'mine\n' : null)
@@ -454,7 +454,7 @@ it('asks for a pnpm version when package.json names none', async () => {
 it('gitlab() writes one pipeline file: the run, and a job per size only its trigger runs', async () => {
   await writeFile(path.join(root, 'bun.lock'), '')
   const adapter = gitlab({ tags: { 'linux.mac': ['saas-macos-medium-m1'] } })
-  expect(init({ workers: sizes, adapter })).rejects.toThrow('gitlab() needs dte({ relay })')
+  await expect(init({ workers: sizes, adapter })).rejects.toThrow('gitlab() needs dte({ relay })')
   expect(await init({ relay: 'https://relay.example.com', workers: sizes, adapter })).toBe(0)
   const ci = await readFile(path.join(root, '.gitlab-ci.yml'), 'utf8')
   expect(ci).toContain('  id_tokens: { VX_DTE_TOKEN: { aud: https://relay.example.com } }\n')
@@ -469,7 +469,7 @@ it('gitlab() writes one pipeline file: the run, and a job per size only its trig
   )
   expect(ci).toContain(`      - VX_DTE_SLOT: ['1', '2', '3', '4', '5', '6', '7', '8']\n`)
   // A matrix needs its length.
-  expect(
+  await expect(
     init(
       {
         relay: 'https://r',
@@ -518,7 +518,7 @@ it('gitlab() jobs add git to an image that lacks it, as oven/bun does', async ()
     })
   ).files['.gitlab-ci.yml']!
   // By digest: a tag is its publisher's to move (oven/bun's moved on 2026-10-22).
-  expect(ci).toMatch(/\n {2}image: oven\/bun:1\.4\.5@sha256:[0-9a-f]{64}\n/)
+  expect(ci).toMatch(/\n {2}image: oven\/bun:1\.5\.0@sha256:[0-9a-f]{64}\n/)
   const git =
     '    - command -v git || (apt-get update -qq && apt-get install -qq -y --no-install-recommends git)\n'
   expect(ci).toContain(`  before_script:\n${git}    - bun install --frozen-lockfile\n`)
@@ -576,7 +576,7 @@ it("gitlab()'s ALLOW names the origin's GitLab, a self-managed one too", async (
 it('an adapter that starts workers here writes nothing; no lockfile is refused', async () => {
   expect(await init({ workers: sizes, adapter: local() })).toBe(0)
   expect(printed.join('')).toContain('no CI files to write')
-  expect(init({ workers: sizes, adapter: github() })).rejects.toThrow('no lockfile')
+  await expect(init({ workers: sizes, adapter: github() })).rejects.toThrow('no lockfile')
 })
 
 it('vx dte init runs from the CLI', async () => {

@@ -149,14 +149,14 @@ if (bin !== undefined) {
       `${base}: ${name}-${key} is not installed, the package with ${base}'s binary for this platform.\n` +
         `  Install again without --omit=optional. If that does not bring it, the lockfile\n` +
         `  was written on another platform and lost it: remove node_modules and the\n` +
-        `  lockfile, then install. Or install Bun (>=1.4.5) to run ${base} from source.\n`,
+        `  lockfile, then install. Or install Bun (>=1.5.0) to run ${base} from source.\n`,
     )
     process.exit(1)
   }
   process.stderr.write(
     `${base}: no prebuilt binary for ${key}${noGlibc ? ' without glibc (musl)' : ''}.\n` +
       `  Supported platforms: ${supported}.\n` +
-      `  Install Bun (>=1.4.5) to run ${base} from source.\n`,
+      `  Install Bun (>=1.5.0) to run ${base} from source.\n`,
   )
   process.exit(1)
 }

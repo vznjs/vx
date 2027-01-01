@@ -5,7 +5,7 @@
 
 import { createConnection } from 'node:net'
 import { observePath } from './seccomp-helper.js'
-import type { LogRecord } from './mac-log.js'
+import { refuseOnce, type LogRecord } from './mac-log.js'
 import type { SrtModule } from './session.js'
 import { sandboxHost } from '@vzn/vx'
 import type { SandboxViolation } from '@vzn/vx'
@@ -346,10 +346,7 @@ async function oneFence(): Promise<void> {
       return 0
     }
     collecting.set(key, list)
-    const profile = `(version 1)(allow default)(deny file-read-data (literal "/private/etc/hosts") (with message "CMD64_${key}_END_${session}"))`
-    Bun.spawn(['/usr/bin/sandbox-exec', '-p', profile, '/bin/cat', '/etc/hosts'], {
-      stdio: ['ignore', 'ignore', 'ignore'],
-    })
+    refuseOnce(key, session!)
   })
   collecting.delete(key)
 }

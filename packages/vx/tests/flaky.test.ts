@@ -197,7 +197,7 @@ describe('a task with no cache block', () => {
 // ran on other bytes, says nothing of it: a machine with a tool missing put
 // each task on the flaky list, and later gave its real failures a retry.
 describe('a failure that is not the task of its key', () => {
-  const forced = async (root: string): Promise<{ code: number; text: string }> =>
+  const forced = async (root: string): Promise<{ code: number | null; text: string }> =>
     vx(root, ['run', 'check', '--all', '--force'])
   const flaky = async (root: string): Promise<string[]> =>
     (

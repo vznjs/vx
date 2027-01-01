@@ -867,36 +867,54 @@ async function migrate(dirs: readonly string[], args: InitArgs): Promise<number>
   ].filter((f): f is string => typeof f === 'string')
   const root = dirs.find(adoptsFrom)
   if (root !== undefined) refusePlugAndPlay(root)
+  // An exact version: a runner may answer `@latest` from its cache.
+  const latest =
+    VERSION === '0.0.0' ? 'latest' : initVersion(await targetVersion(undefined, 'vx init'))
+  // Before the install: with nothing to run it, init changes nothing.
+  const command = migrateCommand(dirs, flags, latest)
   // vx-migrate installs the project's own vx.
   if (!args.dry) {
     const { noGlobal } = await install(null, false, [], true)
     if (noGlobal !== undefined) ui.say('warn', `vx init: ${noGlobal}; the project's own runs`)
   }
-  // An exact version: `bun x` may answer `@latest` from its cache.
-  const latest =
-    VERSION === '0.0.0' ? 'latest' : initVersion(await targetVersion(undefined, 'vx init'))
-  return Bun.spawn(migrateCommand(dirs, flags, latest), {
-    stdio: ['inherit', 'inherit', 'inherit'],
-    // A compiled vx is a Bun runtime only when told so.
-    env: isCompiledBinary() ? { ...process.env, BUN_BE_BUN: '1' } : process.env,
-  }).exited
+  return Bun.spawn(command, { stdio: ['inherit', 'inherit', 'inherit'] }).exited
 }
+
+/** The runners that start a package from the registry, asked in this order: a machine with Node has npx. */
+const RUNNERS = [
+  // --force: a repo whose `devEngines.packageManager` is pnpm or yarn refused npx (EBADDEVENGINES).
+  ['npx', '--yes', '--force', '--loglevel=error'],
+  // Bun's own install output ("Slow filesystem detected…") reads as a stranger speaking.
+  ['bun', 'x', '--silent'],
+  ['pnpm', '--silent', 'dlx'],
+] as const
 
 export function migrateCommand(
   dirs: readonly string[],
   flags: readonly string[],
   latest: string,
   running = VERSION,
+  which = (bin: string): string | null => Bun.which(bin, { PATH: process.env['PATH'] ?? '' }),
 ): string[] {
   // A source checkout (0.0.0, which npm never had) runs the vx-migrate
   // beside it; a release never runs an installed one.
   if (running === '0.0.0') {
     for (const d of dirs) {
       const installed = path.join(d, 'node_modules', '@vzn', 'vx-migrate', 'src', 'bin.ts')
-      if (existsSync(installed)) return [process.execPath, '--no-install', installed, ...flags]
+      if (existsSync(installed)) {
+        // A compiled vx runs the script itself, and takes no Bun flag before it.
+        const bunFlags = Bun.isStandaloneExecutable ? [] : ['--no-install']
+        return [process.execPath, ...bunFlags, installed, ...flags]
+      }
     }
   }
-  // Bun's own install output ("Slow filesystem detected…") in a pnpm or npm
-  // repo reads as a stranger speaking (Growth's first-run funnel F2).
-  return [process.execPath, 'x', '--silent', `@vzn/vx-migrate@${latest}`, ...flags]
+  // The machine's own: a compiled vx carries Bun's runtime, not its command line.
+  const pkg = `@vzn/vx-migrate@${latest}`
+  for (const [name, ...args] of RUNNERS) {
+    const bin = which(name)
+    if (bin !== null) return [bin, ...args, pkg, ...flags]
+  }
+  throw new UserError(
+    `vx init: none of ${RUNNERS.map(([name]) => name).join(', ')} is on PATH to run ${pkg}; install one of them, then run vx init again`,
+  )
 }

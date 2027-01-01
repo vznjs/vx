@@ -40,12 +40,12 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
-function vx(...args: string[]): number {
+function vx(...args: string[]): number | null {
   return vxWith(BIN, args)
 }
 
 /** The CLI itself, with no `vx lock` first. */
-function vxWith(bin: string, args: string[]): number {
+function vxWith(bin: string, args: string[]): number | null {
   return Bun.spawnSync({
     cmd: [process.execPath, bin, ...args],
     cwd: root,
@@ -81,7 +81,7 @@ async function interrupted(signal: NodeJS.Signals, n: number): Promise<number> {
 }
 
 it('each stateful and signalled outcome exits as tests/contract/exit-codes-states.json records', async () => {
-  const live: Record<string, number> = {}
+  const live: Record<string, number | null> = {}
   live['why: no recorded run: vx why build'] = vx('why', 'build')
   live['last: no recorded run: vx last'] = vx('last')
   live['lock --check: no lock: vx lock --check'] = vx('lock', '--check')

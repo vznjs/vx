@@ -24,7 +24,7 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
-const vx = (...args: string[]): { code: number; out: string } => {
+const vx = (...args: string[]): { code: number | null; out: string } => {
   const p = Bun.spawnSync({
     cmd: [process.execPath, BIN, ...args],
     cwd: root,

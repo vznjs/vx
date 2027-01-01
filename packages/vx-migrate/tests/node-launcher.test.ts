@@ -46,7 +46,7 @@ describe.skipIf(NODE === null)('the vx-migrate bin under Node', () => {
     })
     return [p.exitCode, p.stdout.toString(), p.stderr.toString()]
   }
-  const args = `--no-env-file --no-install --config=/dev/null ${src}/bin.ts --dry a b\n`
+  const args = `${src}/bin.ts --dry a b\n`
 
   it('names what is missing with no released vx and no bun', () => {
     const [code, , err] = run('/nonexistent')
@@ -57,16 +57,19 @@ describe.skipIf(NODE === null)('the vx-migrate bin under Node', () => {
   })
 
   it('runs bin.ts with the bun on PATH', () => {
-    exe(path.join(root, 'tools', 'bun'), 'bun [$BUN_BE_BUN] $*')
-    expect(run(path.join(root, 'tools')).slice(0, 2)).toEqual([3, `bun [] ${args}`])
+    exe(path.join(root, 'tools', 'bun'), 'bun $*')
+    expect(run(path.join(root, 'tools')).slice(0, 2)).toEqual([
+      3,
+      `bun --no-env-file --no-install --config=/dev/null ${args}`,
+    ])
   })
 
-  it.skipIf(!glibc)('prefers the released vx beside it, told to be Bun', () => {
-    mkdirSync(path.join(nm, '@vzn', 'vx'))
-    exe(
-      path.join(nm, '@vzn', `vx-${process.platform}-${process.arch}`, 'vx'),
-      'vx [$BUN_BE_BUN] $*',
-    )
-    expect(run(path.join(root, 'tools')).slice(0, 2)).toEqual([3, `vx [1] ${args}`])
-  })
+  it.skipIf(!glibc)(
+    'prefers the released vx beside it, given the script alone: it has no Bun flags',
+    () => {
+      mkdirSync(path.join(nm, '@vzn', 'vx'))
+      exe(path.join(nm, '@vzn', `vx-${process.platform}-${process.arch}`, 'vx'), 'vx $*')
+      expect(run(path.join(root, 'tools')).slice(0, 2)).toEqual([3, `vx ${args}`])
+    },
+  )
 })

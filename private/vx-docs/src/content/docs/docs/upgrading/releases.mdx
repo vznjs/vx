@@ -18,6 +18,10 @@ Pick the vx you run, from `vx --version`. The list keeps only the releases after
 
 <Deeper level="details" title="In the next release">
 
+### Compile vx ahead of time with Bun 1.5
+
+`VX_JIT_TIERED` → removed, as vx does not restart itself with a JIT option. Running vx or a plugin from source needs Bun 1.5.0.
+
 ### Run each task one way, on real paths and keyed generators
 
 vx does not clean, save or restore outputs through a link. `vx lock` names the folder to declare, such as `real-dist/**` for `dist/**` over `dist -> real-dist`.

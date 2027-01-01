@@ -150,10 +150,12 @@ it('a task whose dependency’s outcome never came is not run', async () => {
     gen: task('mkdir -p dist', "outputs: { files: ['dist/**'] }"),
     use: task('touch ran', "dependsOn: ['gen']"),
   })
-  expect(host(['use'], (r) => r.run('p#use'))).rejects.toThrow(
+  await expect(host(['use'], (r) => r.run('p#use'))).rejects.toThrow(
     'p#use was sent without the outcome of p#gen',
   )
-  expect(host(['use'], (r) => r.run('p#no'))).rejects.toThrow('p#no is no task of this checkout')
+  await expect(host(['use'], (r) => r.run('p#no'))).rejects.toThrow(
+    'p#no is no task of this checkout',
+  )
 })
 
 it('a dependency built elsewhere lies there as a hit, and one no cache holds is said', async () => {

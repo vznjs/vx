@@ -1,7 +1,7 @@
 #!/usr/bin/env -S bun --no-env-file --no-install --config=/dev/null
 // Wrapped in an explicit async main so `bun build --compile` accepts
 // the file. The compile target doesn't allow top-level await.
-import { handOff, localVx, retierJit, upgradesOnlyItself, vxPath } from './handoff.js'
+import { handOff, localVx, upgradesOnlyItself, vxPath } from './handoff.js'
 import { takeSignalRelay } from './util/signal-relay.js'
 
 const ISSUES_URL = 'https://github.com/vznjs/vx/issues'
@@ -27,8 +27,8 @@ async function actAsBun(argv: readonly string[]): Promise<boolean> {
   if (script === undefined || !/\.[cm]?[jt]sx?$/.test(script)) return false
   if (at > 0 && process.send === undefined) return false
   if (!(await Bun.file(script).exists())) return false
-  // In this process: a restart under BUN_BE_BUN would lose a fork's channel, and
-  // the variable would turn a vx the script starts into Bun too.
+  // In this process: an ahead-of-time binary carries no Bun command line to
+  // restart as, and a restart would lose a fork's channel.
   const { resolve } = require('node:path') as typeof import('node:path')
   const file = resolve(script)
   process.argv = [process.execPath, file, ...argv.slice(at + 1)]
@@ -55,8 +55,6 @@ async function main(): Promise<void> {
   const argv = process.argv.slice(2)
   const compiled = Bun.main.startsWith('/$bunfs') || (process.argv[1] ?? '').startsWith('/$bunfs')
   if (compiled && (await actAsBun(argv))) return
-  // First: the restart takes the environment as the launcher gave it.
-  await retierJit(argv, compiled)
   // Out of the env before anything spawns: no task, and no vx this one hands off to, inherits it.
   takeSignalRelay()
   // pid 1 (a container's command) gets no default signal action.

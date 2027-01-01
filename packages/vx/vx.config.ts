@@ -1,4 +1,5 @@
 import { defineProject } from '@vzn/vx'
+import { compileFlags } from './scripts/compile-flags.ts'
 
 // Some GitHub machines map api.github.com to a relay at 127.0.0.2:443, an
 // address of the machine itself, which the sandbox refuses unless it is named.
@@ -121,7 +122,9 @@ const shardTask = (i: number, n = SHARD_COUNT, flags = '') => ({
     // per task and removes it): the suite spawns vx hundreds of times, and
     // each spawn compiled all of src again. One shard took 47 s of CPU
     // without the cache and 34 s with it, cold (2026-11-10).
-    command: `BUN_RUNTIME_TRANSPILER_CACHE_PATH="\${TMPDIR:-/tmp}/bun-transpiler" bun test --only-failures ${TEST_TIMEOUT} $(bun scripts/test-shard.ts ${i} ${n}${flags})`,
+    // --isolate=modules: a built-in one file mocks (`mock.module('node:fs')`)
+    // stayed mocked in the files after it (Bun 1.5); it costs no time.
+    command: `BUN_RUNTIME_TRANSPILER_CACHE_PATH="\${TMPDIR:-/tmp}/bun-transpiler" bun test --only-failures --isolate=modules ${TEST_TIMEOUT} $(bun scripts/test-shard.ts ${i} ${n}${flags})`,
     // A big shard is one 30 to 40 s file and its filler: about 90 s on a CI
     // worker beside two others, and 120 s there about every second run
     // (shard 4 and shard 6, 2026-12-14). The run's 2 minutes is a hang guard
@@ -162,8 +165,8 @@ const shardTask = (i: number, n = SHARD_COUNT, flags = '') => ({
   cache: true,
 })
 // The release binary of each platform CI has a worker of must launch there:
-// linux-arm64 is cross-compiled and runs nowhere else (the arm worker),
-// darwin-arm64 on a Mac worker; plain check.bun.binary on the run's own Linux.
+// linux-arm64 on the arm worker, darwin-arm64 on a Mac worker; plain
+// check.bun.binary on the run's own Linux.
 const checkBinary = (platforms?: readonly ('linux-arm64' | 'darwin-arm64')[]) => ({
   description:
     'compile the host binary the way npm.yml does; it must launch and report the manifest version',
@@ -185,7 +188,13 @@ const checkBinary = (platforms?: readonly ('linux-arm64' | 'darwin-arm64')[]) =>
     },
   },
   inputs: {
-    files: ['src/**', 'package.json', 'scripts/check-binary.ts', 'scripts/binary-launch.ts'],
+    files: [
+      'src/**',
+      'package.json',
+      'scripts/check-binary.ts',
+      'scripts/binary-launch.ts',
+      'scripts/compile-flags.ts',
+    ],
     runtime: BUN_VERSION,
   },
   outputs: { files: [] },
@@ -208,7 +217,7 @@ const unsafeShardTask = (i: number, n: number, flags = '') => ({
   description: `bun test${flags} — the files a sandbox cannot host, shard ${i} of ${n}`,
   dependsOn: ['install'],
   exec: {
-    command: `bun test --only-failures ${TEST_TIMEOUT} $(bun scripts/test-shard.ts ${i} ${n} --unsafe${flags})`,
+    command: `bun test --only-failures --isolate=modules ${TEST_TIMEOUT} $(bun scripts/test-shard.ts ${i} ${n} --unsafe${flags})`,
     // As the safe shards': the run's 2 minutes is a hang guard, and a big one
     // took 104 to 122 s on a CI worker (main, 2026-12-23).
     timeout: '3m',
@@ -301,13 +310,17 @@ const compileTasks = Object.fromEntries(
       dependsOn: ['install'],
       exec: {
         // A release's version, defined into src/version.ts; empty off a release.
-        command: `bun build --compile --no-compile-autoload-dotenv --compile-exec-argv=--define=process.env.NODE_ENV:process.env.NODE_ENV --no-compile-autoload-bunfig --compile-autoload-package-json --compile-autoload-tsconfig --minify --bytecode --compile-jit-policy=16 --format=esm --splitting --target=bun-${target} --define "VX_RELEASE=\\"\${VX_RELEASE_VERSION#v}\\"" src/bin.ts --outfile dist/vx-${target}`,
+        command: `bun build --compile ${compileFlags(target).join(' ')} --target=bun-${target} --define "VX_RELEASE=\\"\${VX_RELEASE_VERSION#v}\\"" src/bin.ts --outfile dist/vx-${target}`,
+        // Ahead-of-time code is compiled on its own platform; the Intel Mac's
+        // binary is cross-compiled wherever this runs (scripts/compile-flags.ts).
+        ...(target === 'darwin-x64' ? {} : { platforms: [target] }),
         env: { passThrough: ['VX_RELEASE_VERSION'] },
         sandbox: {
           allow: {
             systemInfo: ['vfs.disk-space'],
             read: ['.'],
-            write: [`dist/vx-${target}`, ...BUN_RUNTIME_WRITES],
+            // On macOS an ahead-of-time compile writes its intermediate beside the outfile.
+            write: [`dist/vx-${target}`, 'dist/.*.bun-build', ...BUN_RUNTIME_WRITES],
             network: BUN_RUNTIME_NETWORK,
           },
           ignore: { write: ['*.bun-build'] },

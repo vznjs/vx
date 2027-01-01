@@ -3,24 +3,18 @@
 // source (`bun src/bin.ts`, the npm launcher's fallback) and refused from the
 // release binary with `cannot find '@tools/shared'`. vx follows such an alias
 // as a config import (D-26, D-27), so the binary must load it. Built with the
-// release's own flags (`compile.bun.*` in vx.config.ts).
+// release's own flags (scripts/compile-flags.ts).
 import { cp, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, expect, it } from 'bun:test'
+import { compileFlags } from '../scripts/compile-flags.js'
 
 const root = path.resolve(import.meta.dir, '..')
 const dirs: string[] = []
 afterAll(async () => {
   for (const d of dirs) await rm(d, { recursive: true, force: true })
 })
-
-async function releaseFlags(): Promise<string[]> {
-  const config = await Bun.file(path.join(root, 'vx.config.ts')).text()
-  const flags = /`bun build --compile ([^`]*?) --target=/.exec(config)?.[1]
-  expect(flags).toBeDefined()
-  return flags!.split(/\s+/)
-}
 
 it('a binary built with the release flags loads a config through a tsconfig paths alias', async () => {
   const out = await mkdtemp(path.join(os.tmpdir(), 'vx-tsconfig-bin-'))
@@ -38,7 +32,7 @@ it('a binary built with the release flags loads a config through a tsconfig path
       process.execPath,
       'build',
       '--compile',
-      ...(await releaseFlags()),
+      ...compileFlags(),
       'src/bin.ts',
       '--outfile',
       bin,

@@ -313,10 +313,10 @@ describe('VxCacheLayer', () => {
       )
     const fake = (where: keyof typeof pulled, status?: number): typeof fetch =>
       Object.assign(async () => endless(where, status), { preconnect: fetch.preconnect })
-    expect(layer(srv.url, write, [MAIN], fake('check')).hasMany(['e1'])).rejects.toThrow(
+    await expect(layer(srv.url, write, [MAIN], fake('check')).hasMany(['e1'])).rejects.toThrow(
       '/v1/artifacts answered over',
     )
-    expect(layer(srv.url, write, [MAIN], fake('refusal', 400)).get('e1')).rejects.toThrow(
+    await expect(layer(srv.url, write, [MAIN], fake('refusal', 400)).get('e1')).rejects.toThrow(
       'HTTP 400',
     )
     await Bun.sleep(50)
@@ -349,7 +349,7 @@ describe('VxCacheLayer', () => {
 
   it('says a job that reads only was refused a write once, and reads on', async () => {
     const c = layer(srv.url, read)
-    expect(c.put('cc33', new Blob(['x']), { durationMs: 1 })).rejects.toThrow(
+    await expect(c.put('cc33', new Blob(['x']), { durationMs: 1 })).rejects.toThrow(
       'HTTP 403: this request reads only: the write was refused (this job reads only); writes off for this run, reads go on',
     )
     // Not sent, so core counts no upload.
@@ -732,7 +732,7 @@ describe('download deadline', () => {
     const s = slow(8, 20, 2, 128 * 1024)
     try {
       const got = await slowLayer(s.url.href.replace(/\/$/, '')).get('aa')
-      expect(got!.body.text()).rejects.toThrow('no bytes in 200 ms')
+      await expect(got!.body.text()).rejects.toThrow('no bytes in 200 ms')
     } finally {
       await s.stop(true)
     }
@@ -744,7 +744,7 @@ describe('download deadline', () => {
     const s = slow(1000, 20)
     try {
       const got = await slowLayer(s.url.href.replace(/\/$/, '')).get('aa')
-      expect(got!.body.text()).rejects.toThrow(/^\d+ bytes in 200 ms, under 1 MiB a second$/)
+      await expect(got!.body.text()).rejects.toThrow(/^\d+ bytes in 200 ms, under 1 MiB a second$/)
     } finally {
       await s.stop(true)
     }

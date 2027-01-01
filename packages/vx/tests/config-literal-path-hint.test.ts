@@ -1,4 +1,4 @@
-// A config under a path holding `?` or `\` that imports `../x.ts` failed with
+// A config under a path holding `?` that imports `../x.ts` failed with
 // "ENOENT reading" the path cut at the `?`, or "cannot find '../x.ts'" for a
 // file that is there: Bun resolves imports from such a directory wrongly.
 // The refusal names the path as the cause.
@@ -37,8 +37,9 @@ it('a config under a path with a question mark names it on a failed import', asy
   )
 })
 
-it('a config under a path with a backslash names it on a failed import', async () => {
-  expect(await refusal('w\\x')).toContain('its path holds a backslash')
+// Bun 1.4 read `w/x` for it.
+it('a config under a path with a backslash loads', async () => {
+  expect(await refusal('w\\x')).toBe('loaded tsc')
 })
 
 it('CONTROL: the same config under a plain path loads', async () => {

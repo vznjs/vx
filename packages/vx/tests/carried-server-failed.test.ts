@@ -14,7 +14,7 @@ async function runOver(
   dead: string,
   runs = 1,
   then?: string[],
-): Promise<{ code: number; out: string; after?: string }[]> {
+): Promise<{ code: number | null; out: string; after?: string }[]> {
   const root = await makeWorkspace({ prefix: 'vx-carried-srv-' })
   try {
     const far = `{ executor() { return {
@@ -46,7 +46,7 @@ async function runOver(
         stderr: 'pipe',
         env: { ...process.env, NO_COLOR: '1', CI: '' },
       })
-    const out: { code: number; out: string; after?: string }[] = []
+    const out: { code: number | null; out: string; after?: string }[] = []
     for (let i = 0; i < runs; i++) {
       const p = vx(['run', 'app#after'])
       out.push({ code: p.exitCode, out: p.stdout.toString() + p.stderr.toString() })
@@ -135,7 +135,10 @@ it("a carried server's readiness is bounded by the run's timeout", async () => {
 }, 60_000)
 
 /** One run of `app#use` over a `servers` executor whose `execute` is `answer`. */
-async function runUse(answer: string, tasks: string): Promise<{ code: number; out: string }> {
+async function runUse(
+  answer: string,
+  tasks: string,
+): Promise<{ code: number | null; out: string }> {
   const root = await makeWorkspace({ prefix: 'vx-carried-srv-u-' })
   try {
     const far = `{ executor() { return {

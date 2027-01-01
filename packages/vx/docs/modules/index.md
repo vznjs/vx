@@ -125,24 +125,21 @@ compiled binary no second copy of core transpiled from `node_modules`
 1. **As a Bun-runnable script** — `bin: "src/bin.ts"` in `package.json`,
    shebang `#!/usr/bin/env -S bun --no-env-file --no-install --config=/dev/null`. Bun runs the
    TypeScript directly.
-2. **As a standalone binary** — `bun build --compile
---no-compile-autoload-dotenv
---compile-exec-argv=--define=process.env.NODE_ENV:process.env.NODE_ENV
---no-compile-autoload-bunfig
---compile-autoload-package-json --compile-autoload-tsconfig --minify --bytecode
---compile-jit-policy=16 --format=esm --splitting --target=bun-<target> src/bin.ts
---outfile dist/vx-<target>`. The cross-target binaries are published on
+2. **As a standalone binary** — `bun build --compile <flags>
+--target=bun-<target> src/bin.ts --outfile dist/vx-<target>`, the flags
+   from `scripts/compile-flags.ts`. Every binary but the Intel Mac's is
+   compiled to machine code ahead of time (`--aot`), on its own platform.
+   The Intel Mac's is cross-compiled and runs through the JIT
+   (`--bytecode`). The binaries are published on
    each GitHub release. Split into ES chunks, the binary loads only the
    code a verb imports: one bundle loaded all of it first, ~4 ms of every
    run before `main` (2026-11-18).
-   `--compile-jit-policy=16` keeps run-once startup code in JSC's
-   interpreter; the local executor's first spawn restores the normal
-   policy (`local-executor.ts`), and a run in a workspace whose
-   `.vx/projects.lock` is 128 KiB or more restores it at start
-   (`handoff.ts`). A nothing-changed run of 200 projects spent 38 % less
-   CPU and 13 % less wall time (2026-12-02).
+   Ahead of time, a nothing-changed run on Linux took 36 to 45 % less
+   time than Bun 1.4.5's JIT, and a cold one 21 to 31 % less (2027-01-01).
+   Such a binary has no Bun command line (`BUN_BE_BUN`): vx runs a script it
+   is given itself (`src/bin.ts`).
 
-Both switches keep Bun from loading `.env`, `.env.local` and
+`--no-env-file` and `--no-compile-autoload-dotenv` keep Bun from loading `.env`, `.env.local` and
 `.env.<NODE_ENV>` from the working directory into vx's own environment,
 where every `passThrough` and essential variable and every `VX_*` switch
 is read: a task saw a value no shell had set (item 1089). Running the
