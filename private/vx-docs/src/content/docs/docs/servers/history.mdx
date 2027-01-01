@@ -234,7 +234,9 @@ One row per issuer, repository, branch and task, stored plainly. Each report upd
 
 A report that would move the row under 5%, with no new memory peak, is not written, unless the row is a day old.
 
-It also keeps a **flaky record** per repository: only the cache keys that failed, each marked flaky once it passed on a retry or a later run. A run retries a task that flaked on another machine.
+It also keeps a **flaky record** per repository: only the cache keys that failed, each marked flaky once it passed on a retry, or failed again in a run after a pass.
+
+A run retries a task that flaked on another machine.
 
 It keeps no log, no list of runs and no raw samples. A row or key not reported for `TIMING_DAYS` is deleted by the first upload of each day.
 
