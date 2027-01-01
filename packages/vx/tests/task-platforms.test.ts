@@ -332,6 +332,71 @@ describe('exec.worker', () => {
     )
   })
 
+  describe('of a server binds the task it starts beside', () => {
+    const TYPES = `[['alpine', ['${HOST}']], ['ubuntu', ['${HOST}']], ['mac', ['${OTHER}']]]`
+    /** Where `t` ran behind a server, or what the run said. */
+    const behind = async (server: string, t = ''): Promise<string> => {
+      await Bun.write(
+        path.join(root, '.vx/workspace.mjs'),
+        typed(TYPES).replace('exclusive: true', 'exclusive: true, servers: true'),
+      )
+      const dir = await addProject(
+        root,
+        'app',
+        `export default { tasks: {
+          s: { exec: { command: 'sleep 9', persistent: { readyWhen: 'UP' }, ${server} } },
+          g: { dependsOn: ['s'] },
+          t: { dependsOn: ['g'], exec: { command: 'true', ${t} } } } }`,
+      )
+      return run({ cwd: dir, tasks: ['t'], log: logger([]), handleSignals: false }).then(
+        () => Bun.file(path.join(dir, 't.txt')).text(),
+        (e: Error) => e.message,
+      )
+    }
+
+    it('to its worker type and platforms', async () => {
+      expect(await behind(`worker: 'ubuntu'`)).toBe('ubuntu -')
+      expect(await behind(`platforms: ['${OTHER}']`)).toBe(`mac ${OTHER}`)
+      expect(await behind(`platforms: ['${OTHER}']`, `platforms: ['${HOST}', '${OTHER}']`)).toBe(
+        `mac ${OTHER}`,
+      )
+    })
+
+    it('and leaves its key as on one machine', async () => {
+      const dir = await addProject(
+        root,
+        'app',
+        `export default { tasks: {
+          s: { exec: { command: 'echo UP; sleep 9', persistent: { readyWhen: 'UP' }, platforms: ['${HOST}'] }, inputs: { files: ['conf'] } },
+          t: { dependsOn: ['s'], exec: { command: 'true' }, inputs: { files: ['in'] }, outputs: { files: [] }, cache: true } } }`,
+      )
+      const hash = async (workspace: string): Promise<string | undefined> => {
+        await Bun.write(path.join(root, '.vx/workspace.mjs'), workspace)
+        const r = await run({ cwd: dir, tasks: ['t'], log: logger([]), handleSignals: false })
+        return r.outcomes.find((o) => o.node.id === 'app#t')?.hash
+      }
+      const here = await hash(localWorkspaceSource([]))
+      expect(here).toBeString()
+      expect(
+        await hash(typed(TYPES).replace('exclusive: true', 'exclusive: true, servers: true')),
+      ).toBe(here)
+    })
+
+    it('and refuses the run where no worker fits both', async () => {
+      const why = (asks: string): string =>
+        `app#t would run on this machine, and plugin 'org/typed' (executor 'typed') runs every task elsewhere: ` +
+        `a server starts on the worker of the task that needs it, and no worker fits all of them: ${asks}; ` +
+        `it has alpine (${HOST}), ubuntu (${HOST}), mac (${OTHER})`
+      expect(await behind(`worker: 'nope'`)).toBe(why(`app#s names exec.worker 'nope'`))
+      expect(await behind(`worker: 'ubuntu'`, `worker: 'alpine'`)).toBe(
+        why(`app#t names exec.worker 'alpine'; app#s names exec.worker 'ubuntu'`),
+      )
+      expect(await behind(`platforms: ['${OTHER}']`, `platforms: ['${HOST}']`)).toBe(
+        why(`app#t names exec.platforms ${HOST}; app#s names exec.platforms ${OTHER}`),
+      )
+    })
+  })
+
   it('is ignored on this machine', async () => {
     const dir = await addProject(
       root,

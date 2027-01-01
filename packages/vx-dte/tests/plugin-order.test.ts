@@ -495,6 +495,32 @@ it('refuses a plan whose task reads an uncached upstream’s files from a worker
   expect(await plans(workers, graph())).toBeUndefined()
 }, 30_000)
 
+// A server runs beside the task that needs it, so its type binds both.
+it('refuses a plan whose task reads what an uncached upstream leaves beside a server of another worker type', async () => {
+  const machines = { small: { max: 1, cpu: 1, memory: '1GB' } }
+  const graph: Parameters<typeof plans>[1] = [
+    ['g#db', [], { worker: 'beta', persistent: { readyWhen: 'UP' } }, {}],
+    ['g#gen', ['g#db'], {}, { worker: 'beta' }],
+    ['h#use', ['g#gen'], {}, { worker: 'alpha' }],
+  ]
+  const workers = { alpha: { machines }, beta: { machines } }
+  expect(await plans(workers, graph)).toMatch(
+    /h#use runs on alpha:\S+ and may read what uncached g#gen leaves/,
+  )
+  expect(await plans(workers, graph, ['g#gen'])).toBeUndefined()
+  // A server that may run beside the dependant keeps nothing off.
+  const arm = { max: 1, cpu: 1, memory: '1GB', platform: 'linux-arm64' as const }
+  const x64 = { ...arm, platform: 'linux-x64' as const }
+  const either = (...platforms: string[]): Parameters<typeof plans>[1] => [
+    ['g#db', [], { platforms, persistent: { readyWhen: 'UP' } }, {}],
+    ['g#gen', ['g#db'], {}, { platform: 'linux-x64' }],
+    ['h#use', ['g#gen', 'g#db'], { platforms: ['linux-arm64'] }, { platform: 'linux-arm64' }],
+  ]
+  const both = { hosted: { machines: { x64, arm } } }
+  expect(await plans(both, either('linux-x64', 'linux-arm64'))).toBeUndefined()
+  expect(await plans(both, either('linux-x64'))).toMatch(/h#use runs on linux-arm64 and may read/)
+}, 30_000)
+
 // With no adapter a worker joins as the first type of its platform: a task
 // naming another type waited forever for a worker none could start, unsaid.
 it('refuses a task naming a worker type no worker can join as, with no adapter', async () => {

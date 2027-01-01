@@ -56,6 +56,7 @@ import { Usage } from './usage.js'
 import {
   FEWEST_CORES,
   leaves,
+  bound,
   serversOf,
   sharesServer,
   otherCores,
@@ -295,6 +296,10 @@ const RELEND_FLOOR_MS = 30_000
 const NO_REMOTE =
   'this run has no remote cache, and workers hand files back only through one: declare a cache plugin, such as vxCache(), in .vx/workspace.ts'
 
+/** Off CI a machine reads the remote and writes none, a worker too. */
+const readsOnly = (label: string): string =>
+  `${label} may only read the remote cache, and workers hand files back through it: start each worker with CI set, or with VX_CACHE_POLICY=local:rw,remote:rw`
+
 /**
  * A batch's orders past this go in another: the relay takes a body of
  * 1 MiB at most, and sealing it grows it by a third.
@@ -426,6 +431,8 @@ export class Orchestrator extends RunReport<Worker> {
   private readonly copies = new Map<string, string>()
   /** No remote: the machines share one store, whose copy each one's save replaces, so no copy is asked by name. */
   private oneStore = false
+  /** `readsOnly` was said. */
+  private saidReadsOnly = false
   /** Keys a worker could not read, sent again over the remotes' copy: once each, whether one reached a remote. */
   private readonly resent = new Map<string, Promise<boolean>>()
   /** Tasks whose files are still coming to this machine after they ended (`trail`); settled, never rejected. */
@@ -919,6 +926,13 @@ export class Orchestrator extends RunReport<Worker> {
       },
     )
     return asked
+  }
+
+  /** Why an entry is not here, once, as the first is missed: the run found out at its end, every task run. */
+  private sayReadsOnly(head: WiredResult, label: string): void {
+    if (head.unwritten !== true || this.oneStore || this.saidReadsOnly) return
+    this.saidReadsOnly = true
+    this.warn(readsOnly(label))
   }
 
   async close(): Promise<void> {
@@ -2842,7 +2856,10 @@ export class Orchestrator extends RunReport<Worker> {
           from: endAt,
           to: performance.now(),
         })
-        if (got === null) throw new Error(`no cache this machine reads gave its entry ${key}`)
+        if (got === null) {
+          this.sayReadsOnly(head, a.label)
+          throw new Error(`no cache this machine reads gave its entry ${key}`)
+        }
       })()
       const settled: Promise<void> = landed
         .catch(() => {
@@ -2889,6 +2906,7 @@ export class Orchestrator extends RunReport<Worker> {
     })
     if (log === undefined) return
     if (log === null) {
+      this.sayReadsOnly(head, a.label)
       job.reject(
         new Error(
           `${task}: ${a.label} ran it, and no cache this machine reads gave its entry: a download failed (warned above), or the workers and this machine share no remote cache the workers write`,
@@ -3771,6 +3789,7 @@ function result(r: WiredResult, log: readonly CapturedChunk[]): ExecuteResult {
     unsent: ____,
     copy: _____,
     folders: ______,
+    unwritten: _______,
     ...rest
   } = r
   const violations = (r.violations ?? []).map((v) => ({ ...v, timestamp: new Date(v.timestamp) }))
@@ -3887,10 +3906,7 @@ export function apart(
   const runs = (n: TaskNode): boolean =>
     n.config.exec?.command !== undefined && n.config.exec.persistent === undefined
   const named = [...nodes.values()].filter(
-    (n) =>
-      runs(n) &&
-      n.config.cache !== true &&
-      (n.config.exec?.worker !== undefined || n.config.exec?.platforms !== undefined),
+    (n) => runs(n) && n.config.cache !== true && bound(nodes, n),
   )
   if (named.length === 0) return undefined
   const below = new Map<string, string[]>()

@@ -2691,7 +2691,9 @@ export function workerRuntime(opts: {
   `sandbox`, no `exec.remote: false`, not requested): then
   `Placements.servers` names the servers each such task starts where it
   runs, and `Placements.carried` the ones no task placed here needs, which
-  are never spawned here; a
+  are never spawned here. Those servers' `exec.platforms` and `exec.worker`
+  bind the task with its own, and an `exclusive` executor with no worker for
+  all of them refuses the run; a
   sandboxed task and its dependants (the sandbox is this machine's
   machinery; a boundary "verified" where it is not enforced passes
   vacuously; an executor that declares `sandbox` enforces it where it

@@ -315,10 +315,18 @@ export function dte(options: DteOptions = {}) {
       : `${worker}:${platform ?? homeOfType(worker)}`
   const where = (n: TaskNode): string => placeOf(n.worker, n.platform) ?? ''
   const platformOf = (n: TaskNode): string => where(n).slice(where(n).indexOf(':') + 1)
-  /** Whether `up` can't run where `d` does, by the type or platform it names. */
+  /** Whether `up` can't run where `d` does, by the type or platform it, or a server beside it, names. */
   const keptOff = (up: TaskNode, d: TaskNode): boolean =>
     (multi && up.config.exec?.worker !== undefined && up.worker !== d.worker) ||
-    (up.config.exec?.platforms !== undefined && platformOf(up) !== platformOf(d))
+    (up.config.exec?.platforms !== undefined && platformOf(up) !== platformOf(d)) ||
+    serversOf(nodes, up.id).some((sv) => {
+      const exec = nodes!.get(sv)!.config.exec
+      const platforms: readonly string[] | undefined = exec?.platforms
+      return (
+        (multi && exec?.worker !== undefined && exec.worker !== d.worker) ||
+        platforms?.includes(platformOf(d)) === false
+      )
+    })
   /** A worker's place: its size's type, else (one that joined on its own) the first type of its platform. */
   const joinedPlace = (
     size: string | undefined,

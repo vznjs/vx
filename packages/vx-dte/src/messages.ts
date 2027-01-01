@@ -331,6 +331,8 @@ export type WiredResult = Omit<
   violations?: (Omit<ExecuteResult['violations'][number], 'timestamp'> & { timestamp: string })[]
   /** The copy of its entry it saved (`DepOrder.copy`). */
   copy?: string
+  /** Its worker writes no remote: only a machine sharing its local cache reads the entry. */
+  unwritten?: true
   /** Why its files reached no other machine, of a `spare` order: the result stands. */
   unsent?: string
   /** The share of a core each runnable thread got on the worker while it ran (`ExecuteResult.machine.cpuShare`). */

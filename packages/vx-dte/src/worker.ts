@@ -532,6 +532,7 @@ async function serve(
         ...result,
         ...(copy === undefined ? {} : { copy }),
         ...(took === true ? { sent: true as const } : {}),
+        ...(took === undefined ? { unwritten: true as const } : {}),
         ...(spoiled.length === 0 ? {} : { spoiled }),
       },
       startedAt: t?.startedAt ?? endedAt,

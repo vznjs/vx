@@ -201,6 +201,8 @@ vx run build --all   # on the machine that starts the run
 vx dte worker        # on each worker, with the same two variables
 ```
 
+Workers hand files back through the remote cache. Off CI a machine only reads it, so set `VX_CACHE_POLICY=local:rw,remote:rw` on each worker that runs without `CI`.
+
 `VX_DTE_RUN` must be a random UUID, so no one can guess the run. Set but empty, the run is refused.
 
 A worker started before its run says the relay has no live run. A run with no worker yet says it is waiting for one to join, and shows no time left until one does.
@@ -286,7 +288,7 @@ If some jobs should not distribute, such as a release, leave `relay` out and set
 - A publish or deploy that other tasks wait for declares `outputs: { files: [] }`, so it runs once. One that leaves it out may run on several workers: vx can't know that it wrote nothing.
 - A task that leaves something else on its machine for a later one, such as a container image, leaves `outputs` out.
 - An uncached task that uses a server, such as a database migration, runs on each worker that takes a task after it with that server: each worker starts its own.
-- A server a task depends on (a persistent task) starts on that task's worker, and stops when no task there needs it.
+- A server a task depends on (a persistent task) starts on that task's worker, and stops when no task there needs it. Its `exec.platforms` and `exec.worker` bind that task too: where no worker fits both, the run stops before any task starts.
 - A worker that is idle, and that the rest of the run cannot keep busy, leaves.
 - A worker stopped with Ctrl-C leaves the run; its tasks run again on another worker.
 - A task that reads a file git does not track fails, naming the file: no worker has it.

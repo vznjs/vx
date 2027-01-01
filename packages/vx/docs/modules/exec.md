@@ -645,9 +645,9 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   from as edited here: such an executor sends them), `onKeptEdit?` (it left an
   output someone wrote here meanwhile as it is; core then saves nothing from
   this disk), `describeInputs?` (an uncached task's inputs, described when
-  asked), `attempts?` (how many tries the task has), `platform?` (one of the task's
-  `exec.platforms` the executor's `platforms` lists: run it there; its key
-  folds it), `worker?` (the type of the executor's `workers` to run it
+  asked), `attempts?` (how many tries the task has), `platform?` (one of the
+  `exec.platforms` of the task, or of a server started beside it, that the
+  executor's `platforms` lists: run it there; its key folds the task's own), `worker?` (the type of the executor's `workers` to run it
   on: `exec.worker`, else the first with one of its platforms; unkeyed),
   `download?: 'eager' | 'deferred' | 'trailing'` (`trailing`: the task is
   done once it ran, and its files come to this machine meanwhile; asked

@@ -73,8 +73,8 @@ export interface TaskNode {
    */
   keyParts?: ReadonlyArray<readonly [name: string, value: string]>
   /**
-   * The platform this run runs it on, when it declares `exec.platforms`:
-   * set by placement, folded into its key.
+   * The platform this run runs it on, when it or a server started beside it
+   * declares `exec.platforms`: set by placement, folded into its key when its own.
    */
   platform?: string
   /**

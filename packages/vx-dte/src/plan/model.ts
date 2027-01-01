@@ -71,6 +71,12 @@ export function serversOf(
   return out
 }
 
+/** Whether `n`, or a server started beside it, says where it may run. */
+export const bound = (nodes: ReadonlyMap<string, TaskNode>, n: TaskNode): boolean =>
+  [n, ...serversOf(nodes, n.id).map((sv) => nodes.get(sv)!)].some(
+    ({ config: { exec } }) => exec?.worker !== undefined || exec?.platforms !== undefined,
+  )
+
 /**
  * Whether `reader` needs uncached `up`, upstream of it, to have run on its
  * own worker: for the files it leaves there, or for what it did to a server
