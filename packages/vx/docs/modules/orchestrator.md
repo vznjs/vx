@@ -827,33 +827,18 @@ Moved out on 2026-09-10 as pure code motion; re-exported from here.
 
 ### The save
 
-An ADDITIVE task (`node.addsToOutputsOf`, item 588; only with
-`run.rules.exclusiveOutputs: false`, X-53) is not cleaned by
-glob before an attempt: its outputs are stamped once before the first
-attempt (`stampOutputs`) and, after a 0 exit, its own set is what the
-run added or changed against that stamp (`ownOutputsSince`), plus what
-it found and left exactly as a save or restore of its own left it: a
-row of any of the task's entries (`taskEntryHashes`) that
-`isOutputsCurrent` holds current. An incremental emitter rewrites only
-what changed, and without those its entry restored a tree a forced run
-never leaves. The set is handed to
-`saveMiss` as `ownOutputFiles` in place of the glob walk. Its
-`workspaceFiles` get the same treatment (`stampWorkspaceOutputs`,
-`ownWorkspaceOutputsSince`, `ownWsOutputFiles`; A-43). A run that removed a file
-it found (a bundler deleting its upstream's intermediate) saves nothing:
-an artifact holds what a run wrote, never what it took away, and the
-upstream's restore puts the file back (X-32). Not a file another of its
-entries left as it lay before the run (`leftByOwnEntries`' `wasLeft`, by
-the stamp): a hit takes that away too (`ownLeftovers`), so the run is
-saved. Any task's run that removed
-a committed file its clean left (`cleanOutputs`'s `kept`) saves nothing
-for the same reason: no restore deletes a committed file, so no hit
-replays the removal (2026-11-11). Before a retry, what the
-failed attempt added against the stamp is removed by path
-(`dropFailedAdditions`, `cleanOutputPaths`), and a found or committed file
-it changed or removed is put back from the copy `found-outputs.ts` took
-when a retry can follow (`stampCommitted` stamps the committed ones), so
-each attempt starts from the same files and its pass is saved.
+A task that shares an output with another (`node.sharesOutputs`, only with
+`run.rules.exclusiveOutputs: false`, an unsupported hatch) runs every time and
+is never saved: the graph turned its `cache` off. The `after` one is not
+cleaned before an attempt, as it adds to what the first made. Nothing notes
+which file is whose.
+
+A run that removed a committed file its clean left (`cleanOutputs`'s `kept`)
+saves nothing: no restore deletes a committed file, so no hit replays the
+removal (2026-11-11). Before a retry, a found or committed file the failed
+attempt changed or removed is put back from the copy `found-outputs.ts` took
+when a retry can follow (`stampCommitted` stamps the committed ones), so each
+attempt starts from the same files and its pass is saved.
 
 A process any attempt's shell left running (`ExecuteResult.leftRunning`)
 withholds the save, a failed attempt's too: it may write into the
@@ -1230,7 +1215,6 @@ export interface OutputDirSnapshot {
   prefixes: readonly string[] // the whole-subtree output prefixes, a root output's under `workspace-outputs/`
   workspaceRoot: string
   holds: (files: readonly string[], rows: ReadonlyArray<{ path: string }>) => boolean // the walk's files are the entry's rows (item 1087)
-  atEnd?: boolean // a dependant's glob adds to this tree: walked at run end only
 }
 export function entryHolds(
   node: TaskNode,
@@ -1259,10 +1243,6 @@ export interface SaveMissArgs {
   gitFilesCache?: GitFilesCache | undefined
   outputs: readonly string[] // declared outputs.files
   wsOutputs: readonly string[] // declared outputs.workspaceFiles
-  ownOutputFiles?: string[] | undefined // an ADDITIVE task's own set, in place of the glob walk (item 588)
-  ownOutputDirs?: string[] | undefined // the empty folders it made
-  ownWsOutputFiles?: string[] | undefined // the same for `workspaceFiles` (A-43)
-  ownWsOutputDirs?: string[] | undefined
   foreignOutputs?: readonly string[] | undefined // `ExecuteResult.foreignOutputs`: kept out of the entry
   captured: readonly TaskInputComponent[] // Tier-3 rows from the pre-exec describe
   command: string
@@ -1369,8 +1349,7 @@ reads what the save left, still decides in the slot.
    `missingOutputs` (attempt-outputs.ts) has already failed the attempt in `classifyExit`
    when one matched nothing, or when no output matched at all (a synchronous scan that stops at the
    first match: the async one waited its turn on a busy run's loop with
-   the slot held, 1.1 ms a build on the bench's cold run); the warning is left to an additive task,
-   whose globs matched files its upstream wrote. When only literal outputs matched and every
+   the slot held, 1.1 ms a build on the bench's cold run). When only literal outputs matched and every
    wildcard glob matched nothing, the line names those globs and says a
    later hit restores only the literal files. A sandboxed task whose outputs no write
    grant covers never gets here: it is refused before it runs
@@ -1704,11 +1683,7 @@ or whose recorded output directories and stamped files are all as the
 entry left them, replays and returns. The run's scheduler settles such a
 restore-tier hit in place through `settleProbedHit` (graph.md,
 `settleNow`), so a warm hit costs no dispatch and no promise. Anything
-else (no rows, a moved directory, a workspace output) walks. An additive
-task's walk is not current while another of its entries left a file this
-one does not hold (`ownLeftovers`): the restore takes it away, and no
-snapshot vouches for that tree. Nor is an upstream's, when a file its
-dependant's glob would excuse is one another of its own entries left.
+else (no rows, a moved directory, a workspace output) walks.
 
 ### In place, never clean-then-restore
 
@@ -1739,20 +1714,6 @@ Each run first removes the staging a killed run left, never a live
 run's (`sweepStaging`, `tests/restore-staging.test.ts`). One carrying
 this run's pid (vx is pid 1 in every container) is a killed run's
 unless this process holds it.
-
-### Additive tasks (item 588)
-
-Only with `run.rules.exclusiveOutputs: false` (X-53); by default the graph
-refuses an edge-ordered overlap. An ADDITIVE task
-(`node.addsToOutputsOf`) is judged current by its
-recorded rows alone and its restore rewrites exactly those rows, never
-touching what its glob, which also selects the upstream's files it adds beside. An
-upstream that dependants add to (`node.outputsAddedToBy`, dependants
-outside the run included: `markOutsideAdditions`) drops the
-strays their globs could have added before it judges its own tree — on
-both halves, project and root-anchored (`overlapping-outputs.test.ts`
-holds each, item 638) — and never a row it recorded; its restore still removes them — the dependant
-restores or runs after it, by the edge.
 
 ### Since the split
 
@@ -3188,8 +3149,6 @@ export interface PreparedRun {
   keepRunEntry: ((name: string, body: Blob) => Promise<boolean>) | undefined // keep run bytes in the writing remotes (run-store.ts); undefined when none writes
   nodes: Map<string, TaskNode> // empty if `empty !== null`
   keyOnly: ReadonlyMap<string, TaskNode> // what --exclude-dependencies keyed but did not schedule
-  outsideWriters?: () => ReadonlyMap<string, TaskNode> // the graph of the tasks outside the run that add to its outputs; absent when none
-  configured?: (id: string) => boolean // whether a config of the workspace has a task, in the run or not; absent where outputs may not overlap
   excluded: ReadonlyMap<string, TaskOutcome> // those tasks as a dependant reads them: skipped, with the key they would have
   /**
    * Requested specs that matched NO project — a typo, or a stray
@@ -5017,8 +4976,8 @@ export class TrailingOutputs {
 
 - `trailable` is the tasks asked with `download: 'trailing'`: commands
   on another machine with no dependant, however far, that runs here or
-  still takes a key from files, and none adding to its outputs
-  (`exclusiveOutputs: false`: its save lands first). Only under
+  still takes a key from files, and none sharing its outputs
+  (`exclusiveOutputs: false`). Only under
   `--cache-download=all`.
 - A key still to be taken holds up only the tasks whose files it may read
   (`lateKeys`), judged by the folders its globs start in. It holds up all of

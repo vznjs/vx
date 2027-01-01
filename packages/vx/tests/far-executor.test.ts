@@ -207,19 +207,6 @@ describe('what the request names of the tasks below', () => {
     expect(read('c/dist/o')).toBe('a1\nb by hand\nc2\n')
   })
 
-  it('a task that adds to another one after it, whatever their names', async () => {
-    await workspace(
-      {
-        p: `z: ${task([], 'mkdir -p dist; echo built > dist/o')},
-            a: ${task(['z'], 'echo stamped >> dist/o')},
-            use: { dependsOn: ['a', 'z'], exec: { command: 'cat dist/o' }, inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true }`,
-      },
-      { files: { 'p/src/x': 'x' }, rules: '{ exclusiveOutputs: false }' },
-    )
-    await vx(['p#use'])
-    expect(upstreamOf('p#use').map(([id]) => id)).toEqual(['p#z', 'p#a'])
-  })
-
   it('the sources its key folds: a library with no command, and a built one', async () => {
     await workspace(
       {

@@ -19,6 +19,7 @@ const hex = (s: string) => Bun.hash.xxHash3(s).toString(16).padStart(16, '0')
 const mapping = (tag: string): AdoptionMapping => ({
   byName: new Map([['a', { tasks: [{ name: tag, task: null }] }]]),
   gaps: { notes: [], todos: new Map(), live: [] },
+  shared: [],
 })
 const held = (key: string) =>
   Bun.write(
@@ -29,6 +30,7 @@ const held = (key: string) =>
       notes: [],
       todos: [],
       live: [],
+      shared: [],
     }),
   )
 const served = async (parts: string[]) =>

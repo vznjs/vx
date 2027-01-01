@@ -143,9 +143,9 @@ Two vx runs on one workspace take turns. The second waits and names the first by
 
 `vx lock` refuses two tasks whose outputs overlap. One could replay the other's files.
 
-With `run.rules.exclusiveOutputs` off, a task may add files to its dependency's folder, such as a docs step writing into `dist/`.
+Give each task its own folder.
 
-It then saves only what it added or changed.
+`run.rules.exclusiveOutputs: false` is an escape hatch, not a supported setup: tasks that share an output run every time, and vx never saves them.
 
 </Deeper>
 

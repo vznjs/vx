@@ -28,6 +28,8 @@ import {
   isOutOfFds,
   lstatOrAbsent,
   modeMatches,
+  networkedDir,
+  networksKnown,
   OUT_OF_FDS_HINT,
   readUmask,
   relPosix,
@@ -518,11 +520,11 @@ function treeSource(hash: string, tree: string, ino: number): CopySource {
     // start costs more than the copies). A tree file's type is asked first: a
     // FIFO at its place (damage at rest) would hang the copy's open. An lstat:
     // Bun clones only from a path.
-    write: async (to, rel) => {
-      const from = path.join(tree, rel)
+    write: (to, rel) => {
+      const from = `${tree}/${rel}`
       if (lstatOrAbsent(from)?.isFile() === false)
         throw new CorruptArtifactError(hash, `${rel} is not a file in its stored tree`)
-      return await Bun.write(to, Bun.file(from), { createPath: false })
+      return Bun.write(to, Bun.file(from), { createPath: false })
     },
     // The tree renamed aside mid-copy would give later files from another
     // build. A changed inode is that race: a miss, and the other process's
@@ -794,9 +796,9 @@ async function copyTree(
     if (d !== undefined) return temps.get(d)! + rel.slice(d.length)
     return placeOf(rel)
   }
-  const write = async (to: string, rel: string): Promise<number> => {
+  const write = async (to: string, rel: string, far: boolean): Promise<number> => {
     const n = await src.write(to, rel)
-    await assertWritten(to)
+    if (far) await assertWritten(to)
     return n
   }
   // Again, once the folder it was refused by is open.
@@ -811,8 +813,8 @@ async function copyTree(
         throw err
       return act()
     }
-  const copy = (to: string, rel: string): Promise<number> =>
-    write(to, rel).catch(opened(to, () => write(to, rel)))
+  const copy = (to: string, rel: string, far: boolean): Promise<number> =>
+    write(to, rel, far).catch(opened(to, () => write(to, rel, far)))
   // A file left in place that already holds the entry's bytes stays, its
   // mtime with it, as the extractor keeps one: rewritten, a hit over an
   // unchanged tree dated every output now (a noop's restore rewrote dist/).
@@ -878,7 +880,8 @@ async function copyTree(
     const copyOne = async (r: OutputFileRow): Promise<boolean> => {
       if (replaced.has(r.path) ? keptAsIs(r) : goneSince(r.path)) return false
       const to = target(r.path)
-      const n = await copy(to, r.path).catch(written(r.path))
+      const far = networkedDir(path.dirname(to))
+      const n = await copy(to, r.path, far).catch(written(r.path))
       if (n !== r.size)
         throw new CorruptArtifactError(hash, `${r.path} holds ${n} bytes, recorded ${r.size}`)
       try {
@@ -889,8 +892,8 @@ async function copyTree(
           return true
         }
         // In place, a call of microseconds: a thread-pool trip per file was
-        // half an inline restore's.
-        if (src.writesNow) utimesSync(to, nowDate, nowDate)
+        // half an inline restore's. A network's answers in far more, so many at once.
+        if (src.writesNow || (!far && networksKnown)) utimesSync(to, nowDate, nowDate)
         else await utimes(to, nowDate, nowDate)
         dated.set(nameOf(r.path), now)
         return true

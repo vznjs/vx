@@ -40,10 +40,10 @@ export interface TaskPolicy {
   readonly timeout: number | undefined
   /** Whose `timeout` it is: the task's `exec.timeout`, else the run's. */
   readonly timeoutFromTask: boolean
-  /** Its outputs overlap an upstream's: stamped, never cleaned by glob. */
-  readonly additive: boolean
   /** `outputs.clean: false`: the first attempt finds its last outputs. */
   readonly keepOutputs: boolean
+  /** It does, and vx notes what its runs left there: never where tasks share outputs. */
+  readonly remembers: boolean
   /** Its outputs are cleared before it runs, and no other task writes there. */
   readonly clearsAlone: boolean
   readonly sandboxed: boolean
@@ -87,7 +87,7 @@ function verdictOf(outcomes: readonly TaskOutcome[]): Verdict {
     return v
   }
   // Its own stack: a chain of groups may be 50,000 deep.
-  const stack = outcomes.filter((u) => u.groupUpstream !== undefined)
+  const stack = outcomes.filter((u) => u.groupUpstream !== undefined && !groupVerdicts.has(u))
   while (stack.length > 0) {
     const u = stack.at(-1)!
     const open = groupVerdicts.has(u)
@@ -135,6 +135,10 @@ export function keylessOf(
   }
 }
 
+/**
+ * What `args` runs under. Whether it reads and saves asks each task its key folds,
+ * so that is judged on the first look and then stands: most callers ask of the outputs.
+ */
 export function taskPolicy(args: ExecuteArgs): TaskPolicy {
   const { node, upstream } = args
   const { cache } = args.run
@@ -146,12 +150,18 @@ export function taskPolicy(args: ExecuteArgs): TaskPolicy {
   // A remote-only task never touches this machine's disk: restoring
   // node_modules onto a dev machine is what the field exists to prevent.
   const remoteOnly = args.remoteOnly === true
-  const { foldedTasks, keylessBy, unkeyed: unkeyedUpstream } = keylessOf(node, upstream)
-  const keyless = keylessBy !== undefined
+  let key: ReturnType<typeof keylessOf> | undefined
+  const keyed = () => (key ??= keylessOf(node, upstream))
+  const keyless = (): boolean => keyed().keylessBy !== undefined
+  // Asked now, before the command: a yes marks the task for those that fold its key.
   const reads =
     (policy.localRead || policy.remoteRead) &&
-    args.run.keyedTasks?.keyedElsewhere(node, foldedTasks, args.run.workspaceRoot) !== true
-  const willRead = !remoteOnly && cacheable && !keyless && reads
+    args.run.keyedTasks?.keyedElsewhere(
+      node,
+      () => keyed().foldedTasks(),
+      args.run.workspaceRoot,
+    ) !== true
+  const willRead = (): boolean => !remoteOnly && cacheable && !keyless() && reads
   const willWrite = !remoteOnly && cacheable && (policy.localWrite || policy.remoteWrite)
   // This key folds the key of an upstream that ran over moved inputs, while
   // the bytes on disk are not the ones that key names. With `a.txt` edited
@@ -159,11 +169,11 @@ export function taskPolicy(args: ExecuteArgs): TaskPolicy {
   // under a key folding `gen`'s, and once `a.txt` was put back `use` hit
   // the edit's output. Only an upstream whose key this one folds: one read
   // by content (`tasks: []` and a file input) is judged by its bytes.
-  const willSave =
+  const willSave = (): boolean =>
     willWrite &&
     args.taintedUpstream !== true &&
-    unkeyedUpstream === undefined &&
-    !keyless &&
+    keyed().unkeyed === undefined &&
+    !keyless() &&
     args.belowNoop !== true
   // An executor's own record of executions is a remote store: a run whose
   // policy turns the remote's read or write off keeps it off that record
@@ -171,7 +181,6 @@ export function taskPolicy(args: ExecuteArgs): TaskPolicy {
   // store (`@vzn/vx-dte`'s `docker()`) is no remote.
   const remoteOff = (axis: 'remoteRead' | 'remoteWrite'): boolean =>
     cache.hasRemote === true && !policy[axis]
-  const additive = (node.addsToOutputsOf?.length ?? 0) > 0
   const keepOutputs = keepsOutputs(args.node, args.run.cleanOutputs)
   const retriesSet = exec.retries !== undefined || args.run.retries !== undefined
   const maxAttempts = 1 + (exec.retries ?? args.run.retries ?? 0)
@@ -180,12 +189,20 @@ export function taskPolicy(args: ExecuteArgs): TaskPolicy {
     cache: policy,
     cacheable,
     remoteOnly,
-    keylessBy,
-    unkeyedUpstream,
-    read: willRead,
+    get keylessBy() {
+      return keyed().keylessBy
+    },
+    get unkeyedUpstream() {
+      return keyed().unkeyed
+    },
+    get read() {
+      return willRead()
+    },
     write: willWrite,
     cleans: !remoteOnly,
-    save: willSave,
+    get save() {
+      return willSave()
+    },
     deferred: args.download === 'deferred',
     outputs: cfgOut?.files ?? [],
     wsOutputs: cfgOut?.workspaceFiles ?? [],
@@ -193,21 +210,28 @@ export function taskPolicy(args: ExecuteArgs): TaskPolicy {
     // `exec.timeout` beats `run.timeout` (flag, variable, workspace).
     timeout: taskTimeoutMs(exec) ?? args.run.timeout,
     timeoutFromTask: taskTimeoutMs(exec) !== undefined,
-    additive,
     // `outputs.clean: false` leaves the outputs to the first attempt's
     // command and saves whatever they hold after it: the user opted out of
     // the clean-tree guarantee.
     keepOutputs,
-    clearsAlone: !keepOutputs && !additive && (node.outputsAddedToBy?.length ?? 0) === 0,
+    remembers: keepOutputs && node.sharesOutputs === undefined,
+    clearsAlone: !keepOutputs && node.sharesOutputs === undefined,
     sandboxed: exec.sandbox !== undefined,
     retriesSet,
     maxAttempts,
-    retryCanFollow:
-      maxAttempts > 1 ||
-      (!retriesSet && cacheable && !keyless && args.run.knownFlaky !== undefined),
+    get retryCanFollow() {
+      return (
+        maxAttempts > 1 ||
+        (!retriesSet && cacheable && args.run.knownFlaky !== undefined && !keyless())
+      )
+    },
     stability: inputStabilityOf(cfg.inputs, args.run.inputStability),
-    unsaved: cacheable && ((!remoteOnly && !willSave) || remoteOff('remoteWrite')),
-    refresh: cacheable && (!reads || remoteOff('remoteRead')),
+    get unsaved() {
+      return cacheable && ((!remoteOnly && !willSave()) || remoteOff('remoteWrite'))
+    },
+    get refresh() {
+      return cacheable && (!reads || remoteOff('remoteRead'))
+    },
   }
 }
 

@@ -28,7 +28,7 @@ interface Fake {
   exitCode?: number
   result?: Partial<ExecuteResult>
   leftRunning?: boolean
-  own?: object | undefined
+  own?: boolean
   /** The key re-derived before the command already disagreed. */
   staleDescribe?: boolean
   projectDir?: string
@@ -81,8 +81,7 @@ function fake(f: Fake = {}): { m: MissRun; ran: Attempts; warned: string[] } {
       keyed: (x: unknown) => x,
     },
     guard: {
-      settleHit: () => {},
-      own: async () => ('own' in f ? f.own : {}),
+      own: async () => f.own ?? true,
       whileDating: (redate: () => Promise<void>) => redate(),
       unwatch: () => {},
     },
@@ -116,9 +115,9 @@ async function verdictOf(f: Fake = {}) {
 }
 
 describe('saveVerdict: may this task save', () => {
-  it('a planned pass whose checks all hold is saved with its own outputs', async () => {
-    const { v, warned } = await verdictOf({ own: { ownOutputFiles: ['a'] } })
-    expect(v).toEqual({ kind: 'save', own: { ownOutputFiles: ['a'] } })
+  it('a planned pass whose checks all hold is saved', async () => {
+    const { v, warned } = await verdictOf()
+    expect(v).toEqual({ kind: 'save' })
     expect(warned).toEqual([])
   })
 
@@ -186,7 +185,7 @@ describe('saveVerdict: may this task save', () => {
   })
 
   it('outputs that are not its own (a removed found file) withhold the save', async () => {
-    expect((await verdictOf({ own: undefined })).v).toEqual({ kind: 'mark' })
+    expect((await verdictOf({ own: false })).v).toEqual({ kind: 'mark' })
   })
 
   it('the checks run in order and stop at the first that fails', async () => {

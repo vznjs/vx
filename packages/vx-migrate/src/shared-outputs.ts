@@ -9,7 +9,9 @@
 // the task with a `^` edge keeps its cache (it is the one a dependant waits
 // for), or the first declared when none has one; every other task whose outputs
 // overlap a kept task's runs uncached, with a todo that names the keeper and
-// the fix (its own output path).
+// the fix (its own output path). A written config keeps that; turbo() and nx()
+// refuse the pair at `vx lock` instead (`refused-outputs.ts`, M 2027-01-01),
+// from the clashes recorded here.
 //
 // The overlap question is core's own `outputsOverlap`, asked through the
 // façade: a copy drifted from the loader and reported clean on a config core
@@ -20,6 +22,7 @@ import { join } from 'node:path'
 import {
   isLiteralPattern,
   outputCovers,
+  outputTakenBack,
   outputsOverlap as coreOverlap,
   globTakenBack,
   type GeneratedTask,
@@ -232,18 +235,18 @@ function apart(dir: string, other: string): boolean {
  * uncached. Both are one segment, and the tree's owner declares `X/**` too.
  */
 function besideTree(
-  a: Pick<Cached, 'files'>,
+  a: Pick<Side, 'files'>,
   ga: string,
-  b: Pick<Cached, 'files'>,
+  b: Pick<Side, 'files'>,
   gb: string,
 ): boolean {
-  const root = (c: Pick<Cached, 'files'>, g: string) => c.files.includes(`${g}/**`)
+  const root = (c: Pick<Side, 'files'>, g: string) => c.files.includes(`${g}/**`)
   const named = (g: string) => !g.includes('/') && /[^*?]/.test(g)
   return ga !== gb && named(ga) && named(gb) && (root(a, ga) || root(b, gb))
 }
 
 /** Does `c`'s own `!` entry already take back the literal file `g`? */
-function takenBack(c: Cached, g: string): boolean {
+function takenBack(c: Pick<Side, 'neg'>, g: string): boolean {
   return isLiteralPattern(g) && c.neg.some((n) => outputCovers(n, g))
 }
 
@@ -253,6 +256,29 @@ const hits = (k: Cached, ga: string, gb: string): boolean =>
 
 /** What a task that runs uncached writes, as its source config says: its vx task declares no outputs. */
 export const uncachedOutputs = new WeakMap<object, Writes>()
+
+/** Another task on a path of this one's, recorded as this one loses its cache over it. */
+export interface Clash {
+  readonly with: GeneratedTask
+  readonly mine: string
+  readonly theirs: string
+  /** What the two globs are relative to. */
+  readonly place: 'project' | 'workspace'
+  /** What the task says instead, where the two are not refused. */
+  readonly todo: string
+}
+
+/** Each task the passes below gave up an output of, with every task it met there. */
+export const clashes = new WeakMap<GeneratedTask, Clash[]>()
+
+/** Outputs the mapper added to a task's own: the adopted config never names them, so they refuse nothing. */
+export const addedOutputs = new WeakMap<object, ReadonlySet<string>>()
+
+function clashed(t: GeneratedTask, clash: Clash): void {
+  const all = clashes.get(t)
+  if (all === undefined) clashes.set(t, [clash])
+  else all.push(clash)
+}
 
 interface Writes {
   readonly files: readonly string[]
@@ -276,31 +302,47 @@ function writesOf(task: Record<string, unknown>): Writes {
  * with no outputs, and clears nothing.
  */
 function keepEarlierWork(tasks: GeneratedTask[]): void {
+  const cached = tasks.map((t) => t.task?.['cache'] !== undefined)
   tasks.forEach((t, i) => {
     if (t.task === null || t.task['cache'] === undefined) return
     const mine = writesOf(t.task)
-    for (const j of below(tasks, i)) {
+    let todo: string | undefined
+    const before = below(tasks, i)
+    for (const j of before) {
       const earlier = tasks[j]!
       if (j === i || earlier.task === null) continue
       const theirs = writesOf(earlier.task)
-      const pair =
-        clash(theirs.files, mine.files) ?? clash(theirs.workspaceFiles, mine.workspaceFiles)
+      const own = clash(theirs.files, mine.files)
+      const pair = own ?? clash(theirs.workspaceFiles, mine.workspaceFiles)
       if (pair === undefined) continue
-      uncache(t.task)
-      t.todos.push(
+      todo ??=
         `declares the output ${sharing(pair[1], pair[0], JSON.stringify(earlier.name))} and runs after it — ` +
-          "vx clears a task's outputs before it runs, which would delete that task's work, so this " +
-          'one runs uncached and declares none. Give it its own output path to cache it.',
-      )
-      return
+        "vx clears a task's outputs before it runs, which would delete that task's work, so this " +
+        'one runs uncached and declares none. Give it its own output path to cache it.'
+      break
     }
+    if (todo === undefined) return
+    for (const [j, other] of tasks.entries()) {
+      if (j === i || other.task === null || (!cached[j] && !before.has(j))) continue
+      const theirs = writesOf(other.task)
+      const inProject = met(side(mine.files, added(t)), side(theirs.files, added(other)))
+      const pair =
+        inProject ??
+        met(side(mine.workspaceFiles, added(t)), side(theirs.workspaceFiles, added(other)))
+      if (pair === undefined) continue
+      const place = inProject === undefined ? 'workspace' : 'project'
+      clashed(t, { with: other, mine: pair[0], theirs: pair[1], place, todo })
+    }
+    uncache(t.task)
+    t.todos.push(todo)
   })
 }
 
 /** The first of `theirs` that `mine` also writes, with the glob of `mine` that does; a `!` of either gives a path to the other. */
 function clash(theirs: readonly string[], mine: readonly string[]): [string, string] | undefined {
   const takenBack = (globs: readonly string[], g: string) =>
-    globs.some((n) => n.startsWith('!') && outputCovers(n.slice(1), g))
+    globs.some((n) => n.startsWith('!') && outputCovers(n.slice(1), g)) ||
+    outputTakenBack(g, negative(globs))
   const own = { files: positive(mine) }
   const other = { files: positive(theirs) }
   for (const ga of other.files) {
@@ -316,6 +358,49 @@ function clash(theirs: readonly string[], mine: readonly string[]): [string, str
         return [ga, gb]
   }
   return undefined
+}
+
+/** One task's outputs as a pair is judged, all relative to one directory. */
+interface Side {
+  readonly files: readonly string[]
+  /** Its own `!` entries, without the `!`. */
+  readonly neg: readonly string[]
+  /** The outputs the mapper added (`addedOutputs`). */
+  readonly added: ReadonlySet<string>
+}
+
+const NONE: ReadonlySet<string> = new Set()
+const added = (t: GeneratedTask): ReadonlySet<string> =>
+  (t.task === null ? undefined : addedOutputs.get(t.task)) ?? NONE
+const side = (globs: readonly string[], own: ReadonlySet<string>): Side => ({
+  files: positive(globs),
+  neg: negative(globs),
+  added: own,
+})
+
+/**
+ * The output `c` and `o` both write, as `[c's, o's]`; one glob they share
+ * first. None where core finds none: medusa's `build` takes `codegen`'s
+ * `src/gen/**` back with its own `!src/**`.
+ */
+function met(c: Side, o: Side): [string, string] | undefined {
+  const pairs = c.files.flatMap((gc) =>
+    o.files
+      .filter(
+        (go) =>
+          outputsOverlap(go, gc) &&
+          !c.added.has(gc) &&
+          !o.added.has(go) &&
+          !separable(go, gc) &&
+          !besideTree(o, go, c, gc) &&
+          !takenBack(c, go) &&
+          !takenBack(o, gc) &&
+          !outputTakenBack(go, c.neg) &&
+          !outputTakenBack(gc, o.neg),
+      )
+      .map((go): [string, string] => [gc, go]),
+  )
+  return pairs.find(([gc, go]) => gc === go) ?? pairs[0]
 }
 
 /**
@@ -347,6 +432,18 @@ export function resolveSharedOutputs(tasks: GeneratedTask[]): GeneratedTask[] {
     const keeper =
       all.find((c) => c.name === 'build') ?? all.find((c) => c.hasUpstreamEdge) ?? all[0]!
     const kept: Cached[] = [keeper]
+    const say = (c: Cached, todo: string): void => {
+      const t = tasks[c.index]!
+      t.todos.push(todo)
+      // Every other task, kept or not: the one this gave way to may be declared in a vx.config.
+      for (const o of cached) {
+        if (o === c) continue
+        const other = tasks[o.index]!
+        const pair = met({ ...c, added: added(t) }, { ...o, added: added(other) })
+        if (pair === undefined) continue
+        clashed(t, { with: other, mine: pair[0], theirs: pair[1], place: 'project', todo })
+      }
+    }
     for (const c of all) {
       if (c === keeper) continue
       const clash = kept.find((k) => c.files.some((gb) => k.files.some((ga) => hits(k, ga, gb))))
@@ -389,28 +486,30 @@ export function resolveSharedOutputs(tasks: GeneratedTask[]): GeneratedTask[] {
         kept.some((k) => k.files.some((ga) => hits(k, ga, gb))),
       )
       if (sharedFiles.length === c.files.length && sharedFiles.every(isBuildInfo)) {
-        c.files = c.files.filter((g) => !sharedFiles.includes(g))
-        const outputs = t.task!['outputs'] as { files: string[] }
-        outputs.files = outputs.files.filter((g) => !sharedFiles.includes(g))
         // Dropped from the outputs, so said: a hit restores no tsc state.
-        t.todos.push(
+        say(
+          c,
           `declares the output ${sharing(sharedFiles[0]!, sharedFiles[0]!, JSON.stringify(clash.name))} — ` +
             "one path belongs to one cached task in vx, so it is dropped from this task's outputs " +
             'and a hit restores no tsc state here; point its tsBuildInfoFile elsewhere to keep it',
         )
+        c.files = c.files.filter((g) => !sharedFiles.includes(g))
+        const outputs = t.task!['outputs'] as { files: string[] }
+        outputs.files = outputs.files.filter((g) => !sharedFiles.includes(g))
         kept.push(c)
         continue
       }
       dropped.add(c.index)
       const shared = c.files.find((gb) => clash.files.some((ga) => hits(clash, ga, gb)))!
       const theirs = clash.files.find((ga) => hits(clash, ga, shared))!
-      uncache(t.task!)
-      t.todos.push(
+      say(
+        c,
         `declares the output ${sharing(shared, theirs, JSON.stringify(clash.name))} — ` +
           "vx cleans a task's outputs before it runs and before a restore, so two " +
           "cached tasks on one path would delete each other's work; this one runs uncached. " +
           'Give it its own output path to cache it.',
       )
+      uncache(t.task!)
     }
   }
   return tasks
@@ -680,6 +779,13 @@ function below(tasks: readonly GeneratedTask[], from: number): Set<number> {
 const positive = (v: unknown): string[] =>
   Array.isArray(v) ? v.filter((f): f is string => typeof f === 'string' && !f.startsWith('!')) : []
 
+const negative = (v: unknown): string[] =>
+  Array.isArray(v)
+    ? v
+        .filter((f): f is string => typeof f === 'string' && f.startsWith('!'))
+        .map((f) => f.slice(1))
+    : []
+
 /** A project-relative glob at its workspace path. */
 function atWorkspace(rel: string, g: string): string {
   const bare = g.replace(/^(\.\/)+/, '')
@@ -706,54 +812,97 @@ export function resolveSharedWorkspaceOutputs(
     readonly tasks: GeneratedTask[]
   }[],
 ): void {
-  const kept: { id: string; project: string; ws: string[]; own: string[] }[] = []
-  const { index, candidates } = prefixIndex()
+  interface Entry {
+    readonly id: string
+    readonly project: string
+    readonly task: GeneratedTask
+    readonly ws: Side
+    readonly own: Side
+  }
+  const kept: Entry[] = []
+  const all: Entry[] = []
+  const lost: { readonly entry: Entry; readonly todo: string }[] = []
+  const keepers = prefixIndex()
+  const every = prefixIndex()
+  const globs = (e: Entry) => [...e.ws.files, ...e.own.files]
   for (const p of projects) {
     const rel = relPosix(root, p.dir)
     for (const t of p.tasks) {
-      const outputs = t.task?.['outputs'] as
-        | { files?: unknown; workspaceFiles?: unknown }
-        | undefined
-      const ws = positive(outputs?.workspaceFiles)
-      const own = positive(outputs?.files).map((g) => atWorkspace(rel, g))
-      if (ws.length === 0 && own.length === 0) continue
-      // Two own outputs of one project are resolveSharedOutputs'.
-      const overlap = (a: string[], b: string[]): string | undefined =>
-        a.find((g) => b.some((h) => outputsOverlap(h, g)))
-      let clash: (typeof kept)[number] | undefined
-      let shared: string | undefined
-      let theirs: string | undefined
-      for (const i of candidates([...ws, ...own])) {
-        const k = kept[i]!
-        const pools: [string[], string[]][] = [
-          [ws, [...k.ws, ...k.own]],
-          [own, k.project === p.name ? k.ws : [...k.ws, ...k.own]],
-        ]
-        for (const [mine, other] of pools) {
-          shared = overlap(mine, other)
-          if (shared === undefined) continue
-          theirs = other.find((h) => outputsOverlap(h, shared!))
-          break
-        }
-        if (shared !== undefined) {
-          clash = k
-          break
-        }
+      if (t.task === null) continue
+      // A task the passes above left uncached still writes what it did.
+      const gone = clashes.get(t)?.[0]?.todo
+      if (gone === undefined && t.task['outputs'] === undefined) continue
+      const writes = writesOf(t.task)
+      const at = (g: string) =>
+        g.startsWith('!') ? `!${atWorkspace(rel, g.slice(1))}` : atWorkspace(rel, g)
+      const mine = writes.files.map(at)
+      const extra = new Set([...added(t)].map(at))
+      // A `!` of either list takes back from both.
+      const neg = negative([...writes.workspaceFiles, ...mine])
+      const entry: Entry = {
+        id: `${p.name}#${t.name}`,
+        project: p.name,
+        task: t,
+        ws: { files: positive(writes.workspaceFiles), neg, added: extra },
+        own: { files: positive(mine), neg, added: extra },
       }
-      if (clash === undefined) {
-        index(kept.length, [...ws, ...own])
-        kept.push({ id: `${p.name}#${t.name}`, project: p.name, ws, own })
+      if (globs(entry).length === 0) continue
+      every.index(all.length, globs(entry))
+      all.push(entry)
+      if (t.task['outputs'] === undefined) {
+        lost.push({ entry, todo: gone! })
         continue
       }
-      uncache(t.task!)
-      t.todos.push(
-        `declares the workspace output ${sharing(shared!, theirs!, clash.id)} — ` +
-          "vx cleans a task's outputs before it runs and before a restore, so two cached tasks " +
-          "on one path would delete each other's work; this one runs uncached. Give it its own " +
-          'output path to cache it.',
-      )
+      let todo: string | undefined
+      for (const i of keepers.candidates(globs(entry))) {
+        const k = kept[i]!
+        for (const [a, b] of pools(entry, k)) {
+          const shared = a.files.find((g) => b.files.some((h) => outputsOverlap(h, g)))
+          if (shared === undefined) continue
+          const theirs = b.files.find((h) => outputsOverlap(h, shared))!
+          todo ??=
+            `declares the workspace output ${sharing(shared, theirs, k.id)} — ` +
+            "vx cleans a task's outputs before it runs and before a restore, so two cached tasks " +
+            "on one path would delete each other's work; this one runs uncached. Give it its own " +
+            'output path to cache it.'
+        }
+      }
+      if (todo === undefined) {
+        keepers.index(kept.length, globs(entry))
+        kept.push(entry)
+        continue
+      }
+      uncache(t.task)
+      t.todos.push(todo)
+      lost.push({ entry, todo })
     }
   }
+  for (const { entry, todo } of lost)
+    for (const i of every.candidates(globs(entry))) {
+      const other = all[i]!
+      if (other === entry) continue
+      for (const [a, b] of pools(entry, other)) {
+        const pair = met(a, b)
+        if (pair === undefined) continue
+        const [mine, theirs] = pair
+        clashed(entry.task, { with: other.task, mine, theirs, place: 'workspace', todo })
+        break
+      }
+    }
+}
+
+/** The lists of two tasks that can meet here: two own outputs of one project are `resolveSharedOutputs`'. */
+function pools<T extends { readonly project: string; readonly ws: Side; readonly own: Side }>(
+  a: T,
+  b: T,
+): [Side, Side][] {
+  const same = a.project === b.project
+  return [
+    [a.ws, b.ws],
+    [a.ws, b.own],
+    [a.own, b.ws],
+    ...(same ? [] : [[a.own, b.own] as [Side, Side]]),
+  ]
 }
 
 /**

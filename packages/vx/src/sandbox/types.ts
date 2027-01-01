@@ -142,8 +142,6 @@ export interface SandboxedRunArgs {
    * task may write or rely on what is in them while it runs.
    */
   readonly ownedOutputs?: readonly string[]
-  /** `ExecuteRequest.outputs.shared`: what is staged must leave the files' change times alone. */
-  readonly sharedOutputs?: true
   /** `ExecuteSandbox.committedOutputs`. */
   readonly committedOutputs?: ReadonlyMap<string, string | undefined>
   /** `ExecuteSandbox.outputOwners`. */

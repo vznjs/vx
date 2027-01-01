@@ -79,9 +79,7 @@ const NODE_PARTS = memoParts<TaskNode, HashCache>({
   config: (cfg, _node, hc) => hashTaskConfig(cfg, hc),
   keyParts: (parts) => (parts === undefined ? '' : JSON.stringify(parts)),
   platform: (platform) => platform ?? '',
-  addsToOutputsOf: (ids) => JSON.stringify(ids ?? []),
-  outputsAddedToBy: (globs) => JSON.stringify(globs ?? []),
-  outsideAdders: unread('restore and clean only: whose entries hold an addition'),
+  sharesOutputs: (as) => as ?? '',
   taskName: unread('part of `id`'),
   surfaced: unread('display only'),
   worker: unread('placement only, as `exec.worker` in the config hash'),
@@ -100,8 +98,7 @@ const NODE_PARTS_UNDER_GRAPH = NODE_PARTS.without([
   'deps',
   'orderOnly',
   'config',
-  'addsToOutputsOf',
-  'outputsAddedToBy',
+  'sharesOutputs',
 ])
 
 /** What a run's up-front pass yields, as the memo holds it. */

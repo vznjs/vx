@@ -46,9 +46,7 @@ import {
   taskGlobOf,
 } from '../util/index.js'
 import { warnOf } from '../report/index.js'
-import { addedBefore, keyedAs, leftAsFound } from './pre-run.js'
 import { followNote } from './committed-notes.js'
-import { followAdded, type AddedStat } from './added-notes.js'
 import type { ExecuteArgs } from './execute-task.js'
 import type { KeyedTasks } from './upstream-inputs.js'
 import type { Described } from './miss-inputs.js'
@@ -434,7 +432,7 @@ export async function uncachedInputHeld(
  */
 async function backdateKeptOutputs(m: MissRun): Promise<void> {
   const { policy } = m
-  if (!policy.keepOutputs && (policy.cacheable || policy.cleans || policy.additive)) return
+  if (!policy.keepOutputs && (policy.cacheable || policy.cleans)) return
   await backdateOutputs(m.args, m.policy.outputs, m.policy.wsOutputs)
 }
 
@@ -552,11 +550,8 @@ export async function outputsMovedSince(
   if (files === undefined || files.length === 0) return true
   // One removed moves the change time of its folder.
   const folders = foldersOf(args, files)
-  const { outputsAddedToBy = [], addsToOutputsOf = [] } = args.node
-  // Of steps that fill one folder on purpose, notes tell whose page each is.
-  const joined = outputsAddedToBy.length + addsToOutputsOf.length > 0
   const shared = sharedWith(args, files, folders)
-  const at = [...files, ...[...folders].filter((d) => joined || !shared(d))]
+  const at = [...files, ...[...folders].filter((d) => !shared(d))]
   // On a disk that keeps whole seconds, one of that very second may be later.
   const before = (ctimeMs: number): boolean =>
     ctimeMs < sinceMs || (ctimeMs === sinceMs && ctimeMs % 1000 !== 0)
@@ -599,62 +594,18 @@ export async function backdateOutputs(
       node.projectDir,
       wsOutputs.length > 0 ? 'workspace' : 'project',
     ) ?? (() => {})
-  const beside = node.addsToOutputsOf ?? []
-  // Those that add to this one too: a run that waited for another finds that one's pages new.
-  const behind = (args.run.overlapping?.get(node.id) ?? []).map((w) => w.id)
-  // A page of a task this one adds to stays that one's (`addedLast`), its own its own.
-  // An uncached one may have notes though none adds to it here (`noteUncached`).
-  const own = beside.length + behind.length > 0 || node.config.cache !== true ? [node.id] : []
-  const noted = [...beside, ...own, ...behind]
-  const dated = new Map<string, AddedStat>()
-  // Of a run that went first though it asked later: dated by that one, and not this task's.
-  // Written since this run's keys, it may be older than an edit.
-  const asFound = leftAsFound(args)
-  const keysFrom = args.run.keyedTasks?.keysFrom ?? Number.NEGATIVE_INFINITY
-  const left = leftByAbove(args)
   try {
     await Promise.all(
       files.map(async (f) => {
         const st = await lstat(f).catch(() => undefined)
         if (st === undefined || st.mtimeMs <= startedMs) return
-        if ((st.mtimeMs < keysFrom && asFound(f)) || left(f, st)) return
-        if (noted.length > 0) dated.set(f, st)
         await lutimes(f, at, at).catch(() => {})
         followNote(args.run.workspaceRoot, f, st)
       }),
     )
-    for (const id of noted) followAdded(args.run.workspaceRoot, id, dated)
   } finally {
     closeWindow()
   }
-}
-
-/**
- * Whether a file lies as a step above left it in this run, for that one to judge, where a task
- * needs that step alone and may run beside this one: it would take the new date for a write.
- */
-function leftByAbove({ node, run, upstream }: ExecuteArgs): (f: string, st: Stats) => boolean {
-  const above = (node.addsToOutputsOf ?? []).flatMap((id) => {
-    if (run.keyedTasks?.neededWithout(id, node.id) !== true) return []
-    const up = run.laterWriters?.node(id)
-    const by = (run.closure?.of(upstream) ?? upstream).find((o) => o.node.id === id)
-    const hash = by?.hash ?? keyedAs(run, id)
-    if (hash === undefined) return []
-    const { memo } = run.cache
-    // A hit that found its files in place stamped none here: its entry says.
-    const rows =
-      memo.stampedRowsOf?.(hash) ??
-      (by?.hash === undefined ? undefined : readRows(run, memo, [by]).get(hash))
-    if (up === undefined || rows === undefined) return []
-    return [
-      { rows, at: new Map(rows.map((r) => [outputPath(r, up.projectDir, run.workspaceRoot), r])) },
-    ]
-  })
-  return (f, st) =>
-    above.some(({ rows, at }) => {
-      const r = at.get(f)
-      return r?.ino !== undefined && outputHeld(r, f, st, rows)
-    })
 }
 
 /** Whether write grant `grant` (absolute) may reach `abs`: a glob by its whole directory, to err toward "it could". */
@@ -749,8 +700,8 @@ export async function upstreamOutputsHeld(
   }
   if (!fails && leftToOneLook(m)) return true
   // An uncached step (0) may be there to add the file, as it does on every run.
-  const writers = lastWriters(passedDeps(args), args)
-  for (const by of writers.judged) {
+  const deps = passedDeps(args)
+  for (const by of deps) {
     const settled = args.run.cache.memo.settleYoung?.(
       by.hash!,
       by.node.projectDir,
@@ -758,7 +709,7 @@ export async function upstreamOutputsHeld(
     )
     if (settled !== undefined) await settled
   }
-  const found = movedUpstreamOutput(args, m.inputs.commandFrom || undefined, writers)
+  const found = movedUpstreamOutput(args, m.inputs.commandFrom || undefined, deps)
   if (found === undefined) return true
   const { node } = args
   const { by, moved } = found
@@ -835,12 +786,11 @@ export function upstreamMade(args: ExecuteArgs): ReadonlySet<string> {
 export function movedUpstreamOutput(
   args: ExecuteArgs,
   from?: number,
-  writers?: LastWriters,
+  deps = passedDeps(args),
 ): { by: TaskOutcome; moved: MovedOutput } | undefined {
   // Its workers read each other's outputs, never this disk's.
   if (args.executor.capabilities?.dependencyOutputs === true) return undefined
-  const { judged, later } = writers ?? lastWriters(passedDeps(args), args)
-  if (judged.length === 0) return undefined
+  if (deps.length === 0) return undefined
   const { memo } = args.run.cache
   const { node } = args
   const root = args.run.workspaceRoot
@@ -849,18 +799,10 @@ export function movedUpstreamOutput(
   const movedOf = (
     by: TaskOutcome,
     rows: readonly OutputFileRow[],
-    rewritten: ReadonlySet<string> | undefined,
   ): { by: TaskOutcome; moved: MovedOutput } | undefined => {
     if (keyedTasks !== undefined)
       outputLooks.set(keyedTasks, (outputLooks.get(keyedTasks) ?? 0) + rows.length)
-    // A task that adds here too writes beside this one: its file, left from a run
-    // before, is no output of `by`. Any other reader may have read it half written.
-    const beside =
-      node.addsToOutputsOf?.includes(by.node.id) === true
-        ? addedBefore(args.run, by.node.id)
-        : undefined
-    const notIts = (f: string): boolean => rewritten?.has(f) === true || beside?.has(f) === true
-    let moved = outputMoved(rows, by.node.projectDir, root, node, notIts)
+    let moved = outputMoved(rows, by.node.projectDir, root, node)
     if (moved === undefined && from !== undefined) {
       for (const { file } of swappedSince(
         rows,
@@ -903,7 +845,7 @@ export function movedUpstreamOutput(
     return moved === undefined ? undefined : { by, moved }
   }
   const unread: TaskOutcome[] = []
-  for (const by of judged) {
+  for (const by of deps) {
     const rows = memo.stampedRowsOf?.(by.hash!)
     // One that ran here and saved nothing (`--no-cache`) left no stamp: the
     // index's are an earlier run's, and its new files read as changed.
@@ -911,59 +853,23 @@ export function movedUpstreamOutput(
       if (by.status !== 'success' || by.cache?.saved === true) unread.push(by)
       continue
     }
-    const found = movedOf(by, rows, later.get(by.node.id))
+    const found = movedOf(by, rows)
     if (found !== undefined) return found
   }
   if (unread.length === 0) return undefined
   const read = readRows(args.run, memo, unread)
   for (const by of unread) {
-    const found = movedOf(by, read.get(by.hash!) ?? [], later.get(by.node.id))
+    const found = movedOf(by, read.get(by.hash!) ?? [])
     if (found !== undefined) return found
   }
   return undefined
 }
 
+// Not one whose outputs another task writes after it: no change there says anything.
 const passedDeps = (args: ExecuteArgs): readonly TaskOutcome[] =>
-  expandGroupUpstream(args.upstream).filter((o) => isPassStatus(o.status) && o.hash !== undefined)
-
-interface LastWriters {
-  readonly judged: readonly TaskOutcome[]
-  readonly later: ReadonlyMap<string, ReadonlySet<string>>
-}
-
-/**
- * `deps`, and each task below that wrote into the outputs of one of them
- * (`exclusiveOutputs: false`); by id, the files a later one wrote over, which
- * its own stamp judges. Read by an earlier writer's, they looked changed and
- * a task after both was never saved.
- */
-function lastWriters(deps: readonly TaskOutcome[], args: ExecuteArgs): LastWriters {
-  const later = new Map<string, Set<string>>()
-  if (!deps.some((d) => (d.node.outputsAddedToBy?.length ?? 0) > 0)) return { judged: deps, later }
-  const { run } = args
-  const judged = new Map(deps.map((d) => [d.node.id, d]))
-  const below = (run.closure?.of(args.upstream) ?? deps).filter(
-    (o) => isPassStatus(o.status) && o.hash !== undefined && o.node.addsToOutputsOf !== undefined,
+  expandGroupUpstream(args.upstream).filter(
+    (o) => isPassStatus(o.status) && o.hash !== undefined && o.node.sharesOutputs === undefined,
   )
-  // Each after the ones it depends on: a writer over one that is judged is
-  // judged too, and so is a writer over that one.
-  for (const writer of below) {
-    const over = writer.node.addsToOutputsOf!
-    const rows =
-      run.cache.memo.stampedRowsOf?.(writer.hash!) ??
-      readRows(run, run.cache.memo, [writer]).get(writer.hash!) ??
-      []
-    const files = rows.map((r) => outputPath(r, writer.node.projectDir, run.workspaceRoot))
-    if (files.length === 0) continue
-    for (const id of over) {
-      const set = later.get(id) ?? new Set<string>()
-      for (const f of files) set.add(f)
-      later.set(id, set)
-      if (judged.has(id)) judged.set(writer.node.id, writer)
-    }
-  }
-  return { judged: [...judged.values()], later }
-}
 
 /** A dependency's output that is not as its task left it. */
 interface MovedOutput {
@@ -983,8 +889,6 @@ function outputMoved(
   projectDir: string,
   root: string,
   node: TaskNode,
-  /** The files a later task wrote (its own stamp judges them) or added in a run before. */
-  notIts: (abs: string) => boolean,
 ): MovedOutput | undefined {
   if (rows.length === 0) return undefined
   const claims = claimsOf(node, root)
@@ -993,7 +897,6 @@ function outputMoved(
     if (r.path.endsWith('/')) continue
     const abs = outputPath(r, projectDir, root)
     if ((near || r.path.startsWith(WORKSPACE_OUTPUT_PREFIX)) && claims?.(abs) === true) continue
-    if (notIts(abs)) continue
     if (r.mode !== LINK_MODE && r.ino === undefined) return { file: abs, ctimeOnly: false }
     const s = r.mode === LINK_MODE ? undefined : lstatOrAbsent(abs)
     if (outputHeld(r, abs, s, rows)) continue
@@ -1021,8 +924,7 @@ export function* swappedSince(
   folders: FolderOnce,
   claims?: (abs: string) => boolean,
 ): Iterable<{ file: string; at: number }> {
-  // Another task's hit or command may open a folder or lay a link again here.
-  if (rows.length === 0 || (by.outputsAddedToBy?.length ?? 0) > 0) return
+  if (rows.length === 0) return
   for (const file of outputFolders(rows, by, root).keys()) {
     const at = folders.movedMs(file)
     if (at > from && claims?.(`${file}/x`) !== true) yield { file, at }
@@ -1099,8 +1001,8 @@ export function* outputsAdded(
   by: TaskNode,
   since: AddedSince,
 ): Generator<{ file: string; at: number }> {
-  // Another task adds here, or what lay there stays: its rows do not tell every file.
-  if (rows.length === 0 || (by.outputsAddedToBy?.length ?? 0) > 0) return
+  // What lay there stays: its rows do not tell every file.
+  if (rows.length === 0) return
   if (keepsOutputs(by, since.clean)) return
   const { root, from, wall } = since
   const moved = (ms: number): boolean =>

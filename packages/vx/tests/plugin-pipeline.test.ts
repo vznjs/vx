@@ -7,7 +7,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { type Logger } from '../src/index.js'
+import { type Logger, UserError } from '../src/index.js'
 import { lock, planRun, run } from './helpers/orchestrator.js'
 import { planRun as corePlanRun } from '../src/orchestrator/index.js'
 import { localWorkspaceSource } from './helpers/local-workspace.js'
@@ -546,6 +546,23 @@ describe('project stage', () => {
     TIMEOUT,
   )
 
+  it("a plugin's laid-out refusal keeps its layout and its code", async () => {
+    const parts = { headline: 'a and b', what: ['c and d'], why: 'one output', fix: 'move it' }
+    const project = async () => {
+      const err = new UserError('a and b', 'VX_E_OUTPUT_OVERLAP')
+      err.parts = parts
+      throw err
+    }
+    const err = await applyProjectHooks([testPlugin('org/map', { project })], { tasks: {} }, {
+      name: 'a',
+    } as never).catch((e: unknown) => e as UserError)
+    expect(err).toMatchObject({
+      message: "plugin 'org/map' failed in project on 'a': a and b",
+      code: 'VX_E_OUTPUT_OVERLAP',
+      parts,
+    })
+  })
+
   it(
     'a throwing hook aborts with the plugin and stage named',
     async () => {
@@ -661,7 +678,7 @@ describe('graph stage', () => {
       await workspace([
         pluginSource('org/unedge', `{ graph(nodes) { nodes.get('a#extra').deps = [] } }`),
       ])
-      // The addition shape loads only with `exclusiveOutputs` off (X-53).
+      // Shared outputs load only with `exclusiveOutputs` off (X-53).
       const file = path.join(root, '.vx/workspace.mjs')
       await Bun.write(
         file,
@@ -707,7 +724,7 @@ describe('graph stage', () => {
         await pkg('a', tasks)
         await workspace([inRun(`nodes.get('a#other').config.outputs.files = ['out.txt']`)])
         expect(await said()).toBe(
-          `plugin 'org/late' failed in graph: a#other and a#build both declare the output "out.txt" in outputs.files — vx cleans a task's declared outputs before it runs and before a cache-hit restore, so whichever of these runs second DELETES the other's output. Give each task its own output path, or set run.rules.exclusiveOutputs: false in .vx/workspace.ts to let a dependant add to its upstream's outputs.`,
+          `plugin 'org/late' failed in graph: a#other and a#build both declare the output "out.txt" in outputs.files — vx cleans a task's declared outputs before it runs and before a cache-hit restore, so whichever of these runs second DELETES the other's output. Give each task its own output path, or set run.rules.exclusiveOutputs: false in .vx/workspace.ts to run both each time, never saved.`,
         )
       },
       TIMEOUT,

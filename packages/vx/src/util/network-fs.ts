@@ -48,8 +48,11 @@ export function onNetworkFs(dir: string): boolean {
 const asked = new Map<string, boolean>()
 const ASKED_MAX = 10_000
 
-function networked(file: string): boolean {
-  const dir = path.dirname(file)
+/** Whether `networkedDir` can tell: off Linux it says no of a share too. */
+export const networksKnown = process.platform === 'linux'
+
+/** Whether `dir` lies on a network file system, statted once a process. */
+export function networkedDir(dir: string): boolean {
   let known = asked.get(dir)
   if (known === undefined) {
     if (asked.size >= ASKED_MAX) asked.clear()
@@ -68,7 +71,7 @@ const named = (err: unknown, file: string): unknown =>
  * local disk refuses the `write` itself and costs one `statfs` a folder here.
  */
 export async function assertWritten(file: string): Promise<void> {
-  if (!networked(file)) return
+  if (!networkedDir(path.dirname(file))) return
   const h = await fsp.open(file, 'r')
   try {
     await h.sync()

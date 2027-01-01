@@ -15,7 +15,6 @@ import {
   restorableOutput,
   setNestedWorktrees,
   setProjectRels,
-  splitTaskId,
   rootedGlob,
   type SecretBroker,
   thrownMessage,
@@ -73,7 +72,7 @@ import {
   foldedDeps,
   isDefaultBuild,
   isGroupTask,
-  markOutsideAdditions,
+  markSharedOutside,
   outputsOverlap,
   refuseFiltersThroughGroups,
   type TaskNode,
@@ -177,13 +176,6 @@ export interface PreparedRun {
    * full run keys them, never run. Empty without the flag.
    */
   keyOnly: ReadonlyMap<string, TaskNode>
-  /**
-   * The graph of the tasks outside the run that add to its tasks' outputs, with
-   * all they depend on. Absent when there are none.
-   */
-  outsideWriters?: () => ReadonlyMap<string, TaskNode>
-  /** Whether a config of the workspace has a task, in the run or not, where outputs may overlap. */
-  configured?: (id: string) => boolean
   /** Of those, the ones some key of the run folds, each with its own key. */
   excluded: ReadonlyMap<string, TaskOutcome>
   /**
@@ -404,7 +396,7 @@ export async function prepareRunLocked(
       workspaceMembers,
     )
     if (kept.length > 0) setProjectRels(workspaceRoot, [...projectRels, ...kept])
-    const { keyOnly, excluded, outsideWriters, configured } = await applyKeyStages(
+    const { keyOnly, excluded } = await applyKeyStages(
       options,
       log,
       ws,
@@ -427,8 +419,6 @@ export async function prepareRunLocked(
         : undefined,
       nodes,
       keyOnly,
-      ...(outsideWriters !== undefined ? { outsideWriters } : {}),
-      ...(configured !== undefined ? { configured } : {}),
       excluded,
       gitFilesCache: git.gitFilesCache,
       ...(git.dependents !== undefined ? { dependents: git.dependents } : {}),
@@ -915,8 +905,8 @@ async function buildGraph(
   // The whole graph, whatever `--exclude-dependencies` says: dropped tasks are
   // still keyed (excluded-keys.ts). A scoped load is not the whole workspace,
   // so a `^name` nothing loaded declares is handed back, not refused. Graph
-  // rules are `vx lock`'s; `exclusiveOutputs: false` still asks for addition
-  // marks.
+  // rules are `vx lock`'s; `exclusiveOutputs: false` still asks for the marks
+  // on shared outputs.
   const graphRules: GraphRules = { ...runRules(workspaceConfig), locked: true }
   const unproven: Array<[taskId: string, name: string]> = []
   // Every config is the lock's when it was read: a `project` plugin's
@@ -1204,7 +1194,7 @@ async function applyKeyStages(
   enumerated: Enumerated,
   hashCache: HashCache,
   cache: CacheLayer,
-): Promise<Pick<PreparedRun, 'keyOnly' | 'excluded' | 'outsideWriters' | 'configured'>> {
+): Promise<Pick<PreparedRun, 'keyOnly' | 'excluded'>> {
   const { workspaceRoot, cacheDir, plugins, projectMetas } = ws
   const { nodes, hasGraphHook, hooksFirst } = graph
   const { gitFilesCache } = enumerated
@@ -1216,25 +1206,11 @@ async function applyKeyStages(
     const refusal = sparseNeeded(load, nodes, workspaceRoot)
     if (refusal !== undefined) throw refusal
   }
-  // An upstream run without the dependants that add to its outputs still
-  // ignores their additions (`markOutsideAdditions`): over every project, in a
-  // workspace that allows it.
-  let outsideWriters: PreparedRun['outsideWriters']
-  let configured: PreparedRun['configured']
+  // A task of the run may share its outputs with one outside it: over every
+  // project, in a workspace that allows it.
   if (graph.graphRules.exclusiveOutputs === false) {
     const every = asked.partialLoad ? (await load.everyProject()).projects : load.projects
-    markOutsideAdditions(nodes, every, workspaceRoot)
-    configured = (id) => {
-      const [project, task] = splitTaskId(id)
-      return Object.hasOwn(every.get(project)?.config.tasks ?? {}, task)
-    }
-    const adders = new Set([...nodes.values()].flatMap((n) => n.outsideAdders ?? []))
-    if (adders.size > 0)
-      outsideWriters = () =>
-        graph.graphBeside(
-          every,
-          [...adders].map((n) => ({ project: n.projectName, task: n.taskName })),
-        )
+    markSharedOutside(nodes, every, workspaceRoot)
   }
   // Args after `--` go to requested commands only; with none among them
   // they reached nothing and the run passed, the `--watch` unheard.
@@ -1336,12 +1312,7 @@ async function applyKeyStages(
     }
   }
   orderDefaultBuilds(nodes, workspaceRoot, gitFilesCache.ignoredOutputs)
-  return {
-    keyOnly,
-    excluded,
-    ...(outsideWriters !== undefined ? { outsideWriters } : {}),
-    ...(configured !== undefined ? { configured } : {}),
-  }
+  return { keyOnly, excluded }
 }
 
 /** Each plugin's `ctx.cache`, and the `schedule` stage's priorities, asked once. */

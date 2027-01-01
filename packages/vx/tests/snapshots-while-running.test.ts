@@ -31,13 +31,12 @@ function fakeCache(stamped: Set<string>) {
   return { cache, walked, reads }
 }
 
-const snap = (hash: string, atEnd = false): OutputDirSnapshot => ({
+const snap = (hash: string): OutputDirSnapshot => ({
   hash,
   projectDir: '/p',
   workspaceRoot: '/',
   prefixes: ['dist'],
   holds: () => true,
-  ...(atEnd ? { atEnd } : {}),
 })
 
 async function until(done: () => boolean): Promise<void> {
@@ -50,26 +49,26 @@ async function until(done: () => boolean): Promise<void> {
 
 const TICK = 20
 
-it('walks a stamped snapshot once it is two ticks old, leaving the rest for the end', async () => {
-  const { cache, walked, reads } = fakeCache(new Set(['a', 'b', 'e']))
+it('walks a stamped snapshot once it is two ticks old, leaving an unstamped one for the end', async () => {
+  const { cache, walked, reads } = fakeCache(new Set(['a', 'e']))
   const list: OutputDirSnapshot[] = []
   const stop = snapshotWhileRunning(cache, list, TICK)
   const pushed = Date.now()
-  list.push(snap('a'), snap('b', true), snap('c'))
+  list.push(snap('a'), snap('c'))
   await until(() => walked.length > 0)
   // Two whole ticks at least (a timer may fire a millisecond early).
   expect(Date.now() - pushed).toBeGreaterThanOrEqual(2 * TICK - 5)
   await Bun.sleep(3 * TICK)
-  // `b` waits for the end; `c` holds no stamped rows, and is not read.
+  // `c` holds no stamped rows, and is not read.
   expect([walked, reads]).toEqual([['a'], []])
   list.push(snap('e'))
   const left = await stop()
-  expect(left.map((s) => s.hash)).toEqual(['b', 'c', 'e'])
+  expect(left.map((s) => s.hash)).toEqual(['c', 'e'])
   // Stopped: nothing more is walked.
   list.push(snap('f'))
   await Bun.sleep(5 * TICK)
   expect(walked).toEqual(['a'])
   // The run-end pass reads only the unstamped.
   await recordOutputDirSnapshots(cache, left)
-  expect([walked.toSorted(), reads]).toEqual([['a', 'b', 'c', 'e'], [['c']]])
+  expect([walked.toSorted(), reads]).toEqual([['a', 'c', 'e'], [['c']]])
 })

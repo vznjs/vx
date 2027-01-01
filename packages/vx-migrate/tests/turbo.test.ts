@@ -1537,18 +1537,18 @@ describe('turbo() under vx lock', () => {
       await writeFile(
         path.join(root, 'turbo.json'),
         JSON.stringify({
-          tasks: { build: { outputs: ['dist/**'] }, types: { outputs: ['dist/**'] } },
+          tasks: { build: { outputs: ['dist/**'] }, types: { inputs: ['$TURBO_ROOT$x'] } },
         }),
       )
       await pkg('lib', { build: 'mkdir -p dist && echo lib > dist/lib.js', types: 'true' })
-      const gap = 'lib#types: declares the output'
+      const gap = 'lib#types: input "$TURBO_ROOT$x"'
       const lock = vx('lock')
       expect({ code: lock.code, gap: lock.err.includes(gap) }).toEqual({ code: 0, gap: true })
       expect(lock.err.split(gap).length - 1).toBe(1)
       const check = vx('lock', '--check')
       expect({ code: check.code, gap: check.err.includes(gap) }).toEqual({ code: 0, gap: true })
       const ran = vx('run', 'lib#build')
-      expect({ code: ran.code, err: ran.err, out: ran.out.includes('declares the') }).toEqual({
+      expect({ code: ran.code, err: ran.err, out: ran.out.includes('only maps as') }).toEqual({
         code: 0,
         err: '',
         out: false,

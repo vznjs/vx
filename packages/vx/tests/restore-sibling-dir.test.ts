@@ -15,7 +15,7 @@ import { run } from './helpers/orchestrator.js'
 
 let root: string
 let app: string
-const FILES = 2000
+const FILES = 20
 
 const quiet = {
   status: () => undefined,
@@ -33,9 +33,6 @@ beforeEach(async () => {
   await mkdir(path.join(app, 'src'), { recursive: true })
   await writeFile(path.join(app, 'package.json'), JSON.stringify({ name: 'app' }))
   await writeFile(path.join(app, 'src', 'x'), 'x\n')
-  // Many files, so the copy into staging awaits often enough for the poll
-  // below to run between them: one big file was a single APFS clone on the
-  // Mac, staged and landed with no turn between (job 137565144235).
   await writeFile(
     path.join(app, 'vx.config.mjs'),
     `export default { tasks: { b: { exec: { command: 'mkdir -p dist && for i in $(seq 1 ${FILES}); do echo $i > dist/f$i; done' },
@@ -51,51 +48,28 @@ afterEach(async () => {
 const build = () =>
   run({ cwd: root, tasks: ['b'], projects: ['app'], log: quiet, handleSignals: false })
 
-// The restore's staged `dist` (`.vx/tmp/<staging>/<n>/f<i>`): staged only
-// once the walk found `dist` missing, so a `dist` made now comes after it.
-const staged = (): boolean => {
-  const tmp = path.join(root, '.vx', 'tmp')
-  try {
-    return readdirSync(tmp).some((d) => {
-      try {
-        return readdirSync(path.join(tmp, d)).some((n) => {
-          try {
-            return readdirSync(path.join(tmp, d, n)).some((f) => /^f\d+$/.test(f))
-          } catch {
-            return false
-          }
-        })
-      } catch {
-        return false
-      }
-    })
-  } catch {
-    return false
-  }
-}
-
 it('a directory a sibling made while the tree was staged is filled, not replaced', async () => {
   expect((await build()).ok).toBe(true)
   const dist = path.join(app, 'dist')
+  await rm(dist, { recursive: true, force: true })
   let made: number | undefined
-  // The poll shares the run's event loop: on a Mac runner the whole staging
-  // ran between two of its turns (job 140909863462), so a miss asks again.
-  for (let attempt = 0; attempt < 5 && made === undefined; attempt++) {
-    await rm(dist, { recursive: true, force: true })
-    const poll = setInterval(() => {
-      if (made !== undefined || !staged()) return
-      try {
-        mkdirSync(dist)
-        made = statSync(dist).ino
-      } catch {
-        // landed already: `made` stays unset and this attempt proves nothing
-      }
-    }, 0)
-    const second = await build().finally(() => clearInterval(poll))
-    expect(second.outcomes[0]?.cache?.restored).toBe(true)
+  // The sibling's `mkdir` comes as the first file is staged. A poll of the
+  // staging folder ran between two of the restore's turns only by luck.
+  const { write } = Bun
+  const staging = spyOn(Bun, 'write').mockImplementation(((...args: Parameters<typeof write>) => {
+    const [to] = args
+    const tmp = path.join(root, '.vx', 'tmp')
+    if (made === undefined && typeof to === 'string' && to.startsWith(tmp)) {
+      mkdirSync(dist)
+      made = statSync(dist).ino
+    }
+    return write(...args)
+  }) as typeof write)
+  try {
+    expect((await build()).outcomes[0]?.cache?.restored).toBe(true)
+  } finally {
+    staging.mockRestore()
   }
-  // The staging was seen: otherwise the test proved nothing.
-  expect(made).toBeNumber()
   expect([statSync(dist).ino, readdirSync(dist).length]).toEqual([made ?? -1, FILES])
 })
 

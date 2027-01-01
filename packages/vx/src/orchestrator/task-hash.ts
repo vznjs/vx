@@ -115,9 +115,11 @@ export interface HashCache {
 /**
  * Whether a task keeps its outputs (`outputs.clean: false`): its own setting,
  * else the workspace's. Every reader asks here: one that read the task's alone
- * cleared a `dist` the workspace said to keep.
+ * cleared a `dist` the workspace said to keep. One that shares it with a task before it keeps it too:
+ * the files of both lie there.
  */
 export function keepsOutputs(node: TaskNode, workspaceClean: boolean | undefined): boolean {
+  if (node.sharesOutputs === 'after') return true
   return (node.config.outputs?.clean ?? workspaceClean ?? true) === false
 }
 
@@ -1280,12 +1282,10 @@ async function heldOutputs(
   const held = heldStarts(run, args.cache.memo, args.workspaceRoot, [...found.keys()])
   // A file beside them that no run is known to have left (popped from a stash):
   // a tool that keeps its outputs finds all as they are, or its record names
-  // pages of another version than the ones laid. So does one that adds to its.
-  const { addsToOutputsOf: above } = args.node
+  // pages of another version than the ones laid.
   let left: ReadonlySet<string> | undefined
   const all = args.hashCache === undefined ? undefined : workspaceClean.get(args.hashCache)
-  const keeps = (o: TaskOutcome): boolean => above!.includes(o.node.id) && keepsOutputs(o.node, all)
-  if (keepsOutputs(args.node, all) || (above !== undefined && upstreamOf(args).some(keeps)))
+  if (keepsOutputs(args.node, all))
     for (const abs of found.keys())
       if (
         !held.has(abs) &&
@@ -1304,10 +1304,9 @@ async function heldOutputs(
   // A person deleted a source and its page, and the source is back: git's version
   // of a tool's record would name that page as built. It starts from what lies there.
   if (
-    (above?.length ?? 0) === 0 &&
-    (args.node.outputsAddedToBy?.length ?? 0) === 0 &&
+    args.node.sharesOutputs === undefined &&
     cameBack(args.workspaceRoot, args.node.id, args.gitFilesCache) &&
-    pageStaysGone(args, goneStarts(args) ?? new Map(), [])
+    pageStaysGone(args, goneStarts(args) ?? new Map())
   )
     return undefined
   return held.size > 0 ? held : undefined
@@ -1358,9 +1357,11 @@ function goneStarts(
 ): ReadonlyMap<string, string> | undefined {
   const run = args.gitFilesCache
   const { config } = args.node
-  if (run === undefined || run.stagedOids.size === 0) return undefined
-  if (config.cache !== true && !uncached) return undefined
-  if (config.outputs === undefined || config.exec === undefined) return undefined
+  // Before git's index is looked at, a stat after each command: most name no outputs or are cached.
+  if (run === undefined || (config.cache !== true && !uncached)) return undefined
+  const { files = [], workspaceFiles = [] } = config.outputs ?? {}
+  if (files.length + workspaceFiles.length === 0 || config.exec === undefined) return undefined
+  if (run.stagedOids.size === 0) return undefined
   const gone = goneFrom(run).files
   if (gone.length === 0) return undefined
   const { projectDir, id } = args.node
@@ -1375,17 +1376,12 @@ function goneStarts(
   const beside = outputFolders(config, projectDir, root).some((at) => !under(at))
   // In a folder tasks share, nothing tells whose a missing file is, but for one
   // this task's own pass removed.
-  const others = [...(args.node.addsToOutputsOf ?? []), ...(args.node.outputsAddedToBy ?? [])]
-  const shared = others.length > 0
+  const shared = args.node.sharesOutputs !== undefined
   const keeps = keepsOutputs(
     args.node,
     args.hashCache === undefined ? undefined : workspaceClean.get(args.hashCache),
   )
-  // Nor once a step it shares the folder with has passed: `dist` is half new.
-  const half =
-    keeps &&
-    wipedSince(root, id) &&
-    !others.some((o) => leftAlone(root, o) !== undefined && !wipedSince(root, o))
+  const half = keeps && wipedSince(root, id)
   // All of it is gone (`rm -rf dist`), as a person asks for who wants a deleted
   // source's page out: the command starts from nothing. Git's version of a part
   // brings a tool's record back without its pages; all of it, and a page the
@@ -1396,14 +1392,11 @@ function goneStarts(
   // whose source is gone, and an incremental tool removes none it does not know.
   const again = keeps && !shared && wiped.length === 0 && wipedSince(root, id)
   // What it wrote last is gone too, though `dist` is there: another step filled it since.
-  // Not one a task it shares the folder with removed, as its source went.
   const partGone =
     shared &&
     [...(mine?.keys() ?? [])].some(
       (abs) =>
-        heldStat(abs) === undefined &&
-        ![id, ...others].some((o) => removedLast(root, o, abs)) &&
-        wroteLast(root, id, abs),
+        heldStat(abs) === undefined && !removedLast(root, id, abs) && wroteLast(root, id, abs),
     )
   const stayedGone = staysGone(args)
   const recordStands = onlyWiped(wiped, mine)
@@ -1429,8 +1422,8 @@ function goneStarts(
     // record there would name files that are not. It starts from nothing.
     if (!back && keeps && !beside && under(abs)) return undefined
     // No pass since the folder was deleted: the record laid with it names each
-    // page git holds. Not one a task it shares the folder with removed.
-    if (!back && !(half && !others.some((o) => removedLast(root, o, abs)))) continue
+    // page git holds.
+    if (!back && !half) continue
     // It may start from an edit of theirs (`git stash pop`), as this page then does.
     const own = keeps ? keptStart(root, abs) : undefined
     if (own !== undefined) held.set(abs, own)
@@ -1456,12 +1449,11 @@ function goneStarts(
  * source's page, say. Not once such a source is there again.
  */
 function staysGone({
-  node: { id, addsToOutputsOf = [], outputsAddedToBy = [] },
+  node: { id, sharesOutputs },
   workspaceRoot: root,
   gitFilesCache: run,
 }: Pick<ComputeHashArgs, 'node' | 'workspaceRoot' | 'gitFilesCache'>): (abs: string) => boolean {
-  if (addsToOutputsOf.length + outputsAddedToBy.length > 0 || cameBack(root, id, run))
-    return () => false
+  if (sharesOutputs !== undefined || cameBack(root, id, run)) return () => false
   const without = endedWithout(root, id)
   return (abs) => without.has(relPosix(root, abs)) && !removedLast(root, id, abs)
 }
@@ -1480,13 +1472,13 @@ const onlyWiped = (
  * None in a folder tasks share, where nothing tells whose a missing one is.
  */
 export function goneOutputs({
-  node: { config, projectDir, addsToOutputsOf = [], outputsAddedToBy = [] },
+  node: { config, projectDir, sharesOutputs },
   workspaceRoot,
   gitFilesCache: run,
 }: Pick<ComputeHashArgs, 'node' | 'workspaceRoot' | 'gitFilesCache'>): readonly string[] {
   const gone = run === undefined ? [] : goneFrom(run).files
   if (run === undefined || gone.length === 0) return []
-  if (addsToOutputsOf.length + outputsAddedToBy.length > 0) return []
+  if (sharesOutputs !== undefined) return []
   const mine = committedOutputOids(config, projectDir, workspaceRoot, gone, run.stagedOids, true)
   return [...(mine?.keys() ?? [])].filter((abs) => heldStat(abs) === undefined)
 }
@@ -1528,7 +1520,7 @@ export function goneSources({
 }
 
 /** A file's name up to its first dot: `src/two.ts` makes `dist/two.js` and `dist/two.d.ts`. */
-export const stemOf = (abs: string): string => path.basename(abs).split('.', 1)[0]!
+const stemOf = (abs: string): string => path.basename(abs).split('.', 1)[0]!
 
 /** Whether one of `goneSources` is a file the task's inputs name: a page's source. */
 export const inputGone = (args: Parameters<typeof goneSources>[0]): boolean =>
@@ -1551,8 +1543,6 @@ function goneInputs(args: Parameters<typeof goneSources>[0]): readonly string[] 
 export function pageStaysGone(
   args: Pick<ComputeHashArgs, 'node' | 'workspaceRoot' | 'gitFilesCache'>,
   held: ReadonlyMap<string, string>,
-  /** The tasks that add to its outputs. */
-  adders: readonly TaskNode[],
   /** It is not in this run, which so lays no page of its. */
   outside = false,
 ): boolean {
@@ -1566,7 +1556,6 @@ export function pageStaysGone(
   // An uncached one's comes back with its source, and no start of it is laid
   // (`goneStarts`).
   const own = config.cache === true && !outside ? [node.id] : []
-  const tasks = [...own, ...(node.addsToOutputsOf ?? []), ...adders.map((a) => a.id)]
   // `rm -rf dist` after a pass that ended without it: the rest goes back, with the record.
   const wiped = wipedFolders(run, config, projectDir, workspaceRoot)
   const stayed = wiped.length > 0 && onlyWiped(wiped, mine) ? staysGone(args) : () => false
@@ -1575,7 +1564,7 @@ export function pageStaysGone(
       !held.has(abs) &&
       heldStat(abs) === undefined &&
       !stayed(abs) &&
-      !tasks.some((id) => removedLast(workspaceRoot, id, abs)),
+      !own.some((id) => removedLast(workspaceRoot, id, abs)),
   )
 }
 
