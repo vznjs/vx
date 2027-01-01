@@ -53,6 +53,8 @@ export const vx: Adapter = {
   lacks: {
     mutex:
       'No vx setting keeps two tasks from running at the same time; only the run-wide concurrency limit.',
+    'shared-output-kept':
+      '`vx lock` refuses two tasks that write into one output; with that rule off, which is not supported, both run every time and vx keeps nothing of them.',
     'idle-timeout':
       'vx limits a task by wall-clock time only, never by how long it prints nothing.',
     'output-checksum': 'vx has no way to pin an output’s bytes to a checksum.',

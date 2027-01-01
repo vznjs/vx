@@ -273,8 +273,12 @@ describe("the README's conformance table is the site's data", () => {
           .map((c) => c.trim().replace(/\*\*/g, '')),
       )
     expect(got).toEqual(want)
-    for (const [area, s] of Object.entries(data.scores['vx']!))
-      expect([area, s.can - s.pass]).toEqual([area, 0])
+    // The sentence below the table: what vx gets wrong, and the areas where nothing is.
+    const vx = data.scores['vx']!
+    const said = /vx's (\d+) issues? [\s\S]*? It has 0 in ([^.]+)\./.exec(readme)!
+    expect(Number(said[1])).toBe(vx['all']!.can - vx['all']!.pass)
+    for (const area of said[2]!.split(/,\s+|\s+and\s+/))
+      expect([area, vx[area]!.can - vx[area]!.pass]).toEqual([area, 0])
   })
 })
 

@@ -1382,6 +1382,7 @@ export default [
       'A task adding a subdirectory to an earlier task’s root output: an unchanged tree replays both',
     why: 'When nothing changed, both tasks writing into a shared tree replay. Rerunning one because its outputs overlap another’s costs its full time on every run. The graph orders the two, so restoring the earlier task and then the later one gives the cold run’s tree with no command run.',
     from: ['overlapping-outputs'],
+    needs: ['shared-output-kept'],
     workspace: rootPair(ADDS_SUBDIR),
     steps: [
       { run: 'individual', expect: { exit: 0 } },
@@ -1441,6 +1442,7 @@ export default [
       'A task writing into another project’s output directory from the root, and that project’s task adding to it: both replay',
     why: 'When nothing changed, both tasks writing into `b/dist` replay. Rerunning them because their outputs share a directory costs their full time on every run. The graph orders them, so restoring `a`’s files and then `b`’s gives the tree the cold run left.',
     from: ['overlapping-outputs'],
+    needs: ['shared-output-kept'],
     workspace: crossProjectPair,
     steps: [
       { run: 'build', expect: { exit: 0 } },

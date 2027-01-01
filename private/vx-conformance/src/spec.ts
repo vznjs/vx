@@ -390,6 +390,8 @@ export type Feature =
   | 'optional-outputs'
   /** Tasks that share a name never overlapping (`mutex`). */
   | 'mutex'
+  /** What a task left in an output another task writes too, kept to replay it or to put it back before a retry. */
+  | 'shared-output-kept'
   /** A limit on how long a task may print nothing (`idleTimeout`). */
   | 'idle-timeout'
   /** An output pinned by checksum (`checksum`). */
