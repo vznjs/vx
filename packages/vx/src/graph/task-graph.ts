@@ -2106,7 +2106,16 @@ function bothRewrite(
   b: TaskNode,
   gb: string,
 ): boolean {
-  return isRewrittenSource(memo, a, ga) && isRewrittenSource(memo, b, gb)
+  return (
+    isRewrittenSource(memo, a, ga) &&
+    isRewrittenSource(memo, b, gb) &&
+    // A retry clears what git ignores.
+    (memo.root === undefined ||
+      !checkIgnoreSync(
+        memo.root,
+        [ga, gb].map((g) => `${rootless(staticPrefix(g)) || '.'}/`),
+      )?.size)
+  )
 }
 
 /**
@@ -2573,7 +2582,7 @@ function refuseOverlaps(
   for (const [g, by] of found)
     for (const o of by.values()) {
       const readers = decoupled.get(o)
-      if (readers === undefined) continue
+      if (readers === undefined || (o.source && !pass.has(g))) continue
       // Listed here, where the writer's files never are, its key named none of
       // them and never moved: the first result was a hit whatever they became.
       if (neverWritesLocally(o.writer)) {

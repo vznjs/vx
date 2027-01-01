@@ -974,6 +974,11 @@ describe('nx-map: an uncached target keeps its key', () => {
             inputs: ['{projectRoot}/src/**/*.ts'],
             outputs: ['{projectRoot}/src/**'],
           },
+          cross: {
+            command: 'c',
+            inputs: ['{projectRoot}/**/*.ts'],
+            outputs: ['{projectRoot}/src/**'],
+          },
           build: { command: 'b', cache: true, outputs: ['{projectRoot}/dist/**'] },
         }),
       },
@@ -987,6 +992,7 @@ describe('nx-map: an uncached target keeps its key', () => {
     expect(of('format')['outputs']).toEqual({ files: ['src/**'], clean: false })
     // Of outputs wider than its inputs, those inputs: `src/**` refused `build`, which reads it.
     expect(of('part')['outputs']).toEqual({ files: ['src/**/*.ts'], clean: false })
+    expect(of('cross')['outputs']).toEqual({ files: ['src/**/*.ts'], clean: false })
     expect(JSON.stringify(of('build')['inputs'])).not.toContain('!src')
   })
 })

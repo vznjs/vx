@@ -333,7 +333,14 @@ function rewritten(
     .flatMap((o) =>
       o.startsWith('!') || outputTakenBack(o, reads)
         ? [o]
-        : reads.filter((g) => outputTakenBack(g, [o])),
+        : reads.flatMap((g) =>
+            outputTakenBack(g, [o])
+              ? [g]
+              : // Of `src/**` and `**/*.ts`: `src/**/*.ts`.
+                o.endsWith('/**') && g.startsWith('**/')
+                ? [`${o.slice(0, -3)}/${g}`]
+                : [],
+          ),
     )
     .filter(
       (o) =>

@@ -62,6 +62,12 @@ it('a formatter passes, and a build after it is saved and hit, and builds an edi
   expect(await readFile(at('dist/o'), 'utf8')).toBe('TWO\n')
 }, 30_000)
 
+it('what it wrote keeps its date: a build tool dates its sources against its own outputs', async () => {
+  await project({ format: format(IN_PLACE, `touch began; ${upper('src')}`) })
+  expect(await go('format')).toEqual({ format: 'success' })
+  expect((await stat(at('src/a'))).mtimeMs).toBeGreaterThan((await stat(at('began'))).mtimeMs)
+}, 30_000)
+
 it('without the declaration it fails, and the line says what to declare', async () => {
   await project({ format: format(`inputs: { files: ['src/**'] }`) })
   expect(await go('format')).toEqual({ format: 'failed' })
@@ -140,6 +146,24 @@ it('an output git ignores is no source: a reader that leaves the writer out of i
   const use = `{ dependsOn: ['gen'], exec: { command: 'cat dist/g' }, inputs: { files: ['**/*'], tasks: [] }, outputs: { files: [] }, cache: true }`
   await project({ gen, use })
   await expect(go('use')).rejects.toThrow('git ignores that output and a glob keys no ignored file')
+}, 30_000)
+
+it('two that rewrite an output git ignores are refused: a retry of the second clears it', async () => {
+  const both = async (dir: string): Promise<void> => {
+    const own = `inputs: { files: ['${dir}/**'] }, outputs: { files: ['${dir}/**'], clean: false }`
+    await project({ gen: format(own, 'true'), patch: format(`dependsOn: ['gen'], ${own}`, 'true') })
+  }
+  await both('src/gen')
+  expect(await go('patch')).toEqual({ gen: 'success', patch: 'success' })
+  await both('dist')
+  await expect(go('patch')).rejects.toThrow('a#gen and a#patch both write dist/**')
+}, 30_000)
+
+it('sources below any folder: a reader that leaves the formatter out of its key passes', async () => {
+  const own = `inputs: { files: ['*/gen/**'] }, outputs: { files: ['*/gen/**'], clean: false }`
+  const check = `{ dependsOn: ['format'], exec: { command: 'cat src/gen/g' }, inputs: { files: ['*/gen/**'], tasks: [] }, outputs: { files: [] }, cache: true }`
+  await project({ format: format(own, upper('src/gen')), check })
+  expect(await go('check')).toEqual({ format: 'success', check: 'success' })
 }, 30_000)
 
 // A hit would put back the folder without a file added since.
