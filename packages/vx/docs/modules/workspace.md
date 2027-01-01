@@ -692,7 +692,7 @@ nothing (solid, 2026-11-11). It is built only once `.vx/cache` exists,
 so a reading verb on a fresh workspace writes nothing (item 900), and
 never where `.vx/cache` resolves
 to home, `/` or the workspace (`refuseForeignCacheDir` refuses the run
-first, util-foreign-cache-dir.md). `compiled/` holds a `*` `.gitignore`
+first, util-foreign-cache-dir.md). `compiled/node_modules/` holds a `*` `.gitignore`
 (written when missing), so git skips it when `VX_CACHE_DIR` points
 elsewhere and no `.vx/.gitignore` names `/cache`. A cache clear removes
 `compiled/`.
