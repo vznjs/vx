@@ -28,6 +28,7 @@ import {
   npmOwnedBinary,
   relock,
   parseUpgradeArgs,
+  projectListing,
   projectManager,
   releaseBinary,
   replaceBinary,
@@ -1328,6 +1329,17 @@ describe('upgradeBoth: the project vx, then the global that handed off', () => {
     }
     expect((await readFile(path.join(root, 'ran'), 'utf8')).trim()).toBe('lock')
   })
+})
+
+// A fresh clone has no vx to hand over to: only the global one moved, and
+// `vx lock` then wrote the locks with a version the project does not pin.
+it('projectListing finds the project that lists vx, installed or not', async () => {
+  const root = mkdtempSync(path.join(dir, 'listing-'))
+  await mkdir(path.join(root, 'apps/web'), { recursive: true })
+  await writeFile(path.join(root, 'apps/web/package.json'), '{"name":"web"}')
+  expect(projectListing(path.join(root, 'apps/web'))).toBeUndefined()
+  await writeFile(path.join(root, 'package.json'), '{"devDependencies":{"@vzn/vx":"0.0.1"}}')
+  expect(projectListing(path.join(root, 'apps/web'))).toEqual({ scope: 'project', cwd: root })
 })
 
 describe('upgradeOnlyGlobal: `vx upgrade -g` moves only the global vx', () => {
