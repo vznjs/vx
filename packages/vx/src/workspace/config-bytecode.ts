@@ -453,9 +453,10 @@ async function build(
       // A CommonJS config's export is `module.exports`, not a namespace's `default`.
       if (file === entryFile && entry.format === 'cjs') manifest.skip = true
     }
-    for (const old of readdirSync(dir)) {
-      if (old.startsWith('workspace-')) rmSync(path.join(dir, old), { force: true })
-    }
+    // Beside it too, where an older vx left one: a check of the whole repo reads that.
+    for (const at of [dir, path.dirname(dir)])
+      for (const old of readdirSync(at))
+        if (old.startsWith('workspace-')) rmSync(path.join(at, old), { force: true })
     if (manifest.skip !== true) {
       renameSync(`${out}.jsc`, path.join(dir, `${name}.js.jsc`))
       renameSync(out, path.join(dir, `${name}.js`))

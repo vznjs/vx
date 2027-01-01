@@ -87,6 +87,36 @@ describe('workspace config bytecode', () => {
     TIMEOUT,
   )
 
+  // The bundle lies under node_modules, as a package does: a global it names
+  // is the workspace's own all the same.
+  it(
+    'a config that sets a global the workspace config names is refused from the bundle too',
+    async () => {
+      await writeFile(
+        path.join(root, '.vx', 'workspace.ts'),
+        "import probe from 'vx-probe'\nexport default { plugins: [probe('acmeFlag')] }\n",
+      )
+      await writeFile(
+        path.join(root, 'vx.config.mjs'),
+        `globalThis[['acme', 'Flag'].join('')] = 1\nexport default { name: 'ws', tasks: {} }\n`,
+      )
+      const old = path.join(root, '.vx', 'cache', 'compiled', 'workspace-old.js')
+      await mkdir(path.dirname(old))
+      await writeFile(old, '')
+      const lock = (): string => {
+        const p = Bun.spawnSync([process.execPath, BIN, 'lock'], { cwd: root, stderr: 'pipe' })
+        return `${p.exitCode} ${/changed globalThis\.\w+/.exec(p.stderr.toString())?.[0]}`
+      }
+      const refused = '1 changed globalThis.acmeFlag'
+      expect(lock()).toBe(refused)
+      expect(probe()).toMatchObject({ value: 'acmeFlag', bundled: true })
+      expect(lock()).toBe(refused)
+      // Where an older vx kept its bundle, a check of the whole repo reads it.
+      expect(await Bun.file(old).exists()).toBe(false)
+    },
+    TIMEOUT,
+  )
+
   // A bug in a plugin's hook named the bundle's file and line, which no
   // author wrote, from the second run on.
   it(
