@@ -633,7 +633,7 @@ every plugin package it imports on each run, while core runs from the
 binary's bytecode: ~4 ms of a ~60 ms warm no-op on a solid-sized
 workspace (2026-10-22). So after a first load from source, the graph is
 bundled with `Bun.build` (CommonJS, `bytecode: true`, `@vzn/vx`
-external) into `.vx/cache/compiled/workspace-<hash>.{js,js.jsc,json}`,
+external) into `.vx/cache/compiled/node_modules/workspace-<hash>.{js,js.jsc,json}`,
 the name keyed by the config's bytes, its path and `Bun.revision`. The
 next first load requires the bundle instead, while its manifest still
 holds: a config reached through a link still links to the file it was

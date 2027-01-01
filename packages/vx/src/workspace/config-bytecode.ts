@@ -64,8 +64,9 @@ interface Manifest {
   skip?: true
 }
 
+/** Under `node_modules`: a check of the whole repo reads no file there, so a run adds none to it. */
 function compiledDir(root: string): string {
-  return path.join(root, '.vx', 'cache', 'compiled')
+  return path.join(root, '.vx', 'cache', 'compiled', 'node_modules')
 }
 
 /** A bundle's name: the config by path and bytes; its imports are checked by the manifest. */
@@ -240,7 +241,7 @@ export function buildCompiled(
   ns: { default?: unknown },
 ): void {
   answered.set(configPath, { bytes, ns })
-  const cacheDir = path.dirname(compiledDir(root))
+  const cacheDir = path.join(root, '.vx', 'cache')
   if (existsSync(cacheDir)) {
     // Before the first write there: the cache's own open, which refuses a
     // `.vx/cache` linked to the home directory, comes after this load.

@@ -2152,7 +2152,7 @@ after a `SCHEMA_VERSION` reset, as a tree's stdout lives in its row.
 
 If a record can be in `cache.db`, it is (v50). Only the artifacts above
 and the files below stay files: the config bundle in
-`.vx/cache/compiled/` (Bun imports the bytecode from disk, and it is read
+`.vx/cache/compiled/node_modules/` (Bun imports the bytecode from disk, and it is read
 before the workspace config names the cache dir), the no-remote workspace
 id `.vx/cache/workspace-id` (outlives a cleared or reset index), restore
 staging in `.vx/tmp/` (output bytes), and the probes a run writes and
