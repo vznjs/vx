@@ -35,9 +35,32 @@ async function actAsBun(argv: readonly string[]): Promise<boolean> {
   // `import.meta.main` and `require.main === module` ask it.
   ;(Bun as { main: string }).main = file
   settled = true
+  forkAsScripts()
   for (const p of preloads) await import(Bun.resolveSync(p, process.cwd()))
   await import(file)
   return true
+}
+
+/**
+ * Bun's `fork()` of the running binary sets BUN_BE_BUN, and an ahead-of-time
+ * binary, which carries no Bun command line, then refuses to start: a config's
+ * or plugin's helper exited 70. Named by another spelling of its path, this
+ * binary is a program like any other, and `actAsBun` runs the script.
+ */
+function forkAsScripts(): void {
+  const cp = require('node:child_process') as typeof import('node:child_process')
+  const { syncBuiltinESMExports } = require('node:module') as typeof import('node:module')
+  const { fork } = cp
+  const self = process.execPath.replace(/[^/]*$/, './$&')
+  type Options = import('node:child_process').ForkOptions
+  cp.fork = (file: string | URL, args?: readonly string[] | Options | null, options?: Options) => {
+    // Named here, as Node does: `args` may be left out.
+    const given = Array.isArray(args) ? options : ((args as Options | undefined) ?? options)
+    const own = given?.execPath === undefined || given.execPath === process.execPath
+    return fork(file, Array.isArray(args) ? args : [], own ? { ...given, execPath: self } : given)
+  }
+  // For a helper that `import`s it by name.
+  syncBuiltinESMExports()
 }
 
 /**
@@ -106,6 +129,7 @@ async function main(): Promise<void> {
     // package, a workspace or project config — resolves to THIS core, not to
     // a second copy from node_modules (core-alias.ts says why and what it
     // costs). Registered before any verb runs; the façade loads on first use.
+    if (compiled) forkAsScripts()
     registerCoreAlias(
       () => require('./index.js') as Record<string, unknown>,
       () => require('./config.js') as Record<string, unknown>,

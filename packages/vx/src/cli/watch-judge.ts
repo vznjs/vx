@@ -197,6 +197,8 @@ export interface JudgeContext {
   held(): boolean
   /** The project directories of the servers `held` says run; absent, a server may write anywhere. */
   serverDirs?(): readonly string[]
+  /** The project directories of the servers the cycle that ended started, stopped with it or not; none once the next begins. */
+  cycleServerDirs?(): readonly string[]
   /** Dirs a task may read any file in (`ConfigSweep.uncached`), git-ignored ones included. */
   uncached(): ReadonlySet<string>
   /** Paths a task's inputs name outright: a git-ignored file at or under one is an input. */
@@ -492,7 +494,7 @@ export class ChangeJudge {
       if (was !== undefined && was >= 0n) this.outputWritten(abs, was)
       return
     }
-    if (this.serverMayHaveWritten(abs)) return
+    if (this.serverMayHaveWritten(abs) || this.cycleServerMayHaveWritten(abs)) return
     this.lastState.set(abs, UNSEEN)
   }
 
@@ -781,12 +783,21 @@ export class ChangeJudge {
   private serverMayHaveWritten(abs: string): boolean {
     if (!this.ctx.held()) return false
     const dirs = this.ctx.serverDirs?.()
-    if (
-      dirs !== undefined &&
-      !dirs.some((d) => abs.startsWith(d + path.sep) && this.ctx.fenced?.(d, abs) !== true)
-    )
-      return false
-    return !this.tracked(abs)
+    return (dirs === undefined || this.inServerDir(dirs, abs)) && !this.tracked(abs)
+  }
+
+  /**
+   * Whether a server the last cycle started may have written `abs` in it. One
+   * only a test needs stops with the cycle, and a write heard after that (macOS
+   * is late under load) had no server to own it: taken for the user's, it
+   * started a cycle, whose server wrote again, for ever.
+   */
+  private cycleServerMayHaveWritten(abs: string): boolean {
+    return this.inServerDir(this.ctx.cycleServerDirs?.() ?? [], abs) && !this.tracked(abs)
+  }
+
+  private inServerDir(dirs: readonly string[], abs: string): boolean {
+    return dirs.some((d) => abs.startsWith(d + path.sep) && this.ctx.fenced?.(d, abs) !== true)
   }
 
   /**
