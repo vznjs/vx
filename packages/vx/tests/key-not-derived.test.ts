@@ -10,6 +10,8 @@ import { afterEach, beforeEach, expect, it } from 'bun:test'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
 import { vx as spawnVx } from './helpers/vx.js'
 
+const server = `exec: { command: 'sleep 100', persistent: { readyWhen: 'x' } }`
+
 let root: string
 beforeEach(async () => {
   root = realpathSync(await makeWorkspace({ prefix: 'vx-key-fail-' }))
@@ -65,6 +67,36 @@ it("--dry exits 1 with the run's error line when a task's key cannot be derived"
   expect(run.code).toBe(1)
   expect(run.out + run.err).toContain(line)
 }, 60_000)
+
+// A server nobody asked for makes the plan look for what it could restore
+// early: a failed key threw there, one line with no task and no plan.
+it.each([
+  ['its own', `srv: { ${server}, inputs: { files: [], runtime: ['exit 7'] } }`, 'app#srv', 2],
+  [
+    "a dependency's",
+    `gen: { exec: { command: 'true' }, inputs: { files: [], runtime: ['exit 7'] }, outputs: { files: [] }, cache: true },
+     srv: { ${server}, dependsOn: ['gen'] }`,
+    'app#gen',
+    3,
+  ],
+])(
+  '--dry names the task behind a server when the probe is %s',
+  async (_whose, tasks, fails, n) => {
+    await addProject(
+      root,
+      'app',
+      `export default { tasks: { ${tasks}, e2e: { exec: { command: 'true' }, dependsOn: ['srv'] } } }`,
+    )
+    const dry = await vx('run', 'e2e', '--all', '--dry')
+    expect(dry.code).toBe(1)
+    expect(dry.err).toBe(
+      `[vx] ${fails}: cache key not derived: inputs.runtime probe exited 7: exit 7 (cwd: ${path.join(root, 'packages', 'app')})\n`,
+    )
+    expect(dry.out).toContain(`app#e2e  blocked by ${fails}`)
+    expect(dry.out).toContain(`${n} planned · 1 fails · ${n - 1} skipped`)
+  },
+  60_000,
+)
 
 it('a run says the key was not derived, naming the probe, and never shows the command', async () => {
   await project(`workspaceRuntime: ['exit 7']`)

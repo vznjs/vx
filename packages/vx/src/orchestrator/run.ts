@@ -3101,7 +3101,14 @@ async function planRestorable(
     gitFilesCache: prepared.gitFilesCache,
     hashCache: prepared.hashCache,
   }
-  const stable = new Set((await deriveStableKeys(keyArgs)).map((k) => k.node.id))
+  let stable: Set<string>
+  try {
+    stable = new Set((await deriveStableKeys(keyArgs)).map((k) => k.node.id))
+  } catch {
+    // A key that fails restores nothing early in the run either; the plan's own
+    // walk names the task.
+    return {}
+  }
   return {
     restorable: new Set([...stable].filter((id) => !keptOut.has(id))),
     lateHits: (restoreTier) =>
