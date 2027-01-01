@@ -378,6 +378,8 @@ class WatchLoop {
   private readonly resumeTimers = new Map<string, ReturnType<typeof setTimeout>>()
   /** The run in flight, while one is. */
   private current: WatchCycle | undefined
+  /** Where the servers of the cycle that ended are, until the next one (`JudgeContext.cycleServerDirs`). */
+  private cycleServers: readonly string[] = []
   /** What stopped a cycle that waited on a server's readiness; the loop runs it next. */
   private interruptedBy: string | undefined
   private interruptTimer: ReturnType<typeof setTimeout> | null = null
@@ -554,6 +556,7 @@ class WatchLoop {
       // to own them, each started a cycle, and the server restarted forever.
       held: () => this.held !== undefined || (this.current?.startedServerDirs().length ?? 0) > 0,
       serverDirs: () => this.serverDirs(),
+      cycleServerDirs: () => this.cycleServers,
       uncached: () => this.uncached,
       namedIgnored: () => {
         const reach = this.namedReach()
@@ -993,6 +996,8 @@ class WatchLoop {
     judged: ChangeJudge['cycle'],
   ): Promise<'stopped' | undefined> {
     const { changes, workspaceRoot, opts } = this
+    // They wrote in the last cycle, not in this one: an edit beside them is the user's.
+    this.cycleServers = []
     // The file marks the root and `vx run` refuses without it; a cycle ran on
     // with no workspace config and no plugins.
     if (!this.hasWorkspaceFile()) {
@@ -1055,7 +1060,9 @@ class WatchLoop {
       this.args.landing,
     )
     this.current = current
-    const cycle = await runOrchestrator(current.opts)
+    const cycle = await runOrchestrator(current.opts).finally(() => {
+      this.cycleServers = current.startedServerDirs()
+    })
     this.kept.record(cycle.outcomes)
     noteAffected(scope, cycle.outcomes)
     changes.drifted(

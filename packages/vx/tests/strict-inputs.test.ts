@@ -394,3 +394,60 @@ it("'mutable' over two tasks: one that holds the same bytes does not clear the o
   )
   expect(ends).toMatchObject({ build: 'failed', over: 'failed' })
 }, 30_000)
+
+it.each([
+  ['lib', 'puts back what a task beside it read: that one fails', 'failed', 'success'],
+  ['new', 'leaves other bytes once a task beside it ended: only itself fails', 'success', 'failed'],
+])(
+  "'mutable' writes `%s` last, %s",
+  async (last, _, app, test) => {
+    const mutable = `inputs: { files: ['src/**'], stability: { strategy: 'mutable' } }, outputs: { files: [] }, cache: true`
+    const swap = `${last === 'lib' ? 'echo wrong > src/a; ' : ''}touch ${marks}/swapped; while [ ! -f ${marks}/read ]; do sleep 0.01; done; sleep 0.2; echo ${last} > src/a`
+    await addProject(root, 'lib', {
+      config: `export default { tasks: {
+      build: { exec: { command: 'true' }, ${mutable} },
+      test: { dependsOn: ['build'], exec: { command: ${JSON.stringify(swap)} }, ${mutable} } } }`,
+      files: { 'src/a': 'lib\n' },
+    })
+    const read = `while [ ! -f ${marks}/swapped ]; do sleep 0.01; done; ${READS('lib')}; touch ${marks}/read`
+    await project('app', read)
+    await commit()
+    const r = await run({ cwd: root, tasks: ['build', 'test'], log: logger, concurrency: 2 })
+    expect(r.ok).toBe(false)
+    expect(
+      Object.fromEntries(
+        r.outcomes.map((o) => [`${o.node.projectName}#${o.node.taskName}`, o.status]),
+      ),
+    ).toMatchObject({ 'app#build': app, 'lib#test': test })
+  },
+  30_000,
+)
+
+it.each([
+  ['its project', `files: ['src/a']`, `files: ['src/gen.*']`],
+  ['its inputs', `files: ['src/**']`, `files: ['src/gen.*']`],
+  [
+    'the root',
+    `files: [], workspaceFiles: ['packages/lib/src/**']`,
+    `files: [], workspaceFiles: ['packages/lib/src/gen.*']`,
+  ],
+])(
+  'an output kept in git, deleted to be made again, is no change (%s)',
+  async (_, inputs, outputs) => {
+    await addProject(root, 'lib', {
+      config: `export default { tasks: { build: { exec: { command: 'cat src/a > src/gen.a' },
+      inputs: { ${inputs} }, outputs: { ${outputs} }, cache: true } } }`,
+      files: { 'src/a': 'lib\n', 'src/gen.a': 'lib\n' },
+    })
+    await project('app', 'mkdir -p dist; cat ../lib/src/gen.a > dist/o')
+    await commit()
+    await rm(at('lib/src/gen.a'))
+    const first = await go()
+    expect(stateOf(first)).toEqual({ lib: 'success', app: 'success' })
+    expect(status.filter((l) => l.startsWith('[vx]'))).toEqual([])
+    // Once more: it starts from the file this time.
+    await go()
+    expect(stateOf(await go())).toEqual({ lib: 'cache-hit', app: 'cache-hit' })
+  },
+  30_000,
+)

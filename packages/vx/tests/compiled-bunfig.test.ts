@@ -3,7 +3,7 @@
 // --no-compile-autoload-bunfig: `vx --version` in a cloned workspace ran
 // that workspace's code inside vx, before any config was asked for. The
 // binary is built here with the release's own flags (scripts/compile-flags.ts), so the test holds the binary users install.
-import { cp, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { fork } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
@@ -96,3 +96,38 @@ else { console.log(process.argv.slice(1).join(' ')); setTimeout(() => process.ex
   child.send(1)
   expect(await answer).toBe(2)
 })
+
+// Bun's fork() marks the running binary BUN_BE_BUN, which an ahead-of-time
+// one refuses: the helper of a config exited 70.
+it('a helper a config forks with no program named runs in this binary', async () => {
+  const ws = await realpath(await mkdtemp(path.join(os.tmpdir(), 'vx-fork-ws-')))
+  dirs.push(ws)
+  await mkdir(path.join(ws, '.vx'))
+  await mkdir(path.join(ws, 'a'))
+  await writeFile(path.join(ws, '.vx', 'workspace.mjs'), 'export default {}\n')
+  // It forks one of its own, as a pool started from a helper does.
+  await writeFile(
+    path.join(ws, 'a', 'helper.cjs'),
+    `const { fork } = require('node:child_process')
+if (process.argv[2] === 'leaf') process.send('leaf')
+else fork(__filename, ['leaf'], { silent: true }).on('message', (m) => process.send(process.argv[2] + m))
+`,
+  )
+  await writeFile(
+    path.join(ws, 'a', 'vx.config.mjs'),
+    `import { fork } from 'node:child_process'
+const ask = (...rest) => new Promise((done) => {
+  fork(import.meta.dirname + '/helper.cjs', ...rest).on('message', done).on('exit', (c) => done('exit ' + c))
+})
+const said = [await ask(['x']), await ask(['y'], { execPath: process.execPath }), await ask({ env: {} })]
+export default { tasks: { t: { description: said.join(), exec: { command: 'true' } } } }
+`,
+  )
+  const git = Bun.spawnSync({ cmd: ['git', 'init', '-q'], cwd: ws })
+  expect(git.exitCode).toBe(0)
+  const r = Bun.spawnSync({ cmd: [bin, 'lock'], cwd: ws, stdout: 'pipe', stderr: 'pipe' })
+  expect(`${r.exitCode}\n${r.stderr.toString()}`).toStartWith('0\n')
+  expect(await readFile(path.join(ws, '.vx', 'projects.lock'), 'utf8')).toContain(
+    'xleaf,yleaf,undefinedleaf',
+  )
+}, 30_000)

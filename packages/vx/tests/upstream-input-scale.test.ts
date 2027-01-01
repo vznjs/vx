@@ -104,6 +104,7 @@ it('a folder the tasks share is read once for all their entries, however many li
     workspaceRoot: root,
     listed: ['src/a'],
     isInput: () => true,
+    isOwn: () => false,
     linked: () => false,
     nested: () => false,
     prefixes: ['src'],

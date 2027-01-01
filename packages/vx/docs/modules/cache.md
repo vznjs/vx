@@ -1463,6 +1463,7 @@ export interface InputListing {
   listed: readonly string[] // root-relative, as git listed them
   missing?: readonly string[] // inputs git's status saw on disk that were absent, absolute: gone since the snapshot
   isInput: (rel: string) => boolean // the declaration's verdict
+  isOwn: (rel: string) => boolean // under the task's own outputs, also one kept in git
   linked: (rel: string) => boolean // a link to a directory here is an input; a negation counts only if it takes back the tree beneath
   nested: (rel: string) => boolean // inside a nested project
   prefixes: readonly string[] // directories a positive entry reaches, '' for the root
