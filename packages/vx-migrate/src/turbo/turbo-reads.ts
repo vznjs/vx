@@ -159,6 +159,29 @@ export const TURBO_BUILTIN_PASS_THROUGH: readonly string[] = [
   'PATHEXT',
 ]
 
+/**
+ * Turbo's builtins that vx gives every task unasked, PATH aside: a task's `!`
+ * must name them to take them back (core's `package-boundaries` test pins it).
+ */
+export const VX_ALWAYS_PASSED: readonly string[] = [
+  'HOME',
+  'USER',
+  'LANG',
+  'SHELL',
+  'XDG_DATA_HOME',
+  'XDG_RUNTIME_DIR',
+  'COREPACK_HOME',
+  'CI',
+  'NODE_OPTIONS',
+  'COLORTERM',
+  'FORCE_COLOR',
+  'NO_COLOR',
+  'TERM',
+  'TMP',
+  'TEMP',
+  'PNPM_HOME',
+]
+
 /** A name core takes in `inputs.env` and `exec.env.passThrough`. */
 export const keyable = (name: string): boolean =>
   name.length > 0 && !name.startsWith('!') && !/[*?[\]{}=\0]/.test(name)

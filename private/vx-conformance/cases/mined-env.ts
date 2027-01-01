@@ -127,6 +127,35 @@ export default [
     ],
   }),
 
+  // turborepo-env: a `!` in `env` takes names back from the list's pattern
+  defineCase({
+    id: 'env/excluded-from-a-pattern-not-seen-not-keyed',
+    category: 'env',
+    kind: 'correctness',
+    title: 'A variable excluded from a declared pattern neither reaches the task nor keys it',
+    why: 'A project declares every variable with a prefix and excludes the one that differs on each machine. The task should run without that variable, and a new value of it should replay. If the exclusion does nothing, the task can write the value into its output, and every change of it runs the task again. The rest of the pattern must still key the task, or it replays output made with an old value.',
+    from: ['env'],
+    needs: ['env-inputs', 'env-exclusion', 'env-hidden'],
+    workspace: one(prints(['FLAG_MODE', 'FLAG_HOST'], { env: ['FLAG_*', '!FLAG_HOST'] })),
+    steps: [
+      {
+        run: 'build',
+        env: { FLAG_MODE: 'a', FLAG_HOST: 'one' },
+        expect: { exit: 0, files: { [out('a')]: 'a|unset|\n' } },
+      },
+      {
+        run: 'build',
+        env: { FLAG_MODE: 'a', FLAG_HOST: 'two' },
+        expect: { exit: 0, notRan: ['a#build'] },
+      },
+      {
+        run: 'build',
+        env: { FLAG_MODE: 'b', FLAG_HOST: 'two' },
+        expect: { exit: 0, ran: ['a#build'], files: { [out('a')]: 'b|unset|\n' } },
+      },
+    ],
+  }),
+
   // Nx hash of process.env[name]: an unset variable must not become the text "undefined"
   defineCase({
     id: 'env/undefined-and-null-text-not-unset',

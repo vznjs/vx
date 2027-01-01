@@ -391,9 +391,11 @@ The child process gets, in priority order (lowest first):
    `COREPACK_HOME`, `PNPM_HOME`, `RUSTUP_HOME`, `CARGO_HOME`, `GOPATH`,
    `GOMODCACHE`, `GOCACHE`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
    `XDG_CACHE_HOME`, `XDG_STATE_HOME`, `XDG_RUNTIME_DIR` — the list is
-   `ESSENTIAL_ENV` in `src/util/essential-env.ts`).
+   `ESSENTIAL_ENV` in `src/util/essential-env.ts`), less the names a `!`
+   in `exec.env.passThrough` takes back (`!CI`). `PATH` always stays.
 2. **`exec.env.passThrough`** and **`inputs.env`** names → values from
-   host `process.env`.
+   host `process.env`. A `!NAME` or `!PREFIX_*` takes names back from its
+   own list, wherever it stands in it.
 3. **`exec.env.define`** literal name/value pairs.
 4. **PATH augmentation** — `<projectDir>/node_modules/.bin`, then
    `<workspaceRoot>/node_modules/.bin`, are prepended so installed

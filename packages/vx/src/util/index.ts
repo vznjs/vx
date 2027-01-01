@@ -153,6 +153,7 @@ export { relayedCopy, stopActedOn } from './signal-relay.js'
 export {
   ESSENTIAL_ENV,
   envPatternProblem,
+  envExclusions,
   expandEnvNames,
   forgetEnvMatches,
   ownEnv,

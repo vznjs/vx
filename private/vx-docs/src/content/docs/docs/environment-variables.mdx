@@ -264,6 +264,14 @@ outputs: { files: ['dist/**'] },
 cache: true,
 ```
 
+### All but one
+
+Put `!` before a name or a pattern to leave it out. The command does not see `VITE_DRAFT`, and a new value does not run the task again:
+
+```ts
+inputs: { files: ['src/**'], env: ['VITE_*', '!VITE_DRAFT'] },
+```
+
 ### A publish token
 
 A token changes no file the task makes. Pass it, do not key on it:
@@ -349,7 +357,9 @@ Nothing else from your shell reaches a task. When a failed task's output names a
 Names copied from vx's environment when the task starts. Default `[]`. Not in the key.
 
 - A shell variable name: letters, digits and `_`, not starting with a digit.
-- `NEXT_PUBLIC_*` passes every variable named so. `*` is the one wildcard; `*` alone and `!NAME` are refused.
+- `NEXT_PUBLIC_*` passes every variable named so. `*` is the one wildcard; `*` alone is refused.
+- `!NAME` or `!PREFIX_*` leaves variables out of this list, in any order.
+- `passThrough: ['!CI']` also leaves out a variable every task gets. `PATH` always stays.
 - Each run matches a pattern once. The lock keeps the pattern as written.
 - An unset name stays unset in the task.
 
@@ -372,6 +382,7 @@ Names whose values vx prints as `***`. Default `[]`. Exact names, no wildcard. N
 Names the command gets and whose values go in the key. Default `[]`.
 
 - `NEXT_PUBLIC_*` passes and keys every variable named so, as in `passThrough`.
+- `!NAME` or `!PREFIX_*` leaves variables out of this list: not passed, not in the key.
 - A name in both lists is fine.
 
 - Unset, empty and `'x'` are three different keys.

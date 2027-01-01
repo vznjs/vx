@@ -146,13 +146,16 @@ export function forgetEnvMatches(): void {
 }
 
 /**
- * `names` with each `*` pattern replaced by the variables of `taskEnvSource()`
- * it matches (shell names only: `sh` drops the rest), sorted, each once.
+ * One env list as names: each `*` pattern replaced by the variables of
+ * `taskEnvSource()` it matches (shell names only: `sh` drops the rest), less
+ * every name a `!` entry takes back, in any order; sorted, each once. Never
+ * of two lists joined: a list's `!` takes back from that list alone.
  */
 export function expandEnvNames(names: readonly string[]): readonly string[] {
-  if (!names.some((n) => n.includes('*'))) return names
+  if (!names.some((n) => n.includes('*') || n.startsWith('!'))) return names
   const out = new Set<string>()
   for (const name of names) {
+    if (name.startsWith('!')) continue
     if (!name.includes('*')) {
       out.add(name)
       continue
@@ -166,7 +169,14 @@ export function expandEnvNames(names: readonly string[]): readonly string[] {
     }
     for (const n of hits) out.add(n)
   }
-  return [...out].sort()
+  const excluded = envExclusions(names)
+  return [...out].filter((n) => !excluded(n)).sort()
+}
+
+/** Whether a `!` entry of `names` takes a name back. */
+export function envExclusions(names: readonly string[]): (name: string) => boolean {
+  const taken = names.filter((n) => n.startsWith('!')).map((n) => starPattern(n.slice(1)))
+  return (name) => taken.some((p) => p.test(name))
 }
 
 /** `process.env` as a task reads it: its spawn, its key and its run's key. */

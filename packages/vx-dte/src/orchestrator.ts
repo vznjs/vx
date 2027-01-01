@@ -2199,7 +2199,13 @@ export class Orchestrator extends RunReport<Worker> {
         [...deps, req].flatMap((d) => [...d.outputs.workspaceFiles]),
       )
       const env = defined(req.env, req.envDefine, keyed)
-      const unset = keyed.filter((k) => req.env[k] === undefined && !(k in req.envDefine))
+      // One a `!` in its passThrough takes back is unset there too.
+      const gone = takenBack(node?.config.exec?.env?.passThrough, req.env, req.envDefine)
+      const unset = HOST_ENV.filter(
+        (k) =>
+          gone.includes(k) ||
+          (keyed.includes(k) && req.env[k] === undefined && !(k in req.envDefine)),
+      )
       const order = {
         task: req.taskId,
         // Unsaved: under the run's own key, as an uncached task's.
@@ -2283,12 +2289,15 @@ export class Orchestrator extends RunReport<Worker> {
           : {
               servers: req.servers.map((s) => {
                 // Its own `env.define`: a defined HOME or PATH ran as the worker's.
-                const define = nodes?.get(s.taskId)?.config.exec?.env?.define ?? {}
+                const own = nodes?.get(s.taskId)?.config.exec?.env
+                const define = own?.define ?? {}
+                const unset = takenBack(own?.passThrough, s.env, define)
                 return {
                   task: s.taskId,
                   command: s.command,
                   cwd: path.relative(this.o.root, s.cwd),
                   env: defined(s.env, define),
+                  ...(unset.length === 0 ? {} : { unset }),
                   ...(s.secret === undefined ? {} : { secret: s.secret }),
                   ...('PATH' in define ? { path: true as const } : {}),
                   ...(s.readyWhen === undefined ? {} : { readyWhen: s.readyWhen }),
@@ -4051,9 +4060,28 @@ function defined(
  */
 function hostKeyed(req: ExecuteRequest, patterns: readonly string[] = []): string[] {
   const keyed = new Set((req.inputs?.env ?? []).map((e) => e.name))
-  // The schema allows letters, digits, `_` and `*` only: nothing to escape.
-  const covers = patterns
-    .filter((p) => p.includes('*'))
-    .map((p) => new RegExp(`^${p.split(/\*+/).join('[A-Za-z0-9_]*')}$`))
-  return HOST_ENV.filter((k) => keyed.has(k) || covers.some((re) => re.test(k)))
+  const covers = patterns.filter((p) => p.includes('*') && !p.startsWith('!')).map(envPattern)
+  const excluded = excludedBy(patterns)
+  return HOST_ENV.filter((k) => keyed.has(k) || (covers.some((re) => re.test(k)) && !excluded(k)))
+}
+
+/** An env name or pattern; the schema allows letters, digits, `_` and `*`: nothing to escape. */
+const envPattern = (p: string): RegExp => new RegExp(`^${p.split(/\*+/).join('[A-Za-z0-9_]*')}$`)
+
+/** The `HOST_ENV` names a task's `passThrough` takes back; never PATH, as on this machine. */
+function takenBack(
+  passThrough: readonly string[] | undefined,
+  env: Readonly<Record<string, string | undefined>>,
+  define: Readonly<Record<string, string>>,
+): string[] {
+  const excluded = excludedBy(passThrough)
+  return HOST_ENV.filter(
+    (k) => k !== 'PATH' && excluded(k) && env[k] === undefined && !(k in define),
+  )
+}
+
+/** Whether a `!` entry of an env list takes a name back. */
+function excludedBy(patterns: readonly string[] = []): (name: string) => boolean {
+  const taken = patterns.filter((p) => p.startsWith('!')).map((p) => envPattern(p.slice(1)))
+  return (name) => taken.some((re) => re.test(name))
 }

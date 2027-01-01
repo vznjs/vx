@@ -51,11 +51,10 @@ it('a task `*` env name is kept as written, in inputs.env or passThrough', async
       lintTodos: task('a', 'lint').todos,
     }).toEqual({
       e2e: ['E2E_APP_*'],
-      build: ['A_*'],
+      build: ['A_*', '!A_SECRET'],
       buildPass: undefined,
       buildTodos: [
         'env "B-*": a vx env pattern is letters, digits, _ and * — list the names instead',
-        'env "!A_SECRET": vx has no exclusion, so "A_*" still takes A_SECRET — narrow the pattern to leave it out',
       ],
       lintPass: ['B_*'],
       lintTodos: [],
