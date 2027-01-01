@@ -97,13 +97,15 @@ const idOf = (s: Side): string => `${s.project}#${s.task}`
 /** Pairs named past the first. */
 const SHOWN = 4
 
-/** One pass's check of `shared`: a project with a config is known once visited, any other from the start. */
+/**
+ * One pass's check of `shared`: a project is known once visited, as a plugin before this one may
+ * give it tasks. A refusal names the pairs of those with no config to come too.
+ */
 export function sharedCheck(
   shared: readonly SharedOutput[],
   projects: readonly { readonly name: string; readonly configPath: string | null }[],
 ): SharedCheck {
   const known = new Set<string>()
-  if (shared.length > 0) for (const p of projects) if (p.configPath === null) known.add(p.name)
   const own = new Set<string>()
   const warned = new Set<string>()
   let open = shared
@@ -118,7 +120,12 @@ export function sharedCheck(
       open = open.filter((s) => !settled.includes(s))
       const mapped = settled.filter((s) => !own.has(idOf(s.task)))
       const both = mapped.filter((s) => !own.has(idOf(s.other)))
-      if (both.length > 0) throw refused(both)
+      if (both.length > 0) {
+        const bare = new Set(projects.flatMap((p) => (p.configPath === null ? [p.name] : [])))
+        const mine = (s: Side): boolean =>
+          !own.has(idOf(s)) && (known.has(s.project) || bare.has(s.project))
+        throw refused([...both, ...open.filter((s) => mine(s.task) && mine(s.other))])
+      }
       const said = new Set(mapped.map((s) => `${idOf(s.task)}: ${s.todo}`))
       const fresh = [...said].filter((w) => !warned.has(w))
       for (const w of fresh) warned.add(w)

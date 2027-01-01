@@ -148,6 +148,14 @@ describe('nx()', () => {
     expect([build.code, build.out.includes('lib#types: declares')]).toEqual([0, true])
   }, 30_000)
 
+  it('CONTROL: nor one a plugin before it declares in a project that has no config', async () => {
+    const shape = nxRepo({ a: { lint: { command: 'true' } }, b: { build: DIST, types: DIST } })
+    const types = `(c, x) => { if (/b$/.test(x.name)) c.tasks = { types: { exec: { command: 'true' } } } }`
+    const own = `(await import(${JSON.stringify(path.resolve(VX, '../index.ts'))})).definePlugin(import.meta, { project: ${types} })`
+    const r = await lock({ ...shape, plugin: `${own}, ${shape.plugin}` })
+    expect([r.code, r.out.includes('both write')]).toEqual([0, false])
+  }, 30_000)
+
   it('CONTROL: exclusiveOutputs: false keeps one uncached, with the warning', async () => {
     const shape = nxRepo({ lib: { build: DIST, types: DIST } })
     for (const off of [
