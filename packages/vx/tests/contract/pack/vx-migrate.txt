@@ -36,6 +36,7 @@ src/package-fs.ts
 src/packages.ts
 src/paths.ts
 src/plugin-gaps.ts
+src/refused-outputs.ts
 src/remote-cache.ts
 src/remote-http.ts
 src/script-command.ts
