@@ -20,7 +20,9 @@ import { localExecutor } from './local-executor.js'
 import {
   errorCode,
   hookStarted,
+  isUserError,
   maskedLine,
+  type RefusalParts,
   settleWithin,
   teardownTimeoutMs,
   thrownMessage,
@@ -95,9 +97,23 @@ async function safe<T>(plugin: VxPlugin, hook: string, fn: () => T | Promise<T>)
   try {
     return await fn()
   } catch (err) {
-    throw pluginFailure(plugin, hook, err)
+    const failure = pluginFailure(plugin, hook, err)
+    const parts = isUserError(err) ? (err as UserError).parts : undefined
+    if (parts !== undefined) failure.parts = maskedParts(parts)
+    throw failure
   } finally {
     settled()
+  }
+}
+
+/** A refusal the plugin laid out is the user's to fix, not the plugin's fault: shown as it wrote it. */
+function maskedParts(parts: RefusalParts): RefusalParts {
+  return {
+    ...parts,
+    headline: maskedLine(parts.headline),
+    ...(parts.what === undefined ? {} : { what: parts.what.map((l) => maskedLine(l)) }),
+    ...(parts.why === undefined ? {} : { why: maskedLine(parts.why) }),
+    ...(parts.fix === undefined ? {} : { fix: maskedLine(parts.fix) }),
   }
 }
 
@@ -364,9 +380,12 @@ export async function applyGraphHooks(
   // Unlocked, whatever the run's rules say: the lock checked the graph it
   // built, and a hook may edit a run's graph only (by what was asked, or
   // what it reads at run time). Paid only when a `graph` hook ran.
-  await safe(last, 'graph', () =>
-    checkGraph(nodes, ctx.workspaceRoot, { ...rules, locked: false }, { projects }),
-  )
+  try {
+    checkGraph(nodes, ctx.workspaceRoot, { ...rules, locked: false }, { projects })
+  } catch (err) {
+    // Core's refusal of what the plugin did: it names the plugin, unlike one the plugin laid out (`safe`).
+    throw pluginFailure(last, 'graph', err)
+  }
 }
 
 /**

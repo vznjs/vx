@@ -40,6 +40,7 @@ import {
   ownFileTakeBacks,
   excludeSiblingOutputs,
   excludeWorkspaceOutputs,
+  addedOutputs,
   resolveSharedOutputs,
   uncachedOutputs,
   resolveSharedWorkspaceOutputs,
@@ -2514,8 +2515,10 @@ function buildTask(
   // outputs it survives the clean before a miss, and the miss caches a
   // partial `dist/` (`tsc-buildinfo.ts`).
   if (outFiles.some((g) => !g.startsWith('!'))) {
+    const own0 = outFiles.length
     for (const rel of opts.buildInfo?.(pkgDir, command) ?? [])
       if (!covers(outFiles, rel)) outFiles.push(literalGlob(rel))
+    addedOutputs.set(task, new Set(outFiles.slice(own0)))
     // A tsc this task runs unseen (a wrapper script) is named, not guessed.
     const own = opts.ownBuildInfo?.(pkgDir)
     // An output names a directory too: `dist` holds `dist/x`.

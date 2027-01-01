@@ -7,7 +7,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { type Logger } from '../src/index.js'
+import { type Logger, UserError } from '../src/index.js'
 import { lock, planRun, run } from './helpers/orchestrator.js'
 import { planRun as corePlanRun } from '../src/orchestrator/index.js'
 import { localWorkspaceSource } from './helpers/local-workspace.js'
@@ -545,6 +545,23 @@ describe('project stage', () => {
     },
     TIMEOUT,
   )
+
+  it("a plugin's laid-out refusal keeps its layout and its code", async () => {
+    const parts = { headline: 'a and b', what: ['c and d'], why: 'one output', fix: 'move it' }
+    const project = async () => {
+      const err = new UserError('a and b', 'VX_E_OUTPUT_OVERLAP')
+      err.parts = parts
+      throw err
+    }
+    const err = await applyProjectHooks([testPlugin('org/map', { project })], { tasks: {} }, {
+      name: 'a',
+    } as never).catch((e: unknown) => e as UserError)
+    expect(err).toMatchObject({
+      message: "plugin 'org/map' failed in project on 'a': a and b",
+      code: 'VX_E_OUTPUT_OVERLAP',
+      parts,
+    })
+  })
 
   it(
     'a throwing hook aborts with the plugin and stage named',

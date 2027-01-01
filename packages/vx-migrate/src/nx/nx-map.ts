@@ -341,6 +341,12 @@ export interface NxMapping {
   readonly projects: GeneratedProject[]
   /** Workspace-wide gaps, one line each. */
   readonly notes: string[]
+  /**
+   * The Nx target each task came from: `id` (`lib:build`), and `of`, the one
+   * target it is a part of. A target's configurations share `of`, and so do
+   * the specs an atomizer split it into: nobody wrote those as two targets.
+   */
+  readonly targets: WeakMap<GeneratedTask, { readonly id: string; readonly of: string }>
 }
 
 /** A command that still runs Nx or Lerna (`nx-exec`, `nx-env`, `nx exec`, `lerna run`) or reads what they set. */
@@ -524,6 +530,7 @@ export async function mapNxWorkspace(
   let releasePublish = 0
   // A configuration variant's task (`build:production`) and what it runs.
   const configured = new WeakMap<GeneratedTask, string>()
+  const targetsOf: NxMapping['targets'] = new WeakMap()
   // The target an atomizer split (cypress's `e2e`, named by each
   // `e2e-ci--<spec>`'s `nonAtomizedTarget`), each configuration of it too.
   const split = new Set<GeneratedTask>()
@@ -599,6 +606,11 @@ export async function mapNxWorkspace(
         if (v.name !== targetName) configured.set(t, v.configuration!)
         else base = t
         if (atomized.has(targetName)) split.add(t)
+        const whole = target.metadata?.nonAtomizedTarget
+        targetsOf.set(t, {
+          id: `${projectName}:${targetName}`,
+          of: `${projectName}:${typeof whole === 'string' ? whole : targetName}`,
+        })
         tasks.push(t)
       }
       for (const c of clashes)
@@ -758,7 +770,7 @@ export async function mapNxWorkspace(
         'commit it, or load it in the command',
     )
   refuseTaskNames(projects, 'target')
-  return { projects, notes }
+  return { projects, notes, targets: targetsOf }
 }
 
 /**

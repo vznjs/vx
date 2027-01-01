@@ -424,13 +424,30 @@ Rules:
 
 **Two tasks of one package on one output path.** vx cleans a task's outputs before it runs and before a restore.
 
-So the loader refuses two cached tasks whose outputs provably overlap. Example: strapi's `build`, `build:code` and `build:types`, all on `dist/**`.
+So two tasks whose outputs provably overlap are refused. Example: strapi's `build`, `build:code` and `build:types`, all on `dist/**`.
 
-- The mapping resolves it before the file is written.
+Under `turbo()` and `nx()`, `vx lock` refuses the pair and writes no lock. It names both tasks and the output as your own file does:
+
+```text
+✗ vx lock  lock not written
+
+  lib:build and lib:types both write {projectRoot}/dist
+  two tasks can't share an output: vx clears a task's outputs before it runs, so one deletes the other's
+
+  fix  give each target its own `outputs` in Nx (project.json, package.json or nx.json), then run `vx lock` again
+```
+
+- Up to five pairs are named at once, then a count.
+- A task the package's own `vx.config` declares is not the mapping's, so it is no part of a pair.
+- One Nx target's configurations share its outputs, and so may the specs an atomizer split it into. They are one target: one keeps its cache, the rest run uncached with a warning.
+- A `.tsbuildinfo` the mapping added, which `turbo.json` never names, refuses nothing.
+- With `run.rules.exclusiveOutputs: false` (or `VX_RUN_RULES_EXCLUSIVE_OUTPUTS=false`), `vx lock` passes and maps the pair as a migration does (below).
+
+A migration (`bunx @vzn/vx-migrate`) resolves the pair before the file is written:
+
 - When one runs after the other, the earlier one keeps its cache.
 - Else `build` keeps it. Else the task with a `^` edge keeps it, else the first declared.
 - The rest run uncached, with a todo naming the keeper and the fix: their own output path.
-- The same rule applies to Nx targets.
 
 <details><summary>Details</summary>
 
@@ -489,7 +506,8 @@ So the loader refuses two cached tasks whose outputs provably overlap. Example: 
 **Two packages' tasks on one workspace output.** Core refuses two cached tasks on one path with no edge between them.
 
 - Example: cal.com's shared `post-install` writes `../../node_modules/@prisma/client/**` from every package with the script.
-- So `turbo()` (and `nx()`) keeps the first, in package and task order, cached.
+- Under `turbo()` and `nx()`, `vx lock` refuses them, as it does two tasks of one package (above).
+- A migration keeps the first, in package and task order, cached.
 - The rest run uncached, each with a todo naming the keeper.
 - A package's own outputs count at their workspace path.
 - Example: typescript-eslint's root project caches `dist`, and each package's typecheck `dist/packages/<name>`: one path twice.
@@ -939,7 +957,7 @@ Nx hands every task its whole environment. vx hands a task only what it declares
 
 ### Atomized targets
 
-Two cached tasks on one workspace path cannot both keep their cache, and the first declared is kept.
+The tasks an atomizer split a target into are one target, so `vx lock` does not refuse them for sharing an output. Only one keeps its cache: the first declared.
 
 - Cypress's atomizer gives `e2e` the whole `videos` dir, and each `e2e-ci--<spec>` a subdir of it.
 - So `nx()` also tries the split target (a `nonAtomizedTarget`) last, and keeps the order that caches more tasks.

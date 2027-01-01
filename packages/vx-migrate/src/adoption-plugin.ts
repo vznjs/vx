@@ -7,9 +7,10 @@
 // skeleton; what differs is only how the mapping is made.
 
 import path from 'node:path'
-import { definePlugin, type ProjectHookContext, type VxPlugin } from '@vzn/vx'
+import { definePlugin, type ProjectHookContext, type VxPlugin, type WorkspaceConfig } from '@vzn/vx'
 import { type AdoptionMapping, cachedMapping, codeId } from './mapping-cache.js'
 import { warnGaps } from './plugin-gaps.js'
+import { exclusiveOutputs, sharedCheck, type SharedCheck } from './refused-outputs.js'
 import { headStamp, spareTrackedOutputs, trackedFiles } from './tracked-outputs.js'
 
 async function spare(
@@ -31,7 +32,7 @@ async function spare(
     if (ids === undefined) todos.set(todo, (ids = []))
     ids.push(id)
   }
-  return { byName: mapping.byName, gaps: { ...mapping.gaps, todos } }
+  return { ...mapping, gaps: { ...mapping.gaps, todos } }
 }
 
 /**
@@ -84,6 +85,9 @@ export function adoptionPlugin(
   let run: Promise<AdoptionRun> | undefined
   let mapping: Promise<AdoptionMapping> | undefined
   let warned = false
+  let check: SharedCheck | undefined
+  // Held, not read: a later plugin's `config` hook may set the rule.
+  let workspace: WorkspaceConfig | undefined
   const plugin = definePlugin(meta, {
     async project(config, ctx) {
       // A run reads the lock, never these, and runs no hook: an edit runs
@@ -108,12 +112,19 @@ export function adoptionPlugin(
               ),
         )
         warned = false
+        check = undefined
       }
       const mapped = await mapping!
+      // Before the gaps: a refused pair is not also warned of as uncached.
+      if (exclusiveOutputs(workspace)) {
+        check ??= sharedCheck(mapped.shared, ctx.projects)
+        for (const todo of check.visit(ctx.name, config.tasks ?? {}))
+          ctx.warn(`[vx] ${plugin.name.replace(/^@vzn\//, '')}: ${todo}`)
+      }
       for (const f of (await run!).madeFrom?.(ctx.dir) ?? []) ctx.read(f)
       if (!warned) {
         warned = true
-        warnGaps(ctx.warn, plugin.name, mapped.gaps, ctx.lock)
+        warnGaps(ctx.warn, plugin.name, check?.gaps(mapped.gaps) ?? mapped.gaps, ctx.lock)
       }
       const project = mapped.byName.get(ctx.name)
       if (project === undefined) return
@@ -133,6 +144,10 @@ export function adoptionPlugin(
     // sides; every project is the answer a claimant gives when it cannot tell.
     ...(reads.length > 0 ? { fingerprint: { files: reads, affected: () => undefined } } : {}),
     ...stages,
+    config(w, ctx) {
+      workspace = w
+      return stages.config?.(w, ctx)
+    },
   })
   return plugin
 }

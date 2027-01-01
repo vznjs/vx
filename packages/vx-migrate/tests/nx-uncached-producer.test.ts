@@ -147,7 +147,14 @@ it(
     // Both write `out` (Nx's default `{projectRoot}/dist` for two targets
     // is the common case). Cached, codegen cleared `out` before it ran, and
     // with it what fetch had just written: green, and half the files. It runs
-    // uncached and clears nothing.
+    // uncached and clears nothing. Only a workspace that lets tasks share an
+    // output gets here: any other is refused (shared-outputs-refused.test.ts).
+    const file = path.join(root, '.vx', 'workspace.mjs')
+    const workspace = (await Bun.file(file).text()).replace(
+      'export default {',
+      'export default { run: { rules: { exclusiveOutputs: false } },',
+    )
+    await writeFile(file, workspace)
     const graph = await Bun.file(path.join(root, 'graph.json')).json()
     const targets = graph.graph.nodes.lib.data.targets
     targets.fetch.outputs = ['{projectRoot}/out']

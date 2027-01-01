@@ -5199,6 +5199,9 @@ the take-back that clears it: `"!d*/y.js"` in the first task's outputs.
 
 `vx lock` refuses it, not a run: a run trusts the graph the lock holds.
 
+Under `turbo()` and `nx()` the refusal names the pair as `turbo.json` or
+the Nx project does. Give each its own `outputs` there.
+
 #### `VX_E_INPUT_IS_OUTPUT`
 
 An `inputs` entry selects only the task's own outputs, or another task's.
