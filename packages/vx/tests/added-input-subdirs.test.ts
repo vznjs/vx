@@ -10,11 +10,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, spyOn } from 'bun:test'
 import * as cacheModule from '../src/cache/index.js'
-import {
-  addedInput,
-  Cache,
-  type InputListing,
-} from '../src/cache/index.js'
+import { addedInput, Cache, type InputListing } from '../src/cache/index.js'
 import type { TaskNode } from '../src/graph/index.js'
 import { describeTaskInputs } from '../src/orchestrator/task-hash.js'
 import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'

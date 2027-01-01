@@ -29,6 +29,8 @@ import { timesMayMove } from './share-bytes.js'
 export const FS_CLOCK_TICK_MS = 20
 
 let lagMs = 0
+/** How much of it is the machine's clock set back since the run began (`noticeClockStep`). */
+let steppedMs = 0
 /** How far the clock of the sources' disk is from this process's, either way (`onSourceDisk`). */
 let sourceOffsetMs = 0
 /** When the lag was measured, on both clocks (`noticeClockStep`). */
@@ -201,6 +203,7 @@ export function measureFsClockLag(dir: string, workspaceDir?: string): void {
   // nothing of the clock that stamps the sources: ask theirs too.
   if (workspaceDir !== undefined && otherDevice(dir, workspaceDir)) measure(workspaceDir)
   setFsClockLag(ms)
+  steppedMs = 0
   stamps.clear()
   base = { wall: Date.now(), mono: performance.now() }
 }
@@ -253,6 +256,7 @@ export function noticeClockStep(): void {
   const back = performance.now() - base.mono - (Date.now() - base.wall)
   if (back <= FS_CLOCK_TICK_MS) return
   setFsClockLag(lagMs + back)
+  steppedMs += back
   base = { wall: Date.now(), mono: performance.now() }
 }
 
@@ -300,6 +304,16 @@ export const clockOffset = (): number => Date.now() - performance.now()
 export function onClockNow(ms: number, offset: number): number {
   const back = offset - clockOffset()
   return back > FS_CLOCK_TICK_MS ? ms - back : ms
+}
+
+/**
+ * How far from a command's own time a stamp may lie and still be that
+ * command's write. `racyWindowMs` errs wide, and a busy machine that read the
+ * lag 200 ms high hid another process's write in it; the lag itself is in
+ * `offSourceDisk` already.
+ */
+export function ownWriteWindowMs(stampMs: number): number {
+  return FS_CLOCK_TICK_MS + stampGrainMs(stampMs) + steppedMs
 }
 
 /** The stat memo's twin of `OUTPUT_DIRS_RACY_MS`: a file changed within this window of the stat is not memoised. */

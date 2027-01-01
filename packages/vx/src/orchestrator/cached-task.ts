@@ -320,6 +320,7 @@ async function runMiss(
     },
     load: {},
     attempt: 0,
+    startedMs: 0,
   }
   // A stop that landed during the awaits above (the key, the probe, the
   // input description): the first attempt would wipe the last build and
@@ -441,6 +442,7 @@ async function runMiss(
   const farAway = !isLocalExecutor(args.executor)
   let ran: Awaited<ReturnType<typeof runAttempts>>
   try {
+    m.startedMs = Date.now()
     ran = await runAttempts(m, wallclockStartNs, back?.soFar)
   } catch (err) {
     if (farAway) m.guard.writing(false)
@@ -497,7 +499,8 @@ async function runMiss(
       m.addedBefore,
     )
     // It fails over a move under it as a saved one does.
-    if (failsOnMove && !policy.save && ran.exitCode === 0) keyedTasks.saved(args)
+    if (failsOnMove && !policy.save && ran.exitCode === 0)
+      keyedTasks.saved(args, undefined, m.startedMs)
   }
   if (ran.exitCode === 0 && (ran.result.changed?.length ?? 0) > 0)
     keyedTasks?.changedElsewhere(node, ran.result.changed!, args.run.gitFilesCache?.readerLinks)
@@ -523,7 +526,8 @@ async function runMiss(
   ) {
     // A moved input fails the task: decided before it is done.
     const verdict = failsOnMove ? await saveVerdict(m, ran, check) : undefined
-    if (verdict !== undefined && verdict.kind !== 'save') save = await applySave(m, ran, verdict, check)
+    if (verdict !== undefined && verdict.kind !== 'save')
+      save = await applySave(m, ran, verdict, check)
     else {
       // The command is done: its slot goes to the next task, and the save
       // runs after it. Its dependants still wait for it (`settledOf`); what
@@ -545,10 +549,7 @@ async function runMiss(
       save = { saved: false }
     }
   } else if (landed === undefined || !policy.save || ran.exitCode !== 0) save = await saveBy(check)
-  else if (
-    saves === undefined ||
-    (await saveVerdict(sayOnce(m), ran, check)).kind !== 'save'
-  ) {
+  else if (saves === undefined || (await saveVerdict(sayOnce(m), ran, check)).kind !== 'save') {
     // Nothing to save, or no one to settle it later: once its files are here,
     // every check made again on them.
     await landed.catch(() => {})
@@ -652,9 +653,7 @@ export function prepareKey(args: ExecuteArgs): void {
  * the attempt's output with it, and the run keeps this one to its end
  * (its kept log: up to 16 Mi characters a task).
  */
-function addedOf(described: {
-  added: LookForAdded
-}): LookForAdded {
+function addedOf(described: { added: LookForAdded }): LookForAdded {
   return (...asked) => described.added(...asked)
 }
 

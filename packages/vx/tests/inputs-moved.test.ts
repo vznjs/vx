@@ -1039,7 +1039,7 @@ describe('an input the user edits during the run', () => {
       await writeFile(path.join(lib, 'go'), '')
       await pending
       expect(status.filter((l) => MOVED.test(l))).toEqual([
-        '[vx] app#build: its inputs changed after its key was taken — the result stands, but is not saved under a key that no longer describes it',
+        "[vx] app#build: `packages/app/src/a.ts` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it; if a task it depends on writes it, declare it in that task's outputs",
       ])
 
       await writeFile(path.join(app, 'src', 'a.ts'), 'X\n')

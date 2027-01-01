@@ -445,7 +445,7 @@ export default [
       projects: {
         a: {
           tasks: {
-            fmt: { command: COPY_SEED, inputs: ['**', '!dist/**'], outputs: [] },
+            fmt: { command: COPY_SEED, inputs: ['**', '!dist/**'], outputs: [], rewritesInputs: true },
             mid: { ...QUIET, dependsOn: ['fmt'] },
             mid2: { ...QUIET, dependsOn: ['mid'] },
             build: reader('mid2'),

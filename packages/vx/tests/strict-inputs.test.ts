@@ -53,7 +53,12 @@ async function commit(): Promise<void> {
   gitIn(root)('commit', '-q', '-m', 'fixture')
 }
 const go = (watch?: boolean) =>
-  run({ cwd: root, tasks: ['build'], log: logger, ...(watch === true ? { handoff: { watch: true } } : {}) })
+  run({
+    cwd: root,
+    tasks: ['build'],
+    log: logger,
+    ...(watch === true ? { handoff: { watch: true } } : {}),
+  })
 const stateOf = (r: Awaited<ReturnType<typeof run>>) =>
   Object.fromEntries(r.outcomes.map((o) => [path.basename(o.node.projectDir), o.status]))
 
@@ -190,6 +195,27 @@ it('an edit after every task ended drops what was built from it and fails nothin
   expect(stateOf(await go()).lib).toBe('success')
   expect(await readFile(at('lib/dist/o'), 'utf8')).toBe('edit\n')
 }, 30_000)
+
+it("a task told `severity: 'warn'` may rewrite its own input: what is built after it passes, an edit while that runs fails it", async () => {
+  await addProject(root, 'lib', {
+    config: `export default { tasks: { build: { exec: { command: 'echo formatted >> src/a; mkdir -p dist && cat src/a > dist/o' },
+      inputs: { files: ['src/**'], stability: { severity: 'warn' } }, outputs: { files: ['dist/**'] }, cache: true } } }`,
+    files: { 'src/a': 'lib\n' },
+  })
+  await project('app', `${held('app')} ${READS('lib')}`)
+  await project('top', READS('app'), 'cache: false')
+  await commit()
+  await release('app')
+  expect(stateOf(await go())).toEqual({ lib: 'success', app: 'success', top: 'success' })
+  await rm(path.join(marks, 'app'))
+  await rm(path.join(marks, 'go-app'))
+  const running = go()
+  await started('app')
+  await Bun.sleep(SETTLED_MS)
+  await writeFile(at('lib', 'src/a'), 'edited\n')
+  await release('app')
+  expect(stateOf(await running)).toMatchObject({ lib: 'success', app: 'failed' })
+})
 
 it('a watch cycle passes: the next one builds the edit', async () => {
   await project('lib', `${held('lib')} ${LIB}`)

@@ -59,7 +59,7 @@ it('a file the tasks share is looked at once for all their entries, however many
       keyed.dispatched(args(i))
       keyed.ran(args(i), { facts: [{ path: file, digest: 'A', since }] }, since)
       close()
-      keyed.saved(args(i), `h${i}`)
+      keyed.saved(args(i), `h${i}`, 0)
     }
     const log = { warn: () => {}, info: () => {}, status: () => {} } as unknown as Logger
     expect([...(await keyed.sweep(run as unknown as RunContext, log))]).toEqual([])

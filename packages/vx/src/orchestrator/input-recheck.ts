@@ -84,7 +84,10 @@ export function fingerprintMoved(args: ExecuteArgs): boolean {
 }
 
 /** The files an executor says changed where it ran the command, those the command may have read changing first. */
-function changedThere(result: ExecuteResult): { during: readonly string[]; before: readonly string[] } {
+function changedThere(result: ExecuteResult): {
+  during: readonly string[]
+  before: readonly string[]
+} {
   const before = result.changedBefore ?? []
   if (before.length === 0) return { during: result.changed ?? [], before }
   const was = new Set(before)
@@ -272,11 +275,24 @@ export async function keyStillTrue(
           commandFrom,
           stability.strategy === 'mutable',
         )
-  const name =
+  // The key already differed before the command, and keeps no facts to tell
+  // which file: those written since the run began name it.
+  const early =
     moved === null
+      ? keyed(described!.facts)
+          .map((f) => f.path)
+          .filter((f) => {
+            const at = lstatOrAbsent(f)?.ctimeMs
+            return at !== undefined && at >= onSourceDisk(args.run.runStartedAtMs)
+          })
+      : []
+  const name =
+    moved === null && early.length === 0
       ? 'its inputs'
       : firstThree(
-          [moved, ...others].map((f) => `\`${printable(relPosix(args.run.workspaceRoot, f))}\``),
+          (moved === null ? early : [moved, ...others]).map(
+            (f) => `\`${printable(relPosix(args.run.workspaceRoot, f))}\``,
+          ),
         )
   // Nothing in it is new: a file came there and went (`KeyedTasks.cameAndWent`).
   const folder =
@@ -331,42 +347,45 @@ export async function keyStillTrue(
     (args.run.watch === true && rewroteBy === undefined ? '; the next cycle runs on it' : '') +
     (ctimeOnly
       ? "; if the task does it, set inputs.stability: { strategy: 'mutable' }"
-      : moved === null || folder || !existsSync(moved)
-        ? ''
-        : ownOutputHint(moved) !== undefined
-          ? ownOutputHint(moved)!
-          : alongside !== undefined
-            ? (read ? '' : appeared(moved)) +
-              `; vx cannot tell ${alongside}'s writes from this task's: ` +
-              (beside.every((id) => args.run.persistentRegistry?.has(id) === true)
-                ? `keep ${beside.length === 1 ? 'that server' : 'those servers'} from writing it`
-                : `make one depend on the other${beside.length === 1 ? '' : 's'} so they never run together`)
-            : notTheTask
-              ? '; the sandbox let the task write none of it, so another process changed it during the run (an editor, a checkout)' +
-                (args.run.watch === true ? '' : '; the next run runs on it')
-              : !read
-                ? appeared(moved)
-                : isLink(moved)
-                  ? // What a link reaches moved, not the link: "declare it in
-                    // outputs" named the link, which the task never wrote.
-                    '; it is a link, and what lies behind it changed: declare that in the outputs of the task that writes there, and depend on that task'
-                  : `; if the task generates ${others.length > 0 ? 'them, declare them' : 'it, declare it'} in outputs` +
-                    (stability.strategy !== 'mutable'
-                      ? `; if it rewrites ${others.length > 0 ? 'them' : 'it'} in place, set inputs.stability: { strategy: 'mutable' }`
-                      : '') +
-                    // A formatter's first pass: new bytes are no `'mutable'` rewrite.
-                    (fails
-                      ? stability.strategy === 'mutable'
-                        ? "; if it rewrites it in place, set inputs.stability: { severity: 'warn' }"
-                        : ", or { severity: 'warn' } where the bytes change"
-                      : ''))
+      : early.length > 0
+        ? "; if a task it depends on writes it, declare it in that task's outputs"
+        : moved === null || folder || !existsSync(moved)
+          ? ''
+          : ownOutputHint(moved) !== undefined
+            ? ownOutputHint(moved)!
+            : alongside !== undefined
+              ? (read ? '' : appeared(moved)) +
+                `; vx cannot tell ${alongside}'s writes from this task's: ` +
+                (beside.every((id) => args.run.persistentRegistry?.has(id) === true)
+                  ? `keep ${beside.length === 1 ? 'that server' : 'those servers'} from writing it`
+                  : `make one depend on the other${beside.length === 1 ? '' : 's'} so they never run together`)
+              : notTheTask
+                ? '; the sandbox let the task write none of it, so another process changed it during the run (an editor, a checkout)' +
+                  (args.run.watch === true ? '' : '; the next run runs on it')
+                : !read
+                  ? appeared(moved)
+                  : isLink(moved)
+                    ? // What a link reaches moved, not the link: "declare it in
+                      // outputs" named the link, which the task never wrote.
+                      '; it is a link, and what lies behind it changed: declare that in the outputs of the task that writes there, and depend on that task'
+                    : `; if the task generates ${others.length > 0 ? 'them, declare them' : 'it, declare it'} in outputs` +
+                      (stability.strategy !== 'mutable'
+                        ? `; if it rewrites ${others.length > 0 ? 'them' : 'it'} in place, set inputs.stability: { strategy: 'mutable' }`
+                        : '') +
+                      // A formatter's first pass: new bytes are no `'mutable'` rewrite.
+                      (fails
+                        ? stability.strategy === 'mutable'
+                          ? "; if it rewrites it in place, set inputs.stability: { severity: 'warn' }"
+                          : ", or { severity: 'warn' } where the bytes change"
+                        : ''))
   if (fails) {
     warnOf(log)(
       `[vx] ${node.id}: ${what} — ` +
         (policy.cacheable ? 'the result is not saved, and ' : '') +
         `inputs.stability.severity is 'error', so the task fails${hint}`,
     )
-    check.movedFails = moved === null ? '' : printable(relPosix(args.run.workspaceRoot, moved))
+    const named = moved ?? early[0]
+    check.movedFails = named === undefined ? '' : printable(relPosix(args.run.workspaceRoot, named))
   } else {
     warnOf(log)(
       `[vx] ${node.id}: ${what} — ` +

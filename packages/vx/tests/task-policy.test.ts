@@ -208,7 +208,12 @@ describe('inputStabilityOf: the run, then the task, then the workspace', () => {
       run: { severity: 'error' as const },
       workspace: { strategy: 'unchecked' as const, severity: 'warn' as const },
     }
-    expect(inputStabilityOf({ files: [], stability: { strategy: 'mutable' } }, { inputStability: layers })).toEqual({
+    expect(
+      inputStabilityOf(
+        { files: [], stability: { strategy: 'mutable' } },
+        { inputStability: layers },
+      ),
+    ).toEqual({
       strategy: 'mutable',
       severity: 'error',
     })

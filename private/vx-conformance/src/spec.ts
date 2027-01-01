@@ -36,6 +36,8 @@ export interface TaskSpec {
   runtime?: string[]
   /** `false`: never replayed from a cache. Default `true`. */
   cache?: boolean
+  /** The command may change the task's own inputs, as a formatter does: a tool that fails such a task unless told is told. */
+  rewritesInputs?: true
   /** The command reads the args a run forwards (`run`'s `args`) as `"$@"`. */
   takesArgs?: boolean
   /** Seconds the command may run before the tool kills it and fails it. */
@@ -120,6 +122,8 @@ export interface Expect {
   report?: { task: string } & ReportCheck
   /** A run that fails before any task starts (a tool refusing the workspace) also passes. */
   orRefused?: boolean
+  /** A run that fails also passes, and nothing else of it is checked: an input changes under it, and a tool may refuse to call that a success. */
+  orFailed?: boolean
   /** The run ends within this many seconds: it does not hang. */
   within?: number
   /** When the runner exits, no process it started (a task, what a task forked) is still alive. */

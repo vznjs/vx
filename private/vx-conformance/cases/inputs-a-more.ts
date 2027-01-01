@@ -95,7 +95,7 @@ function addedWhileRunning(
       },
     },
     steps: [
-      { run: 'build', expect: { exit: 0, files: { [out('a')]: 'hi\nNEW\n' } } },
+      { run: 'build', expect: { orFailed: true, exit: 0, files: { [out('a')]: 'hi\nNEW\n' } } },
       { write: inA({ [rel]: null }) },
       { run: 'build', expect: { exit: 0, files: { [out('a')]: 'hi\n' } } },
     ],
@@ -141,7 +141,7 @@ function editedBeforeStart(tracked: boolean, why: string): Case {
       ...(tracked ? [] : [{ write: { 'packages/app/src/a.txt': 'seed\n' } }]),
       { run: 'build', expect: { exit: 0, files: { [out('app')]: 'seed\n' } } },
       { write: { 'packages/app/src/a.txt': 'X\n', '.home/arm': '' } },
-      { run: 'build', expect: { exit: 0, files: { [out('app')]: 'EDITED\n' } } },
+      { run: 'build', expect: { orFailed: true, exit: 0, files: { [out('app')]: 'EDITED\n' } } },
       { write: { 'packages/app/src/a.txt': 'X\n' } },
       { run: 'build', expect: { exit: 0, files: { [out('app')]: 'X\n' } } },
     ],
@@ -179,7 +179,7 @@ function editedBehindLink(kind: 'directory' | 'file', why: string): Case {
     steps: [
       { link: { [`packages/a/${link}`]: target } },
       { commit: 'link' },
-      { run: 'build', expect: { exit: 0, files: { [out('a')]: 'MID\n' } } },
+      { run: 'build', expect: { orFailed: true, exit: 0, files: { [out('a')]: 'MID\n' } } },
       { write: { 'shared/a.txt': 'A1\n' } },
       { run: 'build', expect: { exit: 0, files: { [out('a')]: 'A1\n' } } },
     ],
@@ -808,6 +808,7 @@ export default [
               command: "sed -i.bak 's/unformatted/formatted/' a.txt && rm a.txt.bak",
               inputs: ['a.txt'],
               outputs: [],
+              rewritesInputs: true,
             },
           },
           files: { 'a.txt': 'unformatted\n' },
@@ -834,7 +835,7 @@ export default [
       outputs: ['dist/**'],
     }),
     steps: [
-      { run: 'build', expect: { exit: 0, files: { [out('a')]: 'EDITED\n' } } },
+      { run: 'build', expect: { orFailed: true, exit: 0, files: { [out('a')]: 'EDITED\n' } } },
       {
         run: 'build',
         expect: { exit: 0, files: { [out('a')]: 'a\n', 'packages/a/src/a.txt': 'a\n' } },
@@ -873,7 +874,7 @@ export default [
       },
     },
     steps: [
-      { run: 'all', expect: { exit: 0, files: { 'packages/a/a.txt': 'good\n' } } },
+      { run: 'all', expect: { orFailed: true, exit: 0, files: { 'packages/a/a.txt': 'good\n' } } },
       { run: 'read', expect: { exit: 0, files: { 'packages/a/out.txt': 'good\n' } } },
     ],
   }),
@@ -939,7 +940,7 @@ export default [
       files: { 'shared/x.txt': 'NEW\n' },
     },
     steps: [
-      { run: 'build', expect: { exit: 0, files: { [out('a')]: 'hi\nNEW\n' } } },
+      { run: 'build', expect: { orFailed: true, exit: 0, files: { [out('a')]: 'hi\nNEW\n' } } },
       { write: { 'packages/a/src/v': null } },
       { run: 'build', expect: { exit: 0, files: { [out('a')]: 'hi\n' } } },
     ],

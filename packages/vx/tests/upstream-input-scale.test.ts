@@ -125,7 +125,7 @@ it('a folder the tasks share is read once for all their entries, however many li
   for (let i = 0; i < N; i++) {
     keyed.dispatched(args(i))
     keyed.ran(args(i), { facts: [{ path: file, digest: 'A', since }], added }, since)
-    keyed.saved(args(i), `h${i}`)
+    keyed.saved(args(i), `h${i}`, 0)
   }
   const reads = spyOn(fs, 'readdirSync')
   try {
@@ -172,7 +172,7 @@ it('a command window costs its projects, not each of their tasks', async () => {
     keyed.dispatched(args(id))
     keyed.ran(args(id), { facts: [{ path: file, digest: 'A', since }] }, since)
   }
-  keyed.saved(args('p#t1'), 'h')
+  keyed.saved(args('p#t1'), 'h', 0)
   // The first window lists the project directories once.
   windows.open('p#t0', dir, 'project')()
   // Each window marked every keyed task of its project: tasks² per project.
@@ -224,7 +224,7 @@ it('a file moved mid-run costs the end sweep one walk, not one per saved entry',
     const since = fs.lstatSync(file(i)).ctimeMs
     keyed.dispatched(args)
     keyed.ran(args, { facts: [{ path: file(i), digest: 'A', since }] }, since + 1)
-    keyed.saved(args, `h${i}`)
+    keyed.saved(args, `h${i}`, 0)
   }
   await Bun.sleep(20)
   writeFileSync(file(MOVED), 'B\n')
@@ -461,7 +461,7 @@ it('a look at the outputs under the saves lets the scheduler in between', async 
   const keyed = new KeyedTasks(nodes, 0, 0)
   const upstream = deps.map((id) => ({ node: nodes.get(id)!, status: 'success', hash: id }))
   const node = nodes.get('top#t')
-  keyed.saved({ node, run, executor: {}, upstream } as unknown as ExecuteArgs, 'h')
+  keyed.saved({ node, run, executor: {}, upstream } as unknown as ExecuteArgs, 'h', 0)
   keyed.outputsLeft.add('top#t')
   let over = false
   const tick = () => {
@@ -495,7 +495,7 @@ it('an entry over a build whose own save is under way waits for it', async () =>
     },
   } as unknown as RunContext
   const keyed = new KeyedTasks(nodes, 0, 0)
-  keyed.saved({ node: nodes.get('app#t'), run, executor: {} } as unknown as ExecuteArgs, 'h')
+  keyed.saved({ node: nodes.get('app#t'), run, executor: {} } as unknown as ExecuteArgs, 'h', 0)
   const outcomeOf = (id: string) =>
     ({ node: nodes.get(id), status: 'success', hash: id }) as unknown as TaskOutcome
   expect(await keyed.unmoved(run, () => true, outcomeOf)).toEqual([])

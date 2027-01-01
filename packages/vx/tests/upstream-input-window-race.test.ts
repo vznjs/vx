@@ -71,7 +71,7 @@ it("a hit's input written after git listed it, before its key, has moved", async
 /** What the run's end takes back once `args`' task is saved. */
 async function dropped(keyed: KeyedTasks, args: ExecuteArgs): Promise<string[]> {
   const log = { warn: () => {}, info: () => {}, status: () => {} } as unknown as Logger
-  keyed.saved(args, 'h')
+  keyed.saved(args, 'h', 0)
   return [...(await keyed.sweep(args.run as unknown as RunContext, log))]
 }
 

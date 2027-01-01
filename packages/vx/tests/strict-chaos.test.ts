@@ -23,7 +23,12 @@ const SEEDS = [1, 2, 3]
 const FILES = ['a', 'b', 'c']
 const DEPS: Record<string, string[]> = { core: [], lib: ['core'], app: ['lib'] }
 const NAMES = Object.keys(DEPS)
-const quiet = { status: () => {}, taskStdout: () => {}, taskStderr: () => {}, taskComplete: () => {} }
+const quiet = {
+  status: () => {},
+  taskStdout: () => {},
+  taskStderr: () => {},
+  taskComplete: () => {},
+}
 
 const roots: string[] = []
 afterEach(async () => {
@@ -45,7 +50,10 @@ for (const seed of SEEDS)
       x = (x * 1103515245 + 12345) & 0x7fffffff
       return (x >> 8) % n
     }
-    const root = await makeWorkspace({ prefix: 'vx-chaos-', edges: { lib: ['core'], app: ['lib'] } })
+    const root = await makeWorkspace({
+      prefix: 'vx-chaos-',
+      edges: { lib: ['core'], app: ['lib'] },
+    })
     roots.push(root)
     const src = (p: string, f = ''): string => path.join(root, 'packages', p, 'src', f)
     for (const name of NAMES)
@@ -95,7 +103,8 @@ for (const seed of SEEDS)
       },
       nothing: async () => {},
     }
-    const sources = (): string[] => NAMES.flatMap((p) => FILES.map((f) => readFileSync(src(p, f), 'utf8')))
+    const sources = (): string[] =>
+      NAMES.flatMap((p) => FILES.map((f) => readFileSync(src(p, f), 'utf8')))
     const built = (): string[] =>
       NAMES.map((p) => readFileSync(path.join(root, 'packages', p, 'dist/o'), 'utf8'))
     const made = ([ca, cb, cc, la, lb, lc, aa, ab, ac]: string[]): string[] => {
@@ -126,10 +135,15 @@ for (const seed of SEEDS)
       expect([where, next.ok, built()]).toEqual([where, true, made(sources())])
       NAMES.forEach((p, i) =>
         FILES.forEach((f, j) => {
-          if (sources()[i * 3 + j] !== before[i * 3 + j]) writeFileSync(src(p, f), before[i * 3 + j]!)
+          if (sources()[i * 3 + j] !== before[i * 3 + j])
+            writeFileSync(src(p, f), before[i * 3 + j]!)
         }),
       )
       const back = await go()
-      expect([`${where}, then back`, back.ok, built()]).toEqual([`${where}, then back`, true, made(before)])
+      expect([`${where}, then back`, back.ok, built()]).toEqual([
+        `${where}, then back`,
+        true,
+        made(before),
+      ])
     }
   }, 60_000)

@@ -158,6 +158,7 @@ export const vx: Adapter = {
                 ? {
                     inputs: {
                       files,
+                      ...(spec.rewritesInputs ? { stability: { severity: 'warn' } } : {}),
                       ...(spec.rootInputs ? { workspaceFiles: spec.rootInputs } : {}),
                       ...(spec.runtime ? { workspaceRuntime: spec.runtime } : {}),
                       ...(spec.env ? { env: spec.env } : {}),

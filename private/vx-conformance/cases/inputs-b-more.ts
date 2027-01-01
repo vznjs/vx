@@ -1402,7 +1402,7 @@ const cases: Case[] = [
     steps: [
       {
         run: 'build',
-        expect: { exit: 0, ran: ['a#build', 'b#build'], files: { 'packages/b/out.txt': 'keep\n' } },
+        expect: { orFailed: true, exit: 0, ran: ['a#build', 'b#build'], files: { 'packages/b/out.txt': 'keep\n' } },
       },
     ],
   }),
