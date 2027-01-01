@@ -633,7 +633,7 @@ every plugin package it imports on each run, while core runs from the
 binary's bytecode: ~4 ms of a ~60 ms warm no-op on a solid-sized
 workspace (2026-10-22). So after a first load from source, the graph is
 bundled with `Bun.build` (CommonJS, `bytecode: true`, `@vzn/vx`
-external) into `.vx/cache/compiled/workspace-<hash>.{js,js.jsc,json}`,
+external) into `.vx/cache/compiled/node_modules/workspace-<hash>.{js,js.jsc,json}`,
 the name keyed by the config's bytes, its path and `Bun.revision`. The
 next first load requires the bundle instead, while its manifest still
 holds: a config reached through a link still links to the file it was
@@ -692,7 +692,7 @@ nothing (solid, 2026-11-11). It is built only once `.vx/cache` exists,
 so a reading verb on a fresh workspace writes nothing (item 900), and
 never where `.vx/cache` resolves
 to home, `/` or the workspace (`refuseForeignCacheDir` refuses the run
-first, util-foreign-cache-dir.md). `compiled/` holds a `*` `.gitignore`
+first, util-foreign-cache-dir.md). `compiled/node_modules/` holds a `*` `.gitignore`
 (written when missing), so git skips it when `VX_CACHE_DIR` points
 elsewhere and no `.vx/.gitignore` names `/cache`. A cache clear removes
 `compiled/`.

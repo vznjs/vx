@@ -44,7 +44,7 @@ async function writeProbe(value: string, extra = ''): Promise<void> {
       `const value: string = ${value}\n` +
       `export default (preset?: string) => definePlugin(import.meta, { commands: { probe: { description: 'probe', run() {\n` +
       `  console.log(JSON.stringify({ value: preset ?? value, dir: import.meta.dir, dirname: __dirname, url: import.meta.url,\n` +
-      `    bundled: (new Error().stack ?? '').includes('/compiled/workspace-') }))\n  return 0\n` +
+      `    bundled: (new Error().stack ?? '').includes('/compiled/node_modules/workspace-') }))\n  return 0\n` +
       `} } } })\n`,
   )
 }
@@ -69,7 +69,7 @@ function probe(env: Record<string, string | undefined> = process.env): Probe {
 }
 
 const compiled = (): Promise<string[]> =>
-  readdir(path.join(root, '.vx', 'cache', 'compiled')).catch(() => [])
+  readdir(path.join(root, '.vx', 'cache', 'compiled', 'node_modules')).catch(() => [])
 
 describe('workspace config bytecode', () => {
   it(
@@ -87,6 +87,36 @@ describe('workspace config bytecode', () => {
     TIMEOUT,
   )
 
+  // The bundle lies under node_modules, as a package does: a global it names
+  // is the workspace's own all the same.
+  it(
+    'a config that sets a global the workspace config names is refused from the bundle too',
+    async () => {
+      await writeFile(
+        path.join(root, '.vx', 'workspace.ts'),
+        "import probe from 'vx-probe'\nexport default { plugins: [probe('acmeFlag')] }\n",
+      )
+      await writeFile(
+        path.join(root, 'vx.config.mjs'),
+        `globalThis[['acme', 'Flag'].join('')] = 1\nexport default { name: 'ws', tasks: {} }\n`,
+      )
+      const old = path.join(root, '.vx', 'cache', 'compiled', 'workspace-old.js')
+      await mkdir(path.dirname(old))
+      await writeFile(old, '')
+      const lock = (): string => {
+        const p = Bun.spawnSync([process.execPath, BIN, 'lock'], { cwd: root, stderr: 'pipe' })
+        return `${p.exitCode} ${/changed globalThis\.\w+/.exec(p.stderr.toString())?.[0]}`
+      }
+      const refused = '1 changed globalThis.acmeFlag'
+      expect(lock()).toBe(refused)
+      expect(probe()).toMatchObject({ value: 'acmeFlag', bundled: true })
+      expect(lock()).toBe(refused)
+      // Where an older vx kept its bundle, a check of the whole repo reads it.
+      expect(await Bun.file(old).exists()).toBe(false)
+    },
+    TIMEOUT,
+  )
+
   // A bug in a plugin's hook named the bundle's file and line, which no
   // author wrote, from the second run on.
   it(
@@ -97,7 +127,7 @@ describe('workspace config bytecode', () => {
         `import { definePlugin } from '@vzn/vx'\n` +
           `export default () => definePlugin(import.meta, {\n` +
           `  config() { const e: any = process.env; if (e.VX_PROBE_THROW) e.NOPE.x },\n` +
-          `  commands: { probe: { description: 'probe', run() { console.log(JSON.stringify({ bundled: (new Error().stack ?? '').includes('/compiled/workspace-') })); return 0 } } },\n` +
+          `  commands: { probe: { description: 'probe', run() { console.log(JSON.stringify({ bundled: (new Error().stack ?? '').includes('/compiled/node_modules/workspace-') })); return 0 } } },\n` +
           `})\n`,
       )
       probe()
@@ -125,7 +155,7 @@ describe('workspace config bytecode', () => {
       probe()
       expect(probe()).toMatchObject({ value: 'one', bundled: true })
       const file = (await compiled()).find((f) => f.endsWith('.js'))!
-      await writeFile(path.join(root, '.vx', 'cache', 'compiled', file), '')
+      await writeFile(path.join(root, '.vx', 'cache', 'compiled', 'node_modules', file), '')
       expect(probe()).toMatchObject({ value: 'one', bundled: false })
       expect(probe()).toMatchObject({ value: 'one', bundled: true })
     },
@@ -205,14 +235,18 @@ describe('workspace config bytecode', () => {
         `import { definePlugin } from '@vzn/vx'\n` +
           `export default () => definePlugin(import.meta, { commands: { probe: { description: 'probe', async run() {\n` +
           `  const { value } = await import('vx-lazy')\n` +
-          `  console.log(JSON.stringify({ value, bundled: (new Error().stack ?? '').includes('/compiled/workspace-') }))\n  return 0\n` +
+          `  console.log(JSON.stringify({ value, bundled: (new Error().stack ?? '').includes('/compiled/node_modules/workspace-') }))\n  return 0\n` +
           `} } } })\n`,
       )
       expect(probe()).toMatchObject({ value: 'lazy', bundled: false })
       expect(probe()).toMatchObject({ value: 'lazy', bundled: true })
       const manifest = (await compiled()).find((f) => f.endsWith('.json'))!
       const inputs = Object.keys(
-        (await Bun.file(path.join(root, '.vx', 'cache', 'compiled', manifest)).json()).inputs,
+        (
+          await Bun.file(
+            path.join(root, '.vx', 'cache', 'compiled', 'node_modules', manifest),
+          ).json()
+        ).inputs,
       )
       expect(inputs.some((f) => f.includes('vx-lazy'))).toBe(false)
       const moved = path.join(root, 'vendor', 'vx-lazy')
@@ -243,7 +277,7 @@ describe('workspace config bytecode', () => {
           `import { seen } from 'vx-shared'\n` +
           `export default () => definePlugin(import.meta, { commands: { probe: { description: 'probe', async run() {\n` +
           `  ;(await import('vx-shared')).seen.add(1)\n` +
-          `  console.log(JSON.stringify({ value: seen.size, bundled: (new Error().stack ?? '').includes('/compiled/workspace-') }))\n  return 0\n` +
+          `  console.log(JSON.stringify({ value: seen.size, bundled: (new Error().stack ?? '').includes('/compiled/node_modules/workspace-') }))\n  return 0\n` +
           `} } } })\n`,
       )
       expect(probe()).toMatchObject({ value: 1, bundled: false })
@@ -469,7 +503,7 @@ describe('workspace config bytecode', () => {
       probe()
       expect(probe().bundled).toBe(true)
       const js = (await compiled()).find((f) => f.endsWith('.js'))!
-      await Bun.$`truncate -s 200 ${path.join(root, '.vx', 'cache', 'compiled', js)}`.quiet()
+      await Bun.$`truncate -s 200 ${path.join(root, '.vx', 'cache', 'compiled', 'node_modules', js)}`.quiet()
       expect(probe()).toMatchObject({ value: 'one', bundled: false })
       expect(probe()).toMatchObject({ value: 'one', bundled: true })
     },
@@ -561,7 +595,7 @@ describe('workspace config bytecode', () => {
       await rm(path.join(root, '.vx', 'cache'), { recursive: true })
       await writeFile(path.join(root, 'package.json'), JSON.stringify({ name: 'ws' }))
       const wait =
-        'for i in $(seq 200); do ls .vx/cache/compiled/*.jsc >/dev/null 2>&1 && exit 0; sleep 0.05; done; exit 1'
+        'for i in $(seq 200); do ls .vx/cache/compiled/node_modules/*.jsc >/dev/null 2>&1 && exit 0; sleep 0.05; done; exit 1'
       await writeFile(
         path.join(root, 'vx.config.mjs'),
         `export default { name: 'ws', tasks: { hi: { exec: { command: ${JSON.stringify(wait)} } } } }\n`,

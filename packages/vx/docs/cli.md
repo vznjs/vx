@@ -4539,6 +4539,7 @@ the same version: the project's `package.json` first, then the global vx.
 
 - The global vx hands `vx upgrade` to the project's (§ Which vx runs).
   One run moves both to `TAG`, or latest.
+- In a fresh clone, before the install, the global vx does both itself.
 - Each line names its install.
 - A refusal names the one that failed:
   `vx upgrade: global vx /usr/local/bin/vx: cannot write to …`.
