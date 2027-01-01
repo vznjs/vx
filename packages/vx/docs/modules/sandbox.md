@@ -627,7 +627,9 @@ export function refusedConnections(records: readonly string[]): SandboxViolation
      counted), none for a task over before the first look.
    - After `proc.exited`, reads back any violations from the macOS
      system log (vx's own reader, `mac-log.ts`: the runtime's takes one
-     record of each piece the log hands it, and lost the rest) AND (on Linux) from the strace log
+     record of each piece the log hands it, and lost the rest; no command
+     starts before that reader has joined the log, ~115 ms after the
+     session's start, 1 s at most) AND (on Linux) from the strace log
      the spawn wrote,
      then calls `SandboxManager.cleanupAfterCommand()`. A wrap that
      spawned nothing (a spawn that failed, a stop before it, a macOS

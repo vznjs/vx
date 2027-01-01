@@ -98,6 +98,7 @@ import {
   collectRecords,
   observerSocket,
 } from './trace.js'
+import { logFollowed } from './mac-log.js'
 import {
   type CanonicalBaselines,
   canonicalBaselines,
@@ -1690,6 +1691,7 @@ async function runSandboxedOnce(args: SandboxedRunArgs): Promise<AttemptResult> 
       }
     }
   const { wrapped, tag, srtCommand, baselines } = prepared.wrap
+  if (process.platform === 'darwin') await logFollowed()
   let takeRecords: ReturnType<typeof collectRecords>
   let ended!: Ended
   let started: ReturnType<typeof spawnAttempt>
