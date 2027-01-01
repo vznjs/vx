@@ -2,7 +2,7 @@
 // while a command that reads it ran. Anything else fails the task.
 
 import { existsSync } from 'node:fs'
-import { readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
 import type { Logger } from '../src/report/index.js'
@@ -53,10 +53,10 @@ async function commit(): Promise<void> {
   gitIn(root)('commit', '-q', '-m', 'fixture')
 }
 const NO_CACHE = { localRead: false, localWrite: false, remoteRead: false, remoteWrite: false }
-const go = (watch?: boolean, noCache?: boolean) =>
+const go = (watch?: boolean, noCache?: boolean, tasks = ['build']) =>
   run({
     cwd: root,
-    tasks: ['build'],
+    tasks,
     log: logger,
     ...(watch === true ? { handoff: { watch: true } } : {}),
     ...(noCache === true ? { cache: NO_CACHE } : {}),
@@ -304,4 +304,93 @@ it('a watch cycle passes: the next one builds the edit', async () => {
   await release('lib')
   const r = await running
   expect([r.ok, r.outcomes[0]!.cache?.saved ?? false]).toEqual([true, false])
+}, 30_000)
+
+const build = (command: string): string => `build: { exec: { command: ${JSON.stringify(command)} },
+  inputs: { files: ['**/*'] }, outputs: { files: ['dist/**'] }, cache: true }`
+
+it.each([
+  ['stash', ['-q']],
+  ['reset', ['--hard', '-q']],
+])(
+  '`git %s` leaves a package it did not touch alone, though that made its first dist meanwhile',
+  async (git, args) => {
+    await project('other', 'true')
+    await addProject(root, 'lib', {
+      config: `export default { tasks: { ${build(`${held('lib')} ${LIB}`)} } }`,
+      files: { 'src/a': 'lib\n' },
+    })
+    await commit()
+    await writeFile(at('other/src/a'), 'edit\n')
+    // Or `src`, made as the run began, may hold a name of git's.
+    await Bun.sleep(SETTLED_MS)
+    const running = run({ cwd: root, tasks: ['lib#build'], log: logger })
+    await started('lib')
+    gitIn(root)(git, ...args)
+    await release('lib')
+    expect(stateOf(await running)).toEqual({ lib: 'success' })
+  },
+  30_000,
+)
+
+it('a temporary file of a task beside it: the line says what happened and while what ran, and gives no advice', async () => {
+  const temp = `while [ ! -f ${marks}/lib ]; do sleep 0.01; done; echo 1 > src/tmp-x1; touch ${marks}/go-lib; sleep 2; rm src/tmp-x1`
+  await addProject(root, 'lib', {
+    config: `export default { tasks: { ${build(`${held('lib')} ${LIB}`)},
+      test: { exec: { command: ${JSON.stringify(temp)} } } } }`,
+    files: { 'src/a': 'lib\n' },
+  })
+  await commit()
+  const r = await run({ cwd: root, tasks: ['build', 'test'], log: logger, concurrency: 2 })
+  expect(r.ok).toBe(false)
+  expect(status.find((l) => l.includes('#build: '))).toBe(
+    "[vx] lib#build: `packages/lib/src/tmp-x1` changed after its key was taken while lib#test ran — the result is not saved, and inputs.stability.severity is 'error', so the task fails; it appeared during the run",
+  )
+}, 30_000)
+
+it("'mutable' holds for the inputs of the tasks below: the same bytes fail nothing, others do", async () => {
+  const fixture = async (text: string): Promise<void> => {
+    const task = (command: string, deps: string, files = 'src/**'): string =>
+      `{ dependsOn: [${deps}], exec: { command: ${JSON.stringify(command)} }, inputs: { files: ['${files}'],
+         stability: { strategy: 'mutable' } }, outputs: { files: [] }, cache: true }`
+    await addProject(root, 'lib', {
+      config: `export default { tasks: {
+        vet: ${task('sleep 0.05', '')},
+        test: ${task(`sleep 0.1; echo ${text} > src/a; echo $RANDOM > /dev/null`, `'vet'`, 'other/**')},
+        build: ${task('sleep 0.05', `'vet', 'test'`, 'other/**')} } }`,
+      files: { 'src/a': 'lib\n', 'other/b': 'b\n' },
+    })
+  }
+  const ends = async () =>
+    Object.fromEntries((await go()).outcomes.map((o) => [o.node.taskName, o.status]))
+  await fixture('lib')
+  await commit()
+  expect(await ends()).toEqual({ vet: 'success', test: 'success', build: 'success' })
+  // `vet` is a hit now, judged from its listing.
+  expect(await ends()).toEqual({ vet: 'cache-hit', test: 'success', build: 'success' })
+  await fixture('changed')
+  expect(await ends()).toEqual({ vet: 'cache-hit', test: 'failed', build: 'failed' })
+}, 30_000)
+
+it("'mutable' over two tasks: one that holds the same bytes does not clear the other", async () => {
+  const task = (command: string, deps: string, files: string): string =>
+    `{ dependsOn: [${deps}], exec: { command: '${command}' }, inputs: { files: ['${files}'],
+       stability: { strategy: 'mutable' } }, outputs: { files: [] }, cache: true }`
+  await addProject(root, 'lib', {
+    config: `export default { tasks: {
+      one: ${task('sleep 0.05', '', 'one/**')},
+      two: ${task('sleep 0.05', '', 'two/**')},
+      link: ${task('sleep 0.05', '', 'link/**')},
+      build: ${task('sleep 0.1; echo a > one/a; echo b > two/a', `'one', 'two'`, 'src/**')},
+      over: ${task('sleep 0.1; echo b > kept/a', `'link'`, 'src/**')} } }`,
+    files: { 'one/a': 'a\n', 'two/a': 'a\n', 'kept/a': 'a\n', 'src/a': 'a\n' },
+  })
+  const dir = path.join(root, 'packages/lib')
+  await mkdir(path.join(dir, 'link'))
+  await symlink('../kept/a', path.join(dir, 'link/a'))
+  await commit()
+  const ends = Object.fromEntries(
+    (await go(false, false, ['build', 'over'])).outcomes.map((o) => [o.node.taskName, o.status]),
+  )
+  expect(ends).toMatchObject({ build: 'failed', over: 'failed' })
 }, 30_000)

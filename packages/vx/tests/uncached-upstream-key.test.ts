@@ -104,7 +104,7 @@ describe('an uncached upstream that writes an un-ignored file', () => {
       const r = await vx(root, ['run', 'build', '--all'])
       expect(r.code).toBe(0)
       expect(r.out + r.err).toContain(
-        "if lib#build writes it itself, declare it in its outputs, or set its inputs.stability: { strategy: 'mutable' } when it rewrites the same bytes",
+        "an input of lib#build, changed after that task's key was taken",
       )
       expect((await vx(root, ['run', 'build', '--all'])).code).toBe(0)
       expect(await thisRun(root, 'web#build')).toContain('· success · executed')

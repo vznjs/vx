@@ -2088,6 +2088,7 @@ async function runOnBus(
       },
       onFinish: (o) => {
         overs.add(o.node.id)
+        if (o.hash !== undefined) keyedTasks.keys.set(o.node.id, o.hash)
         overOf(o.node.id).resolve()
         if (o.hash !== undefined && o.node.config.exec === undefined) {
           unmatchedAt.get(o.hash)?.()

@@ -131,9 +131,12 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   noteGitlinks(workspaceRoot: string, gitlinks: Iterable<string>): void
   committedIn(dir: string): (abs: string) => boolean
   enumeratedAtMs: number | undefined
+    | { at: number | string; files: 'all' | readonly string[]; putBack: boolean }
+    | undefined
   noteGitMarks(root: string): Promise<void> | undefined
   switchedSince(sinceMs: number, dir: string): boolean
   switchedSinceKey(sinceMs: number, dir: string, keyedMs: number): boolean
+  onlyPutBack
   wroteFilesSince(sinceMs: number, root: string): boolean
   submoduleSwitchedSince(sinceMs: number): boolean
   awayStill(sinceMs: number): boolean

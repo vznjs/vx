@@ -51,7 +51,7 @@ Writes by other processes are not traced
 ```sh frame="terminal"
 $ vx run packages/api#build
 ┌─ packages/api#build > $ echo "export const r = $RANDOM" > src/routes.gen.ts && mkdir -p out && cp src/index.ts out/
-[vx] packages/api#build: `packages/api/src/routes.gen.ts` changed after its key was taken — the result is not saved, and inputs.stability.severity is 'error', so the task fails; if the task generates it, declare it in outputs; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }, or { severity: 'warn' } where the bytes change
+[vx] packages/api#build: `packages/api/src/routes.gen.ts` changed after its key was taken — the result is not saved, and inputs.stability.severity is 'error', so the task fails
 └─ packages/api#build ── (6ms) failed (packages/api/src/routes.gen.ts changed during the run, exit 1)
 ```
 

@@ -1292,7 +1292,9 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   enumeratedAtMs: number | undefined
   private marks: GitMarks | undefined
   /** What the moves of `HEAD` up to a state of its log touched (root-relative), or `all`. */
-  private touched: { at: number | string; files: 'all' | readonly string[] } | undefined
+  private touched:
+    | { at: number | string; files: 'all' | readonly string[]; putBack: boolean }
+    | undefined
 
   /** Remember where `HEAD`'s log ends, and without one what `git switch` and `git stash` move. */
   noteGitMarks(root: string): Promise<void> | undefined {
@@ -1350,6 +1352,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    * and the key was taken of what that left.
    */
   switchedSinceKey(sinceMs: number, dir: string, keyedMs: number): boolean {
+    this.onlyPutBack = false
     const { marks } = this
     if (marks === undefined) return false
     const nested = nestedRepoOf(dir, marks.root)
@@ -1371,13 +1374,21 @@ export class GitFilesCache extends Map<string, readonly string[]> {
       const moves = marks.tables
         ? movesInTables(marks.root, marks.logged)
         : movesPast(marks.log, marks.size)
-      this.touched = { at, files: moves === undefined ? 'all' : movedBetween(marks.root, moves) }
+      this.touched = {
+        at,
+        files: moves === undefined ? 'all' : movedBetween(marks.root, moves),
+        putBack: moves?.every((m) => !wroteFiles(m) || m.before === m.after) === true,
+      }
     }
     const { files } = this.touched
+    this.onlyPutBack = this.touched.putBack
     if (files === 'all') return true
     const rel = relPosix(marks.root, dir)
     return files.some((f) => rel === '' || f.startsWith(`${rel}/`))
   }
+
+  /** Of what `switchedSinceKey` answered last: whether git only put files back (a stash, a `reset --hard`), with `HEAD` still there. */
+  onlyPutBack = false
 
   /**
    * Whether git may have written files of the checkout at `root` since the

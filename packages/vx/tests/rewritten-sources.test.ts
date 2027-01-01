@@ -68,11 +68,11 @@ it('what it wrote keeps its date: a build tool dates its sources against its own
   expect((await stat(at('src/a'))).mtimeMs).toBeGreaterThan((await stat(at('began'))).mtimeMs)
 }, 30_000)
 
-it('without the declaration it fails, and the line says what to declare', async () => {
+it('without the declaration it fails, and the line says which files', async () => {
   await project({ format: format(`inputs: { files: ['src/**'] }`) })
   expect(await go('format')).toEqual({ format: 'failed' })
   expect(status.join('\n')).toContain(
-    "if the task rewrites them (a formatter), declare that: outputs: { files: ['src/**'], clean: false }",
+    "`packages/a/src/a`, `packages/a/src/gen/g` changed after its key was taken — inputs.stability.severity is 'error', so the task fails\n",
   )
 }, 30_000)
 
@@ -155,6 +155,16 @@ it('two that rewrite an output git ignores are refused: a retry of the second cl
   expect(await go('patch')).toEqual({ gen: 'success', patch: 'success' })
   await both('dist')
   await expect(go('patch')).rejects.toThrow('a#gen and a#patch both write dist/**')
+}, 30_000)
+
+it('a task that waits for a reader of what it rewrites is refused: it would change the input of a build it ran over', async () => {
+  const build = BUILD.replace("dependsOn: ['format'], ", '')
+  await project({ format: format(`dependsOn: ['build'], ${IN_PLACE}`), build })
+  await expect(go('format')).rejects.toThrow('a#build reads "src/**" in inputs.files')
+  // Its key folds no build: it ran over nothing.
+  const apart = IN_PLACE.replace("files: ['src/**'] }", "files: ['src/**'], tasks: [] }")
+  await project({ format: format(`dependsOn: ['build'], ${apart}`), build })
+  expect(await go('format')).toMatchObject({ format: 'success' })
 }, 30_000)
 
 it('sources below any folder: a reader that leaves the formatter out of its key passes', async () => {

@@ -2519,7 +2519,8 @@ function refuseOverlaps(
   if (workspaceRoot === undefined) {
     for (const by of found.values())
       for (const o of by.values())
-        if (!o.source) for (const reader of leftOf(o)) settle(o, reader, 'keyed')
+        for (const reader of leftOf(o))
+          if (!o.source || folds(o.writer, reader)) settle(o, reader, 'keyed')
     return
   }
   const asks = [...found.keys()].flatMap((g) => ignoreProbes(g) ?? [])
@@ -2569,8 +2570,10 @@ function refuseOverlaps(
       .map((d) => d.slice(d.lastIndexOf('/') + 1))
     for (const o of by.values()) {
       // The reader's key holds a source's bytes, taken once its dependencies
-      // ran, and a write while it runs fails it. None of an ignored file's.
-      if (o.source && !pass.has(g)) continue
+      // ran, and a write while it runs fails it. None of an ignored file's. Nor
+      // where the writer's key folds the reader (an end-to-end test after a
+      // `build` that reads `**/*`): it then ran over what it changed below it.
+      const source = o.source && !pass.has(g)
       const reached = !pass.has(g) || o.prefixes.some(named)
       const spelled =
         hidden.length > 0 &&
@@ -2586,6 +2589,7 @@ function refuseOverlaps(
             ? 'folded'
             : 'neither'
       for (const reader of leftOf(o)) {
+        if (source && !folds(o.writer, reader)) continue
         // A reader whose key folds the writer needs none of its bytes: they come in through it.
         if (reached || !dependsOn(reader, o.writer)) settle(o, reader, left)
       }

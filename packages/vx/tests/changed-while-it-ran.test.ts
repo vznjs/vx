@@ -217,7 +217,6 @@ describe('a file under a task moved while it ran', () => {
     expect(r.text).toMatch(
       /app#gen: `packages\/app\/src\/\w`, `packages\/app\/src\/\w`, `packages\/app\/src\/\w` and 2 more changed after its key was taken/,
     )
-    expect(r.text).toContain('if it rewrites them in place')
   }, 30_000)
 
   it('names the task that rewrote its own source, not the one that waited for it', async () => {
@@ -229,7 +228,6 @@ describe('a file under a task moved while it ran', () => {
     expect(r.code).toBe(0)
     expect(r.text).toContain('an input of app#format, changed after')
     expect(r.text).not.toContain('while app#build ran')
-    expect(r.text).toContain('if app#format writes it itself')
   }, 30_000)
 
   it("a chmod of a dependency's output is named as one", async () => {

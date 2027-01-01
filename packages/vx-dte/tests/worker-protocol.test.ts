@@ -697,7 +697,8 @@ it('a worker whose answer meets a closed run exits 0', async () => {
     await h.welcome(1, ['t1', 't2'])
     await h.batch(order('t1'), order('t2'))
     await putting.promise
-    void h.send({ type: 'cancel', task: 'p#t1' })
+    // The close may come first: the relay then refuses this.
+    void h.send({ type: 'cancel', task: 'p#t1' }).catch(() => {})
     await h.o.leave()
     expect(await code).toBe(0)
   } finally {

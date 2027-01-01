@@ -74,11 +74,12 @@ import {
   outputHeld,
   passedDeps,
   outputPath,
-  movedInputHint,
+  movedInputNote,
   writesAnywhere,
   writtenBy,
 } from './input-recheck.js'
 import {
+  describeTaskInputs,
   type InputFact,
   inputListingOf,
   keyFoundAbsent,
@@ -111,7 +112,6 @@ export interface MovedInput {
   readonly task: string
   readonly file: string
   readonly sinceMs: number
-  readonly ownWrite: boolean
 }
 
 /** What a dependant's save asks of one task under it. */
@@ -582,16 +582,17 @@ export class KeyedTasks {
     return this.failedUnder(builds, await this.movedBelow(builds))
   }
 
-  private failedUnder(
+  private async failedUnder(
     builds: readonly Built[],
     { moved, over }: Awaited<ReturnType<KeyedTasks['movedBelow']>>,
-  ): (MovedInput & { by: string }) | undefined {
+  ): Promise<(MovedInput & { by: string }) | undefined> {
     for (const b of builds) {
       const input = moved.get(over.get(b.args.node.id) ?? '')
       // One written after `b` ended too: an earlier write to it no time shows.
       if (
         input !== undefined &&
-        this.failsOver({ ...b, at: Infinity }, changedMs(input.file), input.task)
+        this.failsOver({ ...b, at: Infinity }, changedMs(input.file), input) &&
+        !(await this.sameBelow(b, moved))
       )
         return { ...input, by: b.args.node.id }
     }
@@ -655,7 +656,7 @@ export class KeyedTasks {
     )
     this.lookedAt = performance.now()
     this.lookMs = Math.max(1, this.lookedAt - from - paused)
-    if (this.failedUnder(builds, found) !== undefined) return
+    if ((await this.failedUnder(builds, found)) !== undefined) return
     for (const b of builds) this.passedUnder.add(b.args.node.id)
   }
 
@@ -677,7 +678,7 @@ export class KeyedTasks {
       if (file === undefined) continue
       late.add(id)
       const sinceMs = this.keyed.get(id)?.atMs ?? this.keysFromMs
-      moved.set(id, { task: id, file, sinceMs, ownWrite: false })
+      moved.set(id, { task: id, file, sinceMs })
     }
     const over = this.builtOver(moved.keys())
     // One that read a file while it was rewritten, with what is built on it.
@@ -686,7 +687,7 @@ export class KeyedTasks {
       if (k.heldOver === undefined || moved.has(task)) continue
       const beside = this.besideWriters(k)
       if (beside.size === 0) continue
-      moved.set(task, { task, file: k.heldOver, sinceMs: k.atMs, ownWrite: false })
+      moved.set(task, { task, file: k.heldOver, sinceMs: k.atMs })
       for (const id of [...beside, ...this.builtOver(beside).keys()])
         if (!over.has(id)) over.set(id, task)
     }
@@ -708,8 +709,11 @@ export class KeyedTasks {
   }
 
   /** Whether a command of `args`, begun at `from` and over now, fails over `moved` (`failsOver`). */
-  failsOverInput(args: ExecuteArgs, from: number, moved: MovedInput): boolean {
-    return this.failsOver({ args, from, at: Infinity }, changedMs(moved.file), moved.task)
+  async failsOverInput(args: ExecuteArgs, from: number, moved: MovedInput): Promise<boolean> {
+    return (
+      this.failsOver({ args, from, at: Infinity }, changedMs(moved.file), moved) &&
+      !(await this.sameBelow({ args, from }, new Map([[moved.task, moved]])))
+    )
   }
 
   /** Task `id`'s input written since its key was taken, whoever wrote it. */
@@ -720,7 +724,7 @@ export class KeyedTasks {
     if (found !== undefined || k.heldOver === undefined) return found
     const beside = this.besideWriters(k)
     const read = [args.node.id, ...this.allUnder(args.node.id)].some((d) => beside.has(d))
-    return read ? { task: id, file: k.heldOver, sinceMs: k.atMs, ownWrite: false } : undefined
+    return read ? { task: id, file: k.heldOver, sinceMs: k.atMs } : undefined
   }
 
   /**
@@ -910,6 +914,7 @@ export class KeyedTasks {
     const drop = async (
       hit: (b: Built) => string | undefined,
       moved?: (hit: string, b: Built) => FailedOver | Promise<FailedOver>,
+      same?: (b: Built) => Promise<boolean>,
     ): Promise<Map<string, { dropped: string[]; failed: string[] }>> => {
       const by = new Map<string, { dropped: string[]; failed: string[] }>()
       for (const b of builds) {
@@ -919,7 +924,8 @@ export class KeyedTasks {
         const named = hit(b)
         if (named === undefined) continue
         const what = await moved?.(named, b)
-        const fails = what !== undefined && this.failsOver(b, what.at, what.task)
+        const fails =
+          what !== undefined && this.failsOver(b, what.at, what) && (await same?.(b)) !== true
         const dropped = over.has(b) || b.hash === undefined
         if (dropped && !fails) continue
         over.add(b)
@@ -1028,20 +1034,27 @@ export class KeyedTasks {
     const by = await drop(
       ({ args: { node } }) => up.get(node.id),
       async (id, b) => ({ ...(await this.firstWrite(moved.get(id)!, b.at)), task: id }),
+      (b) => this.sameBelow(b, moved),
     )
     for (const [task, ids] of by) {
       const input = moved.get(task)!
       const { file, sinceMs } = input
-      const writer = run.commandWindows?.writerDuring(task, file, sinceMs, writtenBy(file))
+      const wroteMs = lstatNow(file)?.ctimeMs ?? -Infinity
+      const writer = run.commandWindows?.writerDuring(
+        task,
+        file,
+        Math.max(sinceMs, wroteMs - 1),
+        writtenBy(file),
+      )
       const what =
         `\`${printable(relPosix(run.workspaceRoot, file))}\`, an input of ${task}, changed after that task's key was taken` +
         (writer === undefined ? '' : ` while ${writer} ran`)
-      const hint = movedInputHint(input, writer)
+      const note = movedInputNote(input)
       if (ids.dropped.length > 0)
         warnOf(log)(
-          `[vx] ${what} — the results stand, but are not saved: the entries of ${firstThree(ids.dropped)} are dropped, as their keys do not name the bytes they were built from${hint}`,
+          `[vx] ${what} — the results stand, but are not saved: the entries of ${firstThree(ids.dropped)} are dropped, as their keys do not name the bytes they were built from${note}`,
         )
-      fail(what, ids.failed, hint)
+      fail(what, ids.failed, note)
     }
     if (only !== undefined) this.passed((b) => builds.includes(b))
     return removed
@@ -1468,7 +1481,7 @@ export class KeyedTasks {
   private failsOver(
     { args, from, at }: Pick<Built, 'args' | 'from' | 'at'>,
     ms: number,
-    task?: string,
+    { task }: { task?: string | undefined },
   ): boolean {
     const { severity, strategy } = inputStabilityOf(args.node.config.inputs, args.run)
     if (severity !== 'error' || strategy === 'unchecked' || ms > at) return false
@@ -1478,6 +1491,72 @@ export class KeyedTasks {
       below === undefined ||
       inputStabilityOf(below.node.config.inputs, below.run).severity === 'error'
     )
+  }
+
+  /** The key of each task that ended, for `sameBytes`. */
+  readonly keys = new Map<string, string>()
+
+  /**
+   * Whether `b` is `'mutable'` and all that `moved` below it holds the bytes
+   * the keys there name, with no other command beside `b` that may have
+   * written it: a test that writes its fixture again, before or after one that
+   * reads it.
+   */
+  private async sameBelow(
+    { args, from }: Pick<Built, 'args' | 'from'>,
+    moved: ReadonlyMap<string, MovedInput>,
+  ): Promise<boolean> {
+    if (inputStabilityOf(args.node.config.inputs, args.run).strategy !== 'mutable') return false
+    let judged = false
+    for (const id of [args.node.id, ...this.under([args.node])]) {
+      const input = moved.get(id)
+      if (input === undefined) continue
+      judged = true
+      let same = this.sameOf.get(input)
+      if (same === undefined) this.sameOf.set(input, (same = this.sameBytes(input)))
+      const files = await same
+      for (const [f, ms] of files ?? [])
+        if (
+          ms > from &&
+          args.run.commandWindows?.writerDuring(args.node.id, f, from, ms) !== undefined
+        )
+          return false
+      if (files === undefined) return false
+    }
+    return judged
+  }
+
+  /** `sameBytes` of each moved input one look found. */
+  private readonly sameOf = new WeakMap<MovedInput, Promise<Map<string, number> | undefined>>()
+
+  /** The inputs of its task written since its key, each with when, where that key still names them all. */
+  private async sameBytes({ task, file }: MovedInput): Promise<Map<string, number> | undefined> {
+    const k = this.keyed.get(task)
+    const key = this.keys.get(task)
+    if (k === undefined || key === undefined) return undefined
+    const { run } = k.args
+    const files =
+      k.facts?.map((f) => f.path) ?? (await (k.files ??= ownInputs(k.args, k.atMs))).files
+    // A folder: what came there and went is not known.
+    if (!files.includes(file)) return undefined
+    const written = new Map<string, number>()
+    for (const f of files) {
+      const st = lstatNow(f)
+      if (st === undefined) return undefined
+      if (st.ctimeMs <= k.at && f !== file) continue
+      written.set(f, offSourceDisk(writtenBy(f)))
+      // Or its key would answer from git's list of before.
+      run.gitFilesCache?.forgetListingsOf(f, Infinity)
+    }
+    try {
+      const { hash } = await describeTaskInputs({
+        ...hashArgsOf(k.args),
+        probesAfterWrites: run.probesAfterWrites,
+      })
+      return hash === key ? written : undefined
+    } catch {
+      return undefined
+    }
   }
 
   private foldedByAny(): Set<string> {
@@ -1540,16 +1619,7 @@ async function movedInputOf(
   const sweep = movedSince(k, dependant, ctimeOf, reads)
   const file = typeof sweep === 'object' ? await sweep : sweep
   if (file === undefined) return undefined
-  // `ownWrite`: an unchecked task's command may have rewritten a fact's
-  // file, which its strategy (`bytesJudge`) would let pass. Not a file new
-  // to its globs (`added`), or one judged with no facts: no strategy does.
-  return {
-    task: k.args.node.id,
-    file,
-    sinceMs: k.atMs,
-    ownWrite:
-      k.unchecked === true && k.facts !== undefined && !bytesJudge(k) && k.addedFile !== file,
-  }
+  return { task: k.args.node.id, file, sinceMs: k.atMs }
 }
 
 /** Undefined, or a promise of it, when nothing moved: most sweeps settle with no await. */
