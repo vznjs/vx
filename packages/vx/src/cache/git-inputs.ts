@@ -1025,7 +1025,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
 
   /**
    * The files git tracks at or under `heads` (absolute, sorted) that `takes`
-   * by their path from `root`: kept per `key`, as no task tracks a file.
+   * by their path from `root`: kept per `root` and `key`, which names the
+   * rest of what was asked, as no task tracks a file.
    */
   trackedUnder(
     root: string,
@@ -1033,7 +1034,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     key: string,
     takes: (rel: string) => boolean,
   ): readonly string[] {
-    let found = this.trackedFound.get(key)
+    const asked = `${root}\0${key}`
+    let found = this.trackedFound.get(asked)
     if (found !== undefined) return found
     const tops = (heads ?? ['']).map((h) => path.join(root, h))
     if (!tops.every((top) => this.covers(top))) this.listRepo(root, [root])
@@ -1054,7 +1056,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
           if (!this.gitlinks.has(abs)) out.add(abs)
         }
     found = [...out].sort()
-    this.trackedFound.set(key, found)
+    this.trackedFound.set(asked, found)
     return found
   }
 

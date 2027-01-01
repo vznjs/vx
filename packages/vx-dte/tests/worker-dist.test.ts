@@ -27,6 +27,35 @@ it('keeps the page of a deleted source out of a committed output, on every run',
   }
 }, 60_000)
 
+// Git's files were remembered by the globs alone: each package asked after the
+// first was given the first one's, and its own deleted page stayed (2027-01-01).
+for (const cache of [false, true])
+  it(`a page the ${cache ? 'cached' : 'uncached'} generator deletes goes from every package`, async () => {
+    const files: Record<string, string> = {}
+    const names = ['a', 'b', 'c']
+    for (const p of names) {
+      for (const r of ['x', 'y']) {
+        files[`${p}/routes/${r}`] = '1\n'
+        files[`${p}/gen/${r}`] = `page ${r}\n`
+      }
+      files[`${p}/vx.config.mjs`] = `export default { name: '${p}', tasks: { gen: ${task(
+        'rm -f gen/*; for r in $(ls routes); do echo page $r > gen/$r; done',
+        `inputs: { files: ['routes/**'] }, outputs: { files: ['gen/**'] }, cache: ${cache}`,
+      )}, build: ${task(
+        'mkdir -p dist && ls gen > dist/list',
+        "dependsOn: ['gen'], inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true",
+      )} } }`
+    }
+    await workspace({ '.gitignore': 'dist\n.vx/cache\n', ...files })
+    for (const p of names) await rm(path.join(root, `${p}/routes/y`))
+    await commit()
+    await dte(...names.map((p) => `${p}#build`))
+    for (const p of names) {
+      expect(existsSync(path.join(root, `${p}/gen/y`))).toBe(false)
+      expect(await read(`${p}/dist/list`)).toBe('x\n')
+    }
+  }, 60_000)
+
 /** A page for each source, and one record of what it built, as an incremental compiler keeps. */
 const RECORDED = `mkdir -p dist; touch dist/.rec; : > .new
 for f in src/*; do n=\${f##*/}; l="$n $(cat $f)"; echo "$l" >> .new; grep -qxF "$l" dist/.rec || cp $f dist/$n; done

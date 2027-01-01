@@ -127,12 +127,19 @@ export async function layEntry(
 function committedOutputs({ node, run }: ExecuteArgs): string[] {
   const { files = [], workspaceFiles = [] } = node.config.outputs ?? {}
   const git = run.gitFilesCache ?? new GitFilesCache()
-  return [[node.projectDir, files] as const, [run.workspaceRoot, workspaceFiles] as const].flatMap(
-    ([root, globs]) =>
-      globs.length === 0
-        ? []
-        : git.trackedUnder(root, undefined, `gone\0${JSON.stringify(globs)}`, outputMatcher(globs)),
-  )
+  const root = run.workspaceRoot
+  const dir = relPosix(root, node.projectDir)
+  return [[dir, files] as const, ['', workspaceFiles] as const].flatMap(([at, globs]) => {
+    if (globs.length === 0) return []
+    const from = at === '' ? '' : `${at}/`
+    const takes = outputMatcher(globs)
+    return git.trackedUnder(
+      root,
+      at === '' ? undefined : [at],
+      `gone\0${from}\0${JSON.stringify(globs)}`,
+      (rel) => rel.startsWith(from) && takes(rel.slice(from.length)),
+    )
+  })
 }
 
 /**
