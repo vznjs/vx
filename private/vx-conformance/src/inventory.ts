@@ -977,6 +977,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'vx-migrate/scripts-serves-dlx',
     'vx-migrate/scripts-yarn-pnp',
     'vx-migrate/shared-outputs',
+    'vx-migrate/shared-outputs-refused',
     'vx-migrate/taken-back-literal',
     'vx-migrate/token-echo',
     'vx-migrate/token-redirect',

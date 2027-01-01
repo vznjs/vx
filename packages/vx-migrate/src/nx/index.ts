@@ -33,6 +33,7 @@ import {
 } from '@vzn/vx'
 import type { PackageMeta } from '../packages.js'
 import { type AdoptionRun, adoptionPlugin } from '../adoption-plugin.js'
+import { collectShared } from '../refused-outputs.js'
 import { collectGaps } from '../plugin-gaps.js'
 import {
   BUILTIN_EXECUTORS,
@@ -527,14 +528,18 @@ async function index(
         'install nx, or those tasks fail',
     )
   }
-  return {
-    byName,
-    gaps: collectGaps(
-      mapped.projects.filter((p) => byName.has(p.name)),
-      notes,
-      live,
-    ),
-  }
+  const attached = mapped.projects.filter((p) => byName.has(p.name))
+  const shared = collectShared(attached, {
+    id: (p, t) => mapped.targets.get(t)?.id ?? `${p.name}:${t.name}`,
+    oneTarget: (a, b) => {
+      const of = mapped.targets.get(a)?.of
+      return of !== undefined && of === mapped.targets.get(b)?.of
+    },
+    output: (glob, place) =>
+      `${place === 'workspace' ? '{workspaceRoot}' : '{projectRoot}'}/${glob}`,
+    fix: 'give each target its own `outputs` in Nx (project.json, package.json or nx.json), then run `vx lock` again',
+  })
+  return { byName, gaps: collectGaps(attached, notes, live), shared }
 }
 
 /**
