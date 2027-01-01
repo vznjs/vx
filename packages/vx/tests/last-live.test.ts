@@ -171,7 +171,7 @@ it('a followed line split across chunks prints whole, an unended one at its end 
               warnings: [],
             }),
           )
-          for (const c of ['ab', 'c', 'def\nx', 'y\n', 'tail']) {
+          for (const c of ['ab', 'c', 'def\nx', 'y\n', '\x1b[2J\x1b]0;title\x07up\n', 'tail']) {
             s.write(out(c))
             s.flush()
             await Bun.sleep(20)
@@ -201,6 +201,8 @@ it('a followed line split across chunks prints whole, an unended one at its end 
       expect(lines.map((l) => l.trim())).toEqual([
         'a#t │ abcdef',
         'a#t │ xy',
+        // What a task writes never drives the reader's terminal.
+        'a#t │ up',
         // A warning prints below the partial line it came after.
         'a#t │ tail-ready',
         expect.stringContaining('success  a#t'),

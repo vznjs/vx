@@ -587,8 +587,8 @@ export async function claimedDigests(
     const read = (answer ?? {}) as Partial<Record<keyof FingerprintDigests, unknown>>
     const hash = read.hash
     const projects = read.projects
-    const digests =
-      typeof projects === 'object' && projects !== null ? Object.entries(projects) : undefined
+    // A Map's entries are none of `Object.entries`: read as no digest, a bump hit.
+    const digests = isRecord(projects) ? Object.entries(projects) : undefined
     const extras = Array.isArray(read.extras) ? [...(read.extras as unknown[])] : read.extras
     if (
       typeof hash !== 'string' ||

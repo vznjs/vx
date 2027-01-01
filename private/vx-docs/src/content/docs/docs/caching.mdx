@@ -235,7 +235,7 @@ inputs: {
 
 ### A tool's version
 
-`workspaceRuntime` runs a command once per run and puts what it prints in the key. A new Node version then rebuilds:
+`workspaceRuntime` runs a command once, not once per task, and puts what it prints in the key. A new Node version then rebuilds:
 
 ```ts mark={3}
 inputs: {
@@ -494,7 +494,7 @@ vx cache clean [--older-than <duration>] [--max-size <size>] [--global] [--dry] 
 - `--max-size <size>`: then drops the least recently used until under the size. `500M`, `5G`, `1T`.
 - `--dry`: says what would go and deletes nothing.
 - `--global`: with no bound, also clears every other workspace's store under `~/.cache/vx/stores`.
-- `--format json`: one object with `dry`, `evicted`, `bytesFreed`, `orphans`, `orphanBytes`, `historyRows`, `historyBytes`.
+- `--format json`: one object with `dry`, `evicted`, `bytesFreed`, `orphans`, `orphanBytes`, and `historyRows`, `historyBytes` when run history was dropped.
 - `--cache-dir <path>`: the cache a run with the same flag uses.
 
 The rules:

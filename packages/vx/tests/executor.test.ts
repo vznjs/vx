@@ -238,6 +238,24 @@ describe('assertExecuteResult — what a plugin executor may resolve', () => {
     )
   })
 
+  it('a wrong optional field is refused by name, not read deep in core', () => {
+    expect([
+      refusal({ ...ok, foreignOutputs: 'dist' }),
+      refusal({ ...ok, foreignOutputs: [1] }),
+      refusal({ ...ok, foreignOutputs: ['dist/a'] }),
+      refusal({ ...ok, lacked: 5 }),
+      refusal({ ...ok, replayed: true }),
+      refusal({ ...ok, foreignOutputs: ['/p/dist/a'], lacked: 'x', replayed: undefined }),
+    ]).toEqual([
+      expect.stringContaining('foreignOutputs is'),
+      expect.stringContaining('foreignOutputs is'),
+      expect.stringContaining('foreignOutputs is'),
+      expect.stringContaining('lacked is'),
+      expect.stringContaining('replayed is'),
+      'ACCEPTED',
+    ])
+  })
+
   it('an exitCode or durationMs that is a number but no count is refused (X-11)', () => {
     expect([
       refusal({ ...ok, exitCode: Number.NaN }),

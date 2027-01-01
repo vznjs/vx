@@ -1510,9 +1510,8 @@ export async function runCommand(opts: RunOptions): Promise<RunResult> {
     })
     .finally(() => pipes.close())
   // Gate on the child's exit, not stream EOF: an orphaned grandchild (`server &
-  // echo up`, or after a timeout) keeps the pipe open. A timeout aborts the
-  // readers at once; otherwise `drainOrAbort` cuts a stuck reader after a
-  // grace.
+  // echo up`, or after a timeout) keeps the pipe open, so `drainOrAbort` cuts
+  // a stuck reader after a grace.
   await proc.exited
   const stoppedAtExit = opts.signal?.aborted === true
   // Only a signal's death: a shell that ends on its own may leave a shared
@@ -1523,9 +1522,10 @@ export async function runCommand(opts: RunOptions): Promise<RunResult> {
   const looked = watch.stop()
   restoreModes?.()
   await timeout.settle()
-  let cut = false
-  if (timeout.timedOut()) ac.abort()
-  else cut = await drainOrAbort(streams, ac, taken, opts.signal, () => pipes.writersLeft())
+  // After a timeout too: what the task printed as it was stopped is still on its way.
+  const cut =
+    (await drainOrAbort(streams, ac, taken, opts.signal, () => pipes.writersLeft())) &&
+    !timeout.timedOut()
   const [stdout, streamed] = await streams
   ends.end()
   // A leftover of a task the run stopped is vx's doing, not the task's.

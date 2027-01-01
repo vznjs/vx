@@ -3684,8 +3684,8 @@ For review, it also writes each project's resolved config, pretty, to
   refusal under it, and writes nothing.
 - One run names every refusal: every config that does not load, and
   every task whose `dependsOn` is broken or loops (a cycle once).
-- A lock or review copy that is a symlink is refused before anything is
-  written.
+- A review copy (`vx.lock.json`) that is a symlink is refused before
+  anything is written. A linked lock is replaced by a real file.
 - So is one whose directory resolves outside the workspace (a `.vx`
   linked out of it).
 - A lock or review copy that already holds the bytes it would get is
@@ -4670,10 +4670,9 @@ devDependency with your workspace's own package manager.
 - A hint that names vx-migrate uses the workspace's own one-off runner:
   `npx` (Yarn too), `pnpm dlx` or `bunx`.
 - The global install is skipped when the `vx` on `PATH` is already that
-  version.
+  version, or a binary installed by hand.
 - The devDependency goes under the topmost `package.json` that declares a
   workspace; with none, the topmost.
-- Under pnpm, a plain `pnpm install` follows, as `vx upgrade` does.
 - The latest version is read from the registry that manager is
   configured for ([Which registry](#which-registry)).
 - A failed install stops init. A failed global one does not where the
@@ -5193,9 +5192,9 @@ A `^task` with no edge source is refused too:
 
 #### `VX_E_OUTPUT_OVERLAP`
 
-Two tasks declare overlapping outputs with no `dependsOn` edge between
-them, so whichever runs second deletes the other's files. Give each task
-its own output path, or make one depend on the other.
+Two tasks declare overlapping outputs, so whichever runs second deletes
+the other's files. Give each task its own output path. A `dependsOn`
+between them does not help.
 
 When the two are spelled apart (`dist` and `d*/y.js`), the refusal names
 the take-back that clears it: `"!d*/y.js"` in the first task's outputs.
@@ -5254,8 +5253,11 @@ A run refuses an `inputs.files` link into another project too, say
 `src/a -> ../../a`, when no `dependsOn` path reaches that project. The
 task fails with its key not derived.
 
-Depend on a task of that project, or take the link back (`!src/a`)
-and name its files in `inputs.workspaceFiles`. A link named
+Depend on a task of that project that declares the files the link
+reaches (`**` for the whole project), or take the link back (`!src/a`)
+and name its files in `inputs.workspaceFiles`.
+
+A link named
 `c[1].txt` is taken back as `!c\[1\].txt`: `[1]` alone is a class.
 
 Where `inputs.files` names the link itself, drop that name instead. With a `dependsOn` path, the
@@ -5496,7 +5498,7 @@ vx show --filter @demo/web
   refused beside one project or one task.
 - `vx show projects`, when nothing has that name: an unknown name, whose
   refusal adds that `vx show` lists the projects.
-- `vx show project web`: refused, pointing at `vx show web`.
+- `vx show project web`: refused. Write `vx show web`.
 
 </div>
 </details>

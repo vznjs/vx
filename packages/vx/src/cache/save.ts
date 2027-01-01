@@ -792,7 +792,9 @@ export async function writeArtifactAndIndex(
       // ingest() is the UNTRUSTED boundary: refuse a bomb, declared or
       // sizeless, before it expands into memory.
       const source =
-        compressed instanceof Uint8Array && compressed.byteLength <= STREAM_DECODE_FROM
+        // One bound for the index has no temp, however large `embeddings` lets it be.
+        compressed instanceof Uint8Array &&
+        (tmpPath === undefined || compressed.byteLength <= STREAM_DECODE_FROM)
           ? compressed
           : Bun.file(tmpPath!)
       scanned = await scanArtifact(await decodedTar(source, hash, ix.artifactCeiling))

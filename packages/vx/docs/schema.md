@@ -1673,7 +1673,7 @@ Default: `[]`, no commands.
 
 ##### `inputs.workspaceRuntime` (optional, default `[]`)
 
-Commands whose output decides whether the task runs again. Each runs once per run, at the workspace root.
+Commands whose output decides whether the task runs again. Each runs once per run, at the workspace root, and once more after a save.
 
 ```ts
 inputs: { files: ['src/**'], workspaceRuntime: ['node -v'] }
@@ -2557,6 +2557,8 @@ export default defineProject({
 - `read: ['./'], write: ['dist/']` on Linux: each entry beside `dist/` is
   mounted on its own, so a file made there later, or replaced by a rename,
   is not seen.
+- `read: ['../**/go.mod']`: a pattern never opens another project, nor one
+  nested in this one. Name its path: `read: ['in/go.mod']`.
 - To wait for a file of another program, have it write in a folder that is
   there when the task starts (`run/server.port`).
 - `read: ['**/*']`: on both platforms `<dir>/**` and `<dir>/**/*` collapse

@@ -1042,6 +1042,17 @@ export function assertExecuteResult(
     (!Array.isArray(changed) || changed.some((f) => typeof f !== 'string' || path.isAbsolute(f)))
   )
     fail('changed is not an array of paths relative to the workspace root')
+  const foreign = r['foreignOutputs']
+  if (
+    foreign !== undefined &&
+    (!Array.isArray(foreign) || foreign.some((f) => typeof f !== 'string' || !path.isAbsolute(f)))
+  )
+    fail('foreignOutputs is not an array of absolute paths')
+  if (r['lacked'] !== undefined && typeof r['lacked'] !== 'string')
+    fail(`lacked is ${shown(r['lacked'])} (expected a string)`)
+  const replayed = r['replayed']
+  if (replayed !== undefined && (typeof replayed !== 'object' || replayed === null))
+    fail(`replayed is ${shown(replayed)} (expected an object)`)
 }
 
 /**

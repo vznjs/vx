@@ -2,7 +2,15 @@
 // compiled vx an embedded `type: 'file'` import, which nothing can exec from
 // its bunfs path, so it is copied out once per user.
 
-import { chmodSync, lstatSync, mkdirSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { cacheHome } from './paths.js'
@@ -36,7 +44,7 @@ export async function embeddedBinaryPath(from: EmbeddedBinary): Promise<string |
  * under the OS temp dir. Named by the
  * bunfs name, which carries the content's hash, so a new vx never runs an
  * old helper; kept only as a regular file of this user's, in this user's
- * own directory, that no one else may write, and of the embedded size,
+ * own directory, that no one else may write, and of the embedded bytes,
  * else written again.
  */
 async function extracted(embedded: string): Promise<string> {
@@ -95,7 +103,9 @@ async function extractedTo(
     (st.mode & 0o022) === 0 &&
     (st.mode & 0o100) !== 0 &&
     st.size === bytes.size &&
-    own()
+    own() &&
+    // A power cut right after the copy keeps its size and leaves zeros.
+    readFileSync(target).equals(new Uint8Array(await bytes.arrayBuffer()))
   )
     return target
   mkdirSync(dir, { recursive: true, mode: 0o700 })

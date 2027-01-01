@@ -206,6 +206,24 @@ it("where the user's ignore file lies is read from the config the run has: git i
 })
 
 it.skipIf(skipAsRoot('standing-listing'))(
+  "git's log folder the user may not enter is no log, and a switch still shows",
+  async () => {
+    const logs = path.join(root, '.git', 'logs')
+    await chmod(logs, 0)
+    try {
+      await cache.noteGitMarks(root)
+      const since = Date.now()
+      expect(cache.switchedSince(since, app)).toBe(false)
+      await Bun.sleep(150)
+      await writeFile(path.join(root, '.git', 'HEAD'), 'ref: refs/heads/other\n')
+      expect(cache.switchedSince(since, app)).toBe(true)
+    } finally {
+      await chmod(logs, 0o700)
+    }
+  },
+)
+
+it.skipIf(skipAsRoot('standing-listing'))(
   'a settings folder the user may not enter holds no rules, as git has it',
   async () => {
     const closed = path.join(root, '.git', 'closed')

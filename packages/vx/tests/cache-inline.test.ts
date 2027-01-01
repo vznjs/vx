@@ -326,6 +326,23 @@ describe('6: a small remote body is ingested inline', () => {
     }
   })
 
+  it('a body kept in the index past what is decoded as a stream is read back from memory', async () => {
+    const all = new Uint8Array(5 * 1024 * 1024)
+    for (let i = 0; i < all.length; i += 65536) crypto.getRandomValues(all.subarray(i, i + 65536))
+    const bytes = await produced('h3', all)
+    const cache = new Cache(cacheDir, undefined, undefined, undefined, undefined, undefined, {
+      embeddings: 8 * 1024 * 1024,
+      decompress: false,
+    })
+    try {
+      await cache.ingest('h3', new Blob([bytes]), { ...ctx, durationMs: 1 })
+      expect([isInline(cache, 'h3'), files()]).toEqual([true, []])
+      expect((await restored(cache, 'h3'))['out.txt'] === hex(all)).toBe(true)
+    } finally {
+      cache.close()
+    }
+  })
+
   it('a wrong key, a cut body, a bomb and a body past the cap leave no row and no blob', async () => {
     const bytes = await produced('h1', 'remote')
     const threeGiB = 3n * 1024n * 1024n * 1024n
