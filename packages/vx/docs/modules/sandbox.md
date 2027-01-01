@@ -1533,11 +1533,7 @@ version the task wrote, and the task is not saved: its write had undone the
 pull on disk (2026-12-23). What others put there meanwhile stays on disk,
 until a hit or a run clears the outputs, and out of the task's entry (`foreignOutputs`): saved, each later
 hit brought it back old (2026-12-23).
-Where another task writes in the folder
-too (`sharedOutputs`), files are copied, not linked: a link made and
-dropped moves the change time by which vx tells whose a file is, so a
-renamed page stayed after a hit and one task's entry held the other's
-files (2026-12-23). The directory stays the
+The directory stays the
 folder it was: after a rename a server standing in it, or a
 watcher of it, held the old, deleted one (2026-12-22). If the task removed
 it and made none, the host's goes too; a missing host directory gets the
@@ -2300,7 +2296,7 @@ export function nestedWritesHint(
   others?,
 ): SandboxViolation | undefined
 // a task and its declared outputs, as globs from the workspace root (run.ts builds them from the lock)
-export type OutputOwner = OutputOwnerOf // { id, files, dependency?, folded?, unkeyed?, adds?, via? }: dependency = in the reader's dependsOn closure, folded = a key on the way folds it, unkeyed = no key on the way folds it ('here' | 'upstream'), adds = it runs after the reader and adds to its outputs, via = the direct dependency to count for 'here' (a group between)
+export type OutputOwner = OutputOwnerOf // { id, files, dependency?, folded?, unkeyed?, via? }: dependency = in the reader's dependsOn closure, folded = a key on the way folds it, unkeyed = no key on the way folds it ('here' | 'upstream'), adds = it runs after the reader and adds to its outputs, via = the direct dependency to count for 'here' (a group between)
 // other tasks' outputs for the runtime's note of writes refused outside the project
 // (`ExecuteSandbox.outputOwners`): the owner of a path, and whether a folder grant reaches one
 export interface OthersOutputs {

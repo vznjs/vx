@@ -39,10 +39,6 @@ export interface StoreMemo {
   /** Each task's last key by its probe (`computeTaskHash`). */
   readonly folds: FoldMemo
   loadOutputFilesBatch(hashes: readonly string[]): Map<string, OutputFileRow[]>
-  loadOutputFolders(hashes: readonly string[]): string[]
-  namesVersion(hashes: readonly string[]): string
-  loadOutputNames(hashes: readonly string[]): { path: string; link: boolean }[]
-  noNotesTill(): number
   stampedRowsOf(hash: string): readonly OutputFileRow[] | undefined
   foldedStamps(files: readonly StampProbe[]): Set<string>
   isOutputsCurrent(
@@ -274,29 +270,12 @@ export class LocalMemo implements StoreMemo {
   // an `async` wrapper added a promise and a microtask hop per call, and a
   // 1,000-hit warm run pays the proofs 2,000 times (+3 ms on `classify + probe`).
 
-  /** When this index took the place of one whose vx kept no notes on shared folders (ms), else 0. */
-  noNotesTill(): number {
-    return this.guard(() => this.outputs.noNotesTill())
-  }
-
   /**
    * Each of `hashes`' output-file fingerprints, in one SQL round trip.
    * Hashes with no rows (cache misses) are absent from the result.
    */
   loadOutputFilesBatch(hashes: readonly string[]): Map<string, OutputFileRow[]> {
     return this.guard(() => this.outputs.loadOutputFilesBatch(hashes))
-  }
-
-  namesVersion(hashes: readonly string[]): string {
-    return this.guard(() => this.outputs.namesVersion(hashes))
-  }
-
-  loadOutputNames(hashes: readonly string[]): { path: string; link: boolean }[] {
-    return this.guard(() => this.outputs.loadOutputNames(hashes))
-  }
-
-  loadOutputFolders(hashes: readonly string[]): string[] {
-    return this.guard(() => this.outputs.loadOutputFolders(hashes))
   }
 
   /**

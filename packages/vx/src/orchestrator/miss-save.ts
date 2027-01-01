@@ -44,7 +44,6 @@ import {
   statOrAbsent,
   stripTrailingSlash,
   taskGlob,
-  xxh3hex,
 } from '../util/index.js'
 import { type Logger, warnOf } from '../report/index.js'
 import { atOrUnder } from '../sandbox/index.js'
@@ -60,39 +59,13 @@ export interface OutputDirSnapshot {
   workspaceRoot: string
   /** Whether the files the run-end walk saw are the entry's rows (`recordOutputDirs`). */
   holds: (files: readonly string[], rows: ReadonlyArray<{ path: string }>) => boolean
-  /**
-   * Taken only at run end: a dependant's glob adds to this tree, and a walk
-   * before it wrote would stamp directories its write then moves.
-   */
-  atEnd?: boolean
-}
-
-const ADDERS_MARK = '.vx-adders-'
-
-export const isAddersMark = (prefix: string): boolean => prefix.startsWith(ADDERS_MARK)
-
-/**
- * A snapshot's prefixes, with one that names no folder for the globs of the
- * tasks adding to this tree: the snapshot excuses their files, and one that
- * left the config leaves a stray no folder's date tells of.
- */
-export function markAdders(
-  node: TaskNode,
-  prefixes: readonly string[] | null,
-): readonly string[] | null {
-  const added = node.outputsAddedToBy ?? []
-  if (prefixes === null || added.length === 0) return prefixes
-  return [...prefixes, ADDERS_MARK + xxh3hex(JSON.stringify(added))]
 }
 
 /**
  * The `holds` of a run-end snapshot: the files under the prefixes are the
- * entry's rows, by the rule the next hit's walk applies. An
- * additive task's rows need only be present (the upstream's files sit
- * beside them); an upstream's tree may also hold what a dependant's glob
- * adds. A stray a later task or another process wrote there before run
- * end refuses the snapshot, and the next hit walks and restores
- * (item 1087). The run reads every snapshot's rows in one batch.
+ * entry's rows, by the rule the next hit's walk applies. A stray a later task
+ * or another process wrote there before run end refuses the snapshot, and the
+ * next hit walks and restores (item 1087). The run reads every snapshot's rows in one batch.
  */
 export function entryHolds(
   node: TaskNode,
@@ -115,14 +88,7 @@ export function entryHolds(
     const files = walked.filter(takes)
     const expected = new Set(rows.map((r) => r.path).filter((p) => !p.endsWith('/')))
     const seen = new Set(files)
-    if ((node.addsToOutputsOf?.length ?? 0) > 0) return [...expected].every((p) => seen.has(p))
-    const added = (node.outputsAddedToBy ?? []).flatMap((g) => asTrees([g])).map(taskGlob)
-    const isAdded = (f: string): boolean => {
-      const rel = f.startsWith(ws) ? f.slice(ws.length) : f
-      return added.some((g) => g.match(rel))
-    }
-    const kept = files.filter((f) => expected.has(f) || !isAdded(f))
-    return kept.length === expected.size && kept.every((f) => expected.has(f))
+    return seen.size === expected.size && files.every((f) => expected.has(f))
   }
 }
 
@@ -186,7 +152,7 @@ const SNAPSHOT_TICK_MS = 1000
  * those whose rows this process stamped: a read here would make a run's
  * statements depend on how long it took. The returned stop waits for a walk
  * in flight and hands back the rest for the run-end pass: the last seconds'
- * snapshots, the unstamped, and those `atEnd` holds back.
+ * snapshots and the unstamped.
  */
 export function snapshotWhileRunning(
   cache: CacheLayer,
@@ -205,11 +171,9 @@ export function snapshotWhileRunning(
     taken = marks[0]!
     walking = walking
       .then(() => {
-        const due: OutputDirSnapshot[] = []
-        for (const s of fresh) (s.atEnd === true ? atEnd : due).push(s)
         // A snapshot only spares the next hit a walk: one that fails is
         // left to that walk, never to the run.
-        return recordOutputDirSnapshots(cache, due, atEnd)
+        return recordOutputDirSnapshots(cache, fresh, atEnd)
       })
       .catch(() => {})
   }, tickMs)
@@ -232,18 +196,6 @@ export interface SaveMissArgs {
   /** Declared `outputs.files` / `.workspaceFiles`. */
   outputs: readonly string[]
   wsOutputs: readonly string[]
-  /**
-   * An ADDITIVE task's own set (item 588): the files its run added or
-   * changed under its declared outputs, resolved by execute-task against
-   * the stamp it took before the run. Replaces the glob walk below, which
-   * would also take the upstream's files the task adds beside.
-   */
-  ownOutputFiles?: string[] | undefined
-  /** The empty folders an additive task made. */
-  ownOutputDirs?: string[] | undefined
-  /** `ownOutputFiles` for `outputs.workspaceFiles` (A-43). */
-  ownWsOutputFiles?: string[] | undefined
-  ownWsOutputDirs?: string[] | undefined
   /** `ExecuteResult.foreignOutputs`: not the task's, so not its entry's. */
   foreignOutputs?: readonly string[] | undefined
   /** The Tier-3 input fingerprint rows captured by the pre-exec describe. */
@@ -365,44 +317,39 @@ export async function saveMiss(
 ): Promise<{ landed: Promise<SaveFacts>; gone?: true }> {
   const { node, cache, log } = a
   const endResolve = span('miss: resolve outputs')
-  // An additive task owns only the files it wrote (item 588) and the empty folders it made.
   const own = laidOnly(a)
   const tree = own.project(
     without(
       a.foreignOutputs,
-      a.ownOutputFiles !== undefined
-        ? { files: a.ownOutputFiles, emptyDirs: a.ownOutputDirs ?? [], special: [] }
-        : await resolveOutputTree({
-            projectDir: node.projectDir,
-            outputs: a.outputs,
-            nestedProjectDirs: a.nestedProjectDirs,
-            inputs: {
-              projectDir: node.projectDir,
-              workspaceRoot: a.workspaceRoot,
-              declared: node.config.inputs,
-            },
-            special: true,
-          }),
-      a.ownOutputFiles === undefined,
+      await resolveOutputTree({
+        projectDir: node.projectDir,
+        outputs: a.outputs,
+        nestedProjectDirs: a.nestedProjectDirs,
+        inputs: {
+          projectDir: node.projectDir,
+          workspaceRoot: a.workspaceRoot,
+          declared: node.config.inputs,
+        },
+        special: true,
+      }),
+      true,
     ),
   )
   const outputFiles = tree.files
   const wsTree = own.workspace(
     without(
       a.foreignOutputs,
-      a.ownWsOutputFiles !== undefined
-        ? { files: a.ownWsOutputFiles, emptyDirs: a.ownWsOutputDirs ?? [], special: [] }
-        : await resolveWorkspaceOutputTree({
-            workspaceRoot: a.workspaceRoot,
-            outputs: a.wsOutputs,
-            inputs: {
-              projectDir: node.projectDir,
-              workspaceRoot: a.workspaceRoot,
-              declared: node.config.inputs,
-            },
-            special: true,
-          }),
-      a.ownWsOutputFiles === undefined,
+      await resolveWorkspaceOutputTree({
+        workspaceRoot: a.workspaceRoot,
+        outputs: a.wsOutputs,
+        inputs: {
+          projectDir: node.projectDir,
+          workspaceRoot: a.workspaceRoot,
+          declared: node.config.inputs,
+        },
+        special: true,
+      }),
+      true,
     ),
   )
   const wsOutputFiles = wsTree.files
@@ -443,21 +390,16 @@ export async function saveMiss(
     return { landed: Promise.resolve({}) }
   }
   // `dist/*` takes `dist/assets` only while empty: a pass that saved the
-  // page alone restored no assets elsewhere under a green run. An additive
-  // task owns only the files it wrote, so a folder holds others' files.
+  // page alone restored no assets elsewhere under a green run.
   const reached = [
-    ...(a.ownOutputFiles !== undefined
-      ? []
-      : reachedFolders(
-          { base: node.projectDir, globs: a.outputs, nestedDirs: a.nestedProjectDirs },
-          new Set(outputFiles),
-        )),
-    ...(a.ownWsOutputFiles !== undefined
-      ? []
-      : reachedFolders(
-          { base: a.workspaceRoot, globs: a.wsOutputs, nestedDirs: [], scope: 'workspace' },
-          new Set(wsOutputFiles),
-        )),
+    ...reachedFolders(
+      { base: node.projectDir, globs: a.outputs, nestedDirs: a.nestedProjectDirs },
+      new Set(outputFiles),
+    ),
+    ...reachedFolders(
+      { base: a.workspaceRoot, globs: a.wsOutputs, nestedDirs: [], scope: 'workspace' },
+      new Set(wsOutputFiles),
+    ),
   ]
   if (reached.length > 0) {
     warnOf(log)(reachedLine(node.id, reached))
@@ -476,26 +418,18 @@ export async function saveMiss(
   // the folder left standing, and every later hit was up to date with none.
   // One look: the save's verdict and the `gone` it hands dependants agree.
   const missingNow = noFiles ? a.outputsMissing?.() : undefined
-  // One that adds to a folder other tasks fill, and had nothing to write there:
-  // the files lie there as theirs, whose entries its key folds. Refused, a tool
-  // that writes only what changed ran on every run over a committed `dist`.
-  const adds = a.ownOutputFiles !== undefined || a.ownWsOutputFiles !== undefined
   const empty =
-    noFiles &&
-    (missingNow === true ||
-      (tree.emptyDirs.length + wsTree.emptyDirs.length === 0 && !(adds && missingNow === false)))
+    noFiles && (missingNow === true || tree.emptyDirs.length + wsTree.emptyDirs.length === 0)
   // A literal output the attempt found and the tree lacks was deleted as the
   // task ended: the entry would hold the others alone, up to date on every
   // hit. Judged on the tree the save packs, not a second look at the disk
   // (a file put back by then is still not in it). Only where the attempt
-  // checked the disk, and not for an additive task's own files.
+  // checked the disk.
   if (
     !empty &&
     a.outputsMissing !== undefined &&
-    ((a.ownOutputFiles === undefined &&
-      literalOutsAbsent(a.outputs, node.projectDir, outputFiles, tree.emptyDirs)) ||
-      (a.ownWsOutputFiles === undefined &&
-        literalOutsAbsent(a.wsOutputs, a.workspaceRoot, wsOutputFiles, wsTree.emptyDirs)))
+    (literalOutsAbsent(a.outputs, node.projectDir, outputFiles, tree.emptyDirs) ||
+      literalOutsAbsent(a.wsOutputs, a.workspaceRoot, wsOutputFiles, wsTree.emptyDirs))
   ) {
     warnOf(log)(
       `[vx] ${node.id}: an output the task wrote is gone since its command ended — ` +
@@ -527,7 +461,7 @@ export async function saveMiss(
     )
     markWritten(a, outputFiles, wsOutputFiles)
     // Gone only where the attempt's own rule says so now: an executor that
-    // checks none may have landed none, an additive task added none, and a
+    // checks none may have landed none, and a
     // socket the attempt counted is no file the save takes.
     if (missingNow !== true) return { landed: Promise.resolve({}) }
     return { landed: Promise.resolve({ unkeyed: true }), gone: true }
@@ -665,13 +599,10 @@ export async function saveMiss(
     // list gets no snapshot: recording here was that same refusal (item
     // 637 deleted the fallback and nothing reddened), and the next hit
     // walks, as it did.
-    const savedDirPrefixes = markAdders(
-      node,
-      outputTreePrefixes(
-        splitNegations(a.outputs).positive,
-        splitNegations(a.wsOutputs).positive,
-        WORKSPACE_OUTPUT_PREFIX,
-      ),
+    const savedDirPrefixes = outputTreePrefixes(
+      splitNegations(a.outputs).positive,
+      splitNegations(a.wsOutputs).positive,
+      WORKSPACE_OUTPUT_PREFIX,
     )
     if (savedDirPrefixes !== null && a.outputDirSnapshots !== undefined) {
       a.outputDirSnapshots.push({
@@ -680,7 +611,6 @@ export async function saveMiss(
         prefixes: savedDirPrefixes,
         workspaceRoot: a.workspaceRoot,
         holds: entryHolds(node, a.outputs, a.nestedProjectDirs, a.workspaceRoot),
-        ...((node.outputsAddedToBy?.length ?? 0) > 0 ? { atEnd: true } : {}),
       })
     }
   }

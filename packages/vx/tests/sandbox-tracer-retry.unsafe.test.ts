@@ -141,7 +141,6 @@ describe.skipIf(!available || process.platform !== 'linux' || realStrace === nul
         reportLinked: [],
         config: resolveSandboxConfig({ allow: { write: ['dist/'] } }, p),
         ownedOutputs: [path.join(p, 'dist')],
-        sharedOutputs: true,
         onStdout: () => {
           if (!existsSync(path.join(p, 'dist/note'))) writeFileSync(path.join(p, 'dist/note'), '')
         },

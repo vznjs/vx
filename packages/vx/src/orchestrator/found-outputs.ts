@@ -1,7 +1,7 @@
-// The files a task found under its outputs, which no clean removes before a
-// retry: an upstream's (an additive task) and committed ones. A failed attempt
-// that changed or removed one left it so for the retry, whose pass was then
-// built over by the tasks after it and saved. So while `retries` can follow,
+// The committed files a task found under its outputs, which no clean removes
+// before a retry. A failed attempt that changed or removed one left it so for
+// the retry, whose pass was then built over by the tasks after it and saved.
+// So while `retries` can follow,
 // each is copied aside before the first attempt and put back before the next.
 // A retry only the run history asks for has no copies: it is given up where a
 // found file moved, and the first failure stands.

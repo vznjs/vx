@@ -134,20 +134,18 @@ describe('taskPolicy: what a cached task may read, write and plan to save', () =
     expect([p.unkeyedUpstream, p.save]).toEqual([undefined, true])
   })
 
-  it('deferral, additive outputs and clean: false', () => {
+  it('deferral, shared outputs and clean: false', () => {
     expect(taskPolicy(args({ download: 'deferred' })).deferred).toBe(true)
-    const additive = taskPolicy(args({}, { ...node(), addsToOutputsOf: ['q#build'] }))
-    expect(additive.additive).toBe(true)
     const keep = taskPolicy(args({ run: { cleanOutputs: false } }))
     expect(keep.keepOutputs).toBe(true)
     // The task's own `outputs.clean` beats the workspace's.
     const own = node({ ...cached, outputs: { files: ['dist/**'], clean: true } })
     expect(taskPolicy(args({ run: { cleanOutputs: false } }, own)).keepOutputs).toBe(false)
-    // An additive one too: what guards a kept output guards its own.
-    const both = taskPolicy(
-      args({ run: { cleanOutputs: false } }, { ...node(), addsToOutputsOf: ['q#build'] }),
+    // What a kept output is remembered by is for a task that has it alone.
+    const shared = taskPolicy(
+      args({ run: { cleanOutputs: false } }, { ...node(), sharesOutputs: 'after' }),
     )
-    expect(both.keepOutputs).toBe(true)
+    expect([keep.remembers, shared.remembers]).toEqual([true, false])
   })
 
   it('retries: the task beats the run, an explicit 0 included; a known flake may get one', () => {

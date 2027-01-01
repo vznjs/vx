@@ -878,7 +878,6 @@ export interface ExecuteRequest {
     readonly files: readonly string[]
     readonly workspaceFiles: readonly string[]
     readonly nestedDirs?: readonly string[]
-    readonly shared?: true
   }
   readonly command: string
   readonly forwardArgs: readonly string[]
@@ -2102,7 +2101,6 @@ export interface OutputOwnerOf {
   readonly dependency?: boolean
   readonly folded?: true
   readonly unkeyed?: 'here' | 'upstream'
-  readonly adds?: true
   readonly via?: string
 }
 ```
@@ -2510,8 +2508,6 @@ export interface PreparedRun {
   keepRunEntry: ((name: string, body: Blob) => Promise<boolean>) | undefined
   nodes: Map<string, TaskNode>
   keyOnly: ReadonlyMap<string, TaskNode>
-  outsideWriters?: () => ReadonlyMap<string, TaskNode>
-  configured?: (id: string) => boolean
   excluded: ReadonlyMap<string, TaskOutcome>
   unresolvedTasks: readonly string[]
   declaredElsewhere: readonly string[]
@@ -3374,7 +3370,6 @@ export interface SandboxedRunArgs {
   readonly keyNested?: readonly string[]
   readonly upstreamOutputs?: readonly string[]
   readonly ownedOutputs?: readonly string[]
-  readonly sharedOutputs?: true
   readonly committedOutputs?: ReadonlyMap<string, string | undefined>
   readonly outputOwners?: ExecuteSandbox['outputOwners']
   readonly dependencyMade?: ExecuteSandbox['dependencyMade']
@@ -4113,9 +4108,7 @@ export interface TaskNode {
   keyParts?: ReadonlyArray<readonly [name: string, value: string]>
   platform?: string
   worker?: string
-  addsToOutputsOf?: string[]
-  outputsAddedToBy?: string[]
-  outsideAdders?: TaskNode[]
+  sharesOutputs?: 'first' | 'after'
   excludedUpstream?: TaskOutcome[]
   excludedMakers?: string[]
   outputWalls?: readonly string[]

@@ -1,9 +1,14 @@
 # Two cached tasks, one output path (2026-09-20)
 
-**Status: IMPLEMENTED 2026-09-22 (item 588), on the design below, after
+**Status: SUPERSEDED 2027-01-01. Tasks that share an output run every
+time and are never saved; `run.rules.exclusiveOutputs: false` is an
+unsupported hatch (`docs/caching.md` § Shared outputs). Kept as the
+record of what was built before.**
+
+**Was: IMPLEMENTED 2026-09-22 (item 588), on the design below, after
 the survey met its own gate (three repositories with the addition
-shape). `docs/caching.md` § "Additive outputs" is the user-facing
-contract; `tests/overlapping-outputs.test.ts` is the matrix, run over
+shape). `docs/caching.md` § "Additive outputs" was the user-facing
+contract; `tests/overlapping-outputs.test.ts` was the matrix, run over
 both shapes in the wild (a subdirectory, and one `dist` for both). The
 rewrite-in-place shape is no longer refused but stays out of scope: it
 works, and costs the upstream a restore per warm run. What this note

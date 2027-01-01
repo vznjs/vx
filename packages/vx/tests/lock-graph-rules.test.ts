@@ -157,12 +157,12 @@ describe('checkGraph under a lock', () => {
     expect(() => checkGraph(reads(), '/ws', { locked: true })).not.toThrow()
   })
 
-  it('still marks an addition when exclusiveOutputs is off', () => {
+  it('still marks shared outputs when exclusiveOutputs is off', () => {
     const nodes = graph(
       node('a#x', ['dist/**'], ['src/**']),
       node('a#y', ['dist/**'], ['src/**'], ['a#x']),
     )
     checkGraph(nodes, '/ws', { locked: true, exclusiveOutputs: false })
-    expect(nodes.get('a#y')!.addsToOutputsOf).toEqual(['a#x'])
+    expect([...nodes.values()].map((n) => n.sharesOutputs)).toEqual(['first', 'after'])
   })
 })

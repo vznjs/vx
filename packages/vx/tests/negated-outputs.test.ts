@@ -19,7 +19,6 @@ import { packArtifactBytes, planArtifact } from '../src/cache/archive.js'
 import { Cache, type RemoteCacheLayer } from '../src/cache/index.js'
 import { makeWatchIgnore } from '../src/cli/watch-filter.js'
 import { run } from './helpers/orchestrator.js'
-import { workspaceWith } from './helpers/local-workspace.js'
 
 const BUILD = `export default { tasks: { build: {
   exec: { command: 'mkdir -p dist/sub && cp src/a.txt dist/a.js && echo g > dist/sub/gen.js && echo t > dist/scratch.tmp' },
@@ -45,12 +44,6 @@ const build = async (tasks = ['build']) => {
   const r = await run({ cwd: fx.root, tasks, log: silentLogger(fx) })
   return Object.fromEntries(r.outcomes.map((o) => [o.node.id, o]))
 }
-/** The addition shape loads only with `rules.exclusiveOutputs` off (X-53). */
-const additive = () =>
-  Bun.write(
-    path.join(fx.root, '.vx/workspace.mjs'),
-    workspaceWith('run: { rules: { exclusiveOutputs: false } }'),
-  )
 const read = (rel: string): string => readFileSync(path.join(app, rel), 'utf8')
 /** The paths an entry recorded, as the index holds them. */
 const rowsOf = (hash: string): string[] => {
@@ -127,32 +120,6 @@ describe('a negated output', () => {
     },
     TIMEOUT,
   )
-
-  it(
-    "keeps a dependant's scratch file out of its entry in the addition shape",
-    async () => {
-      await additive()
-      await writeFile(
-        path.join(app, 'vx.config.mjs'),
-        `export default { tasks: {
-          build: {
-            exec: { command: 'mkdir -p dist && cp src/a.txt dist/a.js' },
-            inputs: { files: ['src/**'] }, outputs: { files: ['dist/**', '!dist/keep.txt', '!dist/sub/**'] }, cache: true,
-          },
-          types: {
-            dependsOn: ['build'],
-            exec: { command: 'echo d > dist/a.d.ts && echo t > dist/types.tmp' },
-            inputs: { files: ['src/**'] }, outputs: { files: ['dist/**', '!dist/keep.txt', '!dist/sub/**', '!**/*.tmp'] }, cache: true,
-          },
-        } }`,
-      )
-      const o = await build(['types'])
-      expect([o['app#build']!.status, o['app#types']!.status]).toEqual(['success', 'success'])
-      expect(rowsOf(o['app#types']!.hash!)).toEqual(['dist/a.d.ts'])
-      expect(read('dist/keep.txt')).toBe('K1')
-    },
-    TIMEOUT,
-  )
 })
 
 describe('a negated output in the task graph', () => {
@@ -174,40 +141,6 @@ describe('a negated output in the task graph', () => {
       )
       const o = await build(['a', 'b'])
       expect([o['app#a']?.status, o['app#b']?.status]).toEqual(['success', 'success'])
-    },
-    TIMEOUT,
-  )
-
-  it(
-    "leaves a narrower dependant's negation out of what the upstream counts as its additions",
-    async () => {
-      await additive()
-      await writeFile(
-        path.join(app, 'vx.config.mjs'),
-        `export default { tasks: {
-          build: {
-            exec: { command: 'mkdir -p dist && cp src/a.txt dist/a.js' },
-            inputs: { files: ['src/**'] }, outputs: { files: ['dist/**', '!dist/keep.txt', '!dist/sub/**'] }, cache: true,
-          },
-          types: {
-            dependsOn: ['build'],
-            exec: { command: 'mkdir -p dist/types && echo d > dist/types/a.d.ts' },
-            inputs: { files: ['src/**'] }, outputs: { files: ['dist/types/**', '!dist/types/*.tmp'] }, cache: true,
-          },
-        } }`,
-      )
-      await build(['types'])
-      // A stray in build's tree that is no addition of types': build's hit
-      // finds its tree not current and restores, which takes the stray. Read
-      // as a glob, types' `!dist/types/*.tmp` matched it as an addition and
-      // the stray survived the hit.
-      await writeFile(path.join(app, 'dist', 'stray.js'), 'x')
-      const o = await build(['types'])
-      expect([
-        o['app#build']!.status,
-        o['app#types']!.status,
-        existsSync(path.join(app, 'dist', 'stray.js')),
-      ]).toEqual(['cache-hit', 'cache-hit', false])
     },
     TIMEOUT,
   )

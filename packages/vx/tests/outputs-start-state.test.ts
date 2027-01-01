@@ -42,7 +42,7 @@ const BUILD = `build: { exec: { command: 'mkdir -p dist && echo a > dist/a.js' }
   inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true }`
 
 describe('two tasks that write into one folder', () => {
-  it('the second saves none of the files its earlier runs left', async () => {
+  it('the second leaves none of the files its earlier runs left', async () => {
     await workspace(
       `${BUILD}, docs: { dependsOn: ['build'],
         exec: { command: 'for f in pages/*; do cp $f dist/$(basename $f).html; done' },
@@ -75,31 +75,6 @@ describe('two tasks that write into one folder', () => {
     await go('types')
     expect(await read('seen/o')).toBe('a.js\n')
     expect(dist()).toEqual(['a.d.ts', 'a.js'])
-  }, 30_000)
-
-  it('a retry finds what the failed attempt rewrote and removed as it was', async () => {
-    await workspace(
-      `build: { exec: { command: 'mkdir -p dist && echo a > dist/a.js && echo b > dist/b.js' },
-        inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true },
-      min: { dependsOn: ['build'], exec: { retries: 1, command: 'sh min.sh' },
-        inputs: { files: ['min.sh'] }, outputs: { files: ['dist/**'] }, cache: true }`,
-      {
-        'src/a': 'a\n',
-        'min.sh': `echo min >> dist/a.js
-if [ ! -e tried ]; then touch tried; rm dist/b.js; exit 1; fi
-cat dist/b.js > dist/c.js
-`,
-      },
-      'dist/\ntried\n',
-    )
-    await go('min')
-    expect(await read('dist/a.js')).toBe('a\nmin\n')
-    expect(await read('dist/c.js')).toBe('b\n')
-    await rm(path.join(app, 'dist'), { recursive: true })
-    // Saved, and whole.
-    expect(await go('min')).toMatch(/local 2↓/)
-    expect(await read('dist/a.js')).toBe('a\nmin\n')
-    expect(dist()).toEqual(['a.js', 'b.js', 'c.js'])
   }, 30_000)
 })
 

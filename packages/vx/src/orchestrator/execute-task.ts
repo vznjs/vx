@@ -13,7 +13,7 @@ import { isGroupTask, RestoreDemoted, type TaskNode, type TaskOutcome } from '..
 import type { CommandWindows } from './command-windows.js'
 import { type OutputDirSnapshot, type SaveFacts } from './miss-save.js'
 import type { FingerprintWatch } from './fingerprint-watch.js'
-import { currentHit, noteEnded, noteUpstreams } from './hit-restore.js'
+import { currentHit } from './hit-restore.js'
 import type { MissExplainer } from '../history/index.js'
 import type { DeferredOutputs } from './deferred-outputs.js'
 import type { TrailingOutputs } from './trailing-outputs.js'
@@ -229,30 +229,10 @@ export interface RunContext {
   fingerprintWatch?: FingerprintWatch
   /** When each command of the run ran and where it may write (command-windows.ts). */
   commandWindows?: CommandWindows
-  /**
-   * The graph holds an overlapping pair (`addsToOutputsOf`): each task notes
-   * the upstream outcomes it saw, for an additive task whose upstream is not
-   * a direct one (`noteUpstreams`). Absent: none, and nothing is noted.
-   * By task id, the dependants that add into that task's outputs.
-   */
-  overlapping?: ReadonlyMap<string, readonly TaskNode[]>
   /** The tasks of the run, and those `--exclude-dependencies` left out. */
   steps?: () => readonly TaskNode[]
   /** Whether a task of the run but `id` may write into `folder` (absolute) or below it. */
   othersWriteInto?: (folder: string, id: string) => boolean
-  /**
-   * The later writers of what a task reads (`laterWritersOf`), in the run and
-   * outside it, and what a task depends on (`tasksUnder`); set with `overlapping`.
-   */
-  laterWriters?: {
-    of: (id: string) => readonly TaskNode[]
-    outside: (id: string) => readonly TaskNode[]
-    under: (id: string) => ReadonlySet<string>
-    /** A task of the run, or one `--exclude-dependencies` left out. */
-    node: (id: string) => TaskNode | undefined
-    /** `node`, or one this run leaves out that writes where a task of it does. */
-    anywhere: (id: string) => TaskNode | undefined
-  }
   /** `vx watch` alone: each task's last result an unchanged key keeps (watch-kept.ts). */
   kept?: ReadonlyMap<string, TaskOutcome>
   /**
@@ -391,10 +371,6 @@ export interface ExecuteArgs {
 export async function executeTask(args: ExecuteArgs): Promise<TaskOutcome> {
   if (isGroupTask(args.node)) return executeGroupTask(args)
   if (args.node.config.exec?.persistent !== undefined) return executePersistentTask(args)
-  if (args.run.overlapping !== undefined) {
-    noteUpstreams(args)
-    return noteEnded(args, await executeCommand(args))
-  }
   return executeCommand(args)
 }
 
@@ -436,8 +412,6 @@ export function settleProbedHit(args: ExecuteArgs): (() => TaskOutcome) | undefi
   }
   const now = currentHit(restore)
   if (now === undefined) args.run.staleTrees?.set(args.node.id, probed.hash)
-  // A task further down that adds to this one's outputs asks what it held.
-  if (now !== undefined && args.run.overlapping !== undefined) return () => noteEnded(args, now())
   return now
 }
 /**

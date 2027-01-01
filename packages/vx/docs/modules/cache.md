@@ -139,10 +139,6 @@ export interface CacheLayer {
 export interface TaskMemo {
   hashFile(filePath: string): Promise<string>
   loadOutputFilesBatch(hashes: readonly string[]): Map<string, OutputFileRow[]>
-  loadOutputFolders(hashes: readonly string[]): string[] // the empty folders any of them holds
-  namesVersion(hashes: readonly string[]): string // changes when loadOutputNames may answer otherwise
-  loadOutputNames(hashes: readonly string[]): { path: string; link: boolean }[] // each name their rows give, once
-  noNotesTill?(): number // when this index took the place of one whose vx kept no notes on shared folders, else 0
   stampedRowsOf?(hash: string): readonly OutputFileRow[] | undefined // as this process last stamped them: no query
   foldedStamps?(files: readonly StampProbe[]): Set<string> // each of files (`rel\0ino:ctime`) a stamp holds under an entry whose key folded the file's OID: bytes vx left under git's version (one scan, once a run)
   // `workspaceRoot`: where a row or prefix under `workspace-outputs/` anchors.
@@ -464,7 +460,7 @@ export function doubtedSinceBoot(
   layer: CacheLayer,
 ): { lost(file: string, ctimeMs: number): boolean; bootMs: number } | undefined // whether a file of that ctime lost its bytes to a power cut (a kept output's task then starts clean), and when vx first ran after it
 export function hollowAsMade(file: string, st: Stats): boolean // whether a file a command just made is empty or holds a hole: no power cut then did it
-export function taskEntryHashes(layer: CacheLayer, taskId: string): string[] // every entry this machine holds for the task (an additive miss reads their rows)
+export function taskEntryHashes(layer: CacheLayer, taskId: string): string[] // every entry this machine holds for the task
 export function entryCommand(layer: CacheLayer, hash: string): string | undefined // the command an entry was made by, secrets masked
 // What vx wrote in a cache dir (index, artifacts, run history, its `*`
 // ignore): all a clear of a dir the user named may delete (item 968).
@@ -1728,13 +1724,7 @@ export function committedPastOutputLinks(
   committed: (abs: string) => boolean,
 ): string[]
 
-// An ADDITIVE task (its outputs overlap an upstream's, with the edge that
-// orders them; item 588) owns what its run added or changed, not what
-// its glob selects: the stamp before, the diff after, and a clean by
-// recorded rows rather than by glob. A file it found and left alone is
-// its own too when `mine` says a save or restore of the task left it so.
-// The diff is undefined when the run removed a file it found: no entry
-// replays a removal, so none is saved.
+// What an output file looked like: told apart later by its size, dates and inode.
 export interface OutputStamp {
   size: number
   mtimeMs: number
@@ -1744,39 +1734,6 @@ export interface OutputStamp {
 }
 // Whether a file that stands as `was` stamped it was written since, within that second.
 export function rewrittenYoung(file: string, was: OutputStamp): boolean
-export async function stampOutputs(
-  args: {
-    projectDir: string
-    outputs: readonly string[]
-    nestedProjectDirs: string[]
-    inputs?: OwnInputs | undefined
-  },
-  emptyDirs?: Set<string>, // takes the empty folders found (absolute); the same in the three below
-): Promise<Map<string, OutputStamp>>
-export async function ownOutputsSince(
-  args: {
-    projectDir: string
-    outputs: readonly string[]
-    nestedProjectDirs: string[]
-    inputs?: OwnInputs | undefined
-  },
-  before: ReadonlyMap<string, OutputStamp>,
-  mine?: (abs: string) => boolean,
-  wasMine?: (abs: string, was: OutputStamp) => boolean,
-  emptyDirs?: Set<string>,
-): Promise<string[] | undefined>
-// The same two for root-anchored `outputs.workspaceFiles` (A-43).
-export async function stampWorkspaceOutputs(
-  args: { workspaceRoot: string; outputs: readonly string[]; inputs?: OwnInputs | undefined },
-  emptyDirs?: Set<string>,
-): Promise<Map<string, OutputStamp>>
-export async function ownWorkspaceOutputsSince(
-  args: { workspaceRoot: string; outputs: readonly string[]; inputs?: OwnInputs | undefined },
-  before: ReadonlyMap<string, OutputStamp>,
-  mine?: (abs: string) => boolean,
-  wasMine?: (abs: string, was: OutputStamp) => boolean,
-  emptyDirs?: Set<string>,
-): Promise<string[] | undefined>
 // No clean deletes a committed file, so before a retry these tell which of
 // them a failed attempt touched: it is put back.
 export function stampCommitted(
@@ -2019,9 +1976,8 @@ blocks it). The glob's root stays, since the task writes under it and
 removing it cost an rmdir and the task's mkdir (B-49). A directory above
 it or holding a literal output (`out` for `out/a.txt`) stays, since a
 sibling task running beside this one may have just made it and not yet
-written into it. An additive task's clean by its recorded rows
-(`cleanOutputPaths`, item 588) prunes by the same scope, from the
-task's declared outputs. A
+written into it. A clean by recorded rows
+(`cleanOutputPaths`) prunes by the same scope. A
 directory of this user's that withholds its own write (`chmod 555
 dist/ro`) gets owner write for the remove and its mode back after, and
 the prune reopens one the same way to remove an emptied subdirectory

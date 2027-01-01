@@ -267,19 +267,3 @@ it('shows what a task had printed when its run was stopped', async () => {
   await run.exited
   expect(await out).toMatch(/^line$/m)
 }, 60_000)
-
-it('lays a file where a task before it made a folder, on a worker that ran neither', async () => {
-  await workspace({
-    '.vx/workspace.mjs': SHARED(
-      `${one('a')}, ${one('b')}`,
-      'run: { rules: { exclusiveOutputs: false } },',
-    ),
-    'app/src/a': 'a',
-    'app/vx.config.mjs': `export default { name: 'app', tasks: {
-      build: { exec: { command: 'mkdir -p dist/x && echo f > dist/x/f', worker: 'a' }, ${CACHED} },
-      post: { dependsOn: ['build'], exec: { command: 'rm -r dist/x && echo x > dist/x', worker: 'a' }, ${CACHED} },
-      read: { dependsOn: ['build', 'post'], exec: { command: 'mkdir -p out && cat dist/x > out/o', worker: 'b' }, inputs: { files: ['src/**'] }, outputs: { files: ['out/**'] }, cache: true } } }`,
-  })
-  await dte('app#read')
-  expect(await read('app/out/o')).toBe('x\n')
-}, 60_000)

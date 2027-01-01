@@ -10,14 +10,16 @@ import {
   type CacheLayer,
   type ResolvedRemote,
   cleanOutputPaths,
+  committedFiles,
   resolveOutputTree,
   resolveWorkspaceOutputTree,
   sayRemoteFault,
+  taskEntryHashes,
 } from '../cache/index.js'
 import type { CapturedChunk } from '../exec/index.js'
 import { lstatOrAbsent, relPosix, secretMask, thrownMessage } from '../util/index.js'
 import { LINK_MODE, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
-import { ownLeftovers } from './hit-restore.js'
+
 import { laidRows, noteLaid } from './laid-rows.js'
 import { decodeOutputLog, encodeOutputLog, maskedOutputLog } from './output-log.js'
 
@@ -41,7 +43,7 @@ export interface ArtifactTask {
   readonly secret?: readonly string[]
   /**
    * Files under its outputs it found and left as they were (absolute): an
-   * upstream's, which an additive task builds on, not its entry's.
+   * upstream's, which a task may build on, not its entry's.
    */
   readonly others?: ReadonlySet<string>
   /** `ExecuteResult.foreignOutputs`: files and folders its entry leaves out. */
@@ -225,11 +227,8 @@ export function taskArtifacts(cache: CacheLayer, workspaceRoot: string): TaskArt
       if (task.copy !== undefined && (await cache.copyOf?.(key)) !== task.copy) return null
       await task.before?.()
       await cache.restoreOutputs(key, task.projectDir, workspaceRoot, task.outputs)
-      // Stamped as a hit's restore stamps them: the run's save of an
-      // additive task saves a found file only when an entry's stamped row
-      // vouches for it, and the landing leaves one it finds current as it
-      // lies. Unstamped, the orchestrator saved only what the landing
-      // changed, over the worker's whole entry (2026-12-03).
+      // Stamped as a hit's restore stamps them: the landing leaves one it
+      // finds current as it lies.
       const stamped = cache.memo.recordOutputStamps?.(key, task.projectDir, workspaceRoot)
       if (stamped !== undefined) await stamped
       noteLaid(
@@ -247,17 +246,10 @@ export function taskArtifacts(cache: CacheLayer, workspaceRoot: string): TaskArt
           }),
       )
       // A restore lays files and removes none. A file another entry of the
-      // task left here is not this one's: an additive task's caller spares
-      // what its upstream's glob covers, so under DTE it stayed beside the
-      // new files and the run's save kept it (2026-12-03). As a hit does.
+      // task left here is not this one's, as with a hit.
       if (task.keep === true) return decodeOutputLog(entry.stdout)
       const prefix = WORKSPACE_OUTPUT_PREFIX
-      const left = ownLeftovers(
-        { cache, taskId: task.id, projectDir: task.projectDir, workspaceRoot },
-        key,
-        entry.outputFiles.filter((p) => !p.startsWith(prefix)),
-        entry.outputFiles.filter((p) => p.startsWith(prefix)).map((p) => p.slice(prefix.length)),
-      )
+      const left = ownLeftovers(cache, task, workspaceRoot, key, new Set(entry.outputFiles))
       const own = (root: string) => (rel: string) =>
         task.upstreamHolds?.(path.join(root, rel)) !== true
       const rels = left.rels.filter(own(task.projectDir))
@@ -379,4 +371,36 @@ export async function cacheFacts(
     remote: remotes.length > 0,
     ...(expiresAt === undefined ? {} : { expiresAt }),
   }
+}
+
+/**
+ * The files the task's other entries hold that `key`'s, which holds `held`, does not, where they
+ * lie as that entry left them (the proof a hit trusts).
+ */
+function ownLeftovers(
+  cache: CacheLayer,
+  task: ArtifactTask,
+  workspaceRoot: string,
+  key: string,
+  held: ReadonlySet<string>,
+): { rels: string[]; wsRels: string[] } {
+  const rels = new Set<string>()
+  const wsRels = new Set<string>()
+  const others = taskEntryHashes(cache, task.id).filter((h) => h !== key)
+  const inProject = committedFiles(undefined, task.projectDir)
+  const inRoot = committedFiles(undefined, workspaceRoot)
+  for (const rows of cache.memo.loadOutputFilesBatch(others).values()) {
+    for (const row of rows) {
+      if (row.ino === undefined || held.has(row.path)) continue
+      const ws = row.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
+      const rel = ws ? row.path.slice(WORKSPACE_OUTPUT_PREFIX.length) : row.path
+      const found = ws ? wsRels : rels
+      if (found.has(rel)) continue
+      const root = ws ? workspaceRoot : task.projectDir
+      // No clean deletes a committed one.
+      if ((ws ? inRoot : inProject)(path.join(root, rel))) continue
+      if (cache.memo.isOutputsCurrent(root, [{ ...row, path: rel }])) found.add(rel)
+    }
+  }
+  return { rels: [...rels], wsRels: [...wsRels] }
 }

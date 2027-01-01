@@ -528,8 +528,6 @@ as flaky still gets one more attempt.
   answer) is not retried: no attempt ran. The next run asks the probe again.
 - Declared outputs are cleaned before each retry, as before the first
   attempt. A failed attempt's partial outputs cannot leak into the next.
-- An [additive](caching.md#additive-outputs-two-tasks-one-tree-an-edge-between-them)
-  task removes what the failed attempt added instead.
 - What a failed attempt changed or removed of the files it found is put back
   first, so each attempt starts from the same files.
 - No clean deletes a committed file. What you may have saved in one while
@@ -1961,9 +1959,6 @@ interface TaskOutputs {
   once more from clean outputs instead.
 - `clean: false` over a file another run of this task did not leave (a later
   task's, a restore's) starts clean too.
-- `clean: false` on several tasks that fill one folder: each finds what the
-  others left there last time, a later one's files too. A task that lists or
-  bundles the folder needs one of its own.
 - `clean: false` where git tracks an output the last build changed: that file
   starts from git's version again, so the others are deleted too.
 - `clean: false` still starts a retry clean, and a hit still restores the
@@ -2219,14 +2214,8 @@ would delete the first's files.
   outputs are checked against every project's `files` too.
 - An overlap is refused even when one task depends on the other, unless
   the workspace sets `run.rules.exclusiveOutputs: false`.
-- With that `false`, the dependant is additive: it owns only what its run
-  adds, or finds as its own last run left it.
-- How additive outputs work:
-  [caching.md § Additive outputs](caching.md#additive-outputs-two-tasks-one-tree-an-edge-between-them).
-- Across the two namespaces, an upstream `files` task sees the
-  dependant's globs in its own project's terms.
-- So `**/a.txt`, which does not start inside that project, is refused even
-  with the edge.
+- With that `false`, an unsupported hatch, both run every time and neither is saved:
+  [caching.md § Shared outputs](caching.md#shared-outputs-not-supported).
 
 </div>
 </details>
@@ -3389,7 +3378,7 @@ The settings come in groups:
 | `run.logs.failedHead`                    | `VX_RUN_LOGS_FAILED_HEAD`        | —                                     | a size like '32KiB', '8MiB' or '1GiB'                                   | `'8KiB'`                                                                      | The start of a failed attempt's output vx keeps when it stores that failure. Counted in characters.                                                                                                                                                                                                                                                                                              |
 | `run.logs.failedTail`                    | `VX_RUN_LOGS_FAILED_TAIL`        | —                                     | a size like '32KiB', '8MiB' or '1GiB'                                   | `'56KiB'`                                                                     | The end of a failed attempt's output vx keeps when it stores that failure. Counted in characters.                                                                                                                                                                                                                                                                                                |
 | `run.secrets.minLength`                  | `VX_RUN_SECRETS_MIN_LENGTH`      | —                                     | an integer ≥ 1                                                          | `6`                                                                           | The shortest secret value vx masks in output; a shorter one (`KEY=1`) would mask every match in every line.                                                                                                                                                                                                                                                                                      |
-| `run.rules.exclusiveOutputs`             | `VX_RUN_RULES_EXCLUSIVE_OUTPUTS` | —                                     | true or false                                                           | `true`                                                                        | Refuse two tasks whose outputs overlap even when an edge orders them.                                                                                                                                                                                                                                                                                                                            |
+| `run.rules.exclusiveOutputs`             | `VX_RUN_RULES_EXCLUSIVE_OUTPUTS` | —                                     | true or false                                                           | `true`                                                                        | Refuse two tasks whose outputs overlap even when an edge orders them. Off, an unsupported hatch: they run every time and are never saved.                                                                                                                                                                                                                                                        |
 | `cache.dir`                              | `VX_CACHE_DIR`                   | `vx run --cache-dir`                  | a non-blank string                                                      | `.vx/cache`, with entries in `~/.cache/vx/stores/<id>`                        | Where the cache lives (`'build/.vx-cache'`), relative to the workspace root; named, it holds the whole cache.                                                                                                                                                                                                                                                                                    |
 | `cache.policy`                           | `VX_CACHE_POLICY`                | `vx run --cache-policy`               | a non-blank string                                                      | every layer reads and writes on CI; off CI the remote is read only            | Which layers a run reads and writes (`'local:rw,remote:r'`); `--no-cache` and `--force` apply on top.                                                                                                                                                                                                                                                                                            |
 | `cache.scope` (variable only)            | `VX_CACHE_SCOPE`                 | —                                     | a non-blank string                                                      | the branch's, `<owner>/<repo>:<branch>`, with a remote cache off `baseBranch` | The branch scope plugin entries are keyed under (`'vznjs/vx:feat-x'`); task keys never carry it. Empty: no scope.                                                                                                                                                                                                                                                                                |
@@ -3600,16 +3589,16 @@ interface CacheSettings {
 <summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">Graph checks: `run.rules`</span></summary>
 <div class="vx-deeper-body">
 
-- `rules: { exclusiveOutputs: false }`: each rule is on unless set to `false`. Off allows a shape vx runs correctly but more slowly.
+- `rules: { exclusiveOutputs: false }`: each rule is on unless set to `false`. `exclusiveOutputs` off is an unsupported hatch.
 - `vx lock` and `vx lock --check` check the rules; no run does. No rule is in a cache key.
 - `rules: { exclusiveOutputs: 'no' }` or a rule vx does not know is refused.
 - `exclusiveOutputs`: two tasks whose declared outputs overlap are refused, even when a `dependsOn` edge orders them. The refusal:
 
   ```text
-  <a> and <b> both declare the output "<glob>" … Give each task its own output path, or set run.rules.exclusiveOutputs: false in .vx/workspace.ts to let a dependant add to its upstream's outputs.
+  <a> and <b> both declare the output "<glob>" … Give each task its own output path, or set run.rules.exclusiveOutputs: false in .vx/workspace.ts to run both each time, never saved.
   ```
 
-- `exclusiveOutputs: false`: the dependant adds to its upstream's tree (`caching.md` § Additive outputs). Two overlapping tasks with no edge are refused either way.
+- `exclusiveOutputs: false`: both tasks run every time and are never saved (`caching.md` § Shared outputs). Two overlapping tasks with no edge are refused either way.
 - `dependencies: [{ from: 'tag:lib', deny: ['tag:app'] }]`: which workspace projects a project may depend on. Each rule is `{ from, allow?, deny? }`.
 - `dependencies` reads each project's direct dependencies: its tasks' cross-project `dependsOn`, and the `package.json` buckets a lockfile plugin (`@vzn/vx-lockfile`) reads.
 - `'tag:lib'` selects projects carrying the tag; `'web'` is a project name.

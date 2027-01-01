@@ -99,14 +99,13 @@ export function noteLeft(node: TaskNode, files: readonly string[]): void {
  * Whether the outputs `from`'s pass left are the ones on disk. One edited or
  * deleted since is not that result, though the key is the same: a dependant
  * built over it was saved. With none noted (they stayed on another machine)
- * they are not. A later task adding to these outputs (`outputsAddedToBy`)
- * changes them on purpose, so then they need only be there.
+ * they are not. One that shares
+ * them with another task runs again.
  */
 async function leftHeld(args: ExecuteArgs, policy: TaskPolicy, from: TaskNode): Promise<boolean> {
   const was = left.get(from)
   if (was === undefined) return false
-  if ((args.node.outputsAddedToBy?.length ?? 0) > 0)
-    return [...was.keys()].every((f) => stampOf(f) !== '')
+  if (args.node.sharesOutputs !== undefined) return false
   const now = await resolveUnsaved({
     node: args.node,
     workspaceRoot: args.run.workspaceRoot,

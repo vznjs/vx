@@ -1076,12 +1076,10 @@ export function noteLeftAlone(
   taskId: string,
   rels: readonly string[],
   git: GitFilesCache | undefined,
-  /** Noted in this run by a task before it, whose doubt this one can't settle. */
-  others: ReadonlySet<string> = new Set(),
   clears = false,
 ): void {
   // It started from git's version and was left so: that save was a user's.
-  // Nor does a note on other bytes say more; one on these is a task's before it.
+  // Nor does a note on other bytes say more.
   const users: { abs: string; start?: OwnStart; left: true; made?: Made | undefined }[] = []
   for (const rel of rels) {
     const note = read(root, rel)
@@ -1092,7 +1090,6 @@ export function noteLeftAlone(
       redate(root, rel, note)
       continue
     }
-    if (note.unsure !== undefined && others.has(rel)) continue
     const abs = path.join(root, rel)
     const st = lstatOrAbsent(abs)
     const same = st !== undefined && isAsNoted(note, abs, st)
