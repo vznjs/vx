@@ -34,8 +34,6 @@ import { edgesSource } from './helpers/plugin.js'
 
 const TIMEOUT = 30_000
 const MOVED = /changed after its key was taken/
-const ALONGSIDE = (other: string) =>
-  `; vx cannot tell ${other}'s writes from this task's: make one depend on the other so they never run together`
 
 let root: string
 let status: string[]
@@ -111,7 +109,7 @@ describe('a task that rewrites its own input', () => {
 
       await runTask('format')
       expect(status.filter((l) => MOVED.test(l))).toEqual([
-        "[vx] app#format: `packages/app/a.ts` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it; if the task generates it, declare it in outputs; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }",
+        '[vx] app#format: `packages/app/a.ts` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it',
       ])
       gitIn(root)('checkout', '--', 'packages/app/a.ts')
       const again = await runTask('format')
@@ -148,7 +146,7 @@ describe('a task that rewrites its own input', () => {
       commit()
       await runTask('format')
       expect(status.filter((l) => MOVED.test(l))).toEqual([
-        "[vx] app#format: `packages/app/a.ts` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it; if the task generates it, declare it in outputs; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }",
+        '[vx] app#format: `packages/app/a.ts` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it',
       ])
       expect(statusOf(await runTask('format'), 'app#format')).toBe('success')
     },
@@ -161,9 +159,7 @@ describe('inputs.stability: what a write during the command means', () => {
     '[vx] app#format: `packages/app/a.ts` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it'
   // A formatter's sources cannot be its outputs, so 'mutable' is named too,
   // but not under 'mutable' itself.
-  const WITHHELD = [
-    `${MOVED_LINE}; if the task generates it, declare it in outputs; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }`,
-  ]
+  const WITHHELD = [`${MOVED_LINE}`]
   const formatter = (from: string, stability?: object) => ({
     config: `
       export default {
@@ -204,9 +200,7 @@ describe('inputs.stability: what a write during the command means', () => {
     async () => {
       await fixture('unformatted', { strategy: 'mutable' })
       await runTask('format')
-      expect(status.filter((l) => MOVED.test(l))).toEqual([
-        `${MOVED_LINE}; if the task generates it, declare it in outputs`,
-      ])
+      expect(status.filter((l) => MOVED.test(l))).toEqual([`${MOVED_LINE}`])
     },
     TIMEOUT,
   )
@@ -263,8 +257,7 @@ describe('inputs.stability: what a write during the command means', () => {
       const r = await run({ cwd: root, tasks: ['read', 'meddle'], log: logger })
       expect(r.ok).toBe(true)
       expect(status.filter((l) => MOVED.test(l))).toEqual([
-        '[vx] app#read: `packages/app/a.ts` changed after its key was taken while app#meddle ran — the result stands, but is not saved under a key that no longer describes it' +
-          ALONGSIDE('app#meddle'),
+        '[vx] app#read: `packages/app/a.ts` changed after its key was taken while app#meddle ran — the result stands, but is not saved under a key that no longer describes it',
       ])
       await addProject(root, 'app', project(true))
       commit()
@@ -278,11 +271,9 @@ describe('inputs.stability: what a write during the command means', () => {
   )
 
   // trpc: `typecheck` read package.json while its sibling `build` (tsdown)
-  // rewrote it. The note told `typecheck` to declare the file in its
-  // outputs or make it 'mutable', naming neither the other task nor the
-  // way out: so they never run together.
+  // rewrote it, and the line did not name the other task.
   it(
-    'names another task that may have written an input during the command, and the way out',
+    'names another task that may have written an input during the command',
     async () => {
       const signals = await mkdtemp(path.join(os.tmpdir(), 'vx-moved-signals-'))
       const waitFor = (file: string) =>
@@ -311,8 +302,7 @@ describe('inputs.stability: what a write during the command means', () => {
       status = []
       expect((await run({ cwd: root, tasks: ['read', 'meddle'], log: logger })).ok).toBe(true)
       expect(status.filter((l) => MOVED.test(l))).toEqual([
-        '[vx] app#read: `packages/app/a.ts` changed after its key was taken while app#meddle ran — the result stands, but is not saved under a key that no longer describes it' +
-          ALONGSIDE('app#meddle'),
+        '[vx] app#read: `packages/app/a.ts` changed after its key was taken while app#meddle ran — the result stands, but is not saved under a key that no longer describes it',
       ])
       await rm(signals, { recursive: true, force: true })
     },
@@ -342,8 +332,7 @@ describe('inputs.stability: what a write during the command means', () => {
       const tasks = ['read', 'lint', 'build']
       expect((await run({ cwd: root, tasks, log: logger, concurrency: 3 })).ok).toBe(true)
       expect(status.filter((l) => MOVED.test(l))).toEqual([
-        '[vx] app#read: `packages/app/a.ts` changed after its key was taken while app#build ran — the result stands, but is not saved under a key that no longer describes it' +
-          ALONGSIDE('app#build'),
+        '[vx] app#read: `packages/app/a.ts` changed after its key was taken while app#build ran — the result stands, but is not saved under a key that no longer describes it',
       ])
       await rm(signals, { recursive: true, force: true })
     },
@@ -453,8 +442,7 @@ describe('inputs.stability: what a write during the command means', () => {
       await first.persistent!.stop()
       expect(second.ok).toBe(true)
       expect(status.filter((l) => MOVED.test(l))).toEqual([
-        '[vx] app#read: `packages/app/a.ts` changed after its key was taken while app#srv ran — the result stands, but is not saved under a key that no longer describes it' +
-          "; vx cannot tell app#srv's writes from this task's: keep that server from writing it",
+        '[vx] app#read: `packages/app/a.ts` changed after its key was taken while app#srv ran — the result stands, but is not saved under a key that no longer describes it',
       ])
     },
     TIMEOUT,
@@ -548,7 +536,7 @@ describe('inputs.stability: what a write during the command means', () => {
       expect(r.ok).toBe(false)
       expect(statusOf(r, 'app#format')).toBe('failed')
       expect(status.filter((l) => MOVED.test(l))).toEqual([
-        "[vx] app#format: `packages/app/a.ts` changed after its key was taken — the result is not saved, and inputs.stability.severity is 'error', so the task fails; if the task generates it, declare it in outputs; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }, or { severity: 'warn' } where the bytes change",
+        "[vx] app#format: `packages/app/a.ts` changed after its key was taken — the result is not saved, and inputs.stability.severity is 'error', so the task fails",
       ])
       // The outcome names it too, so the label and `vx last` say why the
       // exit is 1 when the command itself passed.
@@ -627,7 +615,7 @@ describe('inputs.stability: what a write during the command means', () => {
       }
       // The cached task's line, but nothing was going to be saved.
       const FAILS =
-        "[vx] app#format: `packages/app/a.ts` changed after its key was taken — inputs.stability.severity is 'error', so the task fails; if the task rewrites it (a formatter), declare that: outputs: { files: ['a.ts'], clean: false }"
+        "[vx] app#format: `packages/app/a.ts` changed after its key was taken — inputs.stability.severity is 'error', so the task fails"
       expect(await outcome('unformatted', { severity: 'error' })).toEqual({
         ok: false,
         moved: [FAILS],
@@ -683,7 +671,7 @@ describe('the other moves', () => {
       commit()
       await runTask('build')
       expect(status.filter((l) => l.includes('packages/app/src/a.txt'))).toEqual([
-        "[vx] app#build: `packages/app/src/a.txt`'s ctime moved while the task ran, but not its bytes or mtime (a chmod or chown) — vx cannot tell that from an edit undone, so the result stands but is not saved; if the task does it, set inputs.stability: { strategy: 'mutable' }",
+        "[vx] app#build: `packages/app/src/a.txt`'s ctime moved while the task ran, but not its bytes or mtime (a chmod or chown) — vx cannot tell that from an edit undone, so the result stands but is not saved",
       ])
       await writeFile(
         path.join(app, 'vx.config.mjs'),
@@ -873,7 +861,7 @@ describe('an input the user edits during the run', () => {
       await writeFile(path.join(app, 'go'), '')
       await pending
       expect(status.filter((l) => MOVED.test(l))).toEqual([
-        "[vx] app#build: `packages/app/src/a.ts` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it; if the task generates it, declare it in outputs; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }",
+        '[vx] app#build: `packages/app/src/a.ts` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it',
       ])
 
       gitIn(root)('checkout', '--', 'packages/app/src/a.ts')
@@ -901,7 +889,7 @@ describe('an input the user edits during the run', () => {
       await writeFile(path.join(app, 'go'), '')
       expect((await pending).ok).toBe(true)
       expect(status.filter((l) => MOVED.test(l))).toEqual([
-        "[vx] app#build: `packages/app/src/a.ts` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it; the next cycle runs on it; if the task generates it, declare it in outputs; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }",
+        '[vx] app#build: `packages/app/src/a.ts` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it; the next cycle runs on it',
       ])
     },
     TIMEOUT,
@@ -941,7 +929,7 @@ describe('an input the user edits during the run', () => {
       await writeFile(path.join(app, 'done'), '')
       await pending
       expect(status.filter((l) => MOVED.test(l))).toEqual([
-        "[vx] app#build: `packages/app/src/a.ts` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it; if the task generates it, declare it in outputs; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }",
+        '[vx] app#build: `packages/app/src/a.ts` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it',
       ])
       await rm(path.join(app, 'dist'), { recursive: true, force: true })
       for (const f of ['started', 'go', 'built', 'done']) await writeFile(path.join(app, f), '')
@@ -1002,7 +990,7 @@ describe('an input the user edits during the run', () => {
       await writeFile(path.join(lib, 'go'), '')
       await pending
       expect(status.filter((l) => MOVED.test(l))).toEqual([
-        "[vx] app#build: `packages/app/src/a.ts` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it; if the task generates it, declare it in outputs; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }",
+        '[vx] app#build: `packages/app/src/a.ts` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it',
       ])
 
       gitIn(root)('checkout', '--', 'packages/app/src/a.ts')
@@ -1036,7 +1024,7 @@ describe('an input the user edits during the run', () => {
       await writeFile(path.join(lib, 'go'), '')
       await pending
       expect(status.filter((l) => MOVED.test(l))).toEqual([
-        "[vx] app#build: `packages/app/src/a.ts` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it; if a task it depends on writes it, declare it in that task's outputs",
+        '[vx] app#build: `packages/app/src/a.ts` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it',
       ])
 
       await writeFile(path.join(app, 'src', 'a.ts'), 'X\n')
@@ -1134,7 +1122,7 @@ describe('an input file added during the run', () => {
     async () => {
       const app = await addedDuring('src/new.txt')
       expect(status.filter((l) => MOVED.test(l))).toEqual([
-        "[vx] app#build: `packages/app/src/new.txt` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it; it appeared during the run: if the task checks against it (a test snapshot), commit it; if the task generates it, exclude it from inputs.files ('!src/new.txt') and declare it in outputs",
+        '[vx] app#build: `packages/app/src/new.txt` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it; it appeared during the run',
       ])
       await rm(path.join(app, 'src', 'new.txt'))
       await rm(path.join(app, 'dist'), { recursive: true, force: true })
@@ -1390,7 +1378,7 @@ describe('an input file added during the run', () => {
     async () => {
       await addedDuring('src/sub/new.txt')
       expect(status.filter((l) => MOVED.test(l))).toEqual([
-        "[vx] app#build: `packages/app/src/sub/new.txt` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it; it appeared during the run: if the task checks against it (a test snapshot), commit it; if the task generates it, exclude it from inputs.files ('!src/sub/new.txt') and declare it in outputs",
+        '[vx] app#build: `packages/app/src/sub/new.txt` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it; it appeared during the run',
       ])
     },
     TIMEOUT,
@@ -1405,7 +1393,7 @@ describe('an input file added during the run', () => {
       await mkdir(path.join(root, 'packages', 'app', 'src', 'empty', 'deeper'), { recursive: true })
       const app = await addedDuring('src/empty/deeper/new.txt')
       expect(status.filter((l) => MOVED.test(l))).toEqual([
-        "[vx] app#build: `packages/app/src/empty/deeper/new.txt` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it; it appeared during the run: if the task checks against it (a test snapshot), commit it; if the task generates it, exclude it from inputs.files ('!src/empty/deeper/new.txt') and declare it in outputs",
+        '[vx] app#build: `packages/app/src/empty/deeper/new.txt` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it; it appeared during the run',
       ])
       await rm(path.join(app, 'src', 'empty', 'deeper', 'new.txt'))
       expect(statusOf(await runTask('build'), 'app#build')).toBe('success')
@@ -1424,7 +1412,7 @@ describe('an input file added during the run', () => {
         ),
       )
       expect(status.filter((l) => MOVED.test(l))).toEqual([
-        "[vx] app#build: `packages/app/gen/new.txt` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it; it appeared during the run: if the task checks against it (a test snapshot), commit it; if the task generates it, exclude it from inputs.files ('!gen/new.txt') and declare it in outputs",
+        '[vx] app#build: `packages/app/gen/new.txt` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it; it appeared during the run',
       ])
       await rm(path.join(app, 'gen'), { recursive: true })
       expect(statusOf(await runTask('build'), 'app#build')).toBe('success')
@@ -1438,7 +1426,7 @@ describe('an input file added during the run', () => {
     async () => {
       await addedDuring('extra.txt', ADDS(BUILD, "['src/**', 'extra.txt']"))
       expect(status.filter((l) => MOVED.test(l))).toEqual([
-        "[vx] app#build: `packages/app/extra.txt` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it; it appeared during the run: if the task checks against it (a test snapshot), commit it; if the task generates it, exclude it from inputs.files ('!extra.txt') and declare it in outputs",
+        '[vx] app#build: `packages/app/extra.txt` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it; it appeared during the run',
       ])
     },
     TIMEOUT,
@@ -1464,7 +1452,7 @@ describe('an input file added during the run', () => {
       await writeFile(path.join(app, 'go'), '')
       await pending
       expect(status.filter((l) => MOVED.test(l))).toEqual([
-        "[vx] app#build: `packages/app/src/v` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it; it appeared during the run: if the task checks against it (a test snapshot), commit it; if the task generates it, exclude it from inputs.files ('!src/v') and declare it in outputs",
+        '[vx] app#build: `packages/app/src/v` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it; it appeared during the run',
       ])
       await rm(path.join(app, 'src', 'v'))
       await rm(path.join(app, 'dist'), { recursive: true, force: true })
@@ -1481,7 +1469,7 @@ describe('an input file added during the run', () => {
   // changed value passed. A file that appeared is committed (a file the
   // task checks against) or, generated, taken out of the inputs first.
   it(
-    'one the task itself created: the line says to commit it, or to exclude it before declaring it an output',
+    'one the task itself created: the line says it appeared during the run',
     async () => {
       await addProject(root, 'app', {
         config: ADDS(
@@ -1494,7 +1482,7 @@ describe('an input file added during the run', () => {
       await writeFile(path.join(root, 'packages', 'app', 'go'), '')
       await runTask('build')
       expect(status.filter((l) => MOVED.test(l))).toEqual([
-        "[vx] app#build: `packages/app/src/__snapshots__/a.snap` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it; it appeared during the run: if the task checks against it (a test snapshot), commit it; if the task generates it, exclude it from inputs.files ('!src/__snapshots__/a.snap') and declare it in outputs",
+        '[vx] app#build: `packages/app/src/__snapshots__/a.snap` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it; it appeared during the run',
       ])
     },
     TIMEOUT,
@@ -1514,7 +1502,7 @@ describe('an input file added during the run', () => {
       await writeFile(path.join(root, 'packages', 'app', 'go'), '')
       await runTask('build')
       expect(status.filter((l) => MOVED.test(l))).toEqual([
-        "[vx] app#build: `packages/app/src/__snapshots__/a.snap` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it; if the task generates it, declare it in outputs; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }",
+        '[vx] app#build: `packages/app/src/__snapshots__/a.snap` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it',
       ])
     },
     TIMEOUT,

@@ -1326,7 +1326,7 @@ describe('whyDidThisRerunQuery', () => {
     // The previous run withheld its save (an input edited while it ran) and
     // said so: this named a prune that never happened.
     const moved =
-      '[vx] pkg#test: `pkg/src/x.txt` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it; if the task generates it, declare it in outputs'
+      '[vx] pkg#test: `pkg/src/x.txt` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it'
     const withheld =
       'cache key unchanged — the previous run on this key did not save its result (`pkg/src/x.txt` changed after its key was taken), so there was nothing to hit'
     expect(verdict({ entryAt: 2500, prevWarning: moved })).toBe(withheld)

@@ -136,7 +136,7 @@ describe('turbo()', () => {
       await format()
       const [bare, said] = await states()
       expect(bare).toEqual({ format: 'failed', build: 'skipped' })
-      expect(said).toContain("outputs: { files: ['src/**'], clean: false }")
+      expect(said).toContain('changed after its key was taken')
       await writeFile(path.join(dir, 'src/index.js'), 'again\n')
       await format(['src/**'])
       expect((await states())[0]).toEqual({ format: 'success', build: 'success' })

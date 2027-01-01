@@ -1117,9 +1117,7 @@ command never rewrote keeps its older date, or an edit made before the
 run would read as built in. A file
 vx's own output goes to (`vx run build > build.log`, or on Linux
 `| tee build.log`, with the log inside the task's inputs, or a
-dependency's) moves every run: the line says so,
-and the way out is to git-ignore the log or write it outside those
-inputs. A
+dependency's) moves every run, and the line says so. A
 dependency's outputs are held the same way. The key folds a dependency's
 input key, never its bytes. So a `git checkout` or `git stash` that puts
 back a committed output of a dependency while its dependant runs, or a
@@ -1218,8 +1216,8 @@ whose ctime alone moved during the command, its bytes and mtime as the
 key found them (a chmod, a chown),
 is withheld too, since an edit undone with its mtime put back looks the
 same; its line says so (``… `app/src/a.txt`'s ctime moved while the task
-ran, but not its bytes or mtime …``) and names the way out:
-`inputs.stability: { strategy: 'mutable' }`. Another name for the file is
+ran, but not its bytes or mtime …``), and
+`inputs.stability: { strategy: 'mutable' }` lets it pass. Another name for the file is
 no write of it: one a command hard-links elsewhere, or one vx removes with
 the outputs it clears, moves the ctime alone, and its folder's time stays
 (`memo/written.ts`). A task
@@ -1229,8 +1227,7 @@ no entry; an earlier vx saved them under the old key. A task
 that rewrites its own input to the SAME bytes (`sed -i` always writes)
 is not saved either: its write cannot be told from an edit reverted
 mid-run, so it pays a re-run each time rather than risk a stale entry.
-The status line names the ways out: a file the task generates
-(TanStack Router's committed `routeTree.gen.ts`, rewritten by every
+A file the task generates (TanStack Router's committed `routeTree.gen.ts`, rewritten by every
 build) is declared as an output; for a file the key read, also
 `inputs.stability: { strategy: 'mutable' }` below when its bytes stay the
 same. A task that rewrites its sources to other bytes, such as a
@@ -1280,19 +1277,11 @@ listed directories that moved, one `lstat` each when none did: the full
 look there cost a cold run of 400 misses 8%. So it walks no unlisted
 directory, and a file that comes and goes in an empty or ignored-only
 one while the task waits is still unseen without a sandbox.
-The line for a file that appeared (added, or a literal input absent
-before) does not say to declare it an output: vx deletes an uncommitted
-output before each run, so a snapshot vitest writes on its first run
-(`src/__snapshots__/*.snap`) was written anew every run and a changed
-value passed. It says to commit a file the task checks against, or to
-exclude a generated one from the inputs (`'!src/gen.ts'`) and then
-declare it in outputs. A committed test snapshot the task rewrote
-(`jest -u`; a path under `__snapshots__/` or ending `.snap`) gets the
-same word, commit it, never outputs or `'mutable'`.
-A sandboxed task none of whose write grants reach the file (a glob by
-its whole directory) could not have written it, so its line gives no
-outputs or `'mutable'` advice: it says another process changed the file
-during the run (an editor, a checkout) and that the next run runs on it.
+The line says what happened: the file, the task whose input it is, and
+another command of the run that may have written it. It adds that the file
+appeared during the run, or that a sandboxed task had no write grant that
+reaches it, so another process changed it. What to do about it depends on
+the tool and the task, so the line gives no advice.
 A file listed but gone before the key hashes it (an upstream that
 deletes a file its dependant's globs match) is keyed as absent, not
 read: the dependant failed as `internal error … ENOENT` on every run

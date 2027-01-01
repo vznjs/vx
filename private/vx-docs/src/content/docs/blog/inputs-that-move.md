@@ -16,7 +16,7 @@ cached or deployed from the wrong source.
 $ (sleep 0.5; echo "// saved mid-build" >> packages/a/src/index.ts) &
 $ vx run packages/a#slow
 ┌─ packages/a#slow > $ sleep 1 && mkdir -p gen && cp src/index.ts gen/copy.ts
-[vx] packages/a#slow: `packages/a/src/index.ts` changed after its key was taken — the result is not saved, and inputs.stability.severity is 'error', so the task fails; if the task generates it, declare it in outputs; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }, or { severity: 'warn' } where the bytes change
+[vx] packages/a#slow: `packages/a/src/index.ts` changed after its key was taken — the result is not saved, and inputs.stability.severity is 'error', so the task fails
 └─ packages/a#slow ── (1.02s) failed (packages/a/src/index.ts changed during the run, exit 1)
   tasks     1 failed · 1 total
 
