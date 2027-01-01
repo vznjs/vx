@@ -193,7 +193,7 @@ it('vx lock refuses a pipeline task no project declares', async () => {
   const root = await realpath(await makeWorkspace({ prefix: 'vx-pipeline-ghost-' }))
   try {
     await addProject(root, 'a', `export default { tasks: { lint: { exec: { command: 'true' } } } }`)
-    const lock = async (tasks: string): Promise<{ code: number; err: string }> => {
+    const lock = async (tasks: string): Promise<{ code: number | null; err: string }> => {
       await writeFile(
         path.join(root, '.vx/workspace.mjs'),
         localWorkspaceSource([], '', undefined, `pipelines: { pr: { tasks: ${tasks} } }`),

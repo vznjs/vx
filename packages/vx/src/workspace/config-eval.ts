@@ -209,7 +209,7 @@ self.onmessage = async (e) => {
       .filter(([, ns, before]) => changedExports(before, exportState(ns, e.data.classes), part).length > 0)
       .map(([m]) => m)
   try {
-    const literalPath = /[\\\\?]/.test(path)
+    const literalPath = path.includes('?')
     if (literalPath) {
       serveLiteral()
       literals.set(String(id), path)

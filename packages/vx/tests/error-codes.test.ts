@@ -134,7 +134,7 @@ describe('a refusal under --format json', () => {
   })
 
   it("a graph or config refusal is the lock's, so a run there has no lock", async () => {
-    const said: Record<string, [number, string, string]> = {}
+    const said: Record<string, [number | null, string, string]> = {}
     for (const [name, cwd] of Object.entries(refusedByLock)) {
       const p = Bun.spawnSync([process.execPath, REAL_BIN, 'lock'], { cwd, stderr: 'pipe' })
       said[name] = [

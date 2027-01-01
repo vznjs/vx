@@ -15,7 +15,7 @@ afterEach(async () => {
   root = undefined
 })
 
-const lock = (cwd: string, ...args: string[]): { code: number; err: string } => {
+const lock = (cwd: string, ...args: string[]): { code: number | null; err: string } => {
   const p = Bun.spawnSync({ cmd: [process.execPath, BIN, 'lock', ...args], cwd, stderr: 'pipe' })
   return { code: p.exitCode, err: p.stderr.toString() }
 }

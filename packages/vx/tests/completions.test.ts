@@ -132,8 +132,8 @@ describe('verbFlags is what each verb accepts', () => {
       if (verb === 'run' || verb === 'pipeline') named.delete('--poll')
       // A pipeline runs every project already.
       if (verb === 'pipeline') named.delete('--all')
-      // Bun's own flags on init's vx-migrate spawn, not ones init takes.
-      if (verb === 'init') for (const f of ['--no-install', '--silent']) named.delete(f)
+      // The runners' own flags on init's vx-migrate spawn, not ones init takes.
+      if (verb === 'init') for (const f of ['--no-install', '--silent', '--yes']) named.delete(f)
       // The package managers' install flags and a binary's --version probe.
       if (verb === 'upgrade')
         for (const f of [

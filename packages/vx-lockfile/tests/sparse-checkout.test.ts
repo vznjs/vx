@@ -23,7 +23,7 @@ afterEach(async () => {
   }
 })
 
-function run(root: string, cmd: string[]): { code: number; err: string } {
+function run(root: string, cmd: string[]): { code: number | null; err: string } {
   // The sandbox mounts the user's install cache read-only.
   const env = {
     ...process.env,

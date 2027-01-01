@@ -218,7 +218,7 @@ it("the workspace's baseBranch names the default branch, as it does for the refs
 it('off GitLab CI it declines; with cacheScope: false it names nothing; an unknown option is refused', async () => {
   expect(await branchOf({ CI_PROJECT_PATH: 'a/b', CI_COMMIT_REF_NAME: 'feat' })).toBe('declined')
   expect(await branchOf(job('feat-x'), { cacheScope: false })).toEqual({})
-  expect(
+  await expect(
     branchOf(job('feat-x'), { cachescope: true } as Parameters<typeof gitlab>[0]),
   ).rejects.toThrow('gitlab()')
 })

@@ -21,11 +21,11 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
-function vx(...args: string[]): { code: number; err: string } {
+function vx(...args: string[]): { code: number | null; err: string } {
   return vxIn(root, ...args)
 }
 
-function vxIn(cwd: string, ...args: string[]): { code: number; err: string } {
+function vxIn(cwd: string, ...args: string[]): { code: number | null; err: string } {
   const r = Bun.spawnSync([process.execPath, BIN, 'run', 'build', '--all', ...args], {
     cwd,
     stdout: 'pipe',

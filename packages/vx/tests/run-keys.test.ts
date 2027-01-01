@@ -9,6 +9,7 @@ import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/pr
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
+import { compileFlags } from '../scripts/compile-flags.js'
 import { localWorkspaceSource } from './helpers/local-workspace.js'
 import { pluginSource } from './helpers/plugin.js'
 import { gitIn, makeWorkspace } from './helpers/workspace.js'
@@ -442,10 +443,7 @@ it('a release binary built from a source tree that is gone remembers keys', asyn
         process.execPath,
         'build',
         '--compile',
-        '--minify',
-        '--bytecode',
-        '--format=esm',
-        '--splitting',
+        ...compileFlags(),
         'src/bin.ts',
         '--outfile',
         bin,

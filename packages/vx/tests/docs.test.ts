@@ -46,7 +46,7 @@ describe('where the pages come from', () => {
           : new Response('', { status: 403 })
       }
     expect(await loadPages('v1', server(true), { GITHUB_TOKEN: 'old' })).toEqual({ cli: '# cli' })
-    expect(loadPages('v1', server(false), { GITHUB_TOKEN: 'old' })).rejects.toThrow(
+    await expect(loadPages('v1', server(false), { GITHUB_TOKEN: 'old' })).rejects.toThrow(
       'GitHub answered 403 listing packages/vx/docs at v1, and 401 with the token in GITHUB_TOKEN',
     )
   })

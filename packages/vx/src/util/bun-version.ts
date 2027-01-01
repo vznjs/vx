@@ -26,8 +26,11 @@
  *
  * 1.4.5: security fixes to `Bun.zstdDecompress`, `fetch` and TLS, which
  * read a remote cache's bytes.
+ *
+ * 1.5.0: a config under a path with a backslash loads (1.4 read `a/b` for
+ * `a\b`), and the release binaries compile ahead of time.
  */
-export const MIN_BUN = [1, 4, 5] as const
+export const MIN_BUN = [1, 5, 0] as const
 
 /** True when `version` is older than {@link MIN_BUN}. */
 export function isUnsupportedBun(version: string): boolean {

@@ -231,7 +231,7 @@ it("names a merge conflict inside a project's task lines as the merge conflict",
   lines.splice(at, 0, '<<<<<<< ours', '\tzz', '#aaaaaaa', '=======')
   lines.splice(lines.indexOf('\ttest') + 3, 0, '>>>>>>> theirs')
   writeFileSync(path.join(root, '.vx/projects.lock'), lines.join('\n'))
-  expect(readLockfile(root)).rejects.toThrow('holds a git merge conflict')
+  await expect(readLockfile(root)).rejects.toThrow('holds a git merge conflict')
 })
 
 it('reads a lock a merge left conflicted as one to re-lock', async () => {
@@ -239,7 +239,7 @@ it('reads a lock a merge left conflicted as one to re-lock', async () => {
   const lines = text.split('\n')
   lines.splice(3, 0, '<<<<<<< ours', '=======', '>>>>>>> theirs')
   writeFileSync(path.join(root, '.vx/projects.lock'), lines.join('\n'))
-  expect(readLockfile(root)).rejects.toThrow('merge conflict')
+  await expect(readLockfile(root)).rejects.toThrow('merge conflict')
 })
 
 it('refuses a task line with no pointer, and a pointer no line defines', async () => {
@@ -250,9 +250,9 @@ it('refuses a task line with no pointer, and a pointer no line defines', async (
   const t = lines.length - 1
   const ptr = lines[t - 1]!.startsWith('{') ? t - 2 : t - 1
   writeFileSync(p, `${[...lines.slice(0, ptr), lines[t]].join('\n')}\n`)
-  expect(readLockfile(root)).rejects.toThrow('run `vx lock`')
+  await expect(readLockfile(root)).rejects.toThrow('run `vx lock`')
   writeFileSync(p, `${[...lines.slice(0, ptr), '#zzzzzzz', lines[t]].join('\n')}\n`)
-  expect(readLockfile(root)).rejects.toThrow('#zzzzzzz')
+  await expect(readLockfile(root)).rejects.toThrow('#zzzzzzz')
   expect(readFileSync(p, 'utf8')).toContain('#zzzzzzz')
 })
 
@@ -307,7 +307,7 @@ it('refuses a pointer cut short, or one defined twice with different JSON, so a 
   const head = `{"version":${LOCKFILE_VERSION}}`
   const lines = [head, 'app\t{"path":"app"}', '#abc', '{"x":1}', '\tbuild']
   writeFileSync(p, `${lines.join('\n')}\n`)
-  expect(readLockfile(root)).rejects.toThrow('run `vx lock`')
+  await expect(readLockfile(root)).rejects.toThrow('run `vx lock`')
   const twice = [
     head,
     'app\t{"path":"app"}',
@@ -319,7 +319,7 @@ it('refuses a pointer cut short, or one defined twice with different JSON, so a 
     '\tlint',
   ]
   writeFileSync(p, `${twice.join('\n')}\n`)
-  expect(readLockfile(root)).rejects.toThrow('run `vx lock`')
+  await expect(readLockfile(root)).rejects.toThrow('run `vx lock`')
 })
 
 it('a `__proto__` project or task reads back as an entry, never the prototype', async () => {

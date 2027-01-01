@@ -183,7 +183,7 @@ const CASE_SENSITIVE = ['-c', 'core.ignorecase=false']
 const stdinOf = (paths: readonly string[]): Buffer =>
   Buffer.from(paths.map((p) => `./${p}\0`).join(''))
 
-function ignoredOf(exitCode: number, stdout: Uint8Array): Set<string> | null {
+function ignoredOf(exitCode: number | null, stdout: Uint8Array): Set<string> | null {
   // 0: some matched a rule; 1: none; anything else (no work tree): undecided.
   if (exitCode === 1) return new Set()
   if (exitCode !== 0) return null

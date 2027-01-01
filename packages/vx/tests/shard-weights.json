@@ -418,7 +418,6 @@
   "list-inputs-ahead.test.ts": 221,
   "live-usage.test.ts": 2,
   "load-reads.test.ts": 1042,
-  "local-executor-jit-policy.test.ts": 99,
   "local-fallbacks.test.ts": 115,
   "local-floor-servers.test.ts": 1161,
   "local-shortcircuit.test.ts": 12594,

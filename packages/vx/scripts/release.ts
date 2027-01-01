@@ -295,7 +295,7 @@ function prove(os: Os, version: string): void {
   const host = `${os}-${process.arch === 'arm64' ? 'arm64' : 'x64'}`
   for (const t of TARGETS.filter((t) => t.os === os)) {
     const bin = path.join(DIST, `vx-${t.target}`)
-    // A Linux worker cross-compiles them: one that reached this Mac without
+    // Another worker may have compiled it: one that reached this Mac without
     // its executable bit (a copy, an artifact) still launches.
     if (os === 'darwin') chmodSync(bin, 0o755)
     // Every darwin binary launches here: an arm64 runner runs the x64 one

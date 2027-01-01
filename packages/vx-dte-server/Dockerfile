@@ -2,7 +2,7 @@
 #   docker build -f packages/vx-dte-server/Dockerfile -t vx-dte-server .
 # One bundled file: the relay and the CI token check it shares with vx's
 # other servers (@vzn/vx-devtools), with jose.
-FROM oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 AS build
+FROM oven/bun:1.5.0-slim@sha256:87bb0c95059d336a4f0eeb75385e4035a6027e7323ac0d91587c2fa83e44123d AS build
 WORKDIR /repo
 COPY packages/vx-devtools/package.json packages/vx-devtools/
 # jose as @vzn/vx-devtools pins it: the image names no version of its own.
@@ -12,7 +12,7 @@ COPY packages/vx-dte-server/src packages/vx-dte-server/src/
 RUN mkdir -p node_modules/@vzn && ln -s ../../packages/vx-devtools node_modules/@vzn/vx-devtools \
  && bun build packages/vx-dte-server/src/bun.ts --target=bun --outfile=/out/vx-dte-server.js
 
-FROM oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643
+FROM oven/bun:1.5.0-slim@sha256:87bb0c95059d336a4f0eeb75385e4035a6027e7323ac0d91587c2fa83e44123d
 COPY --from=build /out/vx-dte-server.js /app/
 USER bun
 EXPOSE 8080

@@ -1812,14 +1812,13 @@ describe('a config that changes the built-ins (D-74)', () => {
   })
 })
 
-// Bun reads `\` in a module path as a separator, so a config under a
-// directory named `a\b` was looked for under `a/b` and never loaded; and
-// `?` as the start of a query, so one under `a?b` was looked for under `a`.
+// Bun reads `?` in a module path as the start of a query, so a config under
+// `a?b` was looked for under `a`. Bun 1.4 read `\` as a separator.
 for (const [name, said] of [
-  ['a\\b', 'a backslash'],
+  ['a\\b', undefined],
   ['a?b', 'a question mark'],
 ] as const)
-  describe(`a config under a directory whose name holds ${said}`, () => {
+  describe(`a config under a directory named ${name}`, () => {
     let dir: string
 
     beforeEach(async () => {
@@ -1850,16 +1849,20 @@ for (const [name, said] of [
       expect(await loadWorkspaceConfig(dir)).toEqual({ plugins: [] })
     })
 
-    it('refuses a CommonJS config, saying why', async () => {
+    it(`${said === undefined ? 'loads' : 'refuses'} a CommonJS config`, async () => {
       const file = path.join(dir, 'vx.config.cjs')
       await writeFile(file, 'module.exports = { tasks: {} }')
+      if (said === undefined) {
+        expect(await loadProjectConfig(file)).toMatchObject({ tasks: {} })
+        return
+      }
       const err = await loadProjectConfig(file).then(
         () => null,
         (e: unknown) => e as Error,
       )
       expect(err?.name).toBe('UserError')
       expect(err?.message).toBe(
-        `Project config ${file} sits under a path that holds ${said}, which Bun loads only as an ES module in UTF-8 — move the workspace to a path without one, or write the config as an ES module`,
+        `Project config ${file} sits under a path that holds a question mark, which Bun loads only as an ES module in UTF-8 — move the workspace to a path without one, or write the config as an ES module`,
       )
     })
   })

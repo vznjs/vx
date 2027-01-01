@@ -886,7 +886,6 @@
         "kill-tree-hold",
         "kill-tree-proc.unsafe",
         "load-reads",
-        "local-executor-jit-policy",
         "local-shortcircuit",
         "lock-files-paired",
         "log-spacing",

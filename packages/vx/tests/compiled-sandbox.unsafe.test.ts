@@ -11,6 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { applySeccompPath } from '@vzn/vx-sandbox/testing'
+import { compileFlags } from '../scripts/compile-flags.js'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
 import { addProject, gitInitCommit, makeWorkspace } from './helpers/workspace.js'
 
@@ -29,8 +30,11 @@ describe.skipIf(!available || process.platform !== 'linux')('a compiled vx', () 
     // A compiled vx hands off to the workspace's own install.
     VX_HANDED_OFF: '1',
   })
-  const vx = (...args: string[]): { code: number; out: string } => run({}, ...args)
-  const run = (extra: Record<string, string>, ...args: string[]): { code: number; out: string } => {
+  const vx = (...args: string[]): { code: number | null; out: string } => run({}, ...args)
+  const run = (
+    extra: Record<string, string>,
+    ...args: string[]
+  ): { code: number | null; out: string } => {
     const p = Bun.spawnSync({ cmd: [bin, ...args], cwd: root, env: { ...env(), ...extra } })
     return { code: p.exitCode, out: p.stdout.toString() + p.stderr.toString() }
   }
@@ -43,16 +47,7 @@ describe.skipIf(!available || process.platform !== 'linux')('a compiled vx', () 
         process.execPath,
         'build',
         '--compile',
-        '--no-compile-autoload-dotenv',
-        '--compile-exec-argv=--define=process.env.NODE_ENV:process.env.NODE_ENV',
-        '--no-compile-autoload-bunfig',
-        '--compile-autoload-package-json',
-        '--compile-autoload-tsconfig',
-        '--minify',
-        '--bytecode',
-        '--compile-jit-policy=16',
-        '--format=esm',
-        '--splitting',
+        ...compileFlags(),
         'src/bin.ts',
         '--outfile',
         bin,

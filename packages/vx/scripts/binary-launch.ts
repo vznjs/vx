@@ -11,7 +11,7 @@
 import { tmpdir } from 'node:os'
 
 export interface Launch {
-  readonly exitCode: number
+  readonly exitCode: number | null
   readonly version: string
   readonly stderr: string
 }

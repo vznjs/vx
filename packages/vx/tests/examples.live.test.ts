@@ -69,7 +69,7 @@ function fixture(name: string): string {
 function run(
   root: string,
   tasks: string[],
-): { exit: number; output: string; status: Record<string, string> } {
+): { exit: number | null; output: string; status: Record<string, string> } {
   const r = Bun.spawnSync({
     cmd: [process.execPath, BIN, 'run', ...tasks, '--all'],
     cwd: root,

@@ -7,7 +7,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { vxCompileEntries, vxCompileFlags } from './compile-entries.js'
+import { baseCompileFlags, vxCompileEntries } from './compile-entries.js'
 
 /**
  * The chance a vx no slower than its base still reads slower in this many
@@ -181,7 +181,7 @@ export function mergedOnto(repo: string, given: string): string {
 }
 
 /**
- * The base commit's vx, compiled as this checkout's is, to `outfile`:
+ * The base commit's vx, compiled with its own release's flags, to `outfile`:
  * `packages/vx` at `sha` comes out of git's objects (`git archive`), so no
  * worktree is written into the repository. Throws when the commit is not
  * in the clone: a base the job was told to time and could not is a broken
@@ -221,7 +221,7 @@ export function buildBase(repo: string, sha: string, outfile: string): void {
         'bun',
         'build',
         '--compile',
-        ...vxCompileFlags(),
+        ...baseCompileFlags(path.join(src, 'packages/vx')),
         ...vxCompileEntries(path.join(src, 'packages/vx/src/bin.ts')),
         '--outfile',
         outfile,

@@ -264,7 +264,7 @@ it(
 it(
   '`vx lock --check` passes after an edit to a file the digests read, fails a digest the file moved',
   async () => {
-    const check = (...args: string[]): [number, string] => {
+    const check = (...args: string[]): [number | null, string] => {
       const p = Bun.spawnSync({
         cmd: [
           process.execPath,

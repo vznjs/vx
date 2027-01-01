@@ -210,7 +210,7 @@ for (const copyAt of ['isolated', 'hoisted'] as const) {
 it("`vx lock --check` passes where the injected copy differs from the lock's", async () => {
   await workspace('isolated')
   lockAt(root)
-  const check = (): number =>
+  const check = (): number | null =>
     Bun.spawnSync({
       cmd: [
         process.execPath,

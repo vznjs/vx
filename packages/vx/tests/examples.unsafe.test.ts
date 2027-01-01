@@ -117,7 +117,7 @@ function commit(root: string): void {
 function run(
   root: string,
   task: string,
-): { exit: number; status: Record<string, string>; cache: string } {
+): { exit: number | null; status: Record<string, string>; cache: string } {
   const r = Bun.spawnSync({
     cmd: [process.execPath, BIN, 'run', task, '--all'],
     cwd: root,
@@ -232,7 +232,10 @@ describe('examples/ci', () => {
   roots.push(event)
 
   /** A vx line as the job runs it: CI set, the GitHub env of `ref`, nothing of this runner's. */
-  function step(ref: string, args: string[]): { exit: number; status: Record<string, string> } {
+  function step(
+    ref: string,
+    args: string[],
+  ): { exit: number | null; status: Record<string, string> } {
     const env: Record<string, string> = {}
     for (const [k, v] of Object.entries(process.env))
       if (v !== undefined && (k === 'VX_CACHE_DIR' || !/^(GITHUB_|VX_|RUNNER_)/.test(k))) env[k] = v

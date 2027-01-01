@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
+import { compileFlags } from './node_modules/@vzn/vx/scripts/compile-flags.ts'
 
 /**
  * What `bun build --compile` takes for a vx binary: `bin.ts`, and the
@@ -11,19 +12,26 @@ export function vxCompileEntries(bin: string): string[] {
   return existsSync(writer) ? [bin, writer] : [bin]
 }
 
-const CORE_CONFIG = path.join(import.meta.dir, 'node_modules', '@vzn', 'vx', 'vx.config.ts')
+/**
+ * The flags a vx release compiles with on this machine (core's
+ * scripts/compile-flags.ts), less the version define and the paths: a timed
+ * vx is the binary users install. The bench had its own copy, and timed a
+ * binary that loaded `.env` at start, as no release does (2026-11-23).
+ */
+export function vxCompileFlags(): string[] {
+  return compileFlags()
+}
 
 /**
- * The flags a vx release compiles with (core's `compile.bun.*` command),
- * less the target, the version define and the paths: a timed vx is the
- * binary users install. The bench had its own copy, and timed a binary
- * that loaded `.env` at start, as no release does (2026-11-23).
+ * The flags the vx package at `pkg`, a base commit's, was released with: a
+ * base is timed as it shipped. One from before `compile-flags.ts` wrote them
+ * in its vx.config.ts, and its types do not pass an ahead-of-time compile.
  */
-export function vxCompileFlags(config = readFileSync(CORE_CONFIG, 'utf8')): string[] {
+export function baseCompileFlags(pkg: string): string[] {
+  const own = path.join(pkg, 'scripts', 'compile-flags.ts')
+  if (existsSync(own)) return (require(own) as { compileFlags: () => string[] }).compileFlags()
+  const config = readFileSync(path.join(pkg, 'vx.config.ts'), 'utf8')
   const command = /`bun build --compile ([^`]*?) --target=/.exec(config)?.[1]
-  if (command === undefined) throw new Error(`no compile.bun.* command in ${CORE_CONFIG}`)
-  const flags = command.split(/\s+/)
-  const bad = flags.filter((f) => !/^--[a-z][a-z-]*(=[\w.:=-]+)?$/.test(f))
-  if (bad.length > 0) throw new Error(`compile.bun.*: cannot read the flags ${bad.join(' ')}`)
-  return flags
+  if (command === undefined) throw new Error(`no compile.bun.* command in ${pkg}/vx.config.ts`)
+  return command.split(/\s+/)
 }

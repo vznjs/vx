@@ -60,7 +60,7 @@ afterAll(async () => {
 })
 
 it('each documented outcome exits as tests/contract/exit-codes.json records', () => {
-  const live: Record<string, number> = {}
+  const live: Record<string, number | null> = {}
   for (const [name, args] of CASES) {
     const r = Bun.spawnSync({
       cmd: [process.execPath, BIN, ...args],

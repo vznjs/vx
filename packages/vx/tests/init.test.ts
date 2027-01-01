@@ -151,7 +151,11 @@ describe('vx init hands a repo with a package.json to @vzn/vx-migrate', () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'vx-init-migrate-'))
     try {
       const sub = path.join(root, 'packages', 'a')
-      const before = migrateCommand([sub, root], ['--dry'], 'latest', '0.0.0')
+      const has =
+        (...names: string[]) =>
+        (bin: string) =>
+          names.includes(bin) ? `/b/${bin}` : null
+      const before = migrateCommand([sub, root], ['--dry'], 'latest', '0.0.0', has('npx'))
       const bin = path.join(root, 'node_modules', '@vzn', 'vx-migrate', 'src', 'bin.ts')
       await mkdir(path.dirname(bin), { recursive: true })
       await writeFile(bin, '')
@@ -160,13 +164,21 @@ describe('vx init hands a repo with a package.json to @vzn/vx-migrate', () => {
       expect([
         before,
         migrateCommand([sub, root], [], 'latest', '0.0.0'),
-        migrateCommand([sub, root], ['--force'], '0.0.640', '0.0.639'),
+        migrateCommand([sub, root], ['--force'], '0.0.640', '0.0.639', has('pnpm', 'bun', 'npx')),
+        migrateCommand([sub, root], ['--force'], '0.0.640', '0.0.639', has('pnpm', 'bun')),
+        migrateCommand([sub, root], ['--force'], '0.0.640', '0.0.639', has('pnpm')),
       ]).toEqual([
-        [process.execPath, 'x', '--silent', '@vzn/vx-migrate@latest', '--dry'],
+        ['/b/npx', '--yes', '--force', '--loglevel=error', '@vzn/vx-migrate@latest', '--dry'],
         // Found from a directory below the one that has it.
         [process.execPath, '--no-install', bin],
-        [process.execPath, 'x', '--silent', '@vzn/vx-migrate@0.0.640', '--force'],
+        ['/b/npx', '--yes', '--force', '--loglevel=error', '@vzn/vx-migrate@0.0.640', '--force'],
+        ['/b/bun', 'x', '--silent', '@vzn/vx-migrate@0.0.640', '--force'],
+        ['/b/pnpm', '--silent', 'dlx', '@vzn/vx-migrate@0.0.640', '--force'],
       ])
+      // The compiled vx has no Bun command line to fall back on.
+      expect(() => migrateCommand([root], [], '0.0.640', '0.0.639', has())).toThrow(
+        'vx init: none of npx, bun, pnpm is on PATH to run @vzn/vx-migrate@0.0.640',
+      )
     } finally {
       await rm(root, { recursive: true, force: true })
     }

@@ -18,7 +18,7 @@ afterAll(async () => {
 async function lock(
   tasks: string,
   extra: Record<string, string> = {},
-): Promise<{ code: number; err: string; locked: string }> {
+): Promise<{ code: number | null; err: string; locked: string }> {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'vx-lock-unkeyed-')))
   roots.push(root)
   await Bun.write(path.join(root, '.vx/workspace.mjs'), localWorkspaceSource())

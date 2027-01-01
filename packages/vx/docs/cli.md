@@ -8,11 +8,11 @@ Every `vx` command, flag and output. Each command has its own section below.
 # @vzn/vx, it runs that one (§ Which vx runs):
 npm install -g @vzn/vx
 
-# From source (Bun ≥ 1.4.5):
+# From source (Bun ≥ 1.5.0):
 bun src/bin.ts --version
 ```
 
-vx needs Bun 1.4.5 or newer. The released binary carries its own Bun, so
+vx needs Bun 1.5.0 or newer. The released binary carries its own Bun, so
 this only matters when you run vx from source or through your own Bun.
 
 <details class="vx-deeper" data-level="3">
@@ -4705,8 +4705,8 @@ with the plugins the workspace needs. It installs them and ends with
   exported Nx graph (`.nx/workspace-data/project-graph.json`).
 - It also takes a `lerna.json` whose root script runs `lerna run`
   through Nx (`useNx`, else Lerna 6+), as vx-migrate detects them.
-- It runs vx-migrate's latest release through `bun x`, never an
-  installed one. `BUN_BE_BUN=1` makes the compiled binary that runtime.
+- It runs vx-migrate's latest release, never an installed one, through
+  the first of `npx`, `bun x` and `pnpm dlx` on PATH.
 - So init always installs the latest `@vzn/vx`, or the running vx when
   the registry's latest is older.
 - It moves every `@vzn/vx-*` plugin the root lists to that release.
@@ -5589,7 +5589,7 @@ vx info
 
 [4m[58;2;110;118;129m  [1m[38;2;167;139;250mvx info[0m[4m[58;2;110;118;129m                                                                                                               [0m
   [2mvx              [0m  [39m0.0.0 (/usr/local/bin/vx)[0m
-  [2mbun             [0m  [39m1.4.5[0m
+  [2mbun             [0m  [39m1.5.0[0m
   [2mgit             [0m  [39m2.43.0[0m
   [2mgit status cache[0m  [39mcore.fsmonitor off[0m
   [2mworkspace root  [0m  [39m/work/demo[0m
@@ -5820,7 +5820,7 @@ no second source.
 | `vxPath`                                                             | the file that ran                                                                                                                                                                                                                                                               |
 | `handedOffFrom`                                                      | the vx that handed the call to the project's own, else null                                                                                                                                                                                                                     |
 | `bun`                                                                | Bun's version                                                                                                                                                                                                                                                                   |
-| `bunSupported`                                                       | false below Bun 1.4.5                                                                                                                                                                                                                                                           |
+| `bunSupported`                                                       | false below Bun 1.5.0                                                                                                                                                                                                                                                           |
 | `git`                                                                | git's version, null when not found                                                                                                                                                                                                                                              |
 | `gitStatusCache` (`{ fsmonitor, untrackedCache }`)                   | null when git could not answer                                                                                                                                                                                                                                                  |
 | `workspaceRoot`                                                      | the workspace root                                                                                                                                                                                                                                                              |
@@ -7271,7 +7271,6 @@ VX_RUN_CONCURRENCY=4 vx run build --all
 | `VX_DEBUG_STRACE`                 | [`debug.strace`](schema.md#settings)               | Linux: report a sandboxed task's refused reads with strace, not vx's own observer.                                                                                                                                                                                                                                                                                                               |
 | `VX_HANDED_OFF`                   | —                                                  | Set by a global vx that hands the call to the project's own (§ Which vx runs): the path of the vx that handed off, so the receiver does not hand off again.                                                                                                                                                                                                                                      |
 | `VX_SIGNAL_RELAY`                 | —                                                  | Set to `1` by a parent that relays stop signals (the Node launcher): a group stop's copy is the same stop, not a second one. vx removes it at start.                                                                                                                                                                                                                                             |
-| `VX_JIT_TIERED`                   | —                                                  | Set to `1` with `BUN_JSC_useFTLJIT=false` by the npm launcher, or to `big` by a compiled vx restarting a run in a workspace whose `.vx/projects.lock` is 128 KiB or more (a smaller run ends before that tier pays back its restart), to turn JSC's top JIT tier off (its compiles never paid back within a run). vx removes both at start; one the user set is theirs.                          |
 | `VX_IGNORED_SIGNALS`              | —                                                  | Set by a global vx that hands off when it was started with SIGINT or SIGHUP ignored (`vx run build &` in a script, nohup): those names, comma-separated, so the local vx keeps them ignored. vx removes it at start.                                                                                                                                                                             |
 | `VX_RUN_WORKSPACE`, `VX_RUN_TASK` | —                                                  | Set by vx on every task (below); a `vx run` a task starts reads them back.                                                                                                                                                                                                                                                                                                                       |
 | `VX_RUN_TREE`                     | —                                                  | Set by vx on every task (below); a later `vx run` reads whether the vx that set it still runs.                                                                                                                                                                                                                                                                                                   |

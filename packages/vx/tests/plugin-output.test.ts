@@ -43,7 +43,10 @@ async function fixture(plugins: string[]): Promise<string> {
   return root
 }
 
-function vx(root: string, ...args: string[]): { code: number; stdout: string; stderr: string } {
+function vx(
+  root: string,
+  ...args: string[]
+): { code: number | null; stdout: string; stderr: string } {
   return vxWith({}, root, ...args)
 }
 
@@ -51,7 +54,7 @@ function vxWith(
   env: Record<string, string>,
   root: string,
   ...args: string[]
-): { code: number; stdout: string; stderr: string } {
+): { code: number | null; stdout: string; stderr: string } {
   const r = Bun.spawnSync({
     cmd: [process.execPath, CLI, 'run', 'pkg-a#hello', '--no-cache', ...args],
     cwd: root,

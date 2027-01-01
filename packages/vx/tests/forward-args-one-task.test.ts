@@ -44,7 +44,7 @@ describe('vx run … -- <args>', () => {
 
   describe('a --all or --filter run, once planned', () => {
     let root = ''
-    const vx = (...args: string[]): { code: number; out: string; err: string } => {
+    const vx = (...args: string[]): { code: number | null; out: string; err: string } => {
       const verb = args[0] === 'watch' ? [] : ['run']
       const r = Bun.spawnSync([process.execPath, BIN, ...verb, ...args], {
         timeout: 20_000,

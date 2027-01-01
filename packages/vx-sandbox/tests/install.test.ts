@@ -122,7 +122,7 @@ it('a failed step names it as run, sudo included', async () => {
     has: (b) => b === 'apt-get' || b === 'sudo',
     sh: async (argv) => (argv[0] === 'sudo' ? 1 : 0),
   })
-  expect(go).rejects.toThrow(`\`sudo rm -rf ${debs}\` exited 1`)
+  await expect(go).rejects.toThrow(`\`sudo rm -rf ${debs}\` exited 1`)
 })
 
 // Ubuntu updating itself after a boot holds apt's lists for a while.
@@ -217,13 +217,13 @@ it('an Alpine job skips kept debs it has no dpkg to install', async () => {
 
 it('names what is missing when nothing can install it', async () => {
   const m = machine({ bins: ['bwrap'] })
-  expect(m.go()).rejects.toThrow('bash, socat, strace, rg missing and no apt-get or apk')
+  await expect(m.go()).rejects.toThrow('bash, socat, strace, rg missing and no apt-get or apk')
 })
 
 // `spawn sudo ENOENT` with a stack, in an image whose user is not root (2026-12-22).
 it('a user who may not install is told so before anything runs', async () => {
   const m = machine({ bins: ['bash', 'apt-get'] })
-  expect(m.go()).rejects.toThrow(
+  await expect(m.go()).rejects.toThrow(
     'bwrap, socat, strace, rg missing, and this user may not install bash bubblewrap socat strace ripgrep: run it as root, or install sudo',
   )
   expect(m.ran).toEqual([])
@@ -233,7 +233,7 @@ it('a user who may not install is told so before anything runs', async () => {
 // after a step that said the sandbox runs (2026-12-22).
 it('proves with the runtime the tasks run under', async () => {
   const refused = { prove: async () => 'the runtime cannot' }
-  expect(machine({ ...refused, container: () => false }).go()).rejects.toThrow(
+  await expect(machine({ ...refused, container: () => false }).go()).rejects.toThrow(
     'installed, but the runtime cannot: vx cannot sandbox a task on this machine',
   )
   const said: string[] = []

@@ -214,14 +214,14 @@ async function loadDefaultExport(
   // No random bust for `vx lock`: a config reaches this import only on its
   // first load in the process; a repeat load re-evaluates in a worker
   // (`loadedConfigs`).
-  const literal = /[\\?]/.test(configPath)
+  const literal = configPath.includes('?')
   const source =
     kind === 'Project' || literal
       ? servableSource(bytes, /\.[cm]?ts$/.test(configPath) ? 'ts' : 'js')
       : null
   if (literal && source === null) {
     throw new UserError(
-      `${kind} config ${configPath} sits under a path that holds ${configPath.includes('\\') ? 'a backslash' : 'a question mark'}, which Bun loads only as an ES module in UTF-8 — move the workspace to a path without one, or write the config as an ES module`,
+      `${kind} config ${configPath} sits under a path that holds a question mark, which Bun loads only as an ES module in UTF-8 — move the workspace to a path without one, or write the config as an ES module`,
     )
   }
   const hash = xxh3hex(bytes)
@@ -275,7 +275,7 @@ async function loadDefaultExport(
     }
     unwatch()
     const failure = loadFailure(err, configPath, kind)
-    throw literal ? literalPathFailure(failure, configPath) : failure
+    throw literal ? literalPathFailure(failure) : failure
   } finally {
     unguard()
     if (source !== null) releaseSource(hash, plain, configPath)
@@ -300,14 +300,15 @@ async function loadDefaultExport(
 }
 
 /**
- * A config under a path holding `?` or `\` that failed to load: Bun resolves
+ * A config under a path holding `?` that failed to load: Bun resolves
  * a `../` or package import from such a directory wrongly ("cannot find
  * '../x.ts'", "ENOENT reading" the path cut at the `?`), so the path is named
  * as the likely cause.
  */
-function literalPathFailure(failure: unknown, configPath: string): unknown {
+function literalPathFailure(failure: unknown): unknown {
   if (!isUserError(failure)) return failure
-  const hint = ` — its path holds ${configPath.includes('\\') ? 'a backslash' : 'a question mark'}, under which Bun cannot resolve every import; move the workspace to a path without one`
+  const hint =
+    ' — its path holds a question mark, under which Bun cannot resolve every import; move the workspace to a path without one'
   failure.message += hint
   if (failure.parts !== undefined)
     failure.parts = { ...failure.parts, fix: failure.parts.fix ?? hint.slice(3) }
@@ -1293,6 +1294,7 @@ const BUN_MEMBERS_VX_READS: readonly PropertyKey[] = [
   'gunzipSync',
   'hash',
   'inspect',
+  'isStandaloneExecutable',
   'listen',
   'main',
   'nanoseconds',
@@ -1312,7 +1314,6 @@ const BUN_MEMBERS_VX_READS: readonly PropertyKey[] = [
   'stdout',
   'stringWidth',
   'stripANSI',
-  'unsafe',
   'version',
   'which',
   'write',
