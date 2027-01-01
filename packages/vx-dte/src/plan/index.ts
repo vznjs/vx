@@ -3,6 +3,7 @@
 export { advise, type Fleets, type Play } from './advise.js'
 export {
   bookedCores,
+  bound,
   leaves,
   serversOf,
   sharesServer,

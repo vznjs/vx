@@ -279,3 +279,34 @@ it('saves what stands on a library put back while another task it depends on ran
   await sh(['git', 'clean', '-fdXq', 'pre', 'mid', 'side', 'app'])
   expect(await dte('app#build')).not.toContain('is not saved')
 }, 60_000)
+
+// Off CI a worker reads the remote cache and writes none of it.
+it('says that a worker may only read the remote cache', async () => {
+  await withStore(async () => {
+    const build = (name: string): string =>
+      `export default { name: '${name}', tasks: { build: ${task('mkdir -p dist && echo o > dist/o', CACHED)} } }`
+    await workspace(
+      {
+        'app/src/a': 'a',
+        'app/vx.config.mjs': build('app'),
+        'web/src/a': 'a',
+        'web/vx.config.mjs': build('web'),
+      },
+      true,
+    )
+    const ran = (env: Record<string, string>): Promise<string> =>
+      sh([CORE_BIN, 'run', 'app#build', 'web#build'], {
+        CI: '',
+        GITHUB_ACTIONS: '',
+        VX_DTE_RUN: crypto.randomUUID(),
+        ...env,
+      }).catch((err: Error) => err.message)
+    const said = await ran({})
+    expect(
+      said.match(
+        /linux\.small#1 may only read the remote cache, and workers hand files back through it: start each worker with CI set, or with VX_CACHE_POLICY=local:rw,remote:rw/g,
+      ),
+    ).toHaveLength(1)
+    expect(await ran({ VX_CACHE_POLICY: 'local:rw,remote:rw' })).not.toContain('may only read')
+  })
+}, 60_000)

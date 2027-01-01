@@ -753,6 +753,8 @@ Default: none, the task runs on any machine.
   on the first listed platform the executor has.
 - A task none of whose platforms the executor runs refuses the run before
   anything starts. Other remote executors are never offered it.
+- A server started beside it (`persistent`) binds it too, by its own
+  `platforms` and `worker`. Where no worker fits both, the run is refused.
 - A task naming no platforms: `@vzn/vx-dte` runs it on this machine's
   platform when its worker type has machines of it.
 - So a worker of another platform runs only the tasks that name it, and

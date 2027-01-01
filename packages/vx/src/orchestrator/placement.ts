@@ -280,6 +280,44 @@ function unrouted(
   return `it offers ${e.capabilities?.platforms?.join(', ') ?? 'no platform'}, and exec.platforms asks for ${wants!.join(', ')}`
 }
 
+/** Where a task may run: the worker type and platforms it names, and those of the servers started beside it. */
+interface Bounds {
+  /** `exec.worker`; null where two differ, which no type is. */
+  worker?: string | null
+  /** `exec.platforms`, in the task's order: all of them allow each. */
+  platforms?: readonly string[]
+}
+
+/** What `node` and the servers an executor starts beside it allow together. */
+function boundsOf(node: TaskNode, servers: readonly TaskNode[]): Bounds {
+  const out: Bounds = {}
+  for (const { config } of [node, ...servers]) {
+    const worker = config.exec?.worker
+    if (worker !== undefined)
+      out.worker = out.worker === undefined || out.worker === worker ? worker : null
+    const platforms: readonly string[] | undefined = config.exec?.platforms
+    if (platforms !== undefined)
+      out.platforms = out.platforms?.filter((p) => platforms.includes(p)) ?? platforms
+  }
+  return out
+}
+
+/** Why `e`, which runs every task, takes none of `node` and the servers it needs, which would take it alone. */
+function unroutedBeside(e: TaskExecutor, node: TaskNode, servers: readonly TaskNode[]): string {
+  const asks = [node, ...servers].flatMap(({ id, config: { exec } }) => {
+    const names = [
+      ...(exec?.worker === undefined ? [] : [`exec.worker '${exec.worker}'`]),
+      ...(exec?.platforms === undefined ? [] : [`exec.platforms ${exec.platforms.join(', ')}`]),
+    ]
+    return names.length === 0 ? [] : [`${id} names ${names.join(' and ')}`]
+  })
+  const has =
+    e.distribution?.workers?.map(([n, ps]) => `${n} (${ps.join(', ')})`) ??
+    e.capabilities?.platforms ??
+    []
+  return `a server starts on the worker of the task that needs it, and no worker fits all of them: ${asks.join('; ')}; it has ${has.join(', ') || 'no platform'}`
+}
+
 export function placeTasks(
   nodes: Map<string, TaskNode>,
   executors: readonly TaskExecutor[],
@@ -368,19 +406,27 @@ export function placeTasks(
       for (const s of serversBehind(nodes, node)) heldHere.add(s.id)
       continue
     }
-    const wants: readonly string[] | undefined = node.config.exec?.platforms
     const sandboxed = node.config.exec?.sandbox !== undefined
-    const named = node.config.exec?.worker
-    const fits = (ps: readonly string[]): boolean =>
-      wants === undefined || ps.some((p) => wants.includes(p))
+    const servers = serversBehind(nodes, node)
+    const own = boundsOf(node, [])
+    const beside = servers.length === 0 ? own : boundsOf(node, servers)
+    const boundsOn = (e: TaskExecutor): Bounds => (e.capabilities?.servers === true ? beside : own)
     /** Its worker type on `e`, which names types: `exec.worker`'s, else the first that fits. */
-    const typeOn = (e: TaskExecutor): readonly [string, readonly string[]] | undefined =>
-      e.distribution?.workers?.find(([n, ps]) => (named === undefined || n === named) && fits(ps))
+    const typeOn = (
+      e: TaskExecutor,
+      { worker, platforms }: Bounds = boundsOn(e),
+    ): readonly [string, readonly string[]] | undefined =>
+      e.distribution?.workers?.find(
+        ([n, ps]) =>
+          (worker === undefined || n === worker) &&
+          (platforms === undefined || ps.some((p) => platforms.includes(p))),
+      )
     // An executor that names no types ignores `exec.worker`, as this machine does.
-    const routes = (e: TaskExecutor): boolean =>
+    const routes = (e: TaskExecutor, bounds: Bounds = boundsOn(e)): boolean =>
       e.distribution?.workers !== undefined
-        ? typeOn(e) !== undefined
-        : wants === undefined || e.capabilities?.platforms?.some((p) => wants.includes(p)) === true
+        ? typeOn(e, bounds) !== undefined
+        : bounds.platforms === undefined ||
+          e.capabilities?.platforms?.some((p) => bounds.platforms!.includes(p)) === true
     const executor = selectExecutor(
       executors,
       {
@@ -404,12 +450,15 @@ export function placeTasks(
             ? 'its key includes a runtime probe, which it does not check'
             : routes(sole)
               ? 'it declined the task'
-              : unrouted(sole, named, wants),
+              : routes(sole, own)
+                ? unroutedBeside(sole, node, servers)
+                : unrouted(sole, node.config.exec?.worker, own.platforms),
       )
     }
     placements.executors.set(node.id, executor)
     const type = routes(executor) ? typeOn(executor) : undefined
     if (type !== undefined) node.worker = type[0]
+    const wants = boundsOn(executor).platforms
     if (wants !== undefined) {
       const offered = type?.[1] ?? executor.capabilities?.platforms
       if (offered !== undefined && routes(executor)) {
@@ -426,7 +475,6 @@ export function placeTasks(
         }
       }
     }
-    const servers = serversBehind(nodes, node)
     if (servers.length > 0) {
       if (executor.capabilities?.servers === true) placements.servers.set(node.id, servers)
       else for (const s of servers) heldHere.add(s.id)
@@ -438,8 +486,21 @@ export function placeTasks(
       else placements.remoteOnlyNoop.add(node.id)
     }
   }
-  for (const servers of placements.servers.values())
-    for (const s of servers) if (!heldHere.has(s.id)) placements.carried.add(s.id)
+  /** Carried servers naming platforms → the ones they start on. */
+  const startsOn = new Map<TaskNode, Set<string | undefined>>()
+  for (const [id, servers] of placements.servers)
+    for (const s of servers) {
+      if (heldHere.has(s.id)) continue
+      placements.carried.add(s.id)
+      if (s.config.exec?.platforms === undefined) continue
+      const on = startsOn.get(s) ?? new Set()
+      startsOn.set(s, on.add(nodes.get(id)!.platform))
+    }
+  // Keyed as one started here is, or its dependants' keys differ from one machine's.
+  for (const [s, on] of startsOn) {
+    const [platform] = on
+    if (on.size === 1 && platform !== undefined) s.platform = platform
+  }
   for (const node of nodes.values()) {
     if (node.config.exec?.persistent === undefined || placements.carried.has(node.id)) continue
     if (sole !== undefined) refuse(node.id, serverAlone(node.id))

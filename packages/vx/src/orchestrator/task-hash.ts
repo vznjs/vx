@@ -1229,7 +1229,10 @@ async function resolveKeyInput(
     forwardArgs: effectiveForwardArgs,
     ...(fileHashes !== undefined ? { fileHashes } : {}),
     ...(args.node.keyParts !== undefined ? { pluginParts: args.node.keyParts } : {}),
-    ...(args.node.platform !== undefined ? { platform: args.node.platform } : {}),
+    // One only a server beside it asks for is where it runs, and unkeyed as on one machine.
+    ...(args.node.platform !== undefined && args.node.config.exec?.platforms !== undefined
+      ? { platform: args.node.platform }
+      : {}),
     ...(args.captureInto !== undefined ? { captureInto: args.captureInto } : {}),
   }
   return { input, listings: resolved.listings, ...(starts !== undefined ? { starts } : {}) }
