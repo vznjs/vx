@@ -113,7 +113,7 @@ it(
 // The files read through the link were there still, so the build was saved, and
 // its hit met the folder git holds in the link's place: every such run failed.
 it(
-  'a build that turns a committed folder into a link to the same files is not saved',
+  'a hit whose link would replace a folder git holds runs the task',
   async () => {
     const dir = await addProject(f.root, 'app', {
       files: { src: 'folder' },

@@ -509,14 +509,6 @@ export function leftHalfWay(args: ExecuteArgs): boolean {
 /** The exit codes of a command that was told to stop: `timeout`'s, SIGINT and SIGTERM. */
 const STOPPED = new Set([124, 130, 143])
 
-/** The tasks whose files git changed beside their command. */
-const mixed = new WeakSet<ExecuteArgs>()
-
-/** Git changed files a keeper's command was working on: its tool's record tells of files that went, so the next one starts clean. */
-export function noteMixed(args: ExecuteArgs): void {
-  mixed.add(args)
-}
-
 /** A keeper's command ended: one that did not end by itself leaves its note to the next run. */
 export function keepNote(args: ExecuteArgs, hash: string, out: TaskOutcome): void {
   const stopped =
@@ -527,13 +519,6 @@ export function keepNote(args: ExecuteArgs, hash: string, out: TaskOutcome): voi
     // Its files land here later than any time noted.
     dropNote(wroteOf(args.run.workspaceRoot, args.node.id))
   } else if (out.status !== 'skipped') noteRan(args, hash, whole && out.status !== 'failed')
-  if (mixed.has(args)) {
-    const kept = args.run.keyedTasks && notesOf.get(args.run.keyedTasks)
-    if (kept?.written.delete(fileOf(args)) === true) {
-      writeNote(fileOf(args), [onSourceDisk(args.run.runStartedAtMs), ''])
-      return
-    }
-  }
   if (whole) {
     noteWhole(args, hash)
     if (out.status === 'failed' && lacksCut(args) !== undefined)

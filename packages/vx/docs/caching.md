@@ -1460,29 +1460,18 @@ out, and a hit wrote the old bytes over a committed edit, as
 turborepo#14831 fixed in Turbo) or a `!` entry takes it back (`**`,
 `!dist/**`; until 2026-11-10 the negation dropped it too), so an edit
 moves the key and the saved bytes follow from it; the task's rewrite is no input that moved mid-run.
-Where no input glob names it, the key folds what the command starts from
-while the bytes on disk are a task's own, and its bytes otherwise
-(2026-11-23): a build that writes a timestamped `dist/index.js.map` over
-the committed one moved its own next key by its bytes and never hit. The
-start is the version git holds (its index OID). For a file a user had
-edited before the run, and for one git checks out with other bytes than
-it holds (Git LFS, `core.autocrlf true`), it is the bytes the command
-found, kept as a copy (until v58 the next run started from the task's own
-result, so a command that appends added to it again on every run). A
-miss so keyed first writes the start back, dated before every input as
-`make` judges by file times, so the entry under that key is what those
-inputs make. A staged or committed edit still moves the key, and a hand
-edit keys by its bytes and is never written back.
-A save after the key was taken is kept too, and the result is not saved: vx
-looks at these files once more as the command is about to start, since
-building its sandbox takes up to half a second.
-Whose bytes they are, a run or a restore notes for each such file it
-wrote (`.vx/cache/committed/`: inode, ctime and a hash of the bytes, so
-`git stash pop`, a `touch` or a copied checkout changes nothing). On a
-disk that keeps whole seconds the bytes decide each time: a save later in
-that second keeps the ctime. An
-output stamp under an entry whose inputs name git's version proves it
-too. The notes describe the checkout, so `vx cache clean` leaves them.
+Where no input glob names it, the key folds its bytes, with one exception:
+while nothing else in the key moved and the bytes on disk are those a cached
+build of this task left, the key is that build's, which folds what the file
+held before it (2026-11-23). Once anything moved, the next build starts from
+the bytes that lie there and keys by them: a fresh clone must not hit what
+was made from another text (2027-01-01). A build that
+writes a timestamped `dist/index.js.map` over the committed one moved its own
+next key by its bytes and never hit. Which bytes a build left, the cache's own
+records tell: the output stamp of an entry (inode and ctime), and that entry's
+recorded inputs. vx keeps no other note of it (2027-01-01), so a copied
+checkout, a `touch` or a `git stash pop` costs one build. So does a commit of
+the built file. A file deleted from disk is not in the key.
 One an input glob names (`src/**` over its `routeTree.gen.ts`) keys by
 its bytes.
 A run that removes one (`rm dist/tracked.txt`) saves nothing: no hit
@@ -1546,56 +1535,25 @@ Skipped when:
   build. A retry cleans as usual; a hit's restore still removes what its
   entry does not hold.
 
-A committed output the task rewrites starts from what git holds, as on a
-clean checkout: a command that appends to it (`cat x >> out/log`) writes the
-same file every run, cached, uncached or under `--no-cache`. After you delete
-all of them (`rm -rf dist`) the command starts from nothing; with `clean: false`
-they come back first where a state file left beside them calls them built. One
-you delete together with its source stays gone until that source is back.
+vx never writes a committed output before a command (2027-01-01): the command
+finds the file as it lies, with your edit or the last build's text in it. Only
+a hit writes one, and only over the bytes of a build of this task or the ones
+git holds. Where you, or a `git pull`, changed the file since the run began,
+the task runs instead. What follows from it:
 
-An edit of your own is never written over: the next runs start from it too. Two saves land
-where vx cannot tell yours from the command's, and what vx writes over is
-then kept under `.vx/cache/committed/replaced/`, and a line names it once a
-run shows that the command leaves the file alone:
-
-- In a file the task's last pass left alone, while its command ran. The
-  next run starts from git's version again, or a hit lays its own.
-- While an attempt that failed ran. The retry starts from the file as the
-  first attempt found it. Where the last pass left the file alone, your
-  edit is put back after the retry instead, and that result is not saved.
-
-A save in the moment before the command starts stays where it is: the
-command starts from it, and that result is not saved.
-
-A save or a `git pull` while the task waits its turn stays too. Where the
-cache holds the task's result, the task runs instead: that result was made
-beside the older file.
-
-A line saved in a file the command itself writes, while it runs or while an
-attempt that a retry follows fails, is not told
-from its work, and the next build writes over it. So the last versions
-that vx wrote over of each such file are kept under
-`.vx/cache/committed/overwritten/`: look there for a lost line. It keeps up to
-200 versions, 1 MB of a file, or five where the task writes over 20 committed files.
-
-A line saved in the instant vx lays such a file, before a rebuild or a retry, stays in
-the file: vx looks at the file it takes away, and puts back one it had not seen.
-
-After a run that was killed (`kill -9`, out of memory), what such a file held is kept under
-`.vx/cache/committed/replaced/`, and the next run names it.
-
-When git puts a committed output back while its command runs
-(`git checkout dist`, a stash or a reset in another terminal), the result is
-not saved: git's version is not what these sources make. Git's index tells
-which files git wrote. A `git status` or `git add`, by the command or beside
-it, is told apart by when git held its index's lock. Where the system does not
-tell vx each change of the index (macOS), a command that stages its own output
-is saved once git came after the file twice in a row for one key.
-
-Git may also bring another version while the command runs (a branch switch, a
-pull) and the command writes on top of it. That result is not saved, and the
-next build starts from the file as it lies. The same goes for a page git lays
-after the command wrote, also while git is still writing other files.
+- A command that appends to a committed file (`cat x >> out/log`) adds its
+  line on every build. Write the file whole instead.
+- Undo an edit after a build, and the task builds once more: it starts from
+  the last build's text, which the older result did not.
+- An uncached task has no entry to tell its files by. Where it writes other text
+  into a committed output, the cached tasks that depend on it build once more.
+- A retry starts from what the failed attempt left in a committed file. Where
+  that attempt changed one, the result stands but is not saved.
+- A tool that keeps a record of what it wrote (`.tsbuildinfo`) in a folder git
+  tracks needs `outputs.clean: false`. vx clears the files git does not track,
+  and the record git tracks still names them.
+- What lies in a declared output when the command ends is the output. Text you
+  save in one during the build is in the entry too.
 
 A directory of this user's that withholds its own write (a task's
 `chmod 555 dist/ro`, which a hit restores too) gets owner write for the
@@ -3201,6 +3159,9 @@ breaking footer).
 
 ### History
 
+- **No bump** (2027-01-01), a command starts from a committed output as it lies,
+  no longer from git's version: an entry under a key that folds git's version
+  holds what a build from that version makes, as before.
 - **`CACHE_VERSION` v57 → v58** (2026-12-23): stored bytes wrong under a key
   the change does not move. A command that adds to a committed output
   could add twice, or start from a build before (after `git stash pop`, under

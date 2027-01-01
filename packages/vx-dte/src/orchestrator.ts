@@ -10,7 +10,7 @@
 // as its own.
 
 import { realpathSync } from 'node:fs'
-import { chmod, lstat, mkdir, readFile, readlink, rm, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import {
   hostPlatform,
@@ -43,7 +43,6 @@ import {
   type RunOrder,
   type RuntimeOrder,
   type SentOrder,
-  type StartFile,
   type WiredDep,
   type ToWorker,
   type Load,
@@ -101,8 +100,6 @@ interface Job {
   takenAt?: number
   /** What lay under its kept outputs (`outputs.clean: false`) as core handed it over, by path (`heldAs`). */
   readonly kept?: Promise<ReadonlyMap<string, string>>
-  /** What its command starts from that the commit does not hold (`ExecuteRequest.editedOutputs`). */
-  starts?: readonly StartFile[]
   /** A file its key names that no worker has (`older`): it read a folder without it. */
   lacks?: string
   /** The cores its worker booked for it. */
@@ -367,34 +364,6 @@ const blobId = (bytes: Buffer, length: number): string =>
     .update(bytes)
     .digest('hex')
 
-/** The most of a file one `start` message carries, before base64. */
-const START_BYTES = 256 * 1024
-
-/** `files` (absolute) as this disk holds them, for the worker whose command starts from them. */
-async function startFiles(root: string, files: readonly string[]): Promise<StartFile[]> {
-  const out: StartFile[] = []
-  for (const abs of files) {
-    const file = path.relative(root, abs)
-    const st = await lstat(abs).catch((err: NodeJS.ErrnoException) => {
-      if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return undefined
-      throw err
-    })
-    if (st?.isSymbolicLink() === true) {
-      out.push({ file, as: 'link', bytes: Buffer.from(await readlink(abs)).toString('base64') })
-      continue
-    }
-    if (st?.isFile() !== true) {
-      out.push({ file, as: 'gone' })
-      continue
-    }
-    const as = (st.mode & 0o100) === 0 ? 'file' : 'exec'
-    const bytes = await readFile(abs)
-    for (let at = 0; at === 0 || at < bytes.length; at += START_BYTES)
-      out.push({ file, as, bytes: bytes.subarray(at, at + START_BYTES).toString('base64') })
-  }
-  return out
-}
-
 /** A task's end when its run stopped it before it began anywhere. */
 const stopped = (): ExecuteResult => result({ exitCode: 130, signal: 'SIGTERM', durationMs: 0 }, [])
 
@@ -582,8 +551,6 @@ export class Orchestrator extends RunReport<Worker> {
     if (req.inputs === undefined && req.describeInputs !== undefined)
       req = { ...req, inputs: await req.describeInputs() }
     let lacks: string | undefined
-    const starts =
-      req.editedOutputs === undefined ? [] : await startFiles(this.o.root, req.editedOutputs)
     // A worker runs the run's tree: a file its key includes that the tree
     // lacks (untracked) is not there, and the output it saved under that
     // key was a stale hit for the next run (2026-10-24).
@@ -626,15 +593,7 @@ export class Orchestrator extends RunReport<Worker> {
       const stray =
         tree === undefined
           ? undefined
-          : inputs.files.find(
-              (f) =>
-                oidOf(f.path) === undefined &&
-                !comes(f.path) &&
-                // Gone from this disk: each worker lays it from git's blob, or
-                // starts without it too.
-                req.committedOutputs?.has(path.join(this.o.root, f.path)) !== true &&
-                req.editedOutputs?.includes(path.join(this.o.root, f.path)) !== true,
-            )
+          : inputs.files.find((f) => oidOf(f.path) === undefined && !comes(f.path))
       if (stray !== undefined) {
         // A committed submodule's files are not the tree's: its gitlink is.
         const link = tree?.links.find((l) => stray.path.startsWith(`${l}/`))
@@ -711,7 +670,6 @@ export class Orchestrator extends RunReport<Worker> {
         queuedAt: performance.now(),
         calledAt,
         takenAt,
-        ...(starts.length === 0 ? {} : { starts }),
         ...(req.keepOutputs === true ? { kept: this.keptAs(req, nodes, takenAt) } : {}),
         ...(lacks === undefined ? {} : { lacks }),
         // Failed or stopped, it hands over none of its dependants: the plan
@@ -2214,13 +2172,6 @@ export class Orchestrator extends RunReport<Worker> {
         // A held key keeps its entry, and restored here it replaced the
         // forced run's fresh bytes with the ones it bypassed (2026-10-25).
         ...(req.refresh === true ? { fresh: true as const } : {}),
-        ...(req.committedOutputs === undefined
-          ? {}
-          : {
-              committed: Object.fromEntries(
-                [...req.committedOutputs].map(([f, blob]) => [path.relative(this.o.root, f), blob]),
-              ),
-            }),
         // A HEAD per upload was the workers' only remote probe: the run
         // already knows the key is in no cache (2026-10-25).
         ...(req.refresh !== true && this.missed.has(req.taskId) ? { absent: true as const } : {}),
@@ -2330,13 +2281,6 @@ export class Orchestrator extends RunReport<Worker> {
           // Measured once: a giant repo's were measured three times each (2026-11-05).
           return { job, order: sent, intro, bytes: bytesOf(sent) }
         })
-        for (const { req, starts } of jobs)
-          for (const files of chunks(starts ?? [], BATCH_BYTES)) {
-            const from = { type: 'start', task: req.taskId, files } satisfies ToWorker
-            await this.o.me.send(a.id, from)
-            a.usage.messagesIn++
-            a.usage.bytesIn += bytesOf(from)
-          }
         for (const [i, part] of parts(wired, BATCH_BYTES).entries()) {
           // An order too long for a frame (a task of thousands of
           // dependencies was refused, 413) sends its deps ahead.
@@ -2958,12 +2902,6 @@ export class Orchestrator extends RunReport<Worker> {
 
   /** Whether `file` holds what it held as core handed `job` over. */
   private async untouched(job: Job, file: string, bytes: Buffer): Promise<boolean> {
-    const start = job.starts?.filter((s) => s.file === file)
-    if (start !== undefined && start.length > 0)
-      return (
-        start.every((s) => s.as === 'file' || s.as === 'exec') &&
-        Buffer.concat(start.map((s) => Buffer.from(s.bytes ?? '', 'base64'))).equals(bytes)
-      )
     this.inTree ??= listTree(this.o.root, this.o.tree)
     const oid = (await this.inTree)?.files.get(file)
     if (oid !== undefined && oid === blobId(bytes, oid.length)) return true

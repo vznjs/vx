@@ -676,8 +676,7 @@ whatever ran on its worker before.
 
 <details><summary>Details</summary>
 
-- A committed output starts as the commit has it, or as edited here: the
-  run sends an edited one with the task.
+- A committed output starts as the run's checkout has it, edits included.
 - A retry starts from what the first try found.
 - A file its dependency deleted is gone on every worker that runs a
   dependant.

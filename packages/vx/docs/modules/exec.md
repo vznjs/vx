@@ -618,9 +618,6 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   `liveChildren?`, `onSpawn?` (an executor that runs the command as a
   process on this machine calls it with the pid, so a telemetry sink can
   sample the tree's CPU and memory; absent when nothing samples),
-  `beforeSpawn?` (awaited once all is ready, right before a command that
-  runs in this checkout starts: vx looks once more at the committed outputs
-  a user may have saved while a sandbox was built),
   `sandbox?: ExecuteSandbox`, `terminal?: true` (the
   task holds vx's terminal, `exec.interactive` on a TTY: its stdio is
   vx's own and the callbacks hear nothing; placement hands such a task
@@ -638,11 +635,7 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   for a task that adds to its outputs, or another task's outputs name it: a
   restore given it as `ArtifactTask.upstreamHolds` leaves that file),
   `rewrites?` (`inputs.stability.strategy` when not `immutable`: whether a
-  write that left an input's bytes withholds the entry), `committedOutputs?`
-  (committed outputs an earlier build changed, absolute path to the blob the
-  key folds: an executor with its own checkout writes them with
-  `writeIndexBlobs`), `editedOutputs?` (committed outputs the command starts
-  from as edited here: such an executor sends them), `onKeptEdit?` (it left an
+  write that left an input's bytes withholds the entry), `onKeptEdit?` (it left an
   output someone wrote here meanwhile as it is; core then saves nothing from
   this disk), `describeInputs?` (an uncached task's inputs, described when
   asked), `attempts?` (how many tries the task has), `platform?` (one of the task's
@@ -672,8 +665,6 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   declared outputs, asked once a write was refused outside the project)
   and `dependencyMade` (whether a dependency's entry holds a file: in a
   folder two tasks fill, a read of it is no read of the other's);
-  for a local sandboxed run, `committedOutputs` (the outputs git holds, as
-  the command starts from them: one replaced meanwhile stays);
   for an uncached task with `inputs` in a local run, `inputFiles` (its
   input files, resolved only when the note on a hollow pass asks); in a
   local Linux run, `unkeyedReads` (a linked dependency's ignored paths no task

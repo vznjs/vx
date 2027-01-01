@@ -62,9 +62,8 @@ describe('committed outputs', () => {
       expect(vx(root, 'run', 'build')).toMatch(/build[^\n]*up-to-date/)
       expect(vx(root, 'run', 'build')).toMatch(/build[^\n]*up-to-date/)
       expect(await readFile(path.join(root, 'dist/index.js.map'), 'utf8')).toBe(built)
-      // Staged: the version git holds moved, so the key does.
+      // Staged, the bytes are the last build's still.
       git(root, 'add', 'dist/index.js.map')
-      expect(vx(root, 'run', 'build')).not.toMatch(/build[^\n]*(up-to-date|restored)/)
       expect(vx(root, 'run', 'build')).toMatch(/build[^\n]*up-to-date/)
       await Bun.write(path.join(root, 'src/a.txt'), 'b')
       expect(vx(root, 'run', 'build')).not.toMatch(/build[^\n]*(up-to-date|restored)/)
@@ -75,6 +74,32 @@ describe('committed outputs', () => {
       vx(root, 'run', 'build')
       expect(vx(root, 'run', 'build')).toMatch(/build[^\n]*up-to-date/)
       expect(await readFile(path.join(root, 'dist/index.js'), 'utf8')).toBe('c')
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'a build that points a committed link elsewhere hits on the next run',
+    async () => {
+      await Bun.write(path.join(root, 'package.json'), '{"name":"r","private":true}')
+      await writeLocalWorkspace(root)
+      await Bun.write(
+        path.join(root, 'vx.config.mjs'),
+        `export default { tasks: { build: {
+           exec: { command: 'n=$(od -An -N4 -tx4 /dev/urandom | tr -d " "); mkdir -p dist/r$n && echo $n > dist/r$n/x && ln -sfn r$n dist/current' },
+           inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+         } } }`,
+      )
+      await Bun.write(path.join(root, 'src/a.txt'), 'a')
+      await Bun.write(path.join(root, 'dist/r0/x'), '0')
+      symlinkSync('r0', path.join(root, 'dist/current'))
+      await Bun.write(path.join(root, '.gitignore'), '.vx/cache/\n')
+      gitInit(root)
+      git(root, 'add', '-A')
+      git(root, 'commit', '-q', '-m', 'initial')
+
+      expect(vx(root, 'run', 'build')).toContain('local 1↑')
+      expect(vx(root, 'run', 'build')).toMatch(/build[^\n]*up-to-date/)
     },
     TIMEOUT,
   )
@@ -240,11 +265,9 @@ describe('committed outputs', () => {
   )
 
   it(
-    'a miss keyed by a committed output it appends to starts from the committed bytes',
+    'a command starts from a committed output as it lies, and vx writes it only on a hit',
     async () => {
-      // Keyed by what git holds, the command must also start from it: an
-      // append over the last build's bytes saved 'v1 built built' under the
-      // key a clean checkout computes, which a checkout then hit (review).
+      // M's rule of 2027-01-01: an append adds its line on every build.
       await Bun.write(path.join(root, 'package.json'), '{"name":"r","private":true}')
       await writeLocalWorkspace(root)
       await Bun.write(
@@ -252,7 +275,7 @@ describe('committed outputs', () => {
         `export default {
            tasks: {
              build: {
-               exec: { command: 'mkdir -p dist && cat src/a.txt > dist/out && echo built >> dist/LICENSE && chmod a-w dist/LICENSE' },
+               exec: { command: 'mkdir -p dist && cat src/a.txt > dist/out && echo built >> dist/LICENSE' },
                inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
              },
            },
@@ -266,59 +289,24 @@ describe('committed outputs', () => {
       git(root, 'commit', '-q', '-m', 'initial')
 
       await writeLocalWorkspace(root)
-      // The build leaves it read-only: the write-back replaces it, as a
-      // checkout would, rather than opening it.
       const license = () => readFile(path.join(root, 'dist/LICENSE'), 'utf8')
       vx(root, 'run', 'build')
       expect(await license()).toBe('license v1\nbuilt\n')
       expect(vx(root, 'run', 'build')).toMatch(/build[^\n]*up-to-date/)
       await Bun.write(path.join(root, 'src/a.txt'), 'b')
       vx(root, 'run', 'build')
-      expect(await license()).toBe('license v1\nbuilt\n')
+      expect(await license()).toBe('license v1\nbuilt\nbuilt\n')
       expect(vx(root, 'run', 'build')).toMatch(/build[^\n]*up-to-date/)
-      // A hand edit is never written back: keyed by its bytes, built over.
+      // Keyed by its bytes, a hand edit is built over.
       await rm(path.join(root, 'dist/LICENSE'))
       await Bun.write(path.join(root, 'dist/LICENSE'), 'hand edit\n')
       vx(root, 'run', 'build')
       expect(await license()).toBe('hand edit\nbuilt\n')
+      // Back at git's version, the build that started from it is a hit, which writes it.
       git(root, 'checkout', '--', 'dist/LICENSE')
-      vx(root, 'run', 'build')
-      expect(await license()).toBe('license v1\nbuilt\n')
-    },
-    TIMEOUT,
-  )
-
-  it(
-    'a task that keeps its outputs still starts from the committed bytes it is keyed by',
-    async () => {
-      // `outputs.clean: false` skips the clean before the first attempt, and
-      // with it the write-back: the append saved 'v1 built built' under the
-      // key a clean checkout computes (review).
-      await Bun.write(path.join(root, 'package.json'), '{"name":"r","private":true}')
-      await writeLocalWorkspace(root)
-      await Bun.write(
-        path.join(root, 'vx.config.mjs'),
-        `export default {
-           tasks: {
-             build: {
-               exec: { command: 'mkdir -p dist && cat src/a.txt > dist/out && echo built >> dist/LICENSE' },
-               inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'], clean: false }, cache: true,
-             },
-           },
-         }`,
-      )
       await Bun.write(path.join(root, 'src/a.txt'), 'a')
-      await Bun.write(path.join(root, 'dist/LICENSE'), 'license v1\n')
-      await Bun.write(path.join(root, '.gitignore'), '.vx/cache/\ndist/out\n')
-      gitInit(root)
-      git(root, 'add', '-A')
-      git(root, 'commit', '-q', '-m', 'initial')
-
-      await writeLocalWorkspace(root)
-      vx(root, 'run', 'build')
-      await Bun.write(path.join(root, 'src/a.txt'), 'b')
-      vx(root, 'run', 'build')
-      expect(await readFile(path.join(root, 'dist/LICENSE'), 'utf8')).toBe('license v1\nbuilt\n')
+      expect(vx(root, 'run', 'build')).toMatch(/build[^\n]*restored/)
+      expect(await license()).toBe('license v1\nbuilt\n')
     },
     TIMEOUT,
   )
@@ -365,37 +353,92 @@ describe('committed outputs', () => {
     TIMEOUT,
   )
 
+  // The build was saved under the key that names git's text, and a fresh clone
+  // hit it: `json 2` with sources that never make it (2027-01-01).
   it(
-    'a retry after an attempt that removed the outputs still starts from the committed bytes',
+    'a build that started from an older build’s text is not the result for git’s text',
     async () => {
-      // The write-back before each attempt found no `dist/` and failed the
-      // task before the retry's command ran (review).
       await Bun.write(path.join(root, 'package.json'), '{"name":"r","private":true}')
       await writeLocalWorkspace(root)
       await Bun.write(
         path.join(root, 'vx.config.mjs'),
-        `export default {
-           tasks: {
-             build: {
-               exec: { command: 'if [ -f flake ]; then rm -rf dist flake; exit 1; fi; mkdir -p dist && cat src/a.txt > dist/out && echo built >> dist/LICENSE', retries: 1 },
-               inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
-             },
-           },
-         }`,
+        `export default { tasks: { gen: {
+           exec: { command: '. ./src/set && echo $v > gen/$kind' },
+           inputs: { files: ['src/**'] }, outputs: { files: ['gen/**'] }, cache: true,
+         } } }`,
       )
-      await Bun.write(path.join(root, 'src/a.txt'), 'a')
-      await Bun.write(path.join(root, 'dist/LICENSE'), 'license v1\n')
-      await Bun.write(path.join(root, '.gitignore'), '.vx/cache/\ndist/out\nflake\n')
+      const set = (kind: string, v: number) =>
+        Bun.write(path.join(root, 'src/set'), `kind=${kind}\nv=${v}\n`)
+      const lies = async () =>
+        (
+          await Promise.all(
+            ['json', 'yaml'].map((f) => readFile(path.join(root, 'gen', f), 'utf8')),
+          )
+        )
+          .join('')
+          .split('\n')
+          .slice(0, 2)
+      await set('json', 1)
+      await Bun.write(path.join(root, 'gen/json'), '1\n')
+      await Bun.write(path.join(root, 'gen/yaml'), '0\n')
+      await Bun.write(path.join(root, '.gitignore'), '.vx/cache/\n')
       gitInit(root)
       git(root, 'add', '-A')
       git(root, 'commit', '-q', '-m', 'initial')
 
+      await set('json', 2)
+      vx(root, 'run', 'gen')
+      await set('yaml', 2)
+      vx(root, 'run', 'gen')
+      expect(await lies()).toEqual(['2', '2'])
+      expect(vx(root, 'run', 'gen')).toMatch(/gen[^\n]*up-to-date/)
+      // As a fresh clone with the same edit has them.
+      git(root, 'checkout', '--', 'gen')
+      expect(vx(root, 'run', 'gen')).toContain('local 1↑')
+      expect(await lies()).toEqual(['1', '2'])
+      expect(vx(root, 'run', 'gen')).toMatch(/gen[^\n]*up-to-date/)
+    },
+    TIMEOUT,
+  )
+
+  // The hit is laid ahead of the dependency and asked again after it: vx's own
+  // file read as a person's, and the command ran in every fresh clone.
+  it(
+    'a hit laid before an uncached dependency ends is no change of its committed output',
+    async () => {
+      await Bun.write(path.join(root, 'package.json'), '{"name":"r","private":true}')
       await writeLocalWorkspace(root)
-      vx(root, 'run', 'build')
-      await Bun.write(path.join(root, 'src/a.txt'), 'b')
-      await Bun.write(path.join(root, 'flake'), '')
-      expect(vx(root, 'run', 'build')).toMatch(/build[^\n]*success/)
-      expect(await readFile(path.join(root, 'dist/LICENSE'), 'utf8')).toBe('license v1\nbuilt\n')
+      await Bun.write(
+        path.join(root, 's/vx.config.mjs'),
+        `export default { name: 's', tasks: { version: {
+           exec: { command: 'sleep 0.3; date +%N > o' }, inputs: { files: ['a'] }, outputs: { files: ['o'] },
+         } } }`,
+      )
+      await Bun.write(
+        path.join(root, 'p/vx.config.mjs'),
+        `export default { name: 'p', tasks: { gen: {
+           dependsOn: ['s#version'],
+           exec: { command: 'cat src/a > gen/all.js; echo ran >> ../ran.log' },
+           inputs: { files: ['src/**'] }, outputs: { files: ['gen/**'] }, cache: true,
+         } } }`,
+      )
+      for (const [f, text] of Object.entries({
+        's/a': 'a',
+        'p/src/a': '2\n',
+        'p/gen/all.js': '1\n',
+        '.gitignore': '.vx/cache/\nran.log\no\n',
+      }))
+        await Bun.write(path.join(root, f), text)
+      gitInit(root)
+      git(root, 'add', '-A')
+      git(root, 'commit', '-q', '-m', 'initial')
+
+      vx(root, 'run', 'p#gen')
+      git(root, 'checkout', '--', 'p/gen')
+      const said = vx(root, 'run', 'p#gen')
+      expect(said).not.toContain('was changed')
+      expect(await readFile(path.join(root, 'ran.log'), 'utf8')).toBe('ran\n')
+      expect(await readFile(path.join(root, 'p/gen/all.js'), 'utf8')).toBe('2\n')
     },
     TIMEOUT,
   )

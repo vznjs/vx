@@ -278,7 +278,6 @@ export class Cache implements CacheLayer {
     workspaceRoot?: string
     inputComponents?: readonly TaskInputRow[]
     held?: boolean
-    writtenOver?: () => string | undefined
   }): Promise<void>
   get localWritesEnabled(): boolean
   packArtifactBytes(args: SaveArgs): Promise<Uint8Array>
@@ -402,7 +401,6 @@ export interface CacheLayer {
     inputComponents?: readonly TaskInputRow[]
     absent?: boolean
     held?: boolean
-    writtenOver?: () => string | undefined
   }): Promise<void>
   ingest(hash: string, body: Blob | Response, meta: IngestMeta): Promise<void>
   recordInputs?(hash: string, components: readonly TaskInputComponent[]): void
@@ -863,8 +861,6 @@ export interface ExecuteRequest {
   readonly keepOutputs?: boolean
   readonly upstreamHolds?: (abs: string) => boolean
   readonly rewrites?: 'mutable' | 'unchecked'
-  readonly committedOutputs?: ReadonlyMap<string, string>
-  readonly editedOutputs?: readonly string[]
   readonly onKeptEdit?: (file: string) => void
   readonly refresh?: boolean
   readonly remoteOnly?: boolean
@@ -891,7 +887,6 @@ export interface ExecuteRequest {
   readonly signal?: AbortSignal
   readonly liveChildren?: Set<ReturnType<typeof Bun.spawn>>
   readonly onSpawn?: (pid: number) => void
-  readonly beforeSpawn?: () => Promise<void>
   readonly sandbox?: ExecuteSandbox
   readonly terminal?: true
   readonly servers?: readonly ServerSpec[]
@@ -953,7 +948,6 @@ export interface ExecuteSandbox {
   readonly readableDeps?: readonly ReadableOutputs[]
   readonly outputOwners?: () => Promise<{ root: string; owners: readonly OutputOwnerOf[] }>
   readonly dependencyMade?: (abs: string) => boolean
-  readonly committedOutputs?: ReadonlyMap<string, string | undefined>
   readonly inputFiles?: () => Promise<readonly string[]>
   readonly unkeyedReads?: readonly { readonly path: string; readonly tasks: readonly string[] }[]
   readonly unkeyedClaims?: readonly UnkeyedClaim[]
@@ -3358,7 +3352,6 @@ export interface SandboxedRunArgs {
   onStderr?: (chunk: string) => void
   liveChildren?: Set<ReturnType<typeof Bun.spawn>>
   onSpawn?: (pid: number) => void
-  beforeSpawn?: () => Promise<void>
   signal?: AbortSignal
   timeoutMs?: number
   capture?: CaptureConfig
@@ -3370,7 +3363,6 @@ export interface SandboxedRunArgs {
   readonly keyNested?: readonly string[]
   readonly upstreamOutputs?: readonly string[]
   readonly ownedOutputs?: readonly string[]
-  readonly committedOutputs?: ReadonlyMap<string, string | undefined>
   readonly outputOwners?: ExecuteSandbox['outputOwners']
   readonly dependencyMade?: ExecuteSandbox['dependencyMade']
   readonly keyedFiles?: readonly InputFile[]
@@ -4790,15 +4782,12 @@ export interface WorkspaceRules {
 
 function · `src/cache/git-inputs.ts`
 
-Write back what git holds for each file (absolute path → its index OID, as
-`stagedOid` answers), through the checkout's filters, in place: the bytes a
-key that folded that OID promises. Throws when git cannot give them.
+Writes what git holds for each file (absolute path → its index OID, as
+`stagedOid` answers), through the checkout's filters. Throws when git cannot
+give them.
 
 ```ts
-export function writeIndexBlobs(
-  files: ReadonlyMap<string, string>,
-  mayWrite: (abs: string) => boolean = () => true,
-): void
+export function writeIndexBlobs(files: ReadonlyMap<string, string>): void
 ```
 
 ## `WriteReach`

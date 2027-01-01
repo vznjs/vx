@@ -5,7 +5,7 @@
 import type { Stats } from 'node:fs'
 import type { Cache } from './cache.js'
 import type { ArtifactInfo } from './layered-cache.js'
-import type { OutputDirRow, OutputFileRow, StampProbe } from '../memo/index.js'
+import type { FoldedStamps, OutputDirRow, OutputFileRow, StampProbe } from '../memo/index.js'
 
 export interface CacheKeyInput {
   taskId: string
@@ -218,13 +218,6 @@ export interface DeclaredOutputs {
    * out newer than its dependant's, and `tsc -b` or make rebuilt it.
    */
   datedAt?: number
-  /**
-   * Asked right before a file (absolute path) is replaced: true where a user
-   * saved it since the caller looked, and it stays as it is.
-   */
-  savedOver?: (abs: string) => boolean
-  /** Told of each file as it is replaced: a restore tried again finds it so. */
-  laid?: (abs: string) => void
   /** Whether the task's own inputs can match below a real directory: never written through a link. */
   readsBelow?: (real: string) => boolean
 }
@@ -312,12 +305,11 @@ export interface TaskMemo {
    */
   stampedRowsOf?(hash: string): readonly OutputFileRow[] | undefined
   /**
-   * Each of `files` (`rel\0ino:ctime`, ctime floored) that an output stamp
-   * holds under an entry whose key folded the file's OID (optional): a file
-   * still at it holds bytes a save or restore here left under a key that
-   * took git's version. One scan of the stamps.
+   * By `rel\0ino:ctime` (ctime floored), what the key of the entry whose save or
+   * restore here left each of `files` so folded for it, null where it folded none
+   * (optional). One scan of the stamps.
    */
-  foldedStamps?(files: readonly StampProbe[]): Set<string>
+  foldedStamps?(files: readonly StampProbe[]): FoldedStamps
   /**
    * True iff every `expected` row's file under `projectDir` matches its size,
    * mode and mtime: the hit then skips clean and restore. Any mismatch or
@@ -355,12 +347,6 @@ export interface TaskMemo {
     projectDir: string,
     workspaceRoot: string,
   ): Promise<void> | undefined
-  /**
-   * Before it: a user saved over `paths` (as the rows name them) since the
-   * restore laid them. Of the same length and millisecond, one was stamped as
-   * the entry's, and the next build laid git's version over it.
-   */
-  leaveUnstamped?(hash: string, paths: Iterable<string>, workspaceRoot: string): void
   /** After it, where another checkout re-saved `hash` since this one's save (optional: its files read as moved). */
   settleResaved?(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined
   /**
@@ -553,12 +539,6 @@ export interface CacheLayer {
      * (`copyOf`) of the one a remote holds.
      */
     held?: boolean
-    /**
-     * An output written over since the task left it, or undefined. Asked once
-     * the files to pack are looked at: a save may wait in a queue, and what
-     * `git checkout` put there meanwhile is no output of the task's.
-     */
-    writtenOver?: () => string | undefined
   }): Promise<void>
   /**
    * Adopt an artifact produced elsewhere (a remote hit): stream it to

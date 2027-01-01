@@ -223,8 +223,6 @@ export interface SaveMissArgs {
   measure?: boolean | undefined
   /** The attempt's outputs check, asked again (`missingOutputs`): whether it would refuse the disk now. */
   outputsMissing?: (() => boolean) | undefined
-  /** A committed output written over since the save was decided (absolute). */
-  writtenOver?: (() => string | undefined) | undefined
   /** The save found an output changed (absolute): it is not the one a dependant's key names. */
   onLost?: ((file: string) => void) | undefined
 }
@@ -492,14 +490,6 @@ export async function saveMiss(
         )
     }
   }
-  const over = a.writtenOver?.()
-  if (over !== undefined) {
-    warnOf(log)(
-      `[vx] ${node.id}: ${relPosix(a.workspaceRoot, over)} was changed as the task ended — the result stands, but is not saved`,
-    )
-    markWritten(a, outputFiles, wsOutputFiles)
-    return { landed: Promise.resolve({ unkeyed: true }), gone: true }
-  }
   const facts: SaveFacts = {}
   // Local writes off: the files' stats now, before the outcome lets a
   // dependant start; the save stamps only a file still as it was.
@@ -525,7 +515,6 @@ export async function saveMiss(
       // The root an output symlink's target must stay inside, outputs.workspaceFiles or not.
       workspaceRoot: a.workspaceRoot,
       ...(held ? { held } : {}),
-      ...(a.writtenOver !== undefined ? { writtenOver: a.writtenOver } : {}),
       ...(wsOutputFiles.length > 0 ? { workspaceOutputFiles: wsOutputFiles } : {}),
       ...(wsTree.emptyDirs.length > 0 ? { workspaceOutputDirs: wsTree.emptyDirs } : {}),
       inputComponents: a.captured.map((c) => ({ entryHash: a.hash, ...c })),
@@ -585,9 +574,6 @@ export async function saveMiss(
     }
     const stamped = cache.memo.recordOutputStamps?.(a.hash, node.projectDir, a.workspaceRoot)
     if (stamped !== undefined) await stamped
-    // Saved whole, then put back by git before its stamp: left unstamped, it reads as unknown, not moved.
-    const over = a.writtenOver?.()
-    if (over !== undefined) a.onLost?.(over)
     const compared = cache.memo.settleResaved?.(a.hash, node.projectDir, a.workspaceRoot)
     if (compared !== undefined) await compared
     // The directory snapshot behind the next hit's skip-restore, taken at

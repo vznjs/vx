@@ -249,50 +249,41 @@ describe('stale cache hits', () => {
       TIMEOUT,
     )
 
-  // No clean deletes a committed file, so attempt 1's `HALF` stayed for
-  // attempt 2 to pass beside, and the tasks after it built on it. It is put
-  // back before the retry, whose pass is then saved.
-  for (const [scope, file, half, clean] of [
-    ['project', 'p/gen/route.ts', 'gen/route.ts', true],
-    ['workspace', 'wsgen/route.ts', '../wsgen/route.ts', true],
-    ['project (outputs.clean: false)', 'p/gen/route.ts', 'gen/route.ts', false],
-    ['workspace (outputs.clean: false)', 'wsgen/route.ts', '../wsgen/route.ts', false],
-  ] as const)
-    it(
-      `a retry starts from the committed ${scope} output a failed attempt changed`,
-      async () => {
-        await Bun.write(path.join(root, 'package.json'), '{"name":"r","private":true}')
-        await writeLocalWorkspace(root)
-        const marker = path.join(root, 'tried')
-        await Bun.write(
-          path.join(root, 'p/vx.config.mjs'),
-          `export default { tasks: { build: {
-             exec: {
-               command: 'if [ ! -f ${marker} ]; then touch ${marker}; echo HALF > ${half}; exit 1; fi; mkdir -p gen ../wsgen; echo ok > gen/out.js; echo ok > ../wsgen/out.js',
-               retries: 1,
-             },
-             inputs: { files: ['src/**'] },
-             outputs: { files: ['gen/**'], workspaceFiles: ['wsgen/**'], clean: ${clean} },
-             cache: true,
-           } } }`,
-        )
-        await Bun.write(path.join(root, 'p/src/a'), 'x')
-        await Bun.write(path.join(root, file), 'original\n')
-        await Bun.write(path.join(root, '.gitignore'), '.vx/cache/\ntried\n')
-        git(root, 'init', '-q')
-        expect(vx(root, 'lock')).not.toMatch(/✗/)
-        git(root, 'add', '-A')
-        git(root, 'commit', '-q', '-m', 'initial')
+  it(
+    'a retry starts from what the failed attempt left in a committed output, and is not saved',
+    async () => {
+      await Bun.write(path.join(root, 'package.json'), '{"name":"r","private":true}')
+      await writeLocalWorkspace(root)
+      const marker = path.join(root, 'tried')
+      await Bun.write(
+        path.join(root, 'p/vx.config.mjs'),
+        `export default { tasks: { build: {
+           exec: {
+             command: 'if [ ! -f ${marker} ]; then touch ${marker}; echo HALF > gen/page; exit 1; fi; echo ok > gen/out.js',
+             retries: 1,
+           },
+           inputs: { files: ['src/**'] }, outputs: { files: ['gen/**'] }, cache: true,
+         } } }`,
+      )
+      await Bun.write(path.join(root, 'p/src/a'), 'x')
+      await Bun.write(path.join(root, 'p/gen/page'), 'original\n')
+      await Bun.write(path.join(root, '.gitignore'), '.vx/cache/\ntried\n')
+      git(root, 'init', '-q')
+      expect(vx(root, 'lock')).not.toMatch(/✗/)
+      git(root, 'add', '-A')
+      git(root, 'commit', '-q', '-m', 'initial')
+      const page = path.join(root, 'p/gen/page')
 
-        expect(vx(root, 'run', 'p#build')).toMatch(/2 attempts/)
-        expect(await readFile(path.join(root, file), 'utf8')).toBe('original\n')
-        // Its pass is the entry.
-        await rm(path.join(root, 'p/gen/out.js'))
-        expect(vx(root, 'run', 'p#build')).toMatch(/p#build[^\n]*restored-local/)
-        expect(await readFile(path.join(root, file), 'utf8')).toBe('original\n')
-      },
-      TIMEOUT,
-    )
+      expect(vx(root, 'run', 'p#build')).toMatch(/2 attempts/)
+      expect(await readFile(page, 'utf8')).toBe('HALF\n')
+      await Bun.write(page, 'original\n')
+      // No entry holds the half-written page.
+      expect(vx(root, 'run', 'p#build')).toContain('local 1↑')
+      expect(await readFile(page, 'utf8')).toBe('original\n')
+      expect(vx(root, 'run', 'p#build')).toMatch(/p#build[^\n]*up-to-date/)
+    },
+    TIMEOUT,
+  )
 
   it(
     'a committed file under a root-anchored output survives the clean before a run',

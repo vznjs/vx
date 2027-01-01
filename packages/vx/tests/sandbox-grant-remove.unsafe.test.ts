@@ -99,14 +99,13 @@ describe.skipIf(process.platform !== 'linux')('staging an output directory', () 
   })
   afterEach(() => rm(dir, { recursive: true, force: true }))
   const dist = () => path.join(dir, 'app', 'dist')
-  const stage = (extra: string, committed?: ReadonlyMap<string, undefined>) =>
+  const stage = (extra: string) =>
     stagedOutputs(`bwrap --tmpfs ${dir} --bind ${dist()} ${dist()}${extra} -- sh`, {
       cwd: path.join(dir, 'app'),
       allowRead: [],
       allowWrite: [dist()],
       granted: [dist()],
       owned: [dist()],
-      committed,
       tag: '0123456789abcdef',
     })
 
@@ -308,12 +307,12 @@ describe.skipIf(process.platform !== 'linux')('staging an output directory', () 
     symlinkSync(to, at)
   }
   const old = { 'api.md': 'old', 'guide/a.md': 'a', 'guide/b.md': 'b', latest: 'v1' }
-  const laidOut = (committed: string[] = []) => {
+  const laidOut = () => {
     rmSync(path.join(dist(), '.mcp.json'))
     for (const f of ['api.md', 'guide/a.md', 'guide/b.md'] as const)
       put(path.join(dist(), f), old[f])
     symlinkSync(old.latest, path.join(dist(), 'latest'))
-    return stage('', new Map(committed.map((f) => [path.join(dist(), f), undefined])))!
+    return stage('')!
   }
   type Edit = (d: string) => void
   it.each<[string, Edit, Edit, Record<string, string>]>([
@@ -399,20 +398,6 @@ describe.skipIf(process.platform !== 'linux')('staging an output directory', () 
     for (const f of ['api.md', 'guide/new.md'].filter(page)) expect(added(f)).toBe(false)
     const want = Object.entries({ ...old, ...now }).filter(([, text]) => text !== '')
     expect(existsSync(dist()) ? tree(dist()) : {}).toEqual(Object.fromEntries(want))
-  })
-
-  // A README half by hand: the colleague's line went from the disk, and the
-  // next `git commit -a` took it out for everyone.
-  it.each<[string, Edit]>([
-    ['anew', (d) => put(`${d}/guide/a.md`, 'built')],
-    ['in place', (d) => writeFileSync(`${d}/guide/a.md`, 'built')],
-  ])('keeps a committed page git replaced meanwhile, which the task wrote %s', (_, task) => {
-    const s = laidOut(['guide/a.md', 'guide/b.md'])
-    put(path.join(dist(), 'guide/a.md'), 'pulled')
-    task(staged(s))
-    put(path.join(staged(s), 'guide/b.md'), 'built')
-    expect(s.restore()).toEqual([path.join(dist(), 'guide/a.md')])
-    expect(tree(dist())).toEqual({ ...old, 'guide/a.md': 'pulled', 'guide/b.md': 'built' })
   })
 
   // The last link gone, its inode is the next file's.

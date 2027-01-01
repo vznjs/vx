@@ -273,7 +273,7 @@ describe('a file under a task moved while it ran', () => {
     }
   }, 30_000)
 
-  it('a committed output starts from what git holds, cached or not', async () => {
+  it('a committed output starts as it lies, cached or not', async () => {
     await project(`
       log: { exec: { command: 'cat src/a >> log' }, inputs: { files: ['src/**'] }, outputs: { files: ['log'] }, cache: true },
       free: { exec: { command: 'cat src/a >> free' }, inputs: { files: ['src/**'] }, outputs: { files: ['free'] } }`)
@@ -281,15 +281,12 @@ describe('a file under a task moved while it ran', () => {
     await writeFile(path.join(dir, 'free'), 'base\n')
     commit()
     const read = (f: string): Promise<string> => readFile(path.join(dir, f), 'utf8')
+    let text = 'base\n'
     for (const args of [[], ['--no-cache'], ['--no-cache']]) {
       expect((await vx(root, ['run', 'log', 'free', '--all', ...args])).code).toBe(0)
-      expect([args, await read('log'), await read('free')]).toEqual([
-        args,
-        'base\none\n',
-        'base\none\n',
-      ])
+      text += 'one\n'
+      expect([args, await read('log'), await read('free')]).toEqual([args, text, text])
     }
-    // An edit of the user's own is never written over.
     await writeFile(path.join(dir, 'free'), 'mine\n')
     expect((await vx(root, ['run', 'free', '--all'])).code).toBe(0)
     expect(await read('free')).toBe('mine\none\n')
