@@ -55,6 +55,7 @@ import {
   printable,
   refusal,
   splitTaskId,
+  stripEscapes,
   isUserError,
   UserError,
 } from '../util/index.js'
@@ -890,7 +891,7 @@ class OpenLines {
 }
 
 const liveLines = (lines: Array<[string, string]>): ui.Inline[] =>
-  lines.map(([id, l]): ui.Inline => [ui.id(id), ui.dim(' │ '), ui.tone('plain', l)])
+  lines.map(([id, l]): ui.Inline => [ui.id(id), ui.dim(' │ '), ui.tone('plain', stripEscapes(l))])
 
 /** One followed event: a task's output under its id, an end, a warning. */
 function formatLiveEvent(e: WireEvent, open: OpenLines): ui.Block | ui.Block[] | undefined {
