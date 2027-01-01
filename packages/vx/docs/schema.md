@@ -1855,6 +1855,10 @@ build: {
 },
 ```
 
+Two such tasks may share files when one depends on the other (`format`, then
+`lint --fix`). vx never deletes files such a task names as its inputs, unless
+git ignores them.
+
 <details class="vx-deeper" data-level="3">
 <summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">Every rule</span></summary>
 <div class="vx-deeper-body">
@@ -1878,7 +1882,7 @@ build: {
 **Severity**
 
 - A write that counts withholds the entry. `'error'` also fails the task, so the run fails and nothing after it starts. Its label names the file: `failed (src/a.ts changed during the run, exit 1)`.
-- An input of a task further down the graph counts too: a task that ran over it fails at the end of the run. An uncached task, such as a deploy, checks before it starts and does not run.
+- An input of a task further down the graph counts too: a task that ran over it fails at the end of the run. An uncached task, such as a deploy, checks before it starts and does not run over such a change. Tasks that wait for that check share one and leave their slot to others.
 - A write after the last command that could read the file has ended fails nothing. It only drops the entries. A task with `cache: false` that has yet to start reads it too: it does not run.
 - A task with `severity: 'warn'` may change its own inputs. A task built on it fails only if they change while that one runs.
 - A file that came and went while the command ran counts: the command may have read it. vx sees that the folder moved, not which file it was: a swap file counts too.

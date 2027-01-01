@@ -66,6 +66,7 @@ import {
   wholeSince,
 } from './kept-notes.js'
 
+import { ownSources } from './input-recheck.js'
 import { bracketLiteralHint } from './miss-save.js'
 import { heldStat } from './task-hash.js'
 import type { TaskPolicy } from './task-policy.js'
@@ -159,6 +160,12 @@ export class OutputGuard {
       )
     if (clean && keepOutputs) dropCut(args)
     this.committedKept = []
+    const sources =
+      clean && keepOutputs && !policy.cacheable
+        ? await ownSources(args, [...(await this.outputsNow()), ...(await this.wsOutputsNow())])
+        : new Set<string>()
+    const sparing = <T extends { committed: (abs: string) => boolean }>(a: T): T =>
+      sources.size === 0 ? a : { ...a, committed: (f) => sources.has(f) || a.committed(f) }
     if (clean && outputs.length > 0) {
       // Mark the wiped paths, exactly as the workspace twin below does. The
       // git snapshot still lists them with their committed index OIDs, and
@@ -169,7 +176,7 @@ export class OutputGuard {
       const endClean = span('miss: clean outputs')
       const watch = upstreamWrites(args, attempt, node.projectDir)
       const cleanedRels = await cleanOutputs({
-        ...cleanArgs,
+        ...sparing(cleanArgs),
         beforeRun: true,
         kept: this.committedKept,
         written: watch.written,
@@ -185,7 +192,7 @@ export class OutputGuard {
       // them so stale per-project git snapshots can't survive the wipe.
       const watch = upstreamWrites(args, attempt, args.run.workspaceRoot)
       const cleanedWsRels = await cleanWorkspaceOutputs({
-        ...wsCleanArgs,
+        ...sparing(wsCleanArgs),
         beforeRun: true,
         kept: this.committedKept,
         written: watch.written,

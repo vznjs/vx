@@ -2,7 +2,7 @@
 // outputs with `clean: false`: they may change while it runs, and the tasks
 // that read them key the bytes they find.
 
-import { readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
 import type { Logger } from '../src/report/index.js'
@@ -92,6 +92,54 @@ it('outputs beyond its inputs: a reader of the rest is refused, as of any other 
   await expect(go('build')).rejects.toThrow(
     'a#build reads "made/**" in inputs.files, which matches a#format\'s output "made/**"',
   )
+}, 30_000)
+
+it.each([
+  ['a retry', `test -f tries || { touch tries; exit 1; }; true`, 'retries: 1, '],
+  ['a killed run', `test -f tries || { touch tries; kill -9 $PPID; sleep 5; }; true`, ''],
+])(
+  '%s leaves a source git does not know yet, and its date',
+  async (_, command, more) => {
+    const config = `{ exec: { ${more}command: ${JSON.stringify(command)} }, ${IN_PLACE.replace("['src/**'], clean", "['src/**', 'made/**'], clean")} }`
+    await project({ format: config })
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\nmade/\ntries\n')
+    await writeFile(at('src/new'), 'mine\n')
+    await mkdir(at('made'), { recursive: true })
+    await writeFile(at('made/old'), 'old\n')
+    const cli = (...args: string[]): { exitCode: number } =>
+      Bun.spawnSync({
+        cmd: [process.execPath, path.join(import.meta.dir, '../src/bin.ts'), ...args],
+        cwd: root,
+        stdout: 'ignore',
+        stderr: 'ignore',
+      })
+    expect(cli('lock').exitCode).toBe(0)
+    if (more === '') expect(cli('run', 'a#format').exitCode).not.toBe(0)
+    await writeFile(at('src/late'), 'late\n')
+    const dated = (await stat(at('src/late'))).mtimeMs
+    expect(cli('run', 'a#format').exitCode).toBe(0)
+    expect(await readFile(at('src/new'), 'utf8')).toBe('mine\n')
+    expect((await stat(at('src/late'))).mtimeMs).toBe(dated)
+  },
+  60_000,
+)
+
+it('two formatters, one after the other, share their sources; with no order they are refused', async () => {
+  const lint = (deps: string): string =>
+    `{ ${deps}exec: { command: 'sleep 0.05; for f in $(find src -type f); do echo fixed >> $f; done' }, ${IN_PLACE} }`
+  const build = BUILD.replace("['format']", "['lint']")
+  await project({ format: format(IN_PLACE), lint: lint(`dependsOn: ['format'], `), build })
+  expect(await go('build')).toEqual({ format: 'success', lint: 'success', build: 'success' })
+  expect(await readFile(at('dist/o'), 'utf8')).toBe('ONE\nfixed\n')
+  await project({ format: format(IN_PLACE), lint: lint('') })
+  await expect(go('format', 'lint')).rejects.toThrow('make one depend on the other')
+}, 30_000)
+
+it('an output git ignores is no source: a reader that leaves the writer out of its key is refused', async () => {
+  const gen = `{ exec: { command: 'mkdir -p dist && date +%N > dist/g' }, inputs: { files: ['**/*'] }, outputs: { files: ['dist/**'], clean: false } }`
+  const use = `{ dependsOn: ['gen'], exec: { command: 'cat dist/g' }, inputs: { files: ['**/*'], tasks: [] }, outputs: { files: [] }, cache: true }`
+  await project({ gen, use })
+  await expect(go('use')).rejects.toThrow('git ignores that output and a glob keys no ignored file')
 }, 30_000)
 
 // A hit would put back the folder without a file added since.

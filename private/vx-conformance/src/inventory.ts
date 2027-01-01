@@ -20,6 +20,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'root-outputs',
     'nested-worktree-outputs',
     'strict-chaos',
+    'rewritten-sources',
     'strict-inputs',
     'workspace-members',
     'worktree-resave',

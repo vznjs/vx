@@ -969,6 +969,11 @@ describe('nx-map: an uncached target keeps its key', () => {
       nodes: {
         a: node('packages/a', {
           format: { command: 'f', outputs: ['{projectRoot}/src/**', '{projectRoot}/out/**'] },
+          part: {
+            command: 'p',
+            inputs: ['{projectRoot}/src/**/*.ts'],
+            outputs: ['{projectRoot}/src/**'],
+          },
           build: { command: 'b', cache: true, outputs: ['{projectRoot}/dist/**'] },
         }),
       },
@@ -980,6 +985,8 @@ describe('nx-map: an uncached target keeps its key', () => {
     })
     const of = (name: string) => m.projects[0]!.tasks.find((t) => t.name === name)!.task!
     expect(of('format')['outputs']).toEqual({ files: ['src/**'], clean: false })
+    // Of outputs wider than its inputs, those inputs: `src/**` refused `build`, which reads it.
+    expect(of('part')['outputs']).toEqual({ files: ['src/**/*.ts'], clean: false })
     expect(JSON.stringify(of('build')['inputs'])).not.toContain('!src')
   })
 })

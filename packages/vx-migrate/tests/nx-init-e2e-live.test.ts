@@ -171,7 +171,10 @@ describe.skipIf(!MODULES)('an Nx workspace from vx init to native config, live',
       async () => {
         const root = await realpath(await mkdtemp(path.join(tmpdir(), `vx-nx-e2e-${name}-`)))
         roots.push(root)
-        await writeTree(root, { ...files, '.gitignore': 'node_modules\n.nx\n.vx/cache/\ndist\n' })
+        await writeTree(root, {
+          ...files,
+          '.gitignore': 'node_modules\n.nx\n.vx/cache/\ndist\n*.txt\n',
+        })
         await linkModules(root)
         const env = {
           PATH: `${path.join(root, 'node_modules', '.bin')}${path.delimiter}${process.env['PATH']}`,

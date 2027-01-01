@@ -27,31 +27,39 @@ it(
   60_000,
 )
 
-it('saves no result built from a dependency’s output another task on the worker rewrote', async () => {
-  await workspace({
-    'lib/src/a': 'a',
-    'lib/vx.config.mjs': `export default { name: 'lib', tasks: { gen: ${task('mkdir -p dist && echo built > dist/n', CACHED)}, tweak: ${task('echo tweaked > dist/n', "dependsOn: ['gen']")} } }`,
-    'app/src/a': 'a',
-    'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
-      'sleep 1; mkdir -p dist && cat ../lib/dist/n > dist/o',
-      `dependsOn: ['lib#gen'], ${CACHED}`,
-    )} } }`,
-  })
-  expect(await replayed(['lib#tweak', 'app#build'])).toBe('built\n')
-}, 60_000)
+it(
+  'saves no result built from a dependency’s output another task on the worker rewrote',
+  warned(async () => {
+    await workspace({
+      'lib/src/a': 'a',
+      'lib/vx.config.mjs': `export default { name: 'lib', tasks: { gen: ${task('mkdir -p dist && echo built > dist/n', CACHED)}, tweak: ${task('echo tweaked > dist/n', "dependsOn: ['gen']")} } }`,
+      'app/src/a': 'a',
+      'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
+        'sleep 1; mkdir -p dist && cat ../lib/dist/n > dist/o',
+        `dependsOn: ['lib#gen'], ${CACHED}`,
+      )} } }`,
+    })
+    expect(await replayed(['lib#tweak', 'app#build'])).toBe('built\n')
+  }),
+  60_000,
+)
 
-it('saves no result built from a dependency’s source another task on the worker rewrote', async () => {
-  await workspace({
-    'lib/src/a': 'committed\n',
-    'lib/vx.config.mjs': `export default { name: 'lib', tasks: { check: ${task('true', CACHED.replace("'dist/**'", ''))}, format: ${task('echo formatted > src/a', "dependsOn: ['check']")} } }`,
-    'app/src/a': 'a',
-    'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
-      'sleep 1; mkdir -p dist && cat ../lib/src/a > dist/o',
-      `dependsOn: ['lib#check'], ${CACHED}`,
-    )} } }`,
-  })
-  expect(await replayed(['lib#format', 'app#build'])).toBe('committed\n')
-}, 60_000)
+it(
+  'saves no result built from a dependency’s source another task on the worker rewrote',
+  warned(async () => {
+    await workspace({
+      'lib/src/a': 'committed\n',
+      'lib/vx.config.mjs': `export default { name: 'lib', tasks: { check: ${task('true', CACHED.replace("'dist/**'", ''))}, format: ${task('echo formatted > src/a', "dependsOn: ['check']")} } }`,
+      'app/src/a': 'a',
+      'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
+        'sleep 1; mkdir -p dist && cat ../lib/src/a > dist/o',
+        `dependsOn: ['lib#check'], ${CACHED}`,
+      )} } }`,
+    })
+    expect(await replayed(['lib#format', 'app#build'])).toBe('committed\n')
+  }),
+  60_000,
+)
 
 // As `prepack`/`postpack` tools do: git finds nothing changed at the end.
 it(

@@ -327,11 +327,19 @@ function rewritten(
   const back = named.filter((g) => g.startsWith('!')).map((g) => g.slice(1))
   const reads = named.filter((g) => !g.startsWith('!'))
   const covered = (globs: readonly string[], f: string) => globs.some((g) => outputCovers(g, f))
-  return outputs.filter(
-    (o) =>
-      o.startsWith('!') ||
-      tracked().some((f) => outputCovers(o, f) && covered(reads, f) && !covered(back, f)),
-  )
+  // Of an output its inputs name in part (`src/**` of `src/**/*.ts`) only that
+  // part is a source: another task may read no more of it than these inputs hold.
+  return outputs
+    .flatMap((o) =>
+      o.startsWith('!') || outputTakenBack(o, reads)
+        ? [o]
+        : reads.filter((g) => outputTakenBack(g, [o])),
+    )
+    .filter(
+      (o) =>
+        o.startsWith('!') ||
+        tracked().some((f) => outputCovers(o, f) && covered(reads, f) && !covered(back, f)),
+    )
 }
 
 /** What `task` writes, cached (its `outputs`) or not (`uncachedOutputs`). */

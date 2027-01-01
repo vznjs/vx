@@ -32,6 +32,7 @@ import { type ExecuteResult } from '../exec/index.js'
 import { isPassStatus, type TaskNode, type TaskOutcome } from '../graph/index.js'
 import { atOrUnder, wildcardAt, toRealPath } from '../sandbox/index.js'
 import {
+  checkIgnore,
   firstThree,
   lstatOrAbsent,
   outputExcluded,
@@ -513,7 +514,31 @@ export async function backdateUnsaved(m: MissRun): Promise<void> {
   if (policy.unkeyedUpstream !== undefined || !policy.remoteOnly) await backdateKeptOutputs(m)
 }
 
-/** The files under `args`'s outputs; undefined where none can say. */
+/**
+ * Of `files`, outputs of `args`'s task, the sources it rewrites in place (a
+ * formatter): its own inputs name them and git ignores none. A person's work,
+ * committed yet or not: vx clears, sets aside and dates back none of them.
+ */
+export async function ownSources(
+  args: ExecuteArgs,
+  files: readonly string[],
+): Promise<ReadonlySet<string>> {
+  const { node, run } = args
+  const { inputs } = node.config
+  if (node.config.cache === true || inputs === undefined || !keepsOutputs(node, run.cleanOutputs))
+    return new Set()
+  const own = outputMatcher(inputs.files)
+  const root = outputMatcher(inputs.workspaceFiles ?? [])
+  const rels = new Map<string, string>()
+  for (const f of files) {
+    const rel = relPosix(run.workspaceRoot, f)
+    if (own(relPosix(node.projectDir, f)) || root(rel)) rels.set(f, rel)
+  }
+  const ignored = await checkIgnore(run.workspaceRoot, [...rels.values()])
+  return new Set([...rels].flatMap(([f, rel]) => (ignored?.has(rel) === true ? [] : [f])))
+}
+
+/** The files under `args`'s outputs but `ownSources`; undefined where none can say. */
 export async function outputsListed(
   args: ExecuteArgs,
   outputs: readonly string[],
@@ -526,7 +551,7 @@ export async function outputsListed(
     declared: node.config.inputs,
   }
   try {
-    return [
+    const files = [
       ...(outputs.length === 0
         ? []
         : await resolveOutputs({
@@ -543,6 +568,8 @@ export async function outputsListed(
             inputs,
           })),
     ]
+    const sources = await ownSources(args, files)
+    return sources.size === 0 ? files : files.filter((f) => !sources.has(f))
   } catch {
     return undefined
   }
