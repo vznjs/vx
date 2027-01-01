@@ -287,7 +287,10 @@ const deletedWhileWaiting = (id: string, title: string, kept: boolean) =>
     },
     steps: [
       { run: 'build', projects: ['lib'], expect: { exit: 0 } },
-      { run: 'build', expect: { orFailed: !kept, exit: 0, files: { [APP]: kept ? '1\nA\nB\n' : '1\nA\n' } } },
+      {
+        run: 'build',
+        expect: { orFailed: !kept, exit: 0, files: { [APP]: kept ? '1\nA\nB\n' : '1\nA\n' } },
+      },
       { write: { 'packages/lib/src/b.txt': 'B\n', 'packages/app/dist': null } },
       { run: 'build', projects: ['app'], expect: { exit: 0, files: { [APP]: '1\nA\nB\n' } } },
     ],
@@ -381,7 +384,10 @@ const serverEdited = (id: string, title: string, edited: boolean) =>
       },
     },
     steps: [
-      { run: 'e2e', expect: { orFailed: edited, exit: 0, files: { [APP]: edited ? 'new\n' : 'old\n' } } },
+      {
+        run: 'e2e',
+        expect: { orFailed: edited, exit: 0, files: { [APP]: edited ? 'new\n' : 'old\n' } },
+      },
       { write: { 'packages/web/src/a.txt': 'old\n', 'packages/app/dist': null } },
       {
         run: 'e2e',

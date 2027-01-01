@@ -43,7 +43,12 @@ export default [
       projects: {
         a: {
           tasks: {
-            fmt: { command: 'cp seed.txt a.txt', inputs: ['seed.txt', 'a.txt'], outputs: [], rewritesInputs: true },
+            fmt: {
+              command: 'cp seed.txt a.txt',
+              inputs: ['seed.txt', 'a.txt'],
+              outputs: [],
+              rewritesInputs: true,
+            },
             build: {
               command: 'mkdir -p dist && cat a.txt > dist/out.txt',
               dependsOn: ['fmt'],

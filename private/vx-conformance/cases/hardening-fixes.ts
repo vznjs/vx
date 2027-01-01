@@ -124,7 +124,10 @@ export default [
       },
     },
     steps: [
-      { run: 'build', expect: { orFailed: true, exit: 0, files: { [APP_OUT]: 'B\n', [LIB_A]: 'A\n' } } },
+      {
+        run: 'build',
+        expect: { orFailed: true, exit: 0, files: { [APP_OUT]: 'B\n', [LIB_A]: 'A\n' } },
+      },
       { write: { 'packages/app/dist': null } },
       {
         run: 'build',

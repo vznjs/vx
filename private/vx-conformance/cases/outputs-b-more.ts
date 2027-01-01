@@ -509,7 +509,12 @@ const uncachedUpstream = (ignored: boolean): WorkspaceSpec => ({
   projects: {
     lib: {
       tasks: {
-        build: { command: '[ -f dist.txt ] || echo lib > dist.txt', inputs: ['**'], cache: false, rewritesInputs: true },
+        build: {
+          command: '[ -f dist.txt ] || echo lib > dist.txt',
+          inputs: ['**'],
+          cache: false,
+          rewritesInputs: true,
+        },
       },
       files: { 'src/a.txt': 'lib\n' },
     },
