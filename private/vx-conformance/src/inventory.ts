@@ -1226,6 +1226,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'dev',
     'disk-full.unsafe',
     'dispatched-verbs',
+    'embedded-binary',
     'enumeration-equivalence',
     'env-properties',
     'error-codes',

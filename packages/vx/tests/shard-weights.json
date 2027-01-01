@@ -229,6 +229,7 @@
   "dry-json-stdout.test.ts": 5389,
   "dry-no-writes.test.ts": 305,
   "dry-remote-failfast.test.ts": 45,
+  "embedded-binary.test.ts": 20,
   "enumeration-equivalence.test.ts": 1767,
   "env-doc-drift.test.ts": 39,
   "env-path-delimiter.test.ts": 95,
