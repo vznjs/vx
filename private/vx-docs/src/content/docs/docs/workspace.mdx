@@ -495,7 +495,7 @@ Each field, its default, and what it does. "Also" lists its variable and flag.
 | `run.logs.failedHead` | `'8KiB'` | The start of a failed attempt's output kept. Also: `VX_RUN_LOGS_FAILED_HEAD`. |
 | `run.logs.failedTail` | `'56KiB'` | The end of a failed attempt's output kept. Also: `VX_RUN_LOGS_FAILED_TAIL`. |
 | `run.secrets.minLength` | `6` | The shortest secret value vx masks in output. Also: `VX_RUN_SECRETS_MIN_LENGTH`. |
-| `run.rules.exclusiveOutputs` | `true` | Refuse two tasks writing the same output path, even when one waits on the other. `vx lock` checks it, never a run. Also: `VX_RUN_RULES_EXCLUSIVE_OUTPUTS`. |
+| `run.rules.exclusiveOutputs` | `true` | Refuse two tasks writing the same output path, even when one waits on the other. `vx lock` checks it, never a run. Turning it off is not supported. Also: `VX_RUN_RULES_EXCLUSIVE_OUTPUTS`. |
 | `run.rules.dependencies` | none | Which projects may depend on which: `{ from, allow?, deny? }`. A `deny` beats an `allow`. `vx lock` checks it. |
 
 ### `cache`: where entries live and who reads them
@@ -590,9 +590,9 @@ All of them are in [the settings table](../../schema/workspace/#settings).
 
 Two tasks writing the same path would delete each other's files. `vx lock` refuses it:
 
-<Verdict by="vx lock" tone="error" say={'lock not written'} detail={['@demo/ui#build and @demo/ui#types both write dist/**', "vx clears a task's outputs before it runs, so one deletes the other's"]} fix={'give each task its own output path, or set run.rules.exclusiveOutputs: false in .vx/workspace.ts'} />
+<Verdict by="vx lock" tone="error" say={'lock not written'} detail={['@demo/ui#build and @demo/ui#types both write dist/**', "vx clears a task's outputs before it runs, so one deletes the other's"]} fix={'give each task its own output path, or set run.rules.exclusiveOutputs: false in .vx/workspace.ts to run both each time, never saved'} />
 
-With `exclusiveOutputs: false`, a task that waits on another may add files to its folder. It owns only the files it added.
+Give each task its own path. `exclusiveOutputs: false` is an escape hatch, not a supported setup: tasks that share an output run every time, and vx never saves them.
 
 ### What `.vx/` holds
 

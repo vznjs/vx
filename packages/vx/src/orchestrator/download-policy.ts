@@ -43,11 +43,8 @@ export function deferralEligibility(
   // A later fetch lays each one's files whole, in no order: the one written
   // first could land last.
   for (const n of nodes.values())
-    for (const id of n.addsToOutputsOf ?? []) {
-      ineligible.set(id, `${n.id} writes into the same outputs`)
-      ineligible.set(n.id, `it writes into the outputs of ${id}`)
-    }
-
+    if (n.sharesOutputs !== undefined)
+      ineligible.set(n.id, 'another task writes into the same outputs')
   type Reader = { taskId: string; prefixes: string[]; via: string }
   const readersByProject = new Map<string, Reader[]>()
   const addReader = (n: TaskNode, prefixes: string[], via: string): void => {

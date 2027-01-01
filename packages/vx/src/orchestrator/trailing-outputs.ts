@@ -165,10 +165,8 @@ export function trailable(
     const readLate = read?.(n) === true
     if (readLate) onRead?.(n.id)
     if (!remote(n.id)) continue
-    // A dependant adds to its outputs (`exclusiveOutputs: false`): its save
-    // must land before the dependant writes there, or the entry holds the
-    // dependant's files.
-    if ((n.outputsAddedToBy?.length ?? 0) > 0) continue
+    // Another task writes there too: its files must lie here before that one starts.
+    if (n.sharesOutputs !== undefined) continue
     if (!readLate && !readerBelow(n.id)) out.add(n.id)
   }
   return out

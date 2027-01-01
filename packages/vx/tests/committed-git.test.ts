@@ -736,22 +736,6 @@ it('an uncached command that passed stays passed where its outputs cannot be lis
   }
 })
 
-it('a page a worker removed from a folder tasks share is no longer read as git holds it', async () => {
-  await Bun.write(at('out/list'), 'base\n')
-  const marked: string[] = []
-  const gitFilesCache = {
-    markWorkspaceOutputsChanged: (_: string, rels: string[]) => marked.push(...rels),
-  }
-  const guard = {
-    committedKept: [],
-    removedBefore: new Set(),
-    stampedBefore: new Map([at('out/list'), at('out/gone')].map((f) => [f, {}])),
-    args: { run: { workspaceRoot: root, gitFilesCache } },
-  }
-  expect(OutputGuard.prototype.markWent.call(guard as never)).toEqual([])
-  expect(marked).toEqual(['out/gone'])
-})
-
 it(
   'a note follows a page whose change time a build moves and nothing else of',
   async () => {

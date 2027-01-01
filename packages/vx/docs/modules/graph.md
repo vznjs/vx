@@ -25,9 +25,7 @@ export interface TaskNode {
   keyParts?: ReadonlyArray<readonly [name: string, value: string]> // the `key` stage's material, sorted
   platform?: string // the platform this run runs it on, when it names `exec.platforms`: set by placement, keyed
   worker?: string // the worker type its executor runs it on (`TaskExecutor.workers`): set by placement, unkeyed
-  addsToOutputsOf?: string[] // upstream ids whose output trees this task adds to (item 588)
-  outputsAddedToBy?: string[] // dependants' output globs that add into this task's tree, those outside the run too
-  outsideAdders?: TaskNode[] // those dependants outside the run (`markOutsideAdditions`): their entries tell an addition from a stray
+  sharesOutputs?: 'first' | 'after' // another task writes its outputs too (`exclusiveOutputs: false`): run each time, never saved; `after` clears none
   excludedUpstream?: TaskOutcome[] // dependencies --exclude-dependencies dropped, with their keys
   excludedMakers?: string[] // of those, groups looked through, the tasks with outputs
   outputWalls?: readonly string[] // folders in projectDir its outputs never reach: nested projects and workspaces
@@ -137,12 +135,12 @@ export function unresolvedRequests(
   unselected?: (task: TaskConfig) => boolean,
 ): string[]
 
-// With `run.rules.exclusiveOutputs: false`: marks `outputsAddedToBy` and `outsideAdders` on
-// `nodes` for every task in `projects` outside the run whose outputs
-// overlap one in it. Such a task is a dependant (an upstream would be in
-// the run, and `vx lock` refuses an unordered pair), so an upstream run
-// alone still ignores what it added (`prepareRun` calls it).
-export function markOutsideAdditions(
+// Marks one node as sharing its outputs, and turns its `cache` off.
+export function markShared(node: TaskNode, as: 'first' | 'after'): void
+// With `run.rules.exclusiveOutputs: false`: marks `sharesOutputs` on `nodes` for
+// every task in `projects` outside the run whose outputs overlap one in it, so
+// one run alone is not saved either (`prepareRun` calls it).
+export function markSharedOutside(
   nodes: Map<string, TaskNode>,
   projects: ReadonlyMap<string, ProjectEntry>,
   workspaceRoot: string,
@@ -310,7 +308,7 @@ directory for that too, as the clean reads one: `dist` beside `d*/y.js`
 is an overlap, and so is `index.js` beside `*/**` (M, 2026-11-28: a task
 whose outputs land in another's is refused). A pair with one is
 refused too while `rules.exclusiveOutputs` is on (the default, X-53), its
-message naming the rule; off, the pair is marked as the addition shape.
+message naming the rule; off, both are marked `sharesOutputs` and lose their `cache`.
 It never compares all pairs:
 `outputs.files` is compared only within a project and
 `outputs.workspaceFiles` only among its declarers, and within each

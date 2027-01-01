@@ -169,7 +169,7 @@ export const SETTINGS: readonly Setting[] = [
     path: 'run.rules.exclusiveOutputs',
     kind: { type: 'bool' },
     default: 'true',
-    doc: 'Refuse two tasks whose outputs overlap even when an edge orders them.',
+    doc: 'Refuse two tasks whose outputs overlap even when an edge orders them. Off, an unsupported hatch: they run every time and are never saved.',
   },
   {
     path: 'cache.dir',

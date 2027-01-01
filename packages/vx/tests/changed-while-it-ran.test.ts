@@ -185,33 +185,6 @@ describe('a file under a task moved while it ran', () => {
       expect(r.text).toMatch(/an output of lib#build,? changed/)
     }, 30_000)
 
-  it('a task over outputs a hit laid, or a later task linked again, is saved', async () => {
-    const out = (command: string, more = ''): string =>
-      `{ exec: { command: '${command}' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true, ${more} }`
-    await writeFile(
-      path.join(root, '.vx/workspace.mjs'),
-      localWorkspaceSource([], '', '{ exclusiveOutputs: false }'),
-    )
-    await addProject(
-      root,
-      'lib',
-      `export default { tasks: {
-        build: ${out('mkdir -p dist/d; echo one > dist/d/a; ln -sfn d/a dist/cur')},
-        extra: ${out('ln -sfn d/a dist/cur; echo more > dist/more', `dependsOn: ['build']`)},
-      } }`,
-    )
-    await project(
-      `build: ${out('mkdir -p dist; cat src/a ../lib/dist/cur > dist/o', `dependsOn: ['lib#extra']`)}`,
-    )
-    commit()
-    expect((await vx(root, ['run', 'app#build'])).text).toMatch(/local 3↑/)
-    await rm(path.join(root, 'packages/lib/dist'), { recursive: true })
-    await writeFile(path.join(dir, 'src/a'), 'two\n')
-    const r = await vx(root, ['run', 'app#build'])
-    expect(r.text).toMatch(/local 2↓ 1↑/)
-    expect(r.text).not.toContain('changed')
-  }, 30_000)
-
   // The save lays an absolute link again as the relative one, after its task ended.
   it('a task over a link its dependency made absolute is saved', async () => {
     const out = (command: string, more = ''): string =>

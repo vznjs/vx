@@ -133,7 +133,7 @@ describe('rules.exclusiveOutputs refuses an overlap WITH an edge (X-53)', () => 
         "outputs.files — vx cleans a task's declared outputs before it runs and before a " +
         "cache-hit restore, so whichever of these runs second DELETES the other's output. Give " +
         'each task its own output path, or set run.rules.exclusiveOutputs: false in ' +
-        ".vx/workspace.ts to let a dependant add to its upstream's outputs.",
+        '.vx/workspace.ts to run both each time, never saved.',
     )
     expect(() => graph(twenty, {})).toThrow(/run\.rules\.exclusiveOutputs: false/)
     expect(() => graph(twenty, { exclusiveOutputs: true })).toThrow(/exclusiveOutputs: false/)
@@ -145,7 +145,7 @@ describe('rules.exclusiveOutputs refuses an overlap WITH an edge (X-53)', () => 
         a: { down: { ...task([], [out]), dependsOn: ['b#up'] } as TaskConfig },
         b: { up: task(['dist/**']) },
       })
-      expect(nodes.get('b#up')!.outputsAddedToBy).toEqual(['dist/a.txt'])
+      expect(nodes.get('b#up')?.sharesOutputs).toBe('first')
     }
   })
 
@@ -222,7 +222,7 @@ describe('rules.exclusiveOutputs refuses an overlap WITH an edge (X-53)', () => 
   })
 })
 
-describe('an overlap WITH an edge is the addition shape when the rule is off (item 588)', () => {
+describe('an overlap WITH an edge is shared when the rule is off (item 588)', () => {
   // twenty's `build` → `dist` and `build:individual` → `dist/individual`,
   // the second depending on the first: the order is fixed, so the dependant
   // can add to the tree and tell its own files from what it found.
@@ -231,16 +231,16 @@ describe('an overlap WITH an edge is the addition shape when the rule is off (it
     dependsOn: [on],
   })
 
-  it('marks the dependant as adding to the upstream, and the upstream as added to', () => {
+  it('marks the first and the one after, and neither is saved', () => {
     const nodes = graphNodes({
       app: { build: task(['dist']), individual: dependant(['dist/individual'], 'build') },
     })
-    expect(nodes.get('app#individual')?.addsToOutputsOf).toEqual(['app#build'])
-    expect(nodes.get('app#build')?.outputsAddedToBy).toEqual(['dist/individual'])
-    expect(nodes.get('app#build')?.addsToOutputsOf).toBeUndefined()
+    expect(nodes.get('app#individual')?.sharesOutputs).toBe('after')
+    expect(nodes.get('app#build')?.sharesOutputs).toBe('first')
+    expect([...nodes.values()].map((n) => n.config.cache)).toEqual([false, false])
   })
 
-  it('the dependant is the additive one whichever is declared first, and through a hop', () => {
+  it('the dependant comes after whichever is declared first, and through a hop', () => {
     const nodes = graphNodes({
       app: {
         individual: dependant(['dist/individual'], 'mid'),
@@ -248,15 +248,15 @@ describe('an overlap WITH an edge is the addition shape when the rule is off (it
         build: task(['dist']),
       },
     })
-    expect(nodes.get('app#individual')?.addsToOutputsOf).toEqual(['app#build'])
-    expect(nodes.get('app#build')?.outputsAddedToBy).toEqual(['dist/individual'])
+    expect(nodes.get('app#individual')?.sharesOutputs).toBe('after')
+    expect(nodes.get('app#build')?.sharesOutputs).toBe('first')
   })
 
   it("strapi's shape: an identical glob is allowed too, once an edge orders it", () => {
     const nodes = graphNodes({
       app: { build: task(['dist/**']), types: dependant(['dist/**'], 'build') },
     })
-    expect(nodes.get('app#types')?.addsToOutputsOf).toEqual(['app#build'])
+    expect(nodes.get('app#types')?.sharesOutputs).toBe('after')
   })
 
   it('workspace outputs across projects follow the same rule', () => {
@@ -264,8 +264,8 @@ describe('an overlap WITH an edge is the addition shape when the rule is off (it
       a: { build: task([], ['shared/**']) },
       b: { build: { ...task([], ['shared/b.txt']), dependsOn: ['a#build'] } as TaskConfig },
     })
-    expect(nodes.get('b#build')?.addsToOutputsOf).toEqual(['a#build'])
-    expect(nodes.get('a#build')?.outputsAddedToBy).toEqual(['shared/b.txt'])
+    expect(nodes.get('b#build')?.sharesOutputs).toBe('after')
+    expect(nodes.get('a#build')?.sharesOutputs).toBe('first')
   })
 
   it('CONTROL: the same pair WITHOUT the edge is still refused', () => {
@@ -276,8 +276,8 @@ describe('an overlap WITH an edge is the addition shape when the rule is off (it
 
   it('CONTROL: an edge to a task with a DISJOINT output marks nothing', () => {
     const nodes = graphNodes({ app: { build: task(['dist']), docs: dependant(['out'], 'build') } })
-    expect(nodes.get('app#docs')?.addsToOutputsOf).toBeUndefined()
-    expect(nodes.get('app#build')?.outputsAddedToBy).toBeUndefined()
+    expect(nodes.get('app#docs')?.sharesOutputs).toBeUndefined()
+    expect(nodes.get('app#build')?.sharesOutputs).toBeUndefined()
   })
 })
 
@@ -330,7 +330,7 @@ describe("a workspaceFiles output inside another project's files output", () => 
       },
       { b: 'b[1]' },
     )
-    expect(nodes.get('b#build')?.outputsAddedToBy).toEqual(['dist/a.txt'])
+    expect(nodes.get('b#build')?.sharesOutputs).toBe('first')
   })
 
   it('a task cleaning its own inputs through its folder named with glob characters is refused', () => {
@@ -345,40 +345,32 @@ describe("a workspaceFiles output inside another project's files output", () => 
     )
   })
 
-  it("is an addition when it runs after the project task, told in that project's namespace", () => {
+  it('is shared when it runs after the project task', () => {
     const nodes = graphNodes({
       a: { build: { ...task([], ['b/dist/a.txt']), dependsOn: ['b#build'] } as TaskConfig },
       b: { build: task(['dist/**']) },
     })
-    expect(nodes.get('a#build')?.addsToOutputsOf).toEqual(['b#build'])
-    expect(nodes.get('b#build')?.outputsAddedToBy).toEqual(['dist/a.txt'])
+    expect(nodes.get('a#build')?.sharesOutputs).toBe('after')
+    expect(nodes.get('b#build')?.sharesOutputs).toBe('first')
   })
 
-  it('is an addition when the project task runs after it, told in root namespace', () => {
+  it('is shared when the project task runs after it', () => {
     const nodes = graphNodes({
       a: { build: task([], ['b/dist/**']) },
       b: { build: { ...task(['dist/b.txt']), dependsOn: ['a#build'] } as TaskConfig },
     })
-    expect(nodes.get('b#build')?.addsToOutputsOf).toEqual(['a#build'])
-    expect(nodes.get('a#build')?.outputsAddedToBy).toEqual(['b/dist/b.txt'])
+    expect(nodes.get('b#build')?.sharesOutputs).toBe('after')
+    expect(nodes.get('a#build')?.sharesOutputs).toBe('first')
   })
 
-  it('ordered, but with an entry outside the project, names that entry, not a missing edge', () => {
-    expect(() =>
-      graph(
-        {
-          a: {
-            build: { ...task([], ['b/dist/extra/**', 'other/**']), dependsOn: ['b#build'] },
-          } as Record<string, TaskConfig>,
-          b: { build: task(['dist/**']) },
-        },
-        ADDITIVE,
-      ),
-    ).toThrow(
-      `whichever of these runs second DELETES the other's output. a#build depends on b#build, ` +
-        `but adding to its output needs every outputs.workspaceFiles entry inside b, and ` +
-        `"other/**" is not. Give each task its own output path.`,
-    )
+  it('is shared too with another entry outside the project', () => {
+    const nodes = graphNodes({
+      a: {
+        build: { ...task([], ['b/dist/extra/**', 'other/**']), dependsOn: ['b#build'] },
+      } as Record<string, TaskConfig>,
+      b: { build: task(['dist/**']) },
+    })
+    expect(nodes.get('a#build')?.sharesOutputs).toBe('after')
   })
 
   it('CONTROL: a root-anchored output beside the project tree is allowed', () => {
@@ -572,14 +564,14 @@ describe('a literal entry is the file OR its whole tree', () => {
     expect(() => graph({ app: { a: task(['dist/*']), b: task(['dist/sub/**']) } })).not.toThrow()
   })
 
-  it('CONTROL: a nested glob WITH an edge is the addition shape, not a refusal', () => {
+  it('CONTROL: a nested glob WITH an edge is shared, not a refusal', () => {
     const nodes = graphNodes({
       app: {
         build: task(['dist/**']),
         extra: { ...task(['dist/extra/**']), dependsOn: ['build'] },
       },
     })
-    expect(nodes.get('app#extra')!.addsToOutputsOf).toEqual(['app#build'])
+    expect(nodes.get('app#extra')?.sharesOutputs).toBe('after')
   })
 
   it('CONTROL: a literal FILE has no subtree to swallow with', () => {
@@ -1087,7 +1079,7 @@ describe('the path index finds every pair the rule refuses', () => {
     )
   })
 
-  it('pushes the addition marks in all-pairs order', () => {
+  it('marks the tasks that share as all pairs do', () => {
     const on = (outputs: string[], deps: string[]): TaskConfig => ({
       ...task(outputs),
       dependsOn: deps,
@@ -1102,15 +1094,15 @@ describe('the path index finds every pair the rule refuses', () => {
     expect(
       ['top', 'mid', 'base'].map((t) => {
         const n = nodes.get(`app#${t}`)!
-        return [n.id, n.addsToOutputsOf, n.outputsAddedToBy]
+        return [n.id, n.sharesOutputs]
       }),
-    ).toEqual(reference(nodes).map((n) => [n.id, n.addsToOutputsOf, n.outputsAddedToBy]))
+    ).toEqual(reference(nodes))
   })
 
   // The differential: random configs, the index against the all-pairs loop
   // it replaced, over the same exported rule. Each config runs twice: with
   // no edges (a refusal, naming the first pair) and as a chain (every pair
-  // ordered, so the addition marks, in order).
+  // ordered, so the marks).
   const SEGMENTS = [
     'dist',
     'lib',
@@ -1177,10 +1169,8 @@ describe('the path index finds every pair the rule refuses', () => {
         expect(ordered.error).toBe(firstRefusal(ordered.order, ws))
         const nodes = graphNodes({ app: chain })
         const want = reference(nodes, ws)
-        marks += want.filter((n) => n.addsToOutputsOf !== undefined).length
-        expect(
-          [...nodes.values()].map((n) => [n.id, n.addsToOutputsOf, n.outputsAddedToBy]),
-        ).toEqual(want.map((n) => [n.id, n.addsToOutputsOf, n.outputsAddedToBy]))
+        marks += want.filter(([, as]) => as === 'after').length
+        expect([...nodes.values()].map((n) => [n.id, n.sharesOutputs])).toEqual(want)
       }
     }
     // The configs exercise both outcomes, or the comparison holds nothing.
@@ -1256,11 +1246,11 @@ function firstRefusal(order: readonly TaskNode[], ws: boolean): string | null {
   return null
 }
 
-/** The all-pairs addition marks over a built graph whose every overlap is ordered. */
+/** The all-pairs marks over a built graph whose every overlap is ordered. */
 function reference(
   nodes: Map<string, TaskNode>,
   ws = false,
-): Array<{ id: string; addsToOutputsOf?: string[]; outputsAddedToBy?: string[] }> {
+): Array<[string, TaskNode['sharesOutputs']]> {
   const below = (from: string, to: string): boolean => {
     const stack = [...nodes.get(from)!.deps]
     const seen = new Set<string>()
@@ -1273,11 +1263,8 @@ function reference(
     }
     return false
   }
-  const out = new Map(
-    [...nodes.keys()].map((id) => [
-      id,
-      { id } as { id: string; addsToOutputsOf?: string[]; outputsAddedToBy?: string[] },
-    ]),
+  const out = new Map<string, TaskNode['sharesOutputs']>(
+    [...nodes.keys()].map((id) => [id, undefined]),
   )
   const order = [...nodes.values()].filter((n) => outputsOf(n, ws).length > 0)
   for (let i = 0; i < order.length; i++) {
@@ -1290,11 +1277,11 @@ function reference(
       )
       if (!hit) continue
       const [up, down] = below(b.id, a.id) ? [a, b] : [b, a]
-      ;(out.get(down.id)!.addsToOutputsOf ??= []).push(up.id)
-      ;(out.get(up.id)!.outputsAddedToBy ??= []).push(...outputsOf(down, ws))
+      out.set(up.id, out.get(up.id) ?? 'first')
+      out.set(down.id, 'after')
     }
   }
-  return [...out.values()]
+  return [...out]
 }
 
 describe('the data loss itself, end to end', () => {
@@ -1447,7 +1434,7 @@ describe('collision rows the C-30 sweep found unheld', () => {
 
   it('a task is never compared with itself across the two namespaces', () => {
     const nodes = graphNodes({ a: { build: task(['dist/**'], ['a/dist/x.txt']) } })
-    expect(nodes.get('a#build')?.addsToOutputsOf).toBeUndefined()
+    expect(nodes.get('a#build')?.sharesOutputs).toBeUndefined()
   })
 
   it('a project at the workspace root is compared in its own namespace', () => {
@@ -1468,10 +1455,10 @@ describe('collision rows the C-30 sweep found unheld', () => {
       workspaceRoot: '/w',
       rules: ADDITIVE,
     })
-    expect([
-      nodes.get('a#build')?.addsToOutputsOf,
-      nodes.get('root#build')?.outputsAddedToBy,
-    ]).toEqual([['root#build'], ['dist/a.txt']])
+    expect([nodes.get('a#build')?.sharesOutputs, nodes.get('root#build')?.sharesOutputs]).toEqual([
+      'after',
+      'first',
+    ])
   })
 
   it('outputsOverlap: identical globs overlap; a subtree covers only its own directory', () => {

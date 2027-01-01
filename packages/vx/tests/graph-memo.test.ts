@@ -123,8 +123,10 @@ it('a graph read back keeps its addition marks: task ids, and the globs that add
     rules: { locked: true, exclusiveOutputs: false },
   }
   const built = buildTaskGraph(opts)
-  expect(built.get('a#gen')!.addsToOutputsOf).toEqual(['a#build'])
-  expect(built.get('a#build')!.outputsAddedToBy).toEqual(['dist/gen/**'])
+  expect([...built.values()].map((n) => [n.id, n.sharesOutputs, n.config.cache])).toEqual([
+    ['a#gen', 'after', false],
+    ['a#build', 'first', false],
+  ])
   memoGraph(opts, memo)
   expect([...memoGraph(opts, memo).nodes.entries()]).toEqual([...built.entries()])
 })

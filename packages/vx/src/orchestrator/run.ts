@@ -136,8 +136,6 @@ import {
   withSaveFacts,
 } from './miss-save.js'
 import { type PreparedKey, prepareKey } from './cached-task.js'
-import { followNames, followRenames, listNotes, settleAlone } from './added-notes.js'
-import { adderOf } from './hit-restore.js'
 import { admitTasks, taintTracker } from './admission.js'
 import {
   restoreAgain,
@@ -149,7 +147,7 @@ import {
 import { DependencyClosure } from './dependency-closure.js'
 import { executeArgsOf } from './execute-args.js'
 import { excludedTaint } from './excluded-keys.js'
-import { dependedOn, keyUpstream, laterWritersOf, tasksUnder } from './upstream.js'
+import { dependedOn, keyUpstream } from './upstream.js'
 import { createLiveUsage } from './live-usage.js'
 import {
   busLogger,
@@ -283,7 +281,7 @@ import type {
 import { withRunSettings } from './run-settings.js'
 import { KeyedTasks } from './upstream-inputs.js'
 import { backdateOutputs } from './input-recheck.js'
-import { clearKeptNotes } from './kept-notes.js'
+import { clearKeptNotes, listNotes } from './kept-notes.js'
 import { taskPolicy } from './task-policy.js'
 import { markAllowed } from './allowed-failure.js'
 import { cacheFacts, taskArtifacts } from './task-artifacts.js'
@@ -1577,14 +1575,6 @@ async function runOnBus(
       processSecrets: () => (ownSecrets ??= new ProcessSecrets()),
       steps: () => [...nodes.values(), ...prepared.keyOnly.values()],
       othersWriteInto: (folder, id) => othersWriteInto(workspaceRoot, nodes, folder, id),
-      ...overlappingOf(
-        workspaceRoot,
-        gitFilesCache,
-        nodes,
-        prepared.keyOnly,
-        prepared.outsideWriters,
-        prepared.configured,
-      ),
       fingerprintWatch,
       keyedProjects: keyed,
       closure,
@@ -3564,55 +3554,6 @@ function othersWriteInto(
   )
 }
 
-/** By task id, the dependants that add into its outputs, in the run or not; nothing when no pair overlaps. */
-function overlappingOf(
-  root: string,
-  gitFilesCache: RunContext['gitFilesCache'],
-  nodes: ReadonlyMap<string, TaskNode>,
-  keyOnly: ReadonlyMap<string, TaskNode>,
-  outsideWriters: (() => ReadonlyMap<string, TaskNode>) | undefined,
-  configured: ((id: string) => boolean) | undefined,
-): Pick<RunContext, 'overlapping' | 'laterWriters'> {
-  const adders = new Map<string, TaskNode[]>()
-  const add = (up: string, n: TaskNode): void => {
-    const list = adders.get(up)
-    if (list === undefined) adders.set(up, [n])
-    else list.push(n)
-  }
-  for (const n of nodes.values()) {
-    for (const up of n.addsToOutputsOf ?? []) add(up, n)
-    for (const outside of n.outsideAdders ?? []) add(n.id, outside)
-  }
-  if (adders.size === 0) return {}
-  const shared = new Map(
-    [...adders].flatMap(([id, of]) =>
-      [nodes.get(id) ?? keyOnly.get(id) ?? [], of].flat().map((n) => [n.id, n] as const),
-    ),
-  )
-  const run = { workspaceRoot: root, gitFilesCache }
-  followNames(run, shared, (id) => nodes.has(id) || keyOnly.has(id) || configured?.(id) === true)
-  followRenames(root, new Map([...adders].filter(([id]) => nodes.has(id))), adderOf)
-  settleAlone(run, shared.values())
-  // Only a miss asks.
-  let later: ReadonlyMap<string, readonly TaskNode[]> | undefined
-  let outside: typeof later
-  let beside: ReadonlyMap<string, TaskNode> | undefined
-  const writers = (): ReadonlyMap<string, TaskNode> => (beside ??= outsideWriters?.() ?? new Map())
-  return {
-    overlapping: adders,
-    laterWriters: {
-      of: (id) => (later ??= laterWritersOf(nodes)).get(id) ?? [],
-      outside: (id) =>
-        outsideWriters === undefined
-          ? []
-          : ((outside ??= laterWritersOf(writers())).get(id) ?? []).filter((w) => !nodes.has(w.id)),
-      under: (id) => tasksUnder(nodes, id),
-      node: (id) => nodes.get(id) ?? keyOnly.get(id),
-      anywhere: (id) => nodes.get(id) ?? keyOnly.get(id) ?? writers().get(id),
-    },
-  }
-}
-
 /**
  * What history knew of each task as the run ends, before its own rows land:
  * the timings a plan read (a history server's imported ones too). An
@@ -3783,11 +3724,7 @@ function outputOwners(
     return (await (all ??= build()))
       .filter((o) => o.id !== node.id)
       .map((o): OutputOwner => {
-        if (!deps.has(o.id))
-          return nodeOf(o.id)?.addsToOutputsOf?.includes(node.id) === true ||
-            node.outsideAdders?.some((n) => n.id === o.id) === true
-            ? { ...o, adds: true }
-            : o
+        if (!deps.has(o.id)) return o
         if (keyed === undefined) return { ...o, dependency: true }
         if (keyed.has(o.id)) return { ...o, dependency: true, folded: true }
         if (!cached) return { ...o, dependency: true }

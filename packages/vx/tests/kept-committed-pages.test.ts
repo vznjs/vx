@@ -158,50 +158,6 @@ it(
 )
 
 it(
-  'a build that fails after its shared dist was deleted leaves no page out of the next',
-  async () => {
-    await setUp(`{
-      a: ${PLAIN('', 'mkdir -p dist; echo a > dist/a')},
-      build: ${task('d', "dependsOn: ['a'], inputs: { files: ['src/**'] },").replaceAll('.rec-d', 'dist/.rec').replace("'bun", "'[ -e dist/.rec ] || echo {} > dist/.rec; bun")},
-    }`)
-    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\ndie\n')
-    await run()
-    gitIn(root)('add', '-A')
-    gitIn(root)('commit', '-q', '-m', 'dist')
-    await src('three', 'v1')
-    await rm(path.join(app, 'dist'), { recursive: true })
-    await writeFile(path.join(app, 'die'), 'exit')
-    await run(1)
-    await run()
-    expect(dist()).toEqual(['.rec', 'a', 'one.d', 'three.d', 'two.d'])
-  },
-  TIMEOUT,
-)
-
-it(
-  'an uncached task makes the page of a source put back again beside other tasks',
-  async () => {
-    const kept = task('d', "dependsOn: ['a'], inputs: { files: ['src/**'] },")
-      .replaceAll('.rec-', 'dist/.rec-')
-      .replace('cache: true', 'cache: false')
-    await setUp(`{
-      a: ${PLAIN('', 'mkdir -p dist; echo a > dist/a').replace("['inc.mjs']", "['a/**']")},
-      build: ${kept},
-    }`)
-    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
-    await run()
-    gitIn(root)('add', '-A')
-    gitIn(root)('commit', '-q', '-m', 'dist')
-    await unlink(path.join(app, 'src/two'))
-    await run()
-    await src('two', 'v1')
-    await run()
-    expect(dist()).toEqual(['.rec-d', 'a', 'one.d', 'two.d'])
-  },
-  TIMEOUT,
-)
-
-it(
   "a page comes back with its source after a page the task had written over lost another's",
   async () => {
     const kept = (ext: string, more: string, last = ''): string =>
@@ -557,19 +513,6 @@ it(
       expect(await run()).not.toContain('not saved')
       expect(holds('one')).toBe(`${text}\nmade`)
     }
-  },
-  TIMEOUT,
-)
-
-it.each([[['banner']], [['banner', 'second']]])(
-  'a page of the last step that each of %p wrote into is not saved',
-  async (banners) => {
-    await committed(banners, '[ -e dist/extra ] || echo extra > dist/extra')
-    await src('one', 'v2')
-    const text = await run()
-    expect(text).toContain('not saved')
-    for (const name of banners)
-      expect(text).toContain(`#${name}: it wrote into packages/app/dist/extra`)
   },
   TIMEOUT,
 )

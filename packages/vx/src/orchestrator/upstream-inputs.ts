@@ -65,7 +65,6 @@ import { type Logger, warnOf } from '../report/index.js'
 import { hashArgsOf } from './execute-args.js'
 import type { ExecuteArgs, RunContext } from './execute-task.js'
 import type { CommandWindows } from './command-windows.js'
-import { addedBefore } from './pre-run.js'
 import {
   outputsAdded,
   doneAt,
@@ -1190,22 +1189,18 @@ export class KeyedTasks {
     const moved = await this.movedOutputs(run, this.savedHere, (id) => outcomes.get(id))
     end()
     const said = new Map<string, { file: string; ids: string[]; by: string | undefined }>()
-    for (const { id, file, at, beside: left } of moved) {
+    for (const { id, file, at } of moved) {
       const writers = this.writersOf(run, id, file, at)
       const above = this.above(id)
       const spared = new Set(writers.flatMap((w) => [...this.above(w)]))
       for (const { args, hash, at: savedAt } of this.savedHere) {
         const saved = args.node.id
         if (gone.has(hash) || !above.has(saved) || spared.has(saved)) continue
-        // Another adder's, left there from a run before: no output of `id`.
-        if (left === true && args.node.addsToOutputsOf?.includes(id) === true) continue
         // Only a task that started after its save can have written it: it read the file as it was.
         if (at > savedAt && writers.length > 0) {
           const beside = run.commandWindows!.writersDuring(file, savedAt, savedAt)
           if (!writers.some((w) => beside.includes(w))) continue
         }
-        // Its own rewrite of a file it declares too: its entry holds the bytes.
-        if (writers.includes(saved) && args.node.addsToOutputsOf?.includes(id) === true) continue
         gone.add(hash)
         await run.cache.discard!(hash).then(
           () => removed.add(saved),
@@ -1333,6 +1328,8 @@ export class KeyedTasks {
       const o = outcomeOf(id)
       // Left on another machine: nothing of it here to read.
       if (o?.hash === undefined || !isPassStatus(o.status) || o.cache?.deferred === true) continue
+      // Another task writes there after it: no change of its files says anything.
+      if (o.node.sharesOutputs !== undefined) continue
       asked.push({ id, hash: o.hash, projectDir: o.node.projectDir })
     }
     const { memo } = run.cache
@@ -1358,7 +1355,6 @@ export class KeyedTasks {
         const cached = this.nodes.get(id)?.config.cache === true
         if (known === undefined && cached) unread?.(id)
         const rows = known ?? []
-        let left = false
         for (const r of rows) {
           // Never stamped here: it ran elsewhere, or its stamp was no proof.
           if (r.path.endsWith('/') || (r.mode !== LINK_MODE && r.ino === undefined)) continue
@@ -1368,12 +1364,6 @@ export class KeyedTasks {
           // Rewritten in the very second a whole-second disk stamped it: no time says by whom.
           if (cached && inStampedSecond(r, st)) continue
           const at = st?.ctimeMs ?? goneAt(abs)
-          if (addedBefore(run, id)?.has(abs) === true) {
-            // One is enough; the task's own file may have moved too.
-            if (!left) moved.push({ id, file: abs, at, beside: true })
-            left = true
-            continue
-          }
           moved.push({ id, file: abs, at })
           break
         }
@@ -1527,42 +1517,6 @@ export class KeyedTasks {
     }
     return this.dependants
   }
-
-  /**
-   * Whether a cached task needs `id`, through others too, and not `than`, which adds to its
-   * outputs: it may run beside that one. The steps between the two run before `than`.
-   */
-  neededWithout(id: string, than: string): boolean {
-    if (!this.underCached.has(id)) return false
-    const later = this.nodes.get(than)
-    const under = new Set(later?.deps)
-    // Its own project's alone: the whole graph below each step grew with the square of the packages.
-    for (const d of under) {
-      const node = this.nodes.get(d)
-      if (node?.projectDir === later?.projectDir) for (const u of node?.deps ?? []) under.add(u)
-    }
-    const seen = new Set(this.dependantsOf.get(id))
-    for (const by of seen) {
-      const node = this.nodes.get(by)
-      if (node === undefined || by === than || node.deps.includes(than)) continue
-      if (node.config.cache === true && !under.has(by)) return true
-      if (this.underCached.has(by)) for (const up of this.dependantsOf.get(by) ?? []) seen.add(up)
-    }
-    return false
-  }
-
-  /** The tasks some cached task needs, transitively: found once, for `neededWithout` asks per step. */
-  private get underCached(): ReadonlySet<string> {
-    if (this.needed === undefined) {
-      this.needed = new Set()
-      for (const node of this.nodes.values())
-        if (node.config.cache === true) for (const d of node.deps) this.needed.add(d)
-      for (const id of this.needed)
-        for (const d of this.nodes.get(id)?.deps ?? []) this.needed.add(d)
-    }
-    return this.needed
-  }
-  private needed: Set<string> | undefined
 
   /** Every task that depends on `id`, transitively. */
   private above(id: string): ReadonlySet<string> {
@@ -2128,8 +2082,6 @@ interface MovedOutputOf {
   readonly id: string
   readonly file: string
   readonly at: number
-  /** A later task's, left from a run before (`addedBefore`). */
-  readonly beside?: boolean
 }
 
 /** `lstatSync`, or undefined where it cannot be asked. */

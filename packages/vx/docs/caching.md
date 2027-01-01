@@ -922,9 +922,7 @@ the tree last matched the entry (`output_files`, and since 2026-09-03
    the racy window: while the run goes, two seconds after the save or
    restore, held to the rows the process stamped then, so no statement
    makes a run's work depend on its length (the run-end walks of 8,002
-   tasks held a cold run's exit ~40 ms), else at run end. A tree a
-   dependant's glob adds to waits for the end, so its walk sees those
-   files. By then a later task or another process may have written into
+   tasks held a cold run's exit ~40 ms), else at run end. By then a later task or another process may have written into
    them: the walk collects the files it passes and
    records nothing unless the files the globs take there are the entry's
    rows (item 1087), so a source file beside the outputs is no stray. A
@@ -1496,16 +1494,13 @@ lists the committed files it leaves; after a passing run, one lstat each
 says whether one is gone (none, and no stat, for outputs git tracks
 nothing under). Under `outputs.clean: false` the first attempt cleans
 nothing, so no list is taken: that opt-out keeps this gap. It cleans all
-the same when what lies there is not one run's whole build: part is gone,
-or a file is a later task's and no entry holds it
-(`tests/kept-shared-dist.test.ts`). A task that is not cached is not judged
-by an entry of when it was. Of a command that was stopped, crashed
+the same when what lies there is not one run's whole build: part is gone.
+A task that is not cached is not judged by an entry of when it was. Of a command that was stopped, crashed
 or killed half way, only what it wrote is set aside (the same inputs go on
 from a stopped one). A file the next passing command leaves out goes back:
 its tool had recorded it as made. Where an input is gone, or holds what an
 earlier run read, the command runs once more from clean outputs instead
-(`tests/kept-shared-lost.test.ts`,
-`tests/kept-stopped-recorded.test.ts`).
+(`tests/kept-stopped-recorded.test.ts`).
 
 A vx killed while a later task writes there (`kill -9`, a second Ctrl-C)
 leaves the first task's pages whole. One with more before or after its own
@@ -1637,177 +1632,29 @@ state can survive. We've seen this cause:
 The strict-ownership behavior makes the project dir post-run a pure
 function of the cache key.
 
-### Additive outputs: two tasks, one tree, an edge between them
+### Shared outputs: not supported
 
-Two cached tasks whose declared outputs overlap are refused at graph
-build: any path both could write counts, so `build/{a,b}.js` meets
-`build/*.js`, and `out/**` meets a glob for each `.d.ts` one level down
-at `out/types/x.d.ts`. By default that holds even when one depends on the other: the
-workspace rule `run.rules.exclusiveOutputs` (on unless set to `false` in
-`.vx/workspace.ts`) keeps one path to one task, and its refusal says
-how to turn it off. The shape below is correct, only slower: a stamp
-before every run, a diff after, and a clean by rows. Give each task its
-own output path where you can (`dist-individual` beside `dist`).
+Two tasks whose declared outputs overlap are refused by `vx lock`: any path
+both could write counts, so `build/{a,b}.js` meets `build/*.js`, and `out/**`
+meets a glob for each `.d.ts` one level down at `out/types/x.d.ts`. That holds
+even when one depends on the other. Give each task its own output path
+(`dist-types` beside `dist`).
 
-With the rule off, an edge fixes the order, and the dependant is
-**additive** (item 588): twenty's
-`build` fills `dist` and `build:individual` depends on it and writes
-`dist/individual`; strapi's `build:types` runs `tsc` into the same
-`dist` as `build`. For the dependant:
+`run.rules.exclusiveOutputs: false` in `.vx/workspace.ts` turns the refusal
+off for two tasks with an edge between them. It is a hatch, not a supported
+setup:
 
-- its **own output set** is what its run added or changed under its
-  declared outputs — the outputs are stamped (size, mtime, inode, ctime) before the
-  run and diffed after, the same proof a hit's "already current" check
-  trusts — and only that set is saved, with the empty folders its run
-  made; `outputs.workspaceFiles` are
-  stamped the same way (earlier, its miss cleaned them by glob, deleting
-  a same-tree upstream's root-anchored files before it read them);
-- a file it **found and left alone** is its own too when a save or
-  restore of this task left it exactly so (a row of one of its entries,
-  current by the same proof): an incremental emitter (`tsc`, `cmp || cp`)
-  rewrites only what changed, and its entry held only those, so a hit
-  over a wiped tree restored without the rest. So is a found,
-  uncommitted file no upstream it adds to holds (a hit's entry, or the
-  outputs of one with no entry, such as an uncached one): an earlier run
-  left it unsaved
-  (`--no-cache`, a distributed landing), and a hit of a key that does
-  not hold it takes it away. A found file both it and an upstream that
-  ran here left alone, which no entry of that upstream holds, could be
-  either's: the run is not saved, and says so, until the file goes (an
-  uncached upstream that rewrites only what changed keeps its dependant
-  unsaved; cache it). So is a found file it left alone that the
-  outputs of a task adding to its own tree name, when no entry of that
-  task holds it: its own, from a run whose rows the store lost, or that
-  task's (an uncached one is taken at its globs);
-- a run that **removes** a file it found (a bundler deleting the
-  upstream's intermediate) saves nothing: an artifact holds what a run
-  wrote, never what it took away, and the upstream's restore puts the
-  file back, so the dependant runs again on every warm run. So does one
-  that removes an empty folder it found, or changes a folder's rights
-  (`chmod 700 dist/keys`) and writes nothing in it. A file of
-  its own that another of its entries left as it lies (its command
-  cleaning an earlier key's file) is the exception: a hit takes it away
-  too, so that run is saved. Any
-  task that removes a committed file under its outputs saves nothing
-  the same way (Strict output ownership). Each says so in a `[vx]`
-  warning, and `vx why` repeats it;
-- before a **retry**, what the failed attempt added is removed (an empty
-  folder too, or `cp -r src dist/pub` lands one folder deeper) and what
-  it changed or removed is put back, folders and their rights too, so each attempt starts from the same
-  files and a pass is saved. A link it made in a folder's place goes
-  first, and one it repointed leads where it did: no page is laid
-  through it, over a source it leads to;
-- before a **run**, what earlier runs left under its outputs is removed,
-  empty folders too, and what the tasks before it hold stays (`outputs.clean: false` keeps
-  both, except its own rows when its upstream's clean or restore took files
-  away, or its tool's record would name files that are gone). With
-  `--exclude-dependencies` vx does not know what a skipped dependency
-  holds: the old files stay, nothing is saved, and vx says so;
-- before a task **between the two** runs (`test` after `build`, `types`
-  after `test`), what the dependant's entries left goes, also when the
-  dependant is not in the run: `test` sees what `build` made. An uncached
-  dependant, or one under `--no-cache`, notes what it added on this machine,
-  and that goes where it lies as noted, before its own next run or hit too. A page the next commit is to hold stays;
-- before a **restore** it cleans by recorded rows, never by glob
-  (its rows only, pruning emptied directories only
-  inside its declared trees, so a sibling's fresh directory stays); a
-  restore also removes a file another of its entries holds and this one
-  does not, where it lies as that entry left it: its own from an earlier
-  key, which no run of this key writes;
-- its "already current" check requires its rows present and current, and
-  no file another of its entries left as that entry left it (a restore
-  takes that file away), and ignores everything else under the glob;
-- it is **never restore-tier**: it restores or runs after its upstream,
-  by the edge.
+- Such tasks run every time, whatever their `cache` says. vx saves neither of
+  them and keeps no record of which file is whose.
+- The first one starts from cleared outputs as any task does. The one after it
+  clears nothing: it finds what the first one made and adds to it.
+- So it is also with the other task outside the run: `vx run build` runs
+  `build` each time, and takes away what `types` added.
+- A cached task that depends on them, with outputs of its own, still hits:
+  their input keys are in its key as before.
 
-An upstream with `outputs.clean: false` keeps its own files and a cached
-dependant's. What only an uncached dependant's globs name goes before the
-upstream runs, so its entry never holds that task's files. A file it cannot
-place starts it clean.
-
-A file that a later task made, one that starts clean, goes too once the command
-or the scripts of either changed: a file may have moved from one to the other,
-and the upstream's tool may leave one that is up to date. The task it belongs
-to makes it again.
-
-A task that finds a file no entry or note places is not saved until the
-folder is deleted: after `vx cache clean`, say, with the folder kept. Files
-it once knew as another's stay so, in a copied checkout too.
-
-Nor is a task saved that is built on such a folder: it may have read an old
-page. A task made two starts that doubt too, cached or not.
-
-So does a new task that writes again what the one before it left, or finds
-nothing to do: that one may have done its work till now.
-A cached one before it in the run waits a build with its own save, till that is
-known.
-
-The other way round too: a file one task made while it did both, as on another
-branch, is in doubt once the later task is back.
-
-What an uncached task after it with `clean: false` made stays too, whether
-this one runs, starts clean or hits (`bun build` cached, `tsc` for types not):
-its tool may write only what changed. This one's entry leaves those files out.
-A new name for that task keeps them, while its command is the same.
-A file under its outputs that no entry names and nothing notes (`.vx/cache`
-deleted, an upgrade, its tool run by hand) counts as that task's too.
-So does one it made that its tool wrote again beside vx after an edit (`tsc
---watch` in another terminal): this task's run is saved.
-
-A page an uncached upstream with `clean: false` made stays, also once this
-task wrote into it: that tool may never write it again. Back at an earlier
-state, a page that did not lie there then goes: its source is gone.
-
-vx keeps that list while the later task is out of the config too, as on a
-branch without it. A page such an upstream wrote again counts as its own.
-
-Pages of a cached task that is only in the config of another branch go before a
-cached upstream builds, as with a hit. Back there, its entry lays them again.
-
-Those of an uncached one with `clean: false` stay for its return, in no entry:
-its tool may write only what changed. For good out of the config, they go with
-the outputs: delete those once. They also go when a new uncached task fills the
-folder, or this one runs another command: it may do that work now.
-
-A page a cached `clean: false` task found and did not write is left out of its
-entry only if another task made it: vx notes which task last wrote each page of
-a shared folder. If none did, or both tasks' commands (or the scripts they name)
-have changed since, the page may be this task's by now: the run is not saved
-until a task writes it again or the folder is deleted.
-
-When one cached `clean: false` task is split into two, pages the old command
-made may belong to either. vx saves nothing over them and says so: delete the
-outputs once, and each task has its own from then on.
-
-An uncached upstream finds what its dependants added in the run before. Two
-of them side by side that write theirs again are both saved. A task that adds
-nothing there but reads the folder while one of them writes is not.
-
-The upstream keeps strict ownership of its glob — a miss or a restore
-wipes the whole tree, the dependant's additions included, and the
-dependant restores or runs after — and its "already current" check
-ignores a file a dependant's glob names when an entry of that
-dependant holds its path (an uncached one: when its last run here added it,
-and without such a run, or with `clean: false`, when its globs name it),
-except a file another of its own entries left as that entry left it.
-A file no such entry holds is a stray (a hand-made file, or one a run
-that saved nothing left): the upstream's hit restores, taking it away
-before a dependant could build over it. A dependant's hit likewise takes
-away a found file only a later task's glob names, unless an entry of
-that task holds it as it lies. So a warm run
-stays a no-op for both — a run of the upstream alone too: every task in the
-workspace outside the run whose outputs overlap the upstream's is a
-dependant (an upstream would be in the run, and `vx lock` refuses an
-unordered pair), so the run loads every project's config to find them. A file the dependant rewrites in place (refine's
-`types` regenerating `build`'s `.d.ts`) counts as the dependant's own
-(its ctime moved, even where a tool stamps the size and mtime back),
-which is correct and costs the upstream a restore on
-the next warm run; the design note keeps that shape out of scope.
-
-Two tasks with no edge between them never share an output, rule or
-not: either could run first. With an edge, the upstream's save lands
-before the dependant starts, also for a task run on another machine,
-whose dependants otherwise start while its files are still coming.
+Two overlapping tasks with no edge are refused either way: either could run
+first.
 
 ## Invalidation paths
 
@@ -2695,7 +2542,7 @@ when its task next asks for its key (below).
 -- the workspace's cache.db. A named cache dir holds all of them.
 
 CREATE TABLE schema_meta (
-  key   TEXT PRIMARY KEY,  -- 'version', 'cache_version', 'store_dir', 'no_notes_till'
+  key   TEXT PRIMARY KEY,  -- 'version', 'cache_version', 'store_dir'
   value TEXT NOT NULL
 );
 

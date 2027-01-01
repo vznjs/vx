@@ -9,7 +9,7 @@ import { OutputGuard } from '../src/orchestrator/attempt-outputs.js'
 import { layWhere, lstatOrAbsent, replaceSeen } from '../src/util/index.js'
 import type { Logger } from '../src/report/index.js'
 import { at, freshEach, HIT, root, TIMEOUT } from './helpers/committed-adder.js'
-import { workspaceWith, writeLocalWorkspace } from './helpers/local-workspace.js'
+import { writeLocalWorkspace } from './helpers/local-workspace.js'
 import { run } from './helpers/orchestrator.js'
 import { BIN, vxSync } from './helpers/vx.js'
 import { git } from './helpers/workspace.js'
@@ -119,37 +119,6 @@ it(
 )
 
 it(
-  'text saved in a page while the first of two tasks ran is kept with a word after a stash and pop',
-  async () => {
-    const line = (word: string): string =>
-      `grep -v ^${word} docs/list > .t; echo ${word} >> .t; cat .t > docs/list; rm .t`
-    await setUp(
-      `{ dependsOn: ['docs'], exec: { command: '${line('TOC')}' },
-         inputs: { files: ['src/b'] }, outputs: { files: ['docs/**'] } },
-       docs: { exec: { command: '[ ! -e .tgo ] || { rm .tgo; echo mine > docs/page; }; ${line('GEN')}' },
-         inputs: { files: ['src/a'] }, outputs: { files: ['docs/**'] }, cache: true }`,
-      { 'src/a': 'a\n', 'src/b': 'b\n', 'docs/list': 'one\nGEN\nTOC\n', 'docs/page': 'page\n' },
-    )
-    await Bun.write(
-      at('.vx/workspace.mjs'),
-      workspaceWith('run: { rules: { exclusiveOutputs: false } }'),
-    )
-    git(root, 'commit', '-q', '-a', '-m', 'rules')
-    await Bun.write(at('src/a'), 'a2\n')
-    await Bun.write(at('.tgo'), '')
-    build()
-    build()
-    git(root, 'stash', '-q')
-    git(root, 'stash', 'pop', '-q')
-    build()
-    await Bun.write(at('docs/list'), 'two\nGEN\nTOC\n')
-    expect(build()).toContain('what it held is kept')
-    expect(await text('.vx/cache/committed/replaced/docs/page')).toBe('mine\n')
-  },
-  TIMEOUT,
-)
-
-it(
   'text saved in a page during a build is named by the next one, also where that fails once',
   async () => {
     await setUp(
@@ -164,69 +133,6 @@ it(
       else expect(build()).toContain('what it held is kept')
     }
     expect(await text('.vx/cache/committed/replaced/docs/guide')).toBe('mine\n')
-  },
-  TIMEOUT,
-)
-
-it(
-  'text unstaged while the first of two tasks ran starts the next build of both',
-  async () => {
-    await setUp(
-      `{ dependsOn: ['gen'], exec: { command: 'echo end >> out/page' }, inputs: { files: ['src/**'] },
-         outputs: { files: ['out/**'] }, cache: true },
-       gen: { exec: { command: 'cat src/a >> out/page; [ ! -e .t ] || { rm .t; git restore --staged .; }' },
-         inputs: { files: ['src/**'] }, outputs: { files: ['out/**'] }, cache: true }`,
-      { 'src/a': 'a\n', 'out/page': 'old text\n' },
-    )
-    await Bun.write(
-      at('.vx/workspace.mjs'),
-      workspaceWith('run: { rules: { exclusiveOutputs: false } }'),
-    )
-    git(root, 'commit', '-q', '-a', '-m', 'rules')
-    build()
-    await Bun.write(at('out/page'), 'new text\n')
-    git(root, 'add', '-A')
-    build()
-    for (const next of ['b\n', 'c\n']) {
-      await Bun.write(at('src/a'), next)
-      await Bun.write(at('.t'), '')
-      build()
-      expect(await text('out/page')).toBe(`new text\n${next}end\n`)
-    }
-  },
-  TIMEOUT,
-)
-
-it(
-  'a page saved by hand while the first of two tasks ran stays in the runs after it',
-  async () => {
-    const outputs = `outputs: { files: ['out/**'], clean: false }, cache: true`
-    await Bun.write(
-      at('vx.config.mjs'),
-      `export default { tasks: {
-         gen: { exec: { command: 'rm -f out/*.md; cat src/a > out/a.md; [ ! -e .t ] || { rm .t; echo typed > out/hand; }' },
-           inputs: { files: ['src/**'] }, ${outputs} },
-         build: { dependsOn: ['gen'], exec: { command: 'cat out/a.md > out/index.md' },
-           inputs: { files: ['package.json'] }, ${outputs} } } }`,
-    )
-    for (const f of ['src/a', 'out/a.md', 'out/index.md']) await Bun.write(at(f), 'a\n')
-    await Bun.write(at('out/hand'), 'mine\n')
-    await writeLocalWorkspace(root)
-    await Bun.write(
-      at('.vx/workspace.mjs'),
-      workspaceWith('run: { rules: { exclusiveOutputs: false } }'),
-    )
-    git(root, 'add', '-A')
-    git(root, 'commit', '-q', '-m', 'two tasks')
-    build()
-    await Bun.write(at('src/a'), 'b\n')
-    await Bun.write(at('.t'), '')
-    build()
-    for (let n = 0; n < 2; n++) {
-      build()
-      expect(await text('out/hand')).toBe('typed\n')
-      expect(await text('out/index.md')).toBe('b\n')
-    }
   },
   TIMEOUT,
 )

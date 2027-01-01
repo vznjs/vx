@@ -1,27 +1,9 @@
-// Two steps that fill one `dist`, as two and as one, and the runs of them.
+// A workspace whose package compiles `lib` into one `dist`, and the runs of it.
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect } from 'bun:test'
 import { app, root, setUp, src } from './kept-shared-dist.js'
 import { vx } from './vx.js'
-
-export const COMPILE =
-  'mkdir -p dist; for f in lib/*; do cmp -s $f dist/$(basename $f) || cp $f dist/; done; for f in dist/?; do [ -e lib/$(basename $f) ] || rm -f $f; done'
-export const GZIP =
-  'for f in dist/?; do (echo gz; cat $f) > .t; cmp -s .t $f.gz || cp .t $f.gz; done; rm -f .t'
-export const js = (
-  command: string,
-  cached = false,
-): string => `js: { exec: { command: '${command}' },
-  inputs: { files: ['lib/**', 'src/**'] }, outputs: { files: ['dist/**'], clean: false }, cache: ${cached} }`
-export const gz = (
-  command = GZIP,
-): string => `gz: { dependsOn: ['js'], exec: { command: '${command}' },
-  inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true }`
-/** Both as one step, named as the later one. */
-export const one = `gz: { exec: { command: '${COMPILE}; ${GZIP}' },
-  inputs: { files: ['lib/**', 'src/**'] }, outputs: { files: ['dist/**'], clean: false }, cache: true }`
-export const both = ['x', 'x.gz', 'y', 'y.gz']
 
 export const lib = (name: string, text = `${name}0`): Promise<void> =>
   writeFile(path.join(app, 'lib', name), `${text}\n`)

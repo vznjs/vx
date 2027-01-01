@@ -5,20 +5,16 @@
 // edit replayed the old output as a green hit and an output declared under
 // it cleaned an unrelated `app/i/page.js`.
 
-import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'bun:test'
 import { run } from './helpers/orchestrator.js'
 import { declaresInput } from '../src/cache/index.js'
 import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
-import { workspaceWith } from './helpers/local-workspace.js'
 
 const workspaceGlobsMatch = (globs: string[], rel: string): boolean =>
   declaresInput({ inputs: { files: [], workspaceFiles: globs } }, null, rel)
 const quiet = { status() {}, taskStdout() {}, taskStderr() {}, taskComplete() {} }
-const exists = async (p: string): Promise<boolean> =>
-  (await stat(p).catch(() => undefined)) !== undefined
-
 let root: string | undefined
 afterEach(async () => {
   if (root !== undefined) await rm(root, { recursive: true, force: true })
@@ -150,62 +146,5 @@ describe('a bracket is a character class in a task glob', () => {
         workspaceGlobsMatch(['app/**', glob('!app/[id]/**')], 'app/i/page.js'),
       ]).toEqual([true, false, true, false, true])
     })
-
-    // The upstream's tree walk on a hit sets aside what a dependant adds to
-    // it (item 588) by matching the dependant's globs: read as a class, the
-    // route glob set aside a STRAY `app/i/page.js` instead, the upstream
-    // judged its tree current, and the stray outlived strict ownership.
-    it("an upstream's hit sets aside the route a dependant adds, and nothing else", async () => {
-      root = await makeWorkspace({ prefix: 'vx-brackets-' })
-      await Bun.write(
-        path.join(root, '.vx/workspace.mjs'),
-        workspaceWith('run: { rules: { exclusiveOutputs: false } }'),
-      )
-      const dir = await addProject(root, 'p', {
-        config: `
-          export default {
-            tasks: {
-              build: {
-                exec: { command: 'mkdir -p app && cat src/in.txt > app/x.js' },
-                inputs: { files: ['src/**'] }, outputs: { files: ['app/**'] }, cache: true,
-              },
-              route: {
-                dependsOn: ['build'],
-                exec: { command: 'mkdir -p "app/[id]" && echo r > "app/[id]/page.js"' },
-                inputs: { files: ['src/**'] },
-                outputs: { files: [${JSON.stringify(glob('app/[id]/page.js'))}] },
-                cache: true,
-              },
-            },
-          }
-        `,
-        files: { 'src/in.txt': 'v1' },
-      })
-      const git = gitIn(root)
-      git('add', '-A')
-      git('commit', '-q', '-m', 'init')
-      const ws = root
-      // A failed outcome carries what vx said about it: a hit that ended
-      // `p#build failed` on macOS CI left no reason on record (M-4).
-      const statuses = async (): Promise<string[]> => {
-        const said: string[] = []
-        const log = {
-          ...quiet,
-          status: (line: string) => said.push(line),
-          taskStderr: (_: unknown, chunk: string) => said.push(chunk),
-        }
-        const { outcomes } = await run({ cwd: ws, tasks: ['route'], log })
-        const out = outcomes.map((o) => `${o.node.id} ${o.status}`).sort()
-        return outcomes.some((o) => o.status === 'failed') ? [...out, ...said] : out
-      }
-      expect(await statuses()).toEqual(['p#build success', 'p#route success'])
-      await rm(path.join(dir, 'app/[id]/page.js'))
-      await mkdir(path.join(dir, 'app/i'))
-      await writeFile(path.join(dir, 'app/i/page.js'), 'STRAY')
-      expect(await statuses()).toEqual(['p#build cache-hit', 'p#route cache-hit'])
-      expect(await exists(path.join(dir, 'app/i/page.js'))).toBe(false)
-      expect(await readFile(path.join(dir, 'app/x.js'), 'utf8')).toBe('v1')
-      expect(await readFile(path.join(dir, 'app/[id]/page.js'), 'utf8')).toBe('r\n')
-    }, 30_000)
   })
 }

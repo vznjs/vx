@@ -81,7 +81,6 @@ export function localExecutor(): TaskExecutor {
           ...ownedOutputDirs(req.cwd, req.outputs.files),
           ...ownedOutputDirs(req.workspaceRoot, req.outputs.workspaceFiles),
         ],
-        ...(req.outputs.shared === true ? { sharedOutputs: true as const } : {}),
         ...(req.sandbox.committedOutputs !== undefined
           ? { committedOutputs: req.sandbox.committedOutputs }
           : {}),

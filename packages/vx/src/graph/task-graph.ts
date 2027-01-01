@@ -83,22 +83,11 @@ export interface TaskNode {
    */
   worker?: string
   /**
-   * Upstream tasks whose declared outputs this task's overlap: it ADDS to their
-   * trees. Its output set is what its run added or changed, it cleans and
-   * restores only its rows, and it is never restore-tier. Set by
-   * `detectOutputCollisions`, which refuses the same overlap without an edge.
+   * Its declared outputs overlap another task's (`run.rules.exclusiveOutputs: false`), in the run
+   * or not. Nothing tells whose a file is, so it runs every time and is never saved (`config.cache`
+   * is off). `first` clears its outputs as any task does; one that runs `after` another leaves them.
    */
-  addsToOutputsOf?: string[]
-  /**
-   * Output globs of dependants that add into this task's tree: the hit's
-   * current-tree check ignores what they match.
-   */
-  outputsAddedToBy?: string[]
-  /**
-   * Dependants outside the run that add into this task's tree
-   * (`markOutsideAdditions`): their entries tell an addition from a stray.
-   */
-  outsideAdders?: TaskNode[]
+  sharesOutputs?: 'first' | 'after'
   /**
    * The dependencies `--exclude-dependencies` took out of the schedule, as
    * outcomes carrying the key each would have. The key folds them beside
@@ -1186,7 +1175,7 @@ function reachingTo(nodes: Map<string, TaskNode>, target: string): Set<string> {
  * dep named once, no cycle, no two tasks deleting each other's outputs. The
  * builder holds the first two by construction; the `graph` stage runs this
  * again after plugins, which could move a node or drop the edge that made an
- * overlap an addition. Addition marks are re-derived from the current edges.
+ * overlap one in order. The marks on shared outputs are re-derived from the current edges.
  */
 export function checkGraph(
   nodes: Map<string, TaskNode>,
@@ -1215,27 +1204,24 @@ export function checkGraph(
       const unique = new Set(node.deps)
       if (unique.size < node.deps.length) node.deps = [...unique]
     }
-    delete node.addsToOutputsOf
-    delete node.outputsAddedToBy
-    delete node.outsideAdders
+    delete node.sharesOutputs
   }
   for (const node of nodes.values()) refuseSelfClean(node, workspaceRoot)
   detectCycle(nodes, known.packageGraph)
   const exclusive = rules?.exclusiveOutputs !== false
   const locked = rules?.locked === true
   // Under a lock an exclusive graph has no overlap to mark; a non-exclusive
-  // one still needs the addition marks the walk derives.
+  // one still needs the marks on shared outputs the walk derives.
   if (!locked || !exclusive) detectOutputCollisions(nodes, workspaceRoot, exclusive)
   if (!locked) detectInputOverlaps(nodes, workspaceRoot, known.refusals, known.projects)
 }
 
 /**
- * Mark the dependants outside the run that add to its tasks' outputs (with
- * `exclusiveOutputs: false`): run alone, `build` would count `types`' additions
- * as strays and wipe them on every warm run. A task outside the run overlapping
- * one inside is its dependant: an unordered pair is `vx lock`'s refusal.
+ * Mark the run's tasks that share outputs with a task outside it (`exclusiveOutputs: false`): run
+ * alone, `build` would be saved without what `types` adds. One outside that overlaps one inside is
+ * its dependant: an unordered pair is `vx lock`'s refusal.
  */
-export function markOutsideAdditions(
+export function markSharedOutside(
   nodes: Map<string, TaskNode>,
   projects: ReadonlyMap<string, ProjectEntry>,
   workspaceRoot: string,
@@ -1260,13 +1246,17 @@ export function markOutsideAdditions(
   }
   if (outside.size === 0) return
   detectOutputCollisions(all, workspaceRoot, false, outside)
-  for (const id of outside) {
-    const adder = all.get(id)!
-    for (const up of adder.addsToOutputsOf ?? []) {
-      const node = nodes.get(up)
-      if (node !== undefined) (node.outsideAdders ??= []).push(adder)
-    }
-  }
+}
+
+function shareOutputs(first: TaskNode, after: TaskNode): void {
+  markShared(first, first.sharesOutputs ?? 'first')
+  markShared(after, 'after')
+}
+
+/** What `sharesOutputs` says, with the saving turned off. */
+export function markShared(node: TaskNode, as: 'first' | 'after'): void {
+  node.sharesOutputs = as
+  if (node.config.cache === true) node.config = { ...node.config, cache: false }
 }
 
 /**
@@ -1615,9 +1605,7 @@ function takenBackOf(n: TaskNode, field: 'files' | 'workspaceFiles'): string[] {
 
 /**
  * `collide` for a root-anchored output against another project's rebased
- * `files` output. With an edge the dependant adds to its upstream's tree, told
- * in the upstream's OWN namespace; a glob that does not start in that project
- * cannot be told apart, so the pair is refused.
+ * `files` output. With an edge they share it.
  */
 function collideAcross(
   ws: TaskNode,
@@ -1645,31 +1633,8 @@ function collideAcross(
       if (exclusive && (reaches(files.id, ws.id) || reaches(ws.id, files.id))) {
         throw new UserError(`${head}. ${EXCLUSIVE_OUTPUTS_FIX}`, 'VX_E_OUTPUT_OVERLAP')
       }
-      if (reaches(files.id, ws.id)) {
-        ;(files.addsToOutputsOf ??= []).push(ws.id)
-        ;(ws.outputsAddedToBy ??= []).push(...rebased)
-        return
-      }
-      if (reaches(ws.id, files.id)) {
-        const own = wsGlobs.map((spelled) => {
-          const g = spelled.replace(/^\.\//, '')
-          return at === '' ? g : g.startsWith(`${at}/`) ? g.slice(at.length + 1) : null
-        })
-        if (own.every((g): g is string => g !== null)) {
-          ;(ws.addsToOutputsOf ??= []).push(files.id)
-          ;(files.outputsAddedToBy ??= []).push(...own)
-          return
-        }
-        // Already ordered: "make one depend on the other" would send the
-        // reader after an edge the config has. Name what keeps it out.
-        const outside = wsGlobs[own.indexOf(null)]!
-        throw new UserError(
-          `${head}. ${ws.id} depends on ${files.id}, but adding to its output needs every ` +
-            `outputs.workspaceFiles entry inside ${rel === '' ? 'the workspace root' : rel}, ` +
-            `and ${JSON.stringify(outside)} is not. Give each task its own output path.`,
-          'VX_E_OUTPUT_OVERLAP',
-        )
-      }
+      if (reaches(files.id, ws.id)) return shareOutputs(ws, files)
+      if (reaches(ws.id, files.id)) return shareOutputs(files, ws)
       throw new UserError(
         `${head} and the run still reports success. Give each task its own output path` +
           (exclusive ? '.' : ', or make one depend on the other.'),
@@ -1888,12 +1853,12 @@ function neverWritesLocally(n: TaskNode): boolean {
 }
 
 /**
- * The way out of an edge-ordered overlap: an ordered pair is correct (the
- * addition shape), only slower, so the rule may be turned off.
+ * The way out of an edge-ordered overlap. With the rule off the pair runs each
+ * time and is never saved: a hatch, not a supported shape.
  */
 const EXCLUSIVE_OUTPUTS_FIX =
   'Give each task its own output path, or set run.rules.exclusiveOutputs: false in ' +
-  ".vx/workspace.ts to let a dependant add to its upstream's outputs."
+  '.vx/workspace.ts to run both each time, never saved.'
 
 function collide(
   a: TaskNode,
@@ -1917,10 +1882,8 @@ function collide(
         ` in outputs.${field} — vx cleans a task's declared outputs before it runs and ` +
         `before a cache-hit restore, so whichever of these runs second DELETES the other's ` +
         `output`
-      // An overlap WITH an edge is the addition shape: the dependant runs after
-      // and adds to the tree, so its own set can be told from what it found.
-      // Marked on both; allowed when `exclusiveOutputs` is off. Without an edge
-      // the order is free, and the refusal stands.
+      // An overlap WITH an edge is allowed when `exclusiveOutputs` is off, and
+      // marked on both. Without an edge the order is free, and the refusal stands.
       const [up, down] = reaches(b.id, a.id) ? [a, b] : reaches(a.id, b.id) ? [b, a] : []
       // One task may take the other's back. `dist` beside
       // `d*/y.js` is the common case since a literal reads as a folder. The
@@ -1960,15 +1923,7 @@ function collide(
           },
           { code: 'VX_E_OUTPUT_OVERLAP', message: `${head}. ${EXCLUSIVE_OUTPUTS_FIX}` },
         )
-      if (up !== undefined && down !== undefined) {
-        const downGlobs = splitNegations(
-          (field === 'files' ? down.config.outputs?.files : down.config.outputs?.workspaceFiles) ??
-            [],
-        ).positive
-        ;(down.addsToOutputsOf ??= []).push(up.id)
-        ;(up.outputsAddedToBy ??= []).push(...(downGlobs ?? []))
-        return
-      }
+      if (up !== undefined && down !== undefined) return shareOutputs(up, down)
       throw refusal(
         { ...parts, fix: `give each task its own output path${back}` },
         {

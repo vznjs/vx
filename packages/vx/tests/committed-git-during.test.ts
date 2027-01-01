@@ -10,7 +10,7 @@ import { OutputGuard } from '../src/orchestrator/attempt-outputs.js'
 import { identityOf } from '../src/orchestrator/committed-notes.js'
 import type { Logger } from '../src/report/index.js'
 import { adder, at, build, freshEach, HIT, list, root, TIMEOUT } from './helpers/committed-adder.js'
-import { workspaceWith, writeLocalWorkspace } from './helpers/local-workspace.js'
+import { writeLocalWorkspace } from './helpers/local-workspace.js'
 import { run } from './helpers/orchestrator.js'
 import { vxSync } from './helpers/vx.js'
 import { git } from './helpers/workspace.js'
@@ -514,112 +514,6 @@ it.each(['', ', clean: false'])(
       build()
       expect(readdirSync(at('out'))).toEqual(['a.txt'])
     }
-  },
-  TIMEOUT,
-)
-
-it.each([
-  [
-    'a page no step makes stays',
-    'out/hand',
-    false,
-    'a\ntyped\n',
-    'changed while an attempt that failed ran',
-  ],
-  // Half written by the failed try, or typed: nothing tells, and the step's page is right.
-  ["the first step's page is left aside", 'out/a.md', false, 'a\n', undefined],
-  // The entry does not say which of its pages the first step made.
-  [
-    'a page of a step that never ran here is left aside',
-    'out/hand',
-    true,
-    'a\n',
-    'if you saved there',
-  ],
-])(
-  'text saved while a second step fails, the first from the cache: %s',
-  async (_, page, fresh, left, said) => {
-    // The first try stands in for the user, who writes in a page, then fails.
-    await Bun.write(
-      at('vx.config.mjs'),
-      `export default { tasks: {
-         gen: { exec: { command: 'cat src/a > out/a.md' }, inputs: { files: ['src/**'] },
-           outputs: { files: ['out/**'] }, cache: true },
-         build: { dependsOn: ['gen'], outputs: { files: ['out/**'] }, cache: true, inputs: { files: ['b'] },
-           exec: { retries: 1, command: 'cat b > out/b.md; [ ! -e .t ] || { rm .t; echo typed >> ${page}; exit 1; }' } } } }`,
-    )
-    for (const f of ['src/a', 'b', 'out/a.md', 'out/b.md', 'out/hand'])
-      await Bun.write(at(f), 'a\n')
-    await writeLocalWorkspace(root)
-    await Bun.write(
-      at('.vx/workspace.mjs'),
-      workspaceWith('run: { rules: { exclusiveOutputs: false } }'),
-    )
-    git(root, 'add', '-A')
-    git(root, 'commit', '-q', '-m', 'two steps')
-    build()
-    if (fresh) await rm(at('.vx/cache/committed'), { recursive: true })
-    await Bun.write(at('b'), 'b\n')
-    await Bun.write(at('.t'), '')
-    const text = build()
-    expect(text).toMatch(/cache +local 1↓/)
-    if (said === undefined) expect(text).not.toContain('not saved')
-    else expect(text).toContain(said)
-    expect(await readFile(at(page), 'utf8')).toBe(left)
-    expect(await readFile(at('out/b.md'), 'utf8')).toBe('b\n')
-    const kept = at('.vx/cache/committed')
-    const copies = (await readdir(kept, { recursive: true }))
-      .filter((n) => /^(overwritten|replaced)\/.*\d$/.test(n))
-      .map((n) => Bun.file(path.join(kept, n)).text())
-    expect(
-      page === 'out/hand' && !fresh ? 'typed' : (await Promise.all(copies)).join(''),
-    ).toContain('typed')
-  },
-  TIMEOUT,
-)
-
-it(
-  'a line saved as a second step ends stays, the first from the cache',
-  async () => {
-    await Bun.write(
-      at('vx.config.mjs'),
-      `export default { tasks: {
-         gen: { exec: { command: 'cat src/a > out/a.md' }, inputs: { files: ['src/**'] },
-           outputs: { files: ['out/**'] }, cache: true },
-         build: { dependsOn: ['gen'], outputs: { files: ['out/**'] }, cache: true, inputs: { files: ['b'] },
-           exec: { command: 'cat b > out/b.md' } } } }`,
-    )
-    for (const f of ['src/a', 'b', 'out/a.md', 'out/b.md', 'out/hand'])
-      await Bun.write(at(f), 'a\n')
-    await writeLocalWorkspace(root)
-    await Bun.write(
-      at('.vx/workspace.mjs'),
-      workspaceWith('run: { rules: { exclusiveOutputs: false } }'),
-    )
-    git(root, 'add', '-A')
-    git(root, 'commit', '-q', '-m', 'two steps')
-    build()
-    await Bun.write(at('b'), 'b\n')
-    const { noteLeft } = OutputGuard.prototype
-    const spy = spyOn(OutputGuard.prototype, 'noteLeft').mockImplementation(async function (
-      this: OutputGuard,
-      passed: boolean,
-    ) {
-      await noteLeft.call(this, passed)
-      await Bun.sleep(20)
-      await appendFile(at('out/hand'), 'typed\n')
-    })
-    try {
-      await run({ cwd: root, tasks: ['build'], log: nullLogger })
-      expect(spy).toHaveBeenCalledTimes(1)
-    } finally {
-      spy.mockRestore()
-    }
-    const hand = () => readFile(at('out/hand'), 'utf8')
-    expect(await hand()).toBe('a\ntyped\n')
-    await Bun.write(at('b'), 'c\n')
-    build()
-    expect(await hand()).toBe('a\ntyped\n')
   },
   TIMEOUT,
 )

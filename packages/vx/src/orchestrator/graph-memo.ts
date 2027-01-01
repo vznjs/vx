@@ -7,6 +7,7 @@ import {
   buildTaskGraph,
   computeReverseDepCount,
   declaredTask,
+  markShared,
   setStandIns,
   standInsOf,
   type TaskNode,
@@ -18,7 +19,7 @@ import { codeIdentity } from './run-keys.js'
 type BuildGraphOptions = Parameters<typeof buildTaskGraph>[0]
 
 /** Moves every remembered graph: bump it when what a token stands for changes. */
-const GRAPH_MEMO_VERSION = 'graph-memo-v2'
+const GRAPH_MEMO_VERSION = 'graph-memo-v3'
 
 /** What names a run's configs: the lock they were read from and the projects discovered. */
 export interface GraphMemo {
@@ -77,8 +78,7 @@ type Row = [
   task: string,
   requested: 0 | 1,
   deps: number[],
-  adds?: number[] | null,
-  added?: string[] | null,
+  shares?: 'first' | 'after' | null,
   stands?: Array<[edge: number, past: number[]]>,
 ]
 
@@ -117,15 +117,7 @@ function rowsOf(nodes: Map<string, TaskNode>): Row[] {
   return [...nodes.values()].map((n) => {
     const row: Row = [n.projectName, n.taskName, n.requested ? 1 : 0, pos(n.deps)]
     const standsFor = standInsOf(n)
-    if (
-      n.addsToOutputsOf !== undefined ||
-      n.outputsAddedToBy !== undefined ||
-      standsFor !== undefined
-    )
-      row.push(
-        n.addsToOutputsOf === undefined ? null : pos(n.addsToOutputsOf),
-        n.outputsAddedToBy ?? null,
-      )
+    if (n.sharesOutputs !== undefined || standsFor !== undefined) row.push(n.sharesOutputs ?? null)
     if (standsFor !== undefined)
       row.push(
         Object.entries(standsFor).map(([edge, past]): [number, number[]] => [
@@ -165,11 +157,10 @@ function rebuilt(
   const ids = (at: readonly number[]): string[] => at.map((i) => list[i]!.id)
   const nodes = new Map<string, TaskNode>()
   for (let i = 0; i < rows.length; i++) {
-    const [, , , deps, adds, added, stands] = rows[i]!
+    const [, , , deps, shares, stands] = rows[i]!
     const node = list[i]!
     node.deps = ids(deps)
-    if (adds != null) node.addsToOutputsOf = ids(adds)
-    if (added != null) node.outputsAddedToBy = added
+    if (shares != null) markShared(node, shares)
     if (stands !== undefined) {
       const standsFor: Record<string, string[]> = {}
       for (const [edge, past] of stands) standsFor[list[edge]!.id] = ids(past)

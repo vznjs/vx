@@ -31,11 +31,9 @@ import {
   cleanOutputs,
   cleanWorkspaceOutputs,
   deferRemovals,
-  ownOutputsSince,
   type ProjectFilesCache,
   resolveInputs,
   resolveOutputs,
-  stampOutputs,
 } from '../src/cache/inputs.js'
 import { relPosix } from '../src/util/index.js'
 import { skipAsRoot } from './helpers/nonroot-gate.js'
@@ -1470,22 +1468,6 @@ describe('inputs.ts edges', () => {
       envSource: {},
     })
     expect(r.files.map((f) => relPosix(root, f))).toEqual(['a.txt', 'x/in'])
-  })
-
-  it('an additive task owns a file it rewrote at the same size, or at the same mtime', async () => {
-    const args = { projectDir: root, outputs: ['dist/**'], nestedProjectDirs: [] }
-    await Bun.write(path.join(root, 'dist', 'same-size'), 'aaaa')
-    await Bun.write(path.join(root, 'dist', 'same-mtime'), 'aaaa')
-    await Bun.write(path.join(root, 'dist', 'kept'), 'aaaa')
-    const old = new Date(Date.now() - 60_000)
-    for (const f of ['same-size', 'same-mtime', 'kept'])
-      await utimes(path.join(root, 'dist', f), old, old)
-    const before = await stampOutputs(args)
-    await writeFile(path.join(root, 'dist', 'same-size'), 'bbbb') // new mtime, same size
-    await writeFile(path.join(root, 'dist', 'same-mtime'), 'bbbbbbbb')
-    await utimes(path.join(root, 'dist', 'same-mtime'), old, old) // new size, same mtime
-    const own = await ownOutputsSince(args, before)
-    expect(own?.map((f) => relPosix(root, f)).sort()).toEqual(['dist/same-mtime', 'dist/same-size'])
   })
 
   it('a clean never removes the project directory itself, even when it empties it', async () => {

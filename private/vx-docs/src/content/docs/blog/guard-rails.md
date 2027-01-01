@@ -42,8 +42,9 @@ $ vx lock
   fix  give each task its own output path
 ```
 
-Rules like this are on by default. Turning one off lets vx run that
-shape correctly, only slower, and never changes a cache key:
+Rules like this are on by default. This one has an escape hatch. It is
+not a supported setup: tasks that share an output then run every time and
+are never saved:
 
 ```ts
 // .vx/workspace.ts

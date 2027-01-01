@@ -23,7 +23,7 @@ import { serverSpec } from './task-process.js'
 import { describeTaskInputs, heldBlobs } from './task-hash.js'
 import { hashArgsOf } from './execute-args.js'
 import { movedUpstreamOutput, upstreamMade } from './input-recheck.js'
-import { namedBeside, upstreamFolders, upstreamRows } from './hit-restore.js'
+import { namedBeside } from './hit-restore.js'
 
 export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteRequest> {
   const { args, policy, stream, secrets } = m
@@ -111,14 +111,11 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
     ...(committed !== undefined && committed.size > 0 ? { committedOutputs: committed } : {}),
     ...(edited.length > 0 ? { editedOutputs: edited } : {}),
     ...(local ? {} : { onKeptEdit: (file: string) => m.guard.keptEdit(file) }),
-    ...(policy.keepOutputs && !policy.additive ? { keepOutputs: true } : {}),
+    ...(policy.keepOutputs ? { keepOutputs: true } : {}),
     ...(local
       ? {}
       : {
-          upstreamHolds: (abs) =>
-            (policy.additive &&
-              (upstreamRows(args)?.(abs) === true || upstreamFolders(args).has(abs))) ||
-            beside(abs),
+          upstreamHolds: (abs) => beside(abs),
         }),
     ...(policy.stability.strategy === 'immutable' ? {} : { rewrites: policy.stability.strategy }),
     ...(policy.remoteOnly ? { remoteOnly: true } : {}),
@@ -132,12 +129,6 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
     outputs: {
       files: own(policy.outputs),
       workspaceFiles: own(policy.wsOutputs),
-      ...((node.addsToOutputsOf?.length ?? 0) +
-        (node.outputsAddedToBy?.length ?? 0) +
-        (node.outsideAdders?.length ?? 0) >
-      0
-        ? { shared: true as const }
-        : {}),
       ...(nestedDirs.length > 0 ? { nestedDirs: own(nestedDirs) } : {}),
     },
     ...(args.terminal === true ? { terminal: true as const } : {}),
