@@ -61,6 +61,35 @@ export function networkedDir(dir: string): boolean {
   return known
 }
 
+/** Whether a call on a file of `dir` is answered by this machine's own disk, so in microseconds. */
+export const localDir = (dir: string): boolean => networksKnown && !networkedDir(dir)
+
+/** The local stats asked before the thread takes a breath: under a millisecond. */
+const STAT_BATCH = 1024
+
+/**
+ * `lstat` of each file, or its refusal. On this thread where the disk is known to be local: a
+ * trip to the thread pool took twice as long as the call, for five times the CPU. A share
+ * answers in far more, so there all are asked at once.
+ */
+export async function lstatEach(files: readonly string[]): Promise<(fs.Stats | Error)[]> {
+  const out: (fs.Stats | Error)[] = []
+  for (let i = 0; i < files.length; i += STAT_BATCH) {
+    const batch = files.slice(i, i + STAT_BATCH)
+    if (localDir(path.dirname(batch[0]!))) {
+      for (const f of batch) {
+        try {
+          out.push(fs.lstatSync(f))
+        } catch (err) {
+          out.push(err as Error)
+        }
+      }
+      if (i + STAT_BATCH < files.length) await new Promise((resolve) => setImmediate(resolve))
+    } else out.push(...(await Promise.all(batch.map((f) => fsp.lstat(f).catch((e: Error) => e)))))
+  }
+  return out
+}
+
 const named = (err: unknown, file: string): unknown =>
   Object.assign(err as NodeJS.ErrnoException, { path: file })
 

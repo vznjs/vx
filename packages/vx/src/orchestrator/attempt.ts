@@ -650,6 +650,7 @@ async function runAttempt(
 
 /** Takes back the folders made for the attempt's grants that its named outputs left untouched. */
 function sweepMade(m: MissRun): void {
+  if (m.sandbox.made.length === 0) return
   const { node } = m.args
   sweepMadeFolders(
     m.sandbox.made,

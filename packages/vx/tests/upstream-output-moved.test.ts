@@ -92,6 +92,54 @@ it('a dependency output a checkout puts back mid-run leaves the dependant unsave
   expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('B\n')
 }, 30_000)
 
+// A bundler reads what its dependency imports too: the save looks at `mid`'s
+// outputs alone, the run's end at `lib`'s where git wrote files meanwhile.
+it.each([
+  ['checkout', ['--', 'packages/lib/dist']],
+  ['stash', ['push', '-q', '--', 'packages/lib/dist']],
+] as const)(
+  'an output two packages down that `git %s` puts back mid-run is not replayed',
+  async (verb, args) => {
+    const lib = await addProject(root, 'lib', {
+      config: `export default { tasks: { build: {
+      exec: { command: 'mkdir -p dist && cat src/a > dist/o' },
+      inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+    } } }`,
+      files: { 'src/a': 'A\n', 'dist/o': 'A\n' },
+    })
+    await addProject(root, 'mid', {
+      config: `export default { tasks: { build: { dependsOn: ['lib#build'],
+      exec: { command: 'mkdir -p dist && echo M > dist/o' },
+      inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+    } } }`,
+      files: { 'src/a': 'M\n' },
+    })
+    const app = await addProject(root, 'app', {
+      config: `export default { tasks: { build: { dependsOn: ['mid#build'],
+      exec: { command: 'touch ${marks}/started && while [ ! -f ${marks}/go ]; do sleep 0.01; done && mkdir -p dist && cat ../lib/dist/o > dist/o' },
+      inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+    } } }`,
+      files: { 'src/a': 'x\n' },
+    })
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n/packages/app/dist/\n')
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'fixture')
+    await writeFile(path.join(lib, 'src/a'), 'B\n')
+
+    const running = run({ cwd: root, tasks: ['build'], log: logger })
+    while (!existsSync(path.join(marks, 'started'))) await Bun.sleep(5)
+    gitIn(root)(verb, ...args)
+    await writeFile(path.join(marks, 'go'), '')
+    expect((await running).ok).toBe(true)
+    expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('A\n')
+    expect(status.filter((l) => l.includes('changed after lib#build left it')).length).toBe(1)
+
+    expect((await run({ cwd: root, tasks: ['build'], log: logger })).ok).toBe(true)
+    expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('B\n')
+  },
+  30_000,
+)
+
 // Ignored outputs too: a sibling task or another process rewrites them as
 // readily as a checkout puts committed ones back.
 it('a dependency output git ignores, rewritten mid-run, is not replayed', async () => {

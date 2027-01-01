@@ -102,7 +102,9 @@ const distRewritten = (id: string, title: string, deep: boolean) =>
     category: 'cache',
     kind: 'correctness',
     title,
-    why: 'A development build started in another terminal, or a checkout, can rewrite a package’s built files while an app further up bundles them. A bundler follows imports, so it also reads packages its own package never names. Stored, the app comes back later with files no build of that package made.',
+    why: deep
+      ? 'Where a package’s built files are kept in git, a `git checkout` or a `git stash` in another terminal writes the old ones back while an app further up bundles them. A bundler follows imports, so it also reads packages its own package never names. Stored, the app comes back later with files no build of that package made.'
+      : 'A development build started in another terminal, or a checkout, can rewrite a package’s built files while an app bundles them. Stored, the app comes back later with files no build of that package made.',
     from: ['upstream-output-moved'],
     needs: ['uncached-task'],
     workspace: {
@@ -115,7 +117,9 @@ const distRewritten = (id: string, title: string, deep: boolean) =>
               outputs: ['dist/**'],
             },
           },
-          files: { 'src/a.txt': 'A\n', '.gitignore': 'dist/\n' },
+          files: deep
+            ? { 'src/a.txt': 'A\n', 'dist/o.txt': 'DEV\n' }
+            : { 'src/a.txt': 'A\n', '.gitignore': 'dist/\n' },
         },
         mid: {
           deps: ['lib'],
@@ -144,7 +148,7 @@ const distRewritten = (id: string, title: string, deep: boolean) =>
         dev: {
           tasks: {
             build: {
-              command: `mkdir -p ../../${MEET} && ${hold('started')} && printf 'DEV\\n' > ../lib/dist/o.txt && touch ../../${MEET}/changed`,
+              command: `mkdir -p ../../${MEET} && ${hold('started')} && ${deep ? 'git checkout -q -- ../lib/dist' : "printf 'DEV\\n' > ../lib/dist/o.txt"} && touch ../../${MEET}/changed`,
               cache: false,
             },
           },
@@ -152,6 +156,7 @@ const distRewritten = (id: string, title: string, deep: boolean) =>
       },
     },
     steps: [
+      ...(deep ? [{ sh: 'git add -f packages/lib/dist && git commit -qm dist' }] : []),
       { run: 'build', expect: { exit: 0, files: { [APP]: 'DEV\n' } } },
       {
         write: { 'packages/lib/dist': null, 'packages/mid/dist': null, 'packages/app/dist': null },

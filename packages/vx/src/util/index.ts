@@ -3,6 +3,8 @@
 
 export {
   assertWritten,
+  localDir,
+  lstatEach,
   networkedDir,
   networksKnown,
   onNetworkFs,

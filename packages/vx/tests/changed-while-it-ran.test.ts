@@ -136,31 +136,24 @@ describe('a file under a task moved while it ran', () => {
   // and turned back its target: the entry held the other build's text.
   const AWAY = 'mv dist/d ../../k && mkdir dist/d && echo two > dist/d/a'
   const BACK = 'rm -r dist/d && mv ../../k dist/d'
-  for (const [what, read, away, back, over] of [
-    ["a folder in a dependency's dist", 'd/a', AWAY, BACK, 'lib'],
+  for (const [what, read, away, back] of [
+    ["a folder in a dependency's dist", 'd/a', AWAY, BACK],
     [
       "a dependency's whole dist",
       'd/a',
       'mv dist ../../k && mkdir -p dist/d && echo two > dist/d/a',
       'rm -r dist && mv ../../k dist',
-      'lib',
     ],
-    ["a link in a dependency's dist", 'cur', 'ln -sfn b dist/cur', 'ln -sfn d/a dist/cur', 'lib'],
-    ["a folder in the dist under a dependency's own", 'd/a', AWAY, BACK, 'mid'],
+    ["a link in a dependency's dist", 'cur', 'ln -sfn b dist/cur', 'ln -sfn d/a dist/cur'],
   ] as const)
     it(`${what} swapped, and put back, while the task that reads it builds: nothing is saved`, async () => {
       await project(
-        `build: { dependsOn: ['${over}#build'], exec: { command: 'mkdir -p dist; touch dist/on; while [ ! -e dist/go ]; do sleep 0.02; done; cat ../lib/dist/${read} > dist/o; touch dist/read; while [ ! -e dist/end ]; do sleep 0.02; done; rm dist/on dist/go dist/read dist/end' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true }`,
+        `build: { dependsOn: ['lib#build'], exec: { command: 'mkdir -p dist; touch dist/on; while [ ! -e dist/go ]; do sleep 0.02; done; cat ../lib/dist/${read} > dist/o; touch dist/read; while [ ! -e dist/end ]; do sleep 0.02; done; rm dist/on dist/go dist/read dist/end' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true }`,
       )
       const lib = await addProject(
         root,
         'lib',
         `export default { tasks: { build: { exec: { command: 'mkdir -p dist/d; echo one > dist/d/a; echo two > dist/b; ln -sfn d/a dist/cur' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true } } }`,
-      )
-      await addProject(
-        root,
-        'mid',
-        `export default { tasks: { build: { dependsOn: ['lib#build'], exec: { command: 'mkdir -p dist; echo > dist/o' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true } } }`,
       )
       commit()
       const at = (f: string) => path.join(dir, f)

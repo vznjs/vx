@@ -188,6 +188,9 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         actual: readonly string[],
         exp: ReadonlyArray<{ path: string }>,
       ): boolean => {
+        // Outputs that are gone: no set is built to say so.
+        if (exp.reduce((n, e) => (e.path.endsWith('/') ? n : n + 1), 0) > actual.length)
+          return false
         const held = new Set<string>()
         for (const { path: p } of exp) {
           for (let i = p.lastIndexOf('/', p.length - 2); i > 0; i = p.lastIndexOf('/', i - 1))
