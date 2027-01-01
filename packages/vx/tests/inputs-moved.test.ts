@@ -627,21 +627,18 @@ describe('inputs.stability: what a write during the command means', () => {
       }
       // The cached task's line, but nothing was going to be saved.
       const FAILS =
-        "[vx] app#format: `packages/app/a.ts` changed after its key was taken — inputs.stability.severity is 'error', so the task fails; if the task generates it, declare it in outputs"
-      const MUTABLE =
-        "; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }, or { severity: 'warn' } where the bytes change"
-      const WARN = "; if it rewrites it in place, set inputs.stability: { severity: 'warn' }"
+        "[vx] app#format: `packages/app/a.ts` changed after its key was taken — inputs.stability.severity is 'error', so the task fails; if the task rewrites it (a formatter), declare that: outputs: { files: ['a.ts'], clean: false }"
       expect(await outcome('unformatted', { severity: 'error' })).toEqual({
         ok: false,
-        moved: [`${FAILS}${MUTABLE}`],
+        moved: [FAILS],
       })
       expect(await outcome('formatted', { severity: 'error' })).toEqual({
         ok: false,
-        moved: [`${FAILS}${MUTABLE}`],
+        moved: [FAILS],
       })
       expect(await outcome('unformatted', { strategy: 'mutable', severity: 'error' })).toEqual({
         ok: false,
-        moved: [`${FAILS}${WARN}`],
+        moved: [FAILS],
       })
       expect(await outcome('formatted', { strategy: 'mutable', severity: 'error' })).toEqual({
         ok: true,

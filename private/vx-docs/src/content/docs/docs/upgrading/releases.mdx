@@ -22,7 +22,7 @@ Pick the vx you run, from `vx --version`. The list keeps only the releases after
 
 A task fails when one of its `inputs` changed while it ran. `vx watch` builds it again instead.
 
-A task that edits its own sources, such as a formatter, declares no `inputs`.
+A task that edits its own sources, such as a formatter, declares them: `outputs: { files: ['src/**'], clean: false }`.
 
 To only warn, set `inputs.stability: { severity: 'warn' }` on the task or in `.vx/workspace.ts`.
 

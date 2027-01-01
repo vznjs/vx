@@ -645,6 +645,7 @@
   "restore-unreadable-stale.test.ts": 2,
   "restored-folder-spelling.test.ts": 61,
   "retries.test.ts": 2206,
+  "rewritten-sources.test.ts": 3600,
   "rng.test.ts": 783,
   "root-outputs.test.ts": 30270,
   "root-project.test.ts": 4203,

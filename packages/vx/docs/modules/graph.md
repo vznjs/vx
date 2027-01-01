@@ -382,7 +382,11 @@ goes past (a cycle) falls back to one build per task.
 Whatever the rules, `refuseSelfClean` refuses a task whose own outputs
 take back one of its input entries whole (`src/**` as both): vx removes
 a task's outputs before it runs, so it would delete its own sources. An
-in-place rewriter (a formatter) declares no outputs. With the workspace
+in-place rewriter (a formatter) sets `clean: false` and no `cache`
+(`rewritesSources`): nothing clears its sources, and what it declares
+that its own inputs name whole is no overlap in another task's inputs
+(`isRewrittenSource`). Cached it stays refused: a file git does not track
+yet is under its outputs, so not in its key, and a hit removed it. With the workspace
 root known, `files` is rebased to it and compared with `workspaceFiles`
 both ways (`src/**` read, `app/src/**` written).
 

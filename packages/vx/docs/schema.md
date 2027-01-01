@@ -1523,8 +1523,11 @@ Paths start at the project folder. vx always leaves out what git ignores, its ow
 - `outputs: { files: ['dist/**', '!dist/keep.txt'] }`: `dist/keep.txt` is no output, so it stays an input.
 - `['**/*']` that can match another task's outputs is refused. Write `['**/*', '!dist/**']`, or ignore `dist/` in git.
 - That refusal holds unless git ignores the outputs whole, or the producer is a dependency whose key this task leaves out (see Inputs over outputs under Settings).
-- `src/**` as both the input and the output of one task is refused: vx removes outputs before a run, so a formatter would delete its sources.
-- A task that rewrites files in place declares no outputs.
+- `src/**` as both the input and the output of one task is refused: vx removes outputs before a run, so the task would delete its sources.
+- A task that rewrites files in place, such as a formatter, sets `clean: false` and leaves `cache` out. `src/**` may then be both.
+- Cached, it is still refused: a hit would put back a `src/` without a file you added since.
+- Other tasks may read what it rewrites: their key holds the files as they find them. Give them a `dependsOn` on it, or one that runs at the same time fails.
+- That holds for an output its own inputs name. An output outside them is refused in another task's inputs, as any other output is.
 - `inputs.files: ['src/**']` beside `outputs.workspaceFiles: ['app/src/**']` is the same refusal: the two are compared from the root.
 - `dist -> src`, an output folder linked into a folder `src/**` or `**/*.ts` reaches, is refused when a run finds it, committed or not.
 - `src/www -> ../dist`, an input link to outputs in its project (the task's own, or those of a task its key folds), keys its target string alone, built or not.
@@ -1837,8 +1840,20 @@ interface InputStability {
 Default: `'immutable'` and `'error'`, on your machine and on CI. Set `'warn'`
 to let such a run pass. `vx watch` never fails on it: it builds again.
 
-A task that edits its own sources, such as `prettier --write`, needs no
-`inputs`: it runs every time, and there is nothing to check.
+A file a task declares as its own output may change while it runs. So a
+formatter declares what it rewrites:
+
+```ts
+format: {
+  exec: { command: 'prettier --write src' },
+  inputs: { files: ['src/**'] },
+  outputs: { files: ['src/**'], clean: false },
+},
+build: {
+  dependsOn: ['format'],
+  // reads the formatted files, and is cached as usual
+},
+```
 
 <details class="vx-deeper" data-level="3">
 <summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">Every rule</span></summary>

@@ -42,6 +42,7 @@ import {
   excludeWorkspaceOutputs,
   addedOutputs,
   resolveSharedOutputs,
+  declareRewritten,
   uncachedOutputs,
   resolveSharedWorkspaceOutputs,
   uncache,
@@ -1793,6 +1794,7 @@ export async function mapTurboWorkspace(
   pruneUnreachedPersistentNotes(projects, metas, opts.persistentTodo)
   pruneOrphanPersistentNotes(projects, opts.persistentTodo)
   refuseTaskNames(projects, 'task')
+  declareRewritten(root, projects, opts.tracked)
   sortOrderFree(projects)
   return { projects, notes, globals, dropped }
 }

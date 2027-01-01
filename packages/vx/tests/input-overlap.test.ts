@@ -975,7 +975,8 @@ describe('a task whose own outputs take back an input entry whole is always refu
   const said = (glob: string, field = 'files') =>
     `app#fmt: every file ${JSON.stringify(glob)} in inputs.${field} selects is also its ` +
     "own output — vx removes a task's outputs before it runs, so the task would delete its " +
-    'own sources. A task that rewrites files in place (a formatter) declares no outputs.'
+    'own sources. A task that rewrites files in place (a formatter) sets outputs.clean: false ' +
+    'and is not cached.'
 
   it('a formatter declaring its sources as outputs, whatever the rules', () => {
     expect(refusal(app({ fmt: task(['src/**'], ['src/**']) }))).toBe(said('src/**'))

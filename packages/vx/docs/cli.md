@@ -5210,7 +5210,8 @@ the Nx project does. Give each its own `outputs` there.
 An `inputs` entry selects only the task's own outputs, or another task's.
 For another task's, exclude them with a `!` glob, as the message shows.
 
-A task that rewrites files in place declares no outputs.
+A task that rewrites files in place sets `outputs.clean: false` and is not cached.
+Other tasks may then read those files.
 
 - Its own outputs: vx leaves them out of the inputs. An entry that
   selects nothing else is refused: vx cleans outputs before a run, so the

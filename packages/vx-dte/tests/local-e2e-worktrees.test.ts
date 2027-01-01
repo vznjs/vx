@@ -96,6 +96,35 @@ it('runs a task whose key reads an uncached dependency’s output', async () => 
   expect(await readFile(path.join(root, 'ud/dist/g.txt'), 'utf8')).toBe('g\n')
 }, 60_000)
 
+// Each worker that builds from a formatter's sources formats its own, and this
+// machine gets them: nothing is built or saved from the old text.
+it('builds from the sources a formatter rewrote, wherever each runs', async () => {
+  const build = (out: string) =>
+    `{ dependsOn: ['format'], exec: { command: 'sleep 0.5; mkdir -p ${out} && cat src/* > ${out}/o' }, inputs: { files: ['src/**'] }, outputs: { files: ['${out}/**'] }, cache: true }`
+  await commitProject(
+    'fm',
+    `export default { name: 'fm', tasks: {
+  format: { exec: { command: 'for f in src/*; do tr a-z A-Z < $f > t && cat t > $f; done; rm t' }, inputs: { files: ['src/**'] }, outputs: { files: ['src/**'], clean: false } },
+  one: ${build('dist/one')}, two: ${build('dist/two')}, three: ${build('dist/three')},
+} }
+`,
+    { 'src/a': 'a\n', 'src/b': 'b\n' },
+  )
+  const all = ['run', 'fm#one', 'fm#two', 'fm#three']
+  const read = (rel: string) => readFile(path.join(root, 'fm', rel), 'utf8')
+  const first = vx(all, 'fmt-1')
+  expect([first.exitCode, first.stdout.toString() + first.stderr.toString()]).toEqual([
+    0,
+    expect.any(String),
+  ])
+  for (const d of ['one', 'two', 'three']) expect(await read(`dist/${d}/o`)).toBe('A\nB\n')
+  expect([await read('src/a'), await read('src/b')]).toEqual(['A\n', 'B\n'])
+  commit()
+  vx(all, 'fmt-2')
+  const again = vx(all, 'fmt-3')
+  expect(again.stdout.toString().match(/> up-to-date/g)).toHaveLength(3)
+}, 90_000)
+
 // A codegen's output was a stray of its dependant's on their worker,
 // untracked or committed: the dependant and every task after it
 // were never saved, where a local run saves them (2026-12-17).

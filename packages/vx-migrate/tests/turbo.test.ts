@@ -103,6 +103,50 @@ afterEach(async () => {
 
 describe('turbo()', () => {
   it(
+    'a formatter that declares its outputs rewrites them, and the tasks that read them still cache',
+    async () => {
+      const format = (outputs?: string[]) =>
+        writeFile(
+          path.join(root, 'turbo.json'),
+          JSON.stringify({
+            tasks: {
+              format: { cache: false, ...(outputs ? { outputs } : {}) },
+              build: { dependsOn: ['format'], outputs: ['dist/**'] },
+            },
+          }),
+        )
+      const dir = await pkg('app', {
+        format: 'tr a-z A-Z < src/index.js > t && cat t > src/index.js && rm t',
+        build: 'mkdir -p dist && cat src/index.js > dist/o',
+      })
+      Bun.spawnSync({ cmd: ['git', 'add', '-A'], cwd: root })
+      const states = async () => {
+        const log = silent()
+        await lock(root, () => {})
+        const r = await run({ cwd: root, tasks: ['build'], log })
+        return [
+          Object.fromEntries(
+            r.outcomes
+              .filter((o) => o.node.projectName === 'app')
+              .map((o) => [o.node.taskName, o.status]),
+          ),
+          log.lines.join('\n'),
+        ] as const
+      }
+      await format()
+      const [bare, said] = await states()
+      expect(bare).toEqual({ format: 'failed', build: 'skipped' })
+      expect(said).toContain("outputs: { files: ['src/**'], clean: false }")
+      await writeFile(path.join(dir, 'src/index.js'), 'again\n')
+      await format(['src/**'])
+      expect((await states())[0]).toEqual({ format: 'success', build: 'success' })
+      await states()
+      expect((await states())[0]).toEqual({ format: 'success', build: 'cache-hit' })
+    },
+    TIMEOUT,
+  )
+
+  it(
     'plans a turbo.json workspace with no vx.config: tasks, edges, cache blocks, inlined globals',
     async () => {
       const plan = await planRun({ cwd: root, tasks: ['build'], log: silent() })

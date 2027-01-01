@@ -333,6 +333,26 @@ export async function keyStillTrue(
       `('!${printable(taskGlobOf(at)).replace(/[\\']/g, '\\$&')}') and declare it in outputs`
     )
   }
+  // A formatter: what it rewrites is its own once it declares it.
+  const rewrites = (files: readonly string[]): string => {
+    const own = files.map((f) => relPosix(node.projectDir, f))
+    const inside = own.every((f) => !f.startsWith('../'))
+    const at = inside ? own : files.map((f) => relPosix(args.run.workspaceRoot, f))
+    const globs: string[] = []
+    for (const f of at.toSorted()) {
+      const glob = f.includes('/') ? `${taskGlobOf(path.posix.dirname(f))}/**` : taskGlobOf(f)
+      if (!globs.some((g) => g === glob || (g.endsWith('/**') && glob.startsWith(g.slice(0, -2)))))
+        globs.push(glob)
+    }
+    return (
+      `; if the task rewrites ${files.length > 1 ? 'them' : 'it'} (a formatter), declare that: ` +
+      `outputs: { ${inside ? 'files' : 'files: [], workspaceFiles'}: [` +
+      `${globs
+        .slice(0, 3)
+        .map((g) => `'${printable(g).replace(/[\\']/g, '\\$&')}'`)
+        .join(', ')}], clean: false }`
+    )
+  }
   // A sandboxed task none of whose write grants reach the file could not
   // have written it: the outputs and 'mutable' advice read as if it had.
   const sandboxWrites = m.sandbox.writes
@@ -368,16 +388,18 @@ export async function keyStillTrue(
                     ? // What a link reaches moved, not the link: "declare it in
                       // outputs" named the link, which the task never wrote.
                       '; it is a link, and what lies behind it changed: declare that in the outputs of the task that writes there, and depend on that task'
-                    : `; if the task generates ${others.length > 0 ? 'them, declare them' : 'it, declare it'} in outputs` +
-                      (stability.strategy !== 'mutable'
-                        ? `; if it rewrites ${others.length > 0 ? 'them' : 'it'} in place, set inputs.stability: { strategy: 'mutable' }`
-                        : '') +
-                      // A formatter's first pass: new bytes are no `'mutable'` rewrite.
-                      (fails
-                        ? stability.strategy === 'mutable'
-                          ? "; if it rewrites it in place, set inputs.stability: { severity: 'warn' }"
-                          : ", or { severity: 'warn' } where the bytes change"
-                        : ''))
+                    : policy.cacheable
+                      ? `; if the task generates ${others.length > 0 ? 'them, declare them' : 'it, declare it'} in outputs` +
+                        (stability.strategy !== 'mutable'
+                          ? `; if it rewrites ${others.length > 0 ? 'them' : 'it'} in place, set inputs.stability: { strategy: 'mutable' }`
+                          : '') +
+                        // A formatter's first pass: new bytes are no `'mutable'` rewrite.
+                        (fails
+                          ? stability.strategy === 'mutable'
+                            ? "; if it rewrites it in place, set inputs.stability: { severity: 'warn' }"
+                            : ", or { severity: 'warn' } where the bytes change"
+                          : '')
+                      : rewrites([moved, ...others]))
   if (fails) {
     warnOf(log)(
       `[vx] ${node.id}: ${what} — ` +

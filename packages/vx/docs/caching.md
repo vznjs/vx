@@ -1234,8 +1234,8 @@ The status line names the ways out: a file the task generates
 build) is declared as an output; for a file the key read, also
 `inputs.stability: { strategy: 'mutable' }` below when its bytes stay the
 same. A task that rewrites its sources to other bytes, such as a
-formatter, declares no `inputs` (it runs every time, and nothing is
-checked), or takes `severity: 'warn'`. That holds on CI too: a
+formatter, declares them as its outputs with `clean: false` and no
+`cache` (`docs/schema.md`): its own outputs are no changed input. That holds on CI too: a
 task of the same project running alongside can change an input and put
 it back. A task that rewrites its own input to identical bytes (tsdown's
 `package.json`) sets `inputs.stability: { strategy: 'mutable' }`, and a write

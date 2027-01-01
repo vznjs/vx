@@ -2038,15 +2038,40 @@ function underOne(dirs: ReadonlySet<string>, p: string): boolean {
 }
 
 /**
+ * Whether what `node` declares as both input and output is a source it rewrites
+ * in place (a formatter): `outputs.clean: false`, so no run clears it, and no
+ * cache, whose hit would put back a folder without a file added since (such a
+ * file is under its own outputs, so git alone tells whether its key names it).
+ */
+function rewritesSources(node: TaskNode): boolean {
+  return node.config.outputs?.clean === false && node.config.cache !== true
+}
+
+/** Whether `output`, root-relative, is such a source of `writer`: its own inputs name it whole. */
+function isRewrittenSource(memo: TakeBackMemo, writer: TaskNode, output: string): boolean {
+  if (!rewritesSources(writer) || writer.config.inputs === undefined) return false
+  let named = memo.rewritten.get(writer)
+  if (named === undefined) {
+    const { files, workspaceFiles } = writer.config.inputs
+    const rel = memo.root === undefined ? '' : relPosix(memo.root, writer.projectDir)
+    const rooted = [...files.map((g) => rootedGlob(rel, g)), ...(workspaceFiles ?? [])]
+    // `a/**/*` names all that `a/**` does; only the second reads as a folder taken whole.
+    named = splitNegations(rooted.map((g) => g.replace(/\/\*\*\/\*$/, '/**')))
+    memo.rewritten.set(writer, named)
+  }
+  return outputTakenBack(output, named.positive) && !outputTakenBack(output, named.negative)
+}
+
+/**
  * A task whose input entry its own outputs take back whole would clean its own
  * sources (a formatter declaring `src/**` as both deleted every committed file
- * under it). Always refused. Compared across fields too, `files` rebased to the
+ * under it). Refused, but for `rewritesSources`. Compared across fields too, `files` rebased to the
  * root.
  */
 function refuseSelfClean(node: TaskNode, workspaceRoot: string | undefined): void {
   const outputs = node.config.outputs
   const inputs = node.config.inputs
-  if (outputs === undefined || inputs === undefined) return
+  if (outputs === undefined || inputs === undefined || rewritesSources(node)) return
   selfClean(node, 'files', inputs.files, outputs.files)
   selfClean(node, 'workspaceFiles', inputs.workspaceFiles, outputs.workspaceFiles)
   const wsOut = (outputs.workspaceFiles?.length ?? 0) > 0
@@ -2091,8 +2116,8 @@ function selfClean(
     throw new UserError(
       `${node.id}: every file ${JSON.stringify(declared.positive[i])} in inputs.${field} selects ` +
         `is also its own output — vx removes a task's outputs before it runs, so the task would ` +
-        `delete its own sources. A task that rewrites files in place (a formatter) declares ` +
-        `no outputs.`,
+        `delete its own sources. A task that rewrites files in place (a formatter) sets ` +
+        `outputs.clean: false and is not cached.`,
       'VX_E_INPUT_IS_OUTPUT',
     )
   }
@@ -2178,6 +2203,7 @@ function detectInputOverlaps(
     byTask: new Map(),
     byList: new Map(),
     files: new Map(),
+    rewritten: new Map(),
     root: workspaceRoot,
     projects,
   }
@@ -2693,6 +2719,8 @@ interface TakeBack {
   verdicts: Map<string, boolean>
 }
 type TakeBackMemo = {
+  /** The inputs of each task that rewrites some of them, root-relative (`isRewrittenSource`). */
+  rewritten: Map<TaskNode, { positive: string[]; negative: string[] }>
   /** A task's own take-backs per field, and those its outputs hand back with a `!`. */
   byTask: Map<TaskNode, Map<string, { all: TakeBack; shared: TakeBack; handedBack: string[] }>>
   byList: Map<string, TakeBack>
@@ -2813,6 +2841,9 @@ function readsOutputs(
   )) {
     const rooted =
       writer.anchor === undefined || writer.anchor === '' ? go : `${writer.anchor}/${go}`
+    // A source: the reader's key holds its bytes, taken once its dependencies
+    // ran, and a write while it runs fails it.
+    if (isRewrittenSource(memo, writer.node, rooted)) continue
     // One record a reader, field and writer: of two tasks with this same output,
     // the reader may depend on the first alone, or be it.
     const who = `${field}\0${reader.node.id}\0${writer.node.id}`
