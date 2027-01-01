@@ -164,6 +164,26 @@ it('kills a group that ignores SIGTERM after a grace', async () => {
   expect([r.exitCode, Date.now() - started < 10_000]).toEqual([137, true])
 }, 40_000)
 
+// The SIGTERM ends the shell at once; what it started may ignore it.
+it('kills what the shell started, though the shell is gone', async () => {
+  const executor = (await shellExecutor().executor!({} as never))!
+  const stop = new AbortController()
+  setTimeout(() => stop.abort('SIGTERM'), 300)
+  await executor.execute({
+    command: `sh -c "trap '' TERM; while :; do echo x >> ticks; sleep 0.1; done" > log 2>&1; echo x`,
+    cwd: root,
+    env: { PATH: process.env['PATH'] ?? '' },
+    forwardArgs: [],
+    onStdout() {},
+    onStderr() {},
+    signal: stop.signal,
+  } as never)
+  const ticks = (): Promise<string> => Bun.file(path.join(root, 'ticks')).text()
+  const atEnd = await ticks()
+  await Bun.sleep(400)
+  expect(await ticks()).toBe(atEnd)
+}, 30_000)
+
 // A pipe ends only when every writer closes it: a process the command
 // left running (`server &`) held the task open until it exited.
 it('ends when the shell exits, though a process it left holds the pipes', async () => {

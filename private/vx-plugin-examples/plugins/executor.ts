@@ -31,11 +31,11 @@ export function shellExecutor(): VxPlugin {
         stderr: 'pipe',
         detached: true,
       })
-      const kill = (signal: NodeJS.Signals): void => {
+      const kill = (signal: NodeJS.Signals | 0): boolean => {
         try {
-          process.kill(-child.pid, signal)
+          return process.kill(-child.pid, signal)
         } catch {
-          // already gone
+          return false // already gone
         }
       }
       // Core abandons an executor 2 s after the abort: a group that ignores
@@ -43,7 +43,10 @@ export function shellExecutor(): VxPlugin {
       let killTimer: ReturnType<typeof setTimeout> | undefined
       const stop = (): void => {
         kill('SIGTERM')
-        killTimer = setTimeout(() => kill('SIGKILL'), 1_000)
+        killTimer = setTimeout(() => {
+          killTimer = undefined
+          kill('SIGKILL')
+        }, 1_000)
       }
       req.signal?.addEventListener('abort', stop, { once: true })
       const readers: { cancel(): Promise<void> }[] = []
@@ -71,6 +74,9 @@ export function shellExecutor(): VxPlugin {
       const [stdout, stderr] = await drained
       clearTimeout(cut)
       req.signal?.removeEventListener('abort', stop)
+      // The shell may be gone while a child of it still closes, or ignores the
+      // SIGTERM: wait for the whole group, or its SIGKILL.
+      while (killTimer !== undefined && kill(0)) await Bun.sleep(50)
       clearTimeout(killTimer)
       return {
         exitCode,
