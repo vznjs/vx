@@ -2005,6 +2005,7 @@ async function runOnBus(
       prepared.localCache,
       (id) => closure.outcomeOf(id),
       probesMoved,
+      cache instanceof LayeredCache ? cache : undefined,
     )
     // What a remote answers for a held server joins the tier later.
     const unheld =

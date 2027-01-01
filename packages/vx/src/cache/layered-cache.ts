@@ -813,7 +813,7 @@ export class LayeredCache implements CacheLayer {
   }
 
   /**
-   * Holds the upload of `hash` until the run drains. Built outside `save`:
+   * Holds the upload of `hash` until the run's look under it passes. Built outside `save`:
    * a closure made in an async method keeps its arguments, and `args.entry`
    * carries the task's whole log (up to 16 Mi characters), held to the end.
    */
@@ -841,10 +841,11 @@ export class LayeredCache implements CacheLayer {
       Promise.all(
         writable.map((lane) => lane.upload(hash, about, body, this.local.uploads, absent)),
       ).then((held) => (held.includes('held') ? 'held' : held.includes(true)))
-    // Held until the run drains: the sweep once its graph is done may find an
-    // input under this entry written after its key was taken (a task writing
-    // into another project, an editor) and `discard` it, and another machine
-    // must never replay it. One that asks for its upload (`uploaded`) sends it.
+    // Held until the run has looked at the inputs under it again, as it goes
+    // (`SaveSettler`) or once its graph is done: one written after its key was
+    // taken (a task writing into another project, an editor) has the entry
+    // dropped (`discard`), and another machine must never replay it. One that
+    // asks for its upload (`uploaded`) sends it.
     this.release(hash, false)
     let settle!: (sent: Promise<Uploaded>) => void
     this.sent.set(hash, new Promise<Uploaded>((resolve) => (settle = resolve)))
@@ -870,6 +871,11 @@ export class LayeredCache implements CacheLayer {
     if (held === undefined) return
     this.held.delete(hash)
     held(go)
+  }
+
+  /** Whether the upload of `hash` waits for the run's look (`hold`). */
+  isHeld(hash: string): boolean {
+    return this.held.has(hash)
   }
 
   uploaded(hash: string): Promise<Uploaded | undefined> {

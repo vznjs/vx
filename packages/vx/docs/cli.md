@@ -7834,7 +7834,9 @@ never fails the build.
 
 - A remote hit fills the local cache too.
 - A background prefetch overlaps remote GETs with running tasks.
-- Uploads drain at the end of the run.
+- A result uploads during the run, about a second after its task, once
+  vx has checked that no input under it moved. The run ends when the last
+  upload does.
 - Under `vx watch` a save does not wait for them: the next cycle builds
   while they land. A telemetry plugin, whose summary counts them, or a
   cache plugin with a `teardown` makes it wait.

@@ -365,3 +365,48 @@ it('an upload left unanswered ends the wait of the rest, while none was answered
     [0, 1, 2],
   ])
 })
+
+// Uploads go out while the run still downloads: three that failed made every
+// hit asked for in the next 30 s a miss.
+describe('uploads a server fails leave its reads alone', () => {
+  const full = Bun.serve({
+    port: 0,
+    fetch: (req) =>
+      req.method === 'PUT' ? new Response(null, { status: 507 }) : new Response('bytes'),
+  })
+  const gone = Bun.serve({ port: 0, fetch: () => new Response(null, { status: 503 }) })
+  afterAll(() => void Promise.all([full.stop(true), gone.stop(true)]))
+  const options = (url: string) => ({ url, token: 't', retries: 0 })
+
+  for (const [name, open] of [
+    [
+      'turboCache()',
+      (url: string) => {
+        const c = new TurboRemoteCache(resolveTurboCacheConfig(options(url), {})!)
+        // Known absent: the PUT goes with no HEAD before it.
+        for (const h of ['a0', 'a1', 'a2', 'a3']) c.missing(h)
+        return c
+      },
+    ],
+    ['nxCache()', (url: string) => new NxRemoteCache(resolveNxCacheConfig(options(url), {})!)],
+  ] as const) {
+    const puts = async (c: ReturnType<typeof open>) => {
+      const said: string[] = []
+      for (let i = 0; i < 4; i++)
+        await c
+          .put(`a${i}`, new Blob(['x']), { durationMs: 1 })
+          .catch((e: Error) => said.push(e.message))
+      return said
+    }
+    it(name, async () => {
+      const c = open(full.url.origin)
+      expect(await puts(c)).toEqual([...Array(3).fill('HTTP 507'), OPEN])
+      expect(await (await c.get('b'))!.body.text()).toBe('bytes')
+    })
+    it(`${name}: a server its reads found gone is sent none`, async () => {
+      const c = open(gone.url.origin)
+      for (let i = 0; i < 3; i++) await c.get('b').catch(() => {})
+      expect(await puts(c)).toEqual(Array(4).fill(OPEN))
+    })
+  }
+})

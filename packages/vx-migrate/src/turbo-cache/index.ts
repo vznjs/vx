@@ -460,6 +460,7 @@ const BATCH_MAX = 100
 export class TurboRemoteCache implements RemoteCacheLayer {
   private disabled = false
   private readonly breaker = new OutageBreaker()
+  private readonly uploadBreaker = new OutageBreaker(Date.now, this.breaker)
   private readonly uploads = new UploadGate()
   private readonly reach: Reach
   /** Core's `answerMs`: how long a download may take to start (`Reach`). */
@@ -673,7 +674,7 @@ export class TurboRemoteCache implements RemoteCacheLayer {
     const preflight = this.config.preflight && method !== 'POST'
     let sent = { url: '', auth: true }
     const res = await hidingErrors(
-      this.breaker.send(
+      (method === 'PUT' ? this.uploadBreaker : this.breaker).send(
         () =>
           withRetry(
             async () => {

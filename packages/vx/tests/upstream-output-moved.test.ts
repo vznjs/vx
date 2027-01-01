@@ -39,7 +39,10 @@ const logger: Logger = {
 }
 
 beforeEach(async () => {
-  root = await makeWorkspace({ prefix: 'vx-upstream-moved-', edges: { app: ['lib'] } })
+  root = await makeWorkspace({
+    prefix: 'vx-upstream-moved-',
+    edges: { app: ['lib'], first: ['lib'] },
+  })
   marks = await mkdtemp(path.join(os.tmpdir(), 'vx-upstream-marks-'))
   status = []
 })
@@ -465,45 +468,83 @@ it('with local writes off, a dependency output rewritten mid-run is not uploaded
 // end-of-run sweep that drops an entry built over an input written after its
 // key was taken (an editor, a task writing another project) found it already
 // in the remote, and every machine replayed it.
-it('with local writes off, an entry the run-end sweep drops is never uploaded', async () => {
-  const lib = await addProject(root, 'lib', {
-    config: `export default { tasks: { build: {
+// Nor one that passes a look while the run goes on.
+it.each(['local:,remote:rw', 'local:rw,remote:rw'])(
+  'an entry built over an edit is never uploaded, what is right goes out as the run goes (%s)',
+  async (policy) => {
+    const lib = await addProject(root, 'lib', {
+      config: `export default { tasks: { build: {
       exec: { command: 'mkdir -p dist && cat src/a > dist/o' },
       inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
     } } }`,
-    files: { 'src/a': 'A\n' },
-  })
-  const app = await addProject(root, 'app', {
-    config: `export default { tasks: { build: {
+      files: { 'src/a': 'A\n' },
+    })
+    await addProject(root, 'app', {
+      config: `export default { tasks: { build: {
+      exec: { command: 'touch ${marks}/started && while [ ! -f ${marks}/edited ]; do sleep 0.01; done && mkdir -p dist && cat ../lib/src/a > dist/o' },
+      dependsOn: ['^build'], inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+    } } }`,
+      files: { 'src/a': 'x\n' },
+    })
+    // Saved before the edit: lib's files were found unmoved, so app's save does not ask of them.
+    await addProject(root, 'first', {
+      config: `export default { tasks: { build: {
       exec: { command: 'mkdir -p dist && cat ../lib/src/a > dist/o' },
       dependsOn: ['^build'], inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
     } } }`,
-    files: { 'src/a': 'x\n' },
-  })
-  // Holds the run open past app's save.
-  await addProject(root, 'slow', {
-    config: `export default { tasks: { build: {
-      exec: { command: 'while [ ! -f ${marks}/go ]; do sleep 0.01; done' },
+      files: { 'src/a': 'x\n' },
+    })
+    // Saved after app: its upload says that app has had its look.
+    await addProject(root, 'after', {
+      config: `export default { tasks: { build: {
+      exec: { command: 'while [ ! -f ${marks}/saved ]; do sleep 0.01; done && mkdir -p dist && echo after > dist/o' },
+      inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
     } } }`,
-  })
-  const { store, remoteCache } = memoryRemote()
-  const running = run({
-    cwd: root,
-    tasks: ['build'],
-    log: logger,
-    remoteCache,
-    cache: parseCachePolicy('local:,remote:rw'),
-  })
-  while (!existsSync(path.join(app, 'dist/o'))) await Bun.sleep(5)
-  // app's save lands (its upload, before the fix).
-  await Bun.sleep(1_000)
-  await writeFile(path.join(lib, 'src/a'), 'B\n')
-  await writeFile(path.join(marks, 'go'), '')
-  expect((await running).ok).toBe(true)
-  expect(status.filter((l) => l.includes('the entries of app#build are dropped'))).toHaveLength(1)
-  // lib's entry holds what its key names; app's is gone everywhere.
-  expect(store.size).toBe(1)
-}, 30_000)
+      files: { 'src/a': 'x\n' },
+    })
+    // Holds the run open until after's upload came, which it fails without.
+    await addProject(root, 'slow', {
+      config: `export default { tasks: { build: {
+      exec: { command: 'i=0; while [ ! -f ${marks}/go ]; do sleep 0.01; i=$((i+1)); [ $i -lt 1000 ] || exit 1; done' },
+    } } }`,
+    })
+    const { store, remoteCache } = memoryRemote()
+    const sent: string[] = []
+    let early: string[] = []
+    const put = remoteCache.put.bind(remoteCache)
+    remoteCache.put = async (hash, body, meta) => {
+      sent.push(meta.taskId ?? '')
+      if (meta.taskId === 'after#build') await writeFile(path.join(marks, 'go'), '')
+      return put(hash, body, meta)
+    }
+    const running = run({
+      cwd: root,
+      tasks: ['build'],
+      log: {
+        ...logger,
+        taskComplete: (node) => {
+          if (node.id === 'first#build') writeFileSync(path.join(marks, 'first'), '')
+          if (node.id === 'app#build') writeFileSync(path.join(marks, 'saved'), '')
+          if (node.id === 'slow#build') early = [...sent]
+        },
+      },
+      remoteCache,
+      cache: parseCachePolicy(policy),
+    })
+    while (!existsSync(path.join(marks, 'started')) || !existsSync(path.join(marks, 'first')))
+      await Bun.sleep(5)
+    await writeFile(path.join(lib, 'src/a'), 'B\n')
+    await writeFile(path.join(marks, 'edited'), '')
+    expect((await running).ok).toBe(true)
+    expect(status.filter((l) => /the entries of .*app#build.* are dropped/.test(l))).toHaveLength(1)
+    // lib's entry holds what its key names, as the last look says; app's is gone everywhere.
+    expect(early).toContain('after#build')
+    expect(sent).toContain('lib#build')
+    expect(sent).not.toContain('app#build')
+    expect(store.size).toBe(sent.length)
+  },
+  30_000,
+)
 
 // A dependency restored from the remote has its own status, which the check
 // left out: its output deleted or rewritten before the dependant read it was
