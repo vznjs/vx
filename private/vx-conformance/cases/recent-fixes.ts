@@ -902,6 +902,7 @@ export default [
               command: 'mkdir -p out && echo x > cache/f && cp cache/f out/f',
               inputs: ['a.txt', 'cache', 'store/keep'],
               outputs: ['out/**'],
+              rewritesInputs: true,
               sandbox: { read: ['.'], write: ['store/', 'out/'] },
             },
           },

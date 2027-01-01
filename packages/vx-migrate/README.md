@@ -276,6 +276,8 @@ Rules:
 
 **`inputs`.** Absent or `[]`, a task's inputs are `**/*`, Turbo's default.
 
+- So a formatter must say what it rewrites, or the run fails: `{ "format": { "cache": false, "outputs": ["src/**"] } }`.
+- vx hands such outputs over with `clean: false`, for an uncached Nx target too: committed files the task also reads, that no cached task writes.
 - `$TURBO_DEFAULT$` is `**/*`.
 - Exclusions alone narrow nothing, as in Turbo, which keys only `package.json` then.
 - An explicit list also keys the package's own `package.json`, as Turbo does whatever the negations.

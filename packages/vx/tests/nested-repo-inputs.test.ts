@@ -23,6 +23,9 @@ import { writeLocalWorkspace } from './helpers/local-workspace.js'
 import { BIN } from './helpers/vx.js'
 import { run } from './helpers/orchestrator.js'
 import { addProject, git, gitInit, gitInitCommit, makeWorkspace } from './helpers/workspace.js'
+import { warnOnMove } from './helpers/warn-on-move.js'
+
+warnOnMove()
 
 const TIMEOUT = 60_000
 const silent = new Proxy({}, { get: () => () => undefined }) as Logger

@@ -39,7 +39,7 @@ export const linkRelaidMs = (file: string): number | undefined => relaid.get(fil
  */
 export function folderMovedMs(
   dir: string,
-  seen: Map<string, number>,
+  seen: { get(dir: string): number | undefined; set(dir: string, ms: number): unknown },
   look: (dir: string) => Stats | undefined = lstatOrAbsent,
 ): number {
   let at = seen.get(dir)
@@ -69,21 +69,42 @@ export interface FileLook {
   behindMs?: number
 }
 
-/** Looks at files and the folders they lie in, below `root`: each once, from `from` on. */
-export class FileLooks {
-  readonly from = Date.now()
-  private readonly files = new Map<string, FileLook | undefined>()
-  private readonly folders: Map<string, number>
+/** Every look a run took, by file and folder: what it found, and how many commands had ended by then. */
+interface Looked {
+  ended: number
+  readonly files: Map<string, { readonly no: number; readonly look: FileLook | undefined }>
+  readonly folders: Map<string, { readonly no: number; readonly ms: number }>
+}
 
-  constructor(root: string | undefined) {
+/**
+ * Looks at files and the folders they lie in, below `root`, shared by a run:
+ * one answers for every command that ended before it, and for no later one.
+ */
+export class FileLooks {
+  constructor(
+    root: string | undefined,
+    private readonly looked: Looked = { ended: 0, files: new Map(), folders: new Map() },
+    /** The command these are for: no look from before its end counts. */
+    private readonly after = 0,
+  ) {
     // The workspace itself is not looked at: a chmod above it is no move of a file in it.
-    this.folders = root === undefined ? new Map() : new Map([[root, 0]])
+    if (root !== undefined) looked.folders.set(root, { no: Infinity, ms: 0 })
+  }
+
+  /** A command ended, or its files landed: its number, for `since`. */
+  ended(): number {
+    return ++this.looked.ended
+  }
+
+  /** The looks that answer for the command `ended` numbered so. */
+  since(no: number): FileLooks {
+    return new FileLooks(undefined, this.looked, no)
   }
 
   /** Undefined when there is no such file. */
   at(file: string): FileLook | undefined {
-    const had = this.files.get(file)
-    if (had !== undefined || this.files.has(file)) return had
+    const had = this.looked.files.get(file)
+    if (had !== undefined && had.no >= this.after) return had.look
     let look: FileLook | undefined
     try {
       const st = lstatSync(file)
@@ -91,7 +112,7 @@ export class FileLooks {
     } catch {
       // Gone, or not reachable.
     }
-    this.files.set(file, look)
+    this.looked.files.set(file, { no: this.looked.ended, look })
     return look
   }
 
@@ -111,7 +132,17 @@ export class FileLooks {
 
   /** `folderMovedMs` of the folder `file` lies in. */
   folderMovedMs(file: string): number {
-    return folderMovedMs(path.dirname(file), this.folders)
+    return folderMovedMs(path.dirname(file), this.seen)
+  }
+
+  private readonly seen = {
+    get: (dir: string): number | undefined => {
+      const had = this.looked.folders.get(dir)
+      return had !== undefined && had.no >= this.after ? had.ms : undefined
+    },
+    set: (dir: string, ms: number): void => {
+      this.looked.folders.set(dir, { no: this.looked.ended, ms })
+    },
   }
 }
 

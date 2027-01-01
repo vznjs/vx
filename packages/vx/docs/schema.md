@@ -1523,8 +1523,11 @@ Paths start at the project folder. vx always leaves out what git ignores, its ow
 - `outputs: { files: ['dist/**', '!dist/keep.txt'] }`: `dist/keep.txt` is no output, so it stays an input.
 - `['**/*']` that can match another task's outputs is refused. Write `['**/*', '!dist/**']`, or ignore `dist/` in git.
 - That refusal holds unless git ignores the outputs whole, or the producer is a dependency whose key this task leaves out (see Inputs over outputs under Settings).
-- `src/**` as both the input and the output of one task is refused: vx removes outputs before a run, so a formatter would delete its sources.
-- A task that rewrites files in place declares no outputs.
+- `src/**` as both the input and the output of one task is refused: vx removes outputs before a run, so the task would delete its sources.
+- A task that rewrites files in place, such as a formatter, sets `clean: false` and leaves `cache` out. `src/**` may then be both.
+- Cached, it is still refused: a hit would put back a `src/` without a file you added since.
+- Other tasks may read what it rewrites: their key holds the files as they find them. Give them a `dependsOn` on it, or one that runs at the same time fails.
+- That holds for an output its own inputs name. An output outside them is refused in another task's inputs, as any other output is.
 - `inputs.files: ['src/**']` beside `outputs.workspaceFiles: ['app/src/**']` is the same refusal: the two are compared from the root.
 - `dist -> src`, an output folder linked into a folder `src/**` or `**/*.ts` reaches, is refused when a run finds it, committed or not.
 - `src/www -> ../dist`, an input link to outputs in its project (the task's own, or those of a task its key folds), keys its target string alone, built or not.
@@ -1822,7 +1825,7 @@ build: {
 ```ts
 interface InputStability {
   strategy?: 'immutable' | 'mutable' | 'unchecked' // default 'immutable'
-  severity?: 'warn' | 'error' // default 'warn'
+  severity?: 'warn' | 'error' // default 'error'
 }
 ```
 
@@ -1831,10 +1834,30 @@ interface InputStability {
 | `strategy: 'immutable'` | any write to an input skips the save |
 | `strategy: 'mutable'`   | rewriting the same bytes is fine     |
 | `strategy: 'unchecked'` | writes are not checked               |
-| `severity: 'warn'`      | keep the result and say why          |
 | `severity: 'error'`     | fail the task                        |
+| `severity: 'warn'`      | keep the result and say why          |
 
-Default: `'immutable'` and `'warn'`, on CI too.
+Default: `'immutable'` and `'error'`, on your machine and on CI. Set `'warn'`
+to let such a run pass. `vx watch` never fails on it: it builds again.
+
+A file a task declares as its own output may change while it runs. So a
+formatter declares what it rewrites:
+
+```ts
+format: {
+  exec: { command: 'prettier --write src' },
+  inputs: { files: ['src/**'] },
+  outputs: { files: ['src/**'], clean: false },
+},
+build: {
+  dependsOn: ['format'],
+  // reads the formatted files, and is cached as usual
+},
+```
+
+Two such tasks may share files when one depends on the other (`format`, then
+`lint --fix`). vx never deletes files such a task names as its inputs, unless
+git ignores them.
 
 <details class="vx-deeper" data-level="3">
 <summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">Every rule</span></summary>
@@ -1843,7 +1866,7 @@ Default: `'immutable'` and `'warn'`, on CI too.
 **Strategy**
 
 - An uncached task saves nothing, but its strategy decides for a cached task after it.
-- Under `severity: 'error'`, a write that counts fails an uncached task too, except a server. Run elsewhere, it fails on an input its executor says it changed.
+- A write that counts fails an uncached task too, and any task under `--no-cache`. Not a server. Run elsewhere, it fails on an input its executor says it changed.
 - Under `'immutable'`, any write to its inputs while it ran withholds that task's save. `'mutable'` and `'unchecked'` judge the write by its bytes.
 - `inputs.stability` on a task with no `exec` is refused: no command runs that could write its inputs.
 - `'immutable'`: any write counts. An edit undone mid-run, or another task changing the file and putting it back, cannot be told from no edit.
@@ -1858,18 +1881,24 @@ Default: `'immutable'` and `'warn'`, on CI too.
 
 **Severity**
 
-- A write that counts withholds the entry. `'warn'` keeps the result, says why on the status line, and the run goes on.
-- `'error'` fails the task, so the run fails. Its label names the file: `failed (src/a.ts changed during the run, exit 1)`.
+- A write that counts withholds the entry. `'error'` also fails the task, so the run fails and nothing after it starts. Its label names the file: `failed (src/a.ts changed during the run, exit 1)`.
+- An input of a task further down the graph counts too: a task that ran over it fails at the end of the run. An uncached task, such as a deploy, checks first and does not run over it.
+- A write after the last command that could read the file has ended fails nothing. It only drops the entries. A task with `cache: false` that has yet to start reads it too: it does not run.
+- A task with `severity: 'warn'` may change its own inputs. A task built on it fails only if they change while that one runs.
+- A file that came and went while the command ran counts: the command may have read it. vx sees that the folder moved, not which file it was: a swap file counts too.
+- `'warn'` keeps the result, says why on the status line, and the run goes on.
+- Under `vx watch` the default is `'warn'`: the next cycle builds the edit.
+- A task with no `inputs` has nothing to check.
 - A dependency's output that changed while the task ran counts too. `'unchecked'` still withholds the save there, and never fails the task.
 - `inputMoved` in `vx last --format json` marks it.
-- Either way, every task that ran over the task's outputs, down the graph, withholds its save too.
+- Under `'warn'`, every task that ran over the task's outputs, down the graph, withholds its save too.
 - A task of any project that declares the moved file as an input withholds its own.
 
 **Where the value comes from**
 
 - Each field is resolved on its own, highest first: the variable, the task's `inputs.stability`, the workspace's `inputs.stability` (`.vx/workspace.ts`), the default.
 - `VX_INPUTS_STABILITY_STRATEGY=mutable` (`immutable`, `mutable`, `unchecked`) sets the whole run.
-- `VX_INPUTS_STABILITY_SEVERITY=error` (`warn`, `error`) sets the whole run: a CI job fails on a moved input without editing configs.
+- `VX_INPUTS_STABILITY_SEVERITY=warn` (`warn`, `error`) sets the whole run, without editing configs.
 - Any other value of either variable is refused before a task runs.
 - The strategy is in the key, from whichever source: an entry saved under `'unchecked'` is no hit once the check is back.
 - `'immutable'` or unset, from the variable or the workspace, adds nothing to the key.
@@ -1884,11 +1913,11 @@ export default defineProject({
   tasks: {
     build: {
       // tsdown rewrites package.json with the same bytes on every build;
-      // different bytes fail the run rather than rebuild next time.
+      // different bytes still fail the run.
       exec: { command: 'tsdown' },
       inputs: {
         files: ['src/**', 'package.json'],
-        stability: { strategy: 'mutable', severity: 'error' },
+        stability: { strategy: 'mutable' },
       },
       outputs: { files: ['dist/**'] },
       cache: true,
@@ -3327,7 +3356,7 @@ export default defineWorkspace({
     store: { embeddings: '32KiB', decompress: true },
     concurrency: { download: 64, upload: 64, restore: 16 },
   },
-  inputs: { stability: { strategy: 'immutable', severity: 'warn' } },
+  inputs: { stability: { strategy: 'immutable', severity: 'error' } },
   outputs: { clean: true },
   lock: { reviewFiles: true },
   watch: { poll: false, debounce: '150ms', pollInterval: '250ms' },
@@ -3390,7 +3419,7 @@ The settings come in groups:
 | `cache.concurrency.restore`              | `VX_CACHE_CONCURRENCY_RESTORE`   | `vx run --cache-concurrency-restore`  | an integer ≥ 1                                                          | twice `run.concurrency`                                                       | Local hits restoring outputs at once.                                                                                                                                                                                                                                                                                                                                                            |
 | `cache.download`                         | `VX_CACHE_DOWNLOAD`              | `vx run --cache-download`             | one of 'all', 'toplevel', 'none'                                        | `'all'`                                                                       | Which outputs of a remotely run task land here: all, only the requested tasks', or none.                                                                                                                                                                                                                                                                                                         |
 | `inputs.stability.strategy`              | `VX_INPUTS_STABILITY_STRATEGY`   | —                                     | one of 'immutable', 'mutable', 'unchecked'                              | `'immutable'`                                                                 | What a write to an input during the command means for the save, for tasks without their own; the variable beats a task's own.                                                                                                                                                                                                                                                                    |
-| `inputs.stability.severity`              | `VX_INPUTS_STABILITY_SEVERITY`   | —                                     | one of 'warn', 'error'                                                  | `'warn'`                                                                      | Whether a skipped save warns or fails the task, for tasks without their own; the variable beats a task's own.                                                                                                                                                                                                                                                                                    |
+| `inputs.stability.severity`              | `VX_INPUTS_STABILITY_SEVERITY`   | —                                     | one of 'warn', 'error'                                                  | `'error'`                                                                     | Whether an input that changed during its task fails the task or only warns, for tasks without their own; `vx watch` warns unless set; the variable beats a task's own.                                                                                                                                                                                                                           |
 | `outputs.clean`                          | —                                | —                                     | true or false                                                           | `true`                                                                        | Remove a task's declared outputs before it runs on a miss, for tasks without their own. A task's own `outputs.clean` beats it.                                                                                                                                                                                                                                                                   |
 | `cache.store.embeddings`                 | `VX_CACHE_STORE_EMBEDDINGS`      | —                                     | false, or a size like '32KiB'                                           | `'32KiB'`                                                                     | Keep an entry up to this size inside the cache index, one zstd tar, rather than as files; `false` keeps none.                                                                                                                                                                                                                                                                                    |
 | `cache.store.decompress`                 | `VX_CACHE_STORE_DECOMPRESS`      | —                                     | true or false                                                           | `true`                                                                        | Keep a larger entry as its plain files, which a hit copies or clones out; off, as one `.tar.zst`.                                                                                                                                                                                                                                                                                                |

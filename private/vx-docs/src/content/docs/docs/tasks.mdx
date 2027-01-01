@@ -298,7 +298,7 @@ The row names the missing file. Fix the path, or the command.
 | `inputs.runtime` | the output of commands run in the project at hash time (`'node -v'`) |
 | `inputs.workspaceRuntime` | the same, run once at the root for the whole run |
 | `inputs.stability.strategy` | what a write to an input mid-run means: `'immutable'` (default) never saves, `'mutable'` allows a rewrite to the same bytes, `'unchecked'` skips the check |
-| `inputs.stability.severity` | `'warn'` (default) keeps the run green, `'error'` fails the task |
+| `inputs.stability.severity` | `'error'` (default) fails the task, `'warn'` keeps the run green |
 
 An upstream task's key counts, never its files. That is why `inputs.files`
 leaves out a file another task generates: list that task in `dependsOn`
@@ -551,7 +551,7 @@ Click any field to read what it does:
 | `inputs.runtime`<br/><small>string[]</small> | command output in the key. Default: none |
 | `inputs.workspaceRuntime`<br/><small>string[]</small> | root command output in the key, once per run. Default: none |
 | `inputs.stability.strategy`<br/><small>`'immutable'`, `'mutable'`, `'unchecked'`</small> | input written mid-run. Default: `'immutable'` |
-| `inputs.stability.severity`<br/><small>`'warn'`, `'error'`</small> | what that write does to the run. Default: `'warn'` |
+| `inputs.stability.severity`<br/><small>`'warn'`, `'error'`</small> | what that write does to the run. Default: `'error'` |
 | `outputs.files`<br/><small>string[]</small> | files saved and restored; `[]` for none. Required once `outputs` is set |
 | `outputs.workspaceFiles`<br/><small>string[]</small> | root-relative outputs. Default: none |
 | `outputs.clean`<br/><small>boolean</small> | remove old outputs before the command runs, cached or not. Default: `true` |
@@ -593,7 +593,7 @@ export default defineProject({
         tasks: ['*', '^*'],
         runtime: ['playwright --version'],
         workspaceRuntime: ['node -v'],
-        stability: { strategy: 'immutable', severity: 'warn' },
+        stability: { strategy: 'immutable', severity: 'error' },
       },
       outputs: { files: ['test-results/**'], workspaceFiles: ['reports/web-e2e/**'], clean: true },
       cache: true,

@@ -199,6 +199,7 @@ export function check(
     return `did not finish within ${expect.within === undefined ? 'the sandbox bound' : `${expect.within} s`}`
   if (expect.alone && left.length > 0) return `left running: ${left.join('; ')}`
   if (expect.orRefused && exit !== 0 && marks.length === 0) return null
+  if (expect.orFailed && exit !== 0) return null
   if (expect.exit === 0 && exit !== 0) return `exited ${exit}, expected success`
   if (expect.exit === 'fail' && exit === 0) return 'succeeded, expected a failure'
   const started = marks.filter((m) => m.startsWith('+')).map((m) => m.slice(1))

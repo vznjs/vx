@@ -229,8 +229,8 @@ export const SETTINGS: readonly Setting[] = [
   {
     path: 'inputs.stability.severity',
     kind: { type: 'enum', values: ['warn', 'error'] },
-    default: "'warn'",
-    doc: "Whether a skipped save warns or fails the task, for tasks without their own; the variable beats a task's own.",
+    default: "'error'",
+    doc: "Whether an input that changed during its task fails the task or only warns, for tasks without their own; `vx watch` warns unless set; the variable beats a task's own.",
   },
   {
     path: 'outputs.clean',

@@ -14,6 +14,9 @@ import { OutputGuard } from '../src/orchestrator/attempt-outputs.js'
 import type { Logger } from '../src/report/index.js'
 import { run } from './helpers/orchestrator.js'
 import { addProject, gitInitCommit, makeWorkspace } from './helpers/workspace.js'
+import { warnOnMove } from './helpers/warn-on-move.js'
+
+warnOnMove()
 
 const SMB2 = 0xfe534d42
 const log: Logger = {

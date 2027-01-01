@@ -68,6 +68,18 @@ export async function saveVerdict(
       (await noServerDied(m))
     return { kind: 'defer', materialize, keyed }
   }
+  // A cached task that saves nothing this run (`--no-cache`, a dependency with no
+  // `inputs`) still fails over what moved while it ran; one never cached was asked before.
+  if (
+    passed &&
+    policy.cacheable &&
+    !policy.save &&
+    !policy.remoteOnly &&
+    policy.stability.severity === 'error' &&
+    policy.stability.strategy !== 'unchecked' &&
+    (await keyStillTrue(m, ran.result, check))
+  )
+    await upstreamOutputsHeld(m, ran.result, check)
   // Saved or not, a dependant that runs here needs the files.
   if (passed && ran.result.outputs?.kind === 'deferred')
     return { kind: 'defer', materialize: ran.result.outputs.materialize, keyed: false }
@@ -192,7 +204,7 @@ export async function applySave(
       // Its outputs went before the save packed them: the key names bytes no
       // longer on disk, so a dependant folding it saves nothing built on them.
       if (gone === true) check.unkeyed = true
-      args.run.keyedTasks?.saved(args, hash)
+      args.run.keyedTasks?.saved(args, hash, m.startedMs, m.endedMs)
       // A run that settles the outcome on `landed` learns there whether the
       // entry is in; without one, the save is done (a `--force` save may
       // have kept the entry it found).

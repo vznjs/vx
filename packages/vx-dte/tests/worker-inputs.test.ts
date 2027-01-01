@@ -8,56 +8,73 @@ import os from 'node:os'
 import path from 'node:path'
 import { CORE_BIN } from './local-e2e-fixture.js'
 import { CACHED, commit, dte, replayed, root, sh, task, workspace } from './worker-fixture.js'
+import { warned } from './warned.js'
 
-it('saves no result built from a root file another task on the worker rewrote', async () => {
-  await workspace({
-    'shared.json': 'committed\n',
-    'vx.config.mjs': `export default { name: 'ws', tasks: { stamp: ${task('echo rewritten > shared.json')} } }`,
-    'app/src/a': 'a',
-    'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
-      'sleep 1; mkdir -p dist && cat ../shared.json > dist/o',
-      CACHED.replace("'src/**'] }", "'src/**'], workspaceFiles: ['shared.json'] }"),
-    )} } }`,
-  })
-  expect(await replayed(['ws#stamp', 'app#build'])).toBe('committed\n')
-}, 60_000)
+it(
+  'saves no result built from a root file another task on the worker rewrote',
+  warned(async () => {
+    await workspace({
+      'shared.json': 'committed\n',
+      'vx.config.mjs': `export default { name: 'ws', tasks: { stamp: ${task('echo rewritten > shared.json')} } }`,
+      'app/src/a': 'a',
+      'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
+        'sleep 1; mkdir -p dist && cat ../shared.json > dist/o',
+        CACHED.replace("'src/**'] }", "'src/**'], workspaceFiles: ['shared.json'] }"),
+      )} } }`,
+    })
+    expect(await replayed(['ws#stamp', 'app#build'])).toBe('committed\n')
+  }),
+  60_000,
+)
 
-it('saves no result built from a dependency’s output another task on the worker rewrote', async () => {
-  await workspace({
-    'lib/src/a': 'a',
-    'lib/vx.config.mjs': `export default { name: 'lib', tasks: { gen: ${task('mkdir -p dist && echo built > dist/n', CACHED)}, tweak: ${task('echo tweaked > dist/n', "dependsOn: ['gen']")} } }`,
-    'app/src/a': 'a',
-    'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
-      'sleep 1; mkdir -p dist && cat ../lib/dist/n > dist/o',
-      `dependsOn: ['lib#gen'], ${CACHED}`,
-    )} } }`,
-  })
-  expect(await replayed(['lib#tweak', 'app#build'])).toBe('built\n')
-}, 60_000)
+it(
+  'saves no result built from a dependency’s output another task on the worker rewrote',
+  warned(async () => {
+    await workspace({
+      'lib/src/a': 'a',
+      'lib/vx.config.mjs': `export default { name: 'lib', tasks: { gen: ${task('mkdir -p dist && echo built > dist/n', CACHED)}, tweak: ${task('echo tweaked > dist/n', "dependsOn: ['gen']")} } }`,
+      'app/src/a': 'a',
+      'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
+        'sleep 1; mkdir -p dist && cat ../lib/dist/n > dist/o',
+        `dependsOn: ['lib#gen'], ${CACHED}`,
+      )} } }`,
+    })
+    expect(await replayed(['lib#tweak', 'app#build'])).toBe('built\n')
+  }),
+  60_000,
+)
 
-it('saves no result built from a dependency’s source another task on the worker rewrote', async () => {
-  await workspace({
-    'lib/src/a': 'committed\n',
-    'lib/vx.config.mjs': `export default { name: 'lib', tasks: { check: ${task('true', CACHED.replace("'dist/**'", ''))}, format: ${task('echo formatted > src/a', "dependsOn: ['check']")} } }`,
-    'app/src/a': 'a',
-    'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
-      'sleep 1; mkdir -p dist && cat ../lib/src/a > dist/o',
-      `dependsOn: ['lib#check'], ${CACHED}`,
-    )} } }`,
-  })
-  expect(await replayed(['lib#format', 'app#build'])).toBe('committed\n')
-}, 60_000)
+it(
+  'saves no result built from a dependency’s source another task on the worker rewrote',
+  warned(async () => {
+    await workspace({
+      'lib/src/a': 'committed\n',
+      'lib/vx.config.mjs': `export default { name: 'lib', tasks: { check: ${task('true', CACHED.replace("'dist/**'", ''))}, format: ${task('echo formatted > src/a', "dependsOn: ['check']")} } }`,
+      'app/src/a': 'a',
+      'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
+        'sleep 1; mkdir -p dist && cat ../lib/src/a > dist/o',
+        `dependsOn: ['lib#check'], ${CACHED}`,
+      )} } }`,
+    })
+    expect(await replayed(['lib#format', 'app#build'])).toBe('committed\n')
+  }),
+  60_000,
+)
 
 // As `prepack`/`postpack` tools do: git finds nothing changed at the end.
-it('saves no result built while another task there swapped a file and put it back', async () => {
-  await workspace({
-    'app/src/a': 'committed\n',
-    'app/vx.config.mjs': `export default { name: 'app', tasks: {
+it(
+  'saves no result built while another task there swapped a file and put it back',
+  warned(async () => {
+    await workspace({
+      'app/src/a': 'committed\n',
+      'app/vx.config.mjs': `export default { name: 'app', tasks: {
       pack: ${task('mv src/a a.bak && echo swapped > src/a && sleep 2; mv a.bak src/a')},
       build: ${task('sleep 1; mkdir -p dist && cat src/a > dist/o; sleep 2', CACHED)} } }`,
-  })
-  expect(await replayed(['app#pack', 'app#build'])).toBe('committed\n')
-}, 60_000)
+    })
+    expect(await replayed(['app#pack', 'app#build'])).toBe('committed\n')
+  }),
+  60_000,
+)
 
 it('saves a task that rewrites its own input with the same bytes, where it says it may', async () => {
   await workspace({
@@ -180,16 +197,15 @@ it('runs a task whose own output sits in the folder it reads through a link', as
   expect(await readFile(path.join(root, 'store/gen.txt'), 'utf8')).toBe('2\n')
 }, 60_000)
 
-// Its snapshot nobody committed: a run here fails under this setting, and on a
-// worker the new file was only an undeclared one.
-it('fails a task that added a file its own inputs name, where the setting says so', async () => {
+// Its snapshot nobody committed: a run here fails, and on a worker the new
+// file was only an undeclared one.
+it('fails a task that added a file its own inputs name', async () => {
   await workspace({
     'app/src/a': 'a',
     'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task('echo s > src/new.snap; mkdir -p dist; touch dist/o', CACHED)} } }`,
   })
   const said = await sh([CORE_BIN, 'run', 'app#build'], {
     VX_DTE_RUN: crypto.randomUUID(),
-    VX_INPUTS_STABILITY_SEVERITY: 'error',
   }).catch((e: Error) => e.message)
   expect(said).toContain('app/src/new.snap')
   expect(said).toContain('so the task fails')

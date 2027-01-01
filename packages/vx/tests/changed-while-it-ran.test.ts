@@ -10,6 +10,9 @@ import { addProject, makeWorkspace } from './helpers/workspace.js'
 import { localWorkspaceSource } from './helpers/local-workspace.js'
 import { pluginSource } from './helpers/plugin.js'
 import { vx } from './helpers/vx.js'
+import { warnOnMove } from './helpers/warn-on-move.js'
+
+warnOnMove()
 
 const LIB = `lib: { exec: { command: 'mkdir -p dist && cat src/a > dist/o' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true }`
 
@@ -239,6 +242,7 @@ describe('a file under a task moved while it ran', () => {
   }, 30_000)
 
   it("severity 'error' fails a task whose dependency's output changed", async () => {
+    delete process.env['VX_INPUTS_STABILITY_SEVERITY']
     const pack = (stability: string): string =>
       `${LIB},
       pack: { dependsOn: ['lib'], exec: { command: 'cat dist/o; sleep 0.1; echo other > dist/o' }, inputs: { files: ['src/**'], stability: ${stability} }, outputs: { files: [] }, cache: true },

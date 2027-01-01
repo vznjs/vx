@@ -20,6 +20,9 @@ import { addProject, git, gitInitCommit, makeWorkspace } from './helpers/workspa
 import { cleanOutputs, cleanWorkspaceOutputs, resolveOutputs } from '../src/cache/index.js'
 import { outputExcluded, relPosix } from '../src/util/index.js'
 import { BIN, vxSync } from './helpers/vx.js'
+import { warnOnMove } from './helpers/warn-on-move.js'
+
+warnOnMove()
 
 const TIMEOUT = 60_000
 let root = ''

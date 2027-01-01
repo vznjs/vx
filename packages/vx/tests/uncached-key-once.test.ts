@@ -11,6 +11,9 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
 import { vx as spawnVx } from './helpers/vx.js'
+import { warnOnMove } from './helpers/warn-on-move.js'
+
+warnOnMove()
 
 const vx = (root: string, args: string[]) => spawnVx(root, args, { env: { VX_DEBUG_TIMING: '1' } })
 

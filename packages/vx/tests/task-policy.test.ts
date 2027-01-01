@@ -196,11 +196,11 @@ describe('taskPolicy: what a cached task may read, write and plan to save', () =
 })
 
 describe('inputStabilityOf: the run, then the task, then the workspace', () => {
-  it('defaults to immutable and warn', () => {
-    expect(inputStabilityOf(undefined, undefined)).toEqual({
-      strategy: 'immutable',
-      severity: 'warn',
-    })
+  it('defaults to immutable and error, and to warn in watch or with no inputs', () => {
+    const files = { files: [] }
+    expect(inputStabilityOf(files, {})).toEqual({ strategy: 'immutable', severity: 'error' })
+    expect(inputStabilityOf(files, { watch: true }).severity).toBe('warn')
+    expect(inputStabilityOf(undefined, {}).severity).toBe('warn')
   })
 
   it('each field from the highest layer that sets it', () => {
@@ -208,11 +208,16 @@ describe('inputStabilityOf: the run, then the task, then the workspace', () => {
       run: { severity: 'error' as const },
       workspace: { strategy: 'unchecked' as const, severity: 'warn' as const },
     }
-    expect(inputStabilityOf({ files: [], stability: { strategy: 'mutable' } }, layers)).toEqual({
+    expect(
+      inputStabilityOf(
+        { files: [], stability: { strategy: 'mutable' } },
+        { inputStability: layers },
+      ),
+    ).toEqual({
       strategy: 'mutable',
       severity: 'error',
     })
-    expect(inputStabilityOf({ files: [] }, layers)).toEqual({
+    expect(inputStabilityOf({ files: [] }, { inputStability: layers })).toEqual({
       strategy: 'unchecked',
       severity: 'error',
     })

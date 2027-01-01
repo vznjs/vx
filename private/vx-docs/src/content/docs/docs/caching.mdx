@@ -367,7 +367,7 @@ Each field sits in a task in `vx.config.ts`. A task with `cache: true` also need
 - `inputs.external` · default all<br/>which of the project's own dependencies go in the key, by name; needs a [lockfile plugin](../lockfiles/)
 - `inputs.tasks` · default all it depends on<br/>whose keys go in this key; `[]` keeps the order only
 - `inputs.stability.strategy` · default `'immutable'`<br/>which writes to an input during the run count: `'immutable'` any, `'mutable'` new bytes only, `'unchecked'` none
-- `inputs.stability.severity` · default `'warn'`<br/>on such a write: `'warn'` skips the save, `'error'` fails the task
+- `inputs.stability.severity` · default `'error'`<br/>on such a write: `'error'` fails the task, `'warn'` skips the save
 - `outputs.files` · required<br/>globs of what the command writes; `[]` for none
 - `outputs.workspaceFiles` · default `[]`<br/>outputs outside the project, from the workspace root
 - `outputs.clean` · default `true`<br/>empty the outputs before a run; `false` keeps them

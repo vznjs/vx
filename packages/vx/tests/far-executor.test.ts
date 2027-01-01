@@ -11,6 +11,9 @@ import type { CoreRunOptions } from '../src/orchestrator/index.js'
 import { localWorkspaceSource } from './helpers/local-workspace.js'
 import { run } from './helpers/orchestrator.js'
 import { pluginSource } from './helpers/plugin.js'
+import { warnOnMove } from './helpers/warn-on-move.js'
+
+warnOnMove()
 
 type Far = (req: ExecuteRequest) => Promise<ExecuteResult>
 

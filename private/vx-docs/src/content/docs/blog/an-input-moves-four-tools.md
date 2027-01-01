@@ -18,7 +18,7 @@ exits, read from its source.
 | ---------------------------- | ---------------- | ----------------- | ------------------------- | -------------------------- |
 | Inputs looked at again       | no               | no (batch: rehash) | files the task opened     | every declared input       |
 | Writes it notices            | none             | none              | the task's own            | any process's              |
-| What it does on a change     | saves            | saves             | skips the save            | skips the save, names file |
+| What it does on a change     | saves            | saves             | skips the save            | fails the task, names file |
 | Can be relaxed per task      | n/a              | n/a               | n/a                       | `inputs.stability`         |
 
 ## Turborepo 2.11.7
@@ -51,16 +51,14 @@ Writes by other processes are not traced
 ```sh frame="terminal"
 $ vx run packages/api#build
 ┌─ packages/api#build > $ echo "export const r = $RANDOM" > src/routes.gen.ts && mkdir -p out && cp src/index.ts out/
-[vx] packages/api#build: `packages/api/src/routes.gen.ts` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it; if the task generates it, declare it in outputs; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }
-└─ packages/api#build ── (6ms) success
-  cache     1 not saved
+[vx] packages/api#build: `packages/api/src/routes.gen.ts` changed after its key was taken — the result is not saved, and inputs.stability.severity is 'error', so the task fails; if the task generates it, declare it in outputs; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }, or { severity: 'warn' } where the bytes change
+└─ packages/api#build ── (6ms) failed (packages/api/src/routes.gen.ts changed during the run, exit 1)
 ```
 
-<small>One-project workspace · vx `c1ad075` · 2026-10-23</small>
+<small>One-project workspace · vx main · 2027-01-01</small>
 
 vx checks every declared input after the run, whoever wrote it. A
-changed input keeps the result and saves nothing, and tasks downstream
-skip their save too.
+changed input fails the task, and nothing after it starts.
 
 `inputs.stability` relaxes it per task
 ([how](../inputs-that-move/)).

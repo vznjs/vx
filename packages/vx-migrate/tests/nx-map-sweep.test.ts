@@ -962,4 +962,37 @@ describe('nx-map: an uncached target keeps its key', () => {
       undefined,
     ])
   })
+
+  it('a formatter’s outputs, committed files it reads, are declared and never cleared', async () => {
+    const a = await meta('a')
+    const graph = {
+      nodes: {
+        a: node('packages/a', {
+          format: { command: 'f', outputs: ['{projectRoot}/src/**', '{projectRoot}/out/**'] },
+          part: {
+            command: 'p',
+            inputs: ['{projectRoot}/src/**/*.ts'],
+            outputs: ['{projectRoot}/src/**'],
+          },
+          cross: {
+            command: 'c',
+            inputs: ['{projectRoot}/**/*.ts'],
+            outputs: ['{projectRoot}/src/**'],
+          },
+          build: { command: 'b', cache: true, outputs: ['{projectRoot}/dist/**'] },
+        }),
+      },
+      dependencies: {},
+    } as unknown as NxGraph
+    const m = await mapNxWorkspace(root, [a], graph, {
+      ...OPTS,
+      tracked: trackedKinds(['packages/a/src/x.ts', 'packages/a/package.json']),
+    })
+    const of = (name: string) => m.projects[0]!.tasks.find((t) => t.name === name)!.task!
+    expect(of('format')['outputs']).toEqual({ files: ['src/**'], clean: false })
+    // Of outputs wider than its inputs, those inputs: `src/**` refused `build`, which reads it.
+    expect(of('part')['outputs']).toEqual({ files: ['src/**/*.ts'], clean: false })
+    expect(of('cross')['outputs']).toEqual({ files: ['src/**/*.ts'], clean: false })
+    expect(JSON.stringify(of('build')['inputs'])).not.toContain('!src')
+  })
 })

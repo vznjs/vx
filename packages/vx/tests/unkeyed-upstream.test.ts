@@ -11,6 +11,9 @@ import { afterEach, beforeEach, expect, it } from 'bun:test'
 import { type Logger } from '../src/report/index.js'
 import { run } from './helpers/orchestrator.js'
 import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
+import { warnOnMove } from './helpers/warn-on-move.js'
+
+warnOnMove()
 
 const TIMEOUT = 30_000
 let root: string

@@ -8,6 +8,9 @@ import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
 import { BIN, vx } from './helpers/vx.js'
 import { addProject, gitIn, gitInit, makeWorkspace } from './helpers/workspace.js'
+import { warnOnMove } from './helpers/warn-on-move.js'
+
+warnOnMove()
 
 let root: string
 const at = (f: string): string => path.join(root, f)

@@ -1543,6 +1543,7 @@ function detectOutputCollisions(
     positiveOf(n.config.outputs?.files)
   const wsFilesOf = (n: TaskNode): readonly string[] | undefined =>
     positiveOf(n.config.outputs?.workspaceFiles)
+  const memo: RewrittenMemo = { rewritten: new Map(), root: workspaceRoot }
   for (const bucket of byProject.values()) {
     // Most projects hold one task with outputs, and a call per project
     // cost the cold build a measured 0.4 ms at 1,000 projects.
@@ -1550,7 +1551,7 @@ function detectOutputCollisions(
     for (const [i, j] of overlapCandidates(bucket, filesOf)) {
       const a = bucket[i]!
       const b = bucket[j]!
-      pair(a, b, () => collide(a, b, filesOf(a), filesOf(b), 'files', reaches, exclusive))
+      pair(a, b, () => collide(memo, a, b, filesOf(a), filesOf(b), 'files', reaches, exclusive))
     }
   }
   if (wsDeclarers.length >= 2) {
@@ -1558,7 +1559,7 @@ function detectOutputCollisions(
       const a = wsDeclarers[i]!
       const b = wsDeclarers[j]!
       pair(a, b, () =>
-        collide(a, b, wsFilesOf(a), wsFilesOf(b), 'workspaceFiles', reaches, exclusive),
+        collide(memo, a, b, wsFilesOf(a), wsFilesOf(b), 'workspaceFiles', reaches, exclusive),
       )
     }
   }
@@ -1590,7 +1591,16 @@ function detectOutputCollisions(
     if (x.node === y.node) continue
     const [ws, files] = x.rel === undefined ? [x, y] : [y, x]
     pair(ws.node, files.node, () =>
-      collideAcross(ws.node, ws.globs, files.node, files.globs, files.rel!, reaches, exclusive),
+      collideAcross(
+        memo,
+        ws.node,
+        ws.globs,
+        files.node,
+        files.globs,
+        files.rel!,
+        reaches,
+        exclusive,
+      ),
     )
   }
 }
@@ -1608,6 +1618,7 @@ function takenBackOf(n: TaskNode, field: 'files' | 'workspaceFiles'): string[] {
  * `files` output. With an edge they share it.
  */
 function collideAcross(
+  memo: RewrittenMemo,
   ws: TaskNode,
   wsGlobs: readonly string[],
   files: TaskNode,
@@ -1625,12 +1636,14 @@ function collideAcross(
     for (const gb of rebased) {
       if (!outputsOverlap(ga, gb) || outputTakenBack(gb, wsBack) || outputTakenBack(ga, filesBack))
         continue
+      const ordered = reaches(files.id, ws.id) || reaches(ws.id, files.id)
+      if (ordered && bothRewrite(memo, ws, ga, files, gb)) continue
       const head =
         `${ws.id} declares the output ${JSON.stringify(ga)} in outputs.workspaceFiles, ` +
         `inside ${files.id}'s ${JSON.stringify(gb.slice(at === '' ? 0 : at.length + 1))} in ` +
         `outputs.files — vx cleans a task's declared outputs before it runs and before a ` +
         `cache-hit restore, so whichever of these runs second DELETES the other's output`
-      if (exclusive && (reaches(files.id, ws.id) || reaches(ws.id, files.id))) {
+      if (exclusive && ordered) {
         throw new UserError(`${head}. ${EXCLUSIVE_OUTPUTS_FIX}`, 'VX_E_OUTPUT_OVERLAP')
       }
       if (reaches(files.id, ws.id)) return shareOutputs(ws, files)
@@ -1861,6 +1874,7 @@ const EXCLUSIVE_OUTPUTS_FIX =
   '.vx/workspace.ts to run both each time, never saved.'
 
 function collide(
+  memo: RewrittenMemo,
   a: TaskNode,
   b: TaskNode,
   aGlobs: readonly string[] | undefined,
@@ -1876,6 +1890,29 @@ function collide(
     for (const gb of bGlobs ?? []) {
       if (!outputsOverlap(ga, gb) || outputTakenBack(gb, aBack) || outputTakenBack(ga, bBack))
         continue
+      const [up, down] = reaches(b.id, a.id) ? [a, b] : reaches(a.id, b.id) ? [b, a] : []
+      const rooted = (n: TaskNode, g: string): string =>
+        field === 'files' && memo.root !== undefined
+          ? rootedGlob(relPosix(memo.root, n.projectDir), g)
+          : g
+      const sources = bothRewrite(memo, a, rooted(a, ga), b, rooted(b, gb))
+      if (sources && up !== undefined) continue
+      if (sources)
+        throw refusal(
+          {
+            headline: `${a.id} and ${b.id} both rewrite ${ga === gb ? ga : `${ga} / ${gb}`}`,
+            why: 'nothing orders the two, so one may write over what the other just wrote',
+            fix: 'make one depend on the other',
+          },
+          {
+            code: 'VX_E_OUTPUT_OVERLAP',
+            message:
+              `${a.id} and ${b.id} both rewrite ${JSON.stringify(ga)}` +
+              (ga === gb ? '' : ` / ${JSON.stringify(gb)}`) +
+              ` in outputs.${field} and nothing orders the two, so one may write over what the ` +
+              `other just wrote. Make one depend on the other.`,
+          },
+        )
       const head =
         `${a.id} and ${b.id} both declare the output ${JSON.stringify(ga)}` +
         (ga === gb ? '' : ` / ${JSON.stringify(gb)}`) +
@@ -1884,7 +1921,6 @@ function collide(
         `output`
       // An overlap WITH an edge is allowed when `exclusiveOutputs` is off, and
       // marked on both. Without an edge the order is free, and the refusal stands.
-      const [up, down] = reaches(b.id, a.id) ? [a, b] : reaches(a.id, b.id) ? [b, a] : []
       // One task may take the other's back. `dist` beside
       // `d*/y.js` is the common case since a literal reads as a folder. The
       // wider takes back the narrower: `!gen/**` on a task writing only
@@ -2038,15 +2074,60 @@ function underOne(dirs: ReadonlySet<string>, p: string): boolean {
 }
 
 /**
+ * Whether what `node` declares as both input and output is a source it rewrites
+ * in place (a formatter): `outputs.clean: false`, so no run clears it, and no
+ * cache, whose hit would put back a folder without a file added since (such a
+ * file is under its own outputs, so git alone tells whether its key names it).
+ */
+function rewritesSources(node: TaskNode): boolean {
+  return node.config.outputs?.clean === false && node.config.cache !== true
+}
+
+/** Whether `output`, root-relative, is such a source of `writer`: its own inputs name it whole. */
+function isRewrittenSource(memo: RewrittenMemo, writer: TaskNode, output: string): boolean {
+  if (!rewritesSources(writer) || writer.config.inputs === undefined) return false
+  let named = memo.rewritten.get(writer)
+  if (named === undefined) {
+    const { files, workspaceFiles } = writer.config.inputs
+    const rel = memo.root === undefined ? '' : relPosix(memo.root, writer.projectDir)
+    const rooted = [...files.map((g) => rootedGlob(rel, g)), ...(workspaceFiles ?? [])]
+    // `a/**/*` names all that `a/**` does; only the second reads as a folder taken whole.
+    named = splitNegations(rooted.map((g) => g.replace(/\/\*\*\/\*$/, '/**')))
+    memo.rewritten.set(writer, named)
+  }
+  return outputTakenBack(output, named.positive) && !outputTakenBack(output, named.negative)
+}
+
+/** Whether both outputs are sources their tasks rewrite, which vx clears for neither: one after the other (`format`, then `lint --fix`) they share them. */
+function bothRewrite(
+  memo: RewrittenMemo,
+  a: TaskNode,
+  ga: string,
+  b: TaskNode,
+  gb: string,
+): boolean {
+  return (
+    isRewrittenSource(memo, a, ga) &&
+    isRewrittenSource(memo, b, gb) &&
+    // A retry clears what git ignores.
+    (memo.root === undefined ||
+      !checkIgnoreSync(
+        memo.root,
+        [ga, gb].map((g) => `${rootless(staticPrefix(g)) || '.'}/`),
+      )?.size)
+  )
+}
+
+/**
  * A task whose input entry its own outputs take back whole would clean its own
  * sources (a formatter declaring `src/**` as both deleted every committed file
- * under it). Always refused. Compared across fields too, `files` rebased to the
+ * under it). Refused, but for `rewritesSources`. Compared across fields too, `files` rebased to the
  * root.
  */
 function refuseSelfClean(node: TaskNode, workspaceRoot: string | undefined): void {
   const outputs = node.config.outputs
   const inputs = node.config.inputs
-  if (outputs === undefined || inputs === undefined) return
+  if (outputs === undefined || inputs === undefined || rewritesSources(node)) return
   selfClean(node, 'files', inputs.files, outputs.files)
   selfClean(node, 'workspaceFiles', inputs.workspaceFiles, outputs.workspaceFiles)
   const wsOut = (outputs.workspaceFiles?.length ?? 0) > 0
@@ -2091,8 +2172,8 @@ function selfClean(
     throw new UserError(
       `${node.id}: every file ${JSON.stringify(declared.positive[i])} in inputs.${field} selects ` +
         `is also its own output — vx removes a task's outputs before it runs, so the task would ` +
-        `delete its own sources. A task that rewrites files in place (a formatter) declares ` +
-        `no outputs.`,
+        `delete its own sources. A task that rewrites files in place (a formatter) sets ` +
+        `outputs.clean: false and is not cached.`,
       'VX_E_INPUT_IS_OUTPUT',
     )
   }
@@ -2178,6 +2259,7 @@ function detectInputOverlaps(
     byTask: new Map(),
     byList: new Map(),
     files: new Map(),
+    rewritten: new Map(),
     root: workspaceRoot,
     projects,
   }
@@ -2297,6 +2379,8 @@ interface Overlap {
   /** The reader's input field: each is judged alone, as one may name an ignored output the other does not. */
   field: 'files' | 'workspaceFiles'
   writer: TaskNode
+  /** A source the writer rewrites (`isRewrittenSource`). */
+  source: boolean
   /** The fixed prefix of each of the reader's globs, per brace alternative, that meets the output. */
   prefixes: string[]
   /**
@@ -2423,7 +2507,8 @@ function refuseOverlaps(
   }
   if (workspaceRoot === undefined) {
     for (const by of found.values())
-      for (const o of by.values()) for (const reader of leftOf(o)) refuseLeft(o, reader, 'keyed')
+      for (const o of by.values())
+        if (!o.source) for (const reader of leftOf(o)) refuseLeft(o, reader, 'keyed')
     return
   }
   const asks = [...found.keys()].flatMap((g) => ignoreProbes(g) ?? [])
@@ -2472,6 +2557,9 @@ function refuseOverlaps(
       .filter(named)
       .map((d) => d.slice(d.lastIndexOf('/') + 1))
     for (const o of by.values()) {
+      // The reader's key holds a source's bytes, taken once its dependencies
+      // ran, and a write while it runs fails it. None of an ignored file's.
+      if (o.source && !pass.has(g)) continue
       const reached = !pass.has(g) || o.prefixes.some(named)
       const spelled =
         hidden.length > 0 &&
@@ -2494,7 +2582,7 @@ function refuseOverlaps(
   for (const [g, by] of found)
     for (const o of by.values()) {
       const readers = decoupled.get(o)
-      if (readers === undefined) continue
+      if (readers === undefined || (o.source && !pass.has(g))) continue
       // Listed here, where the writer's files never are, its key named none of
       // them and never moved: the first result was a hit whatever they became.
       if (neverWritesLocally(o.writer)) {
@@ -2692,14 +2780,18 @@ interface TakeBack {
   list: string[]
   verdicts: Map<string, boolean>
 }
-type TakeBackMemo = {
+interface RewrittenMemo {
+  /** The inputs of each task that rewrites some of them, root-relative (`isRewrittenSource`). */
+  rewritten: Map<TaskNode, { positive: string[]; negative: string[] }>
+  /** The folder `workspaceFiles` names sit in. */
+  root: string | undefined
+}
+type TakeBackMemo = RewrittenMemo & {
   /** A task's own take-backs per field, and those its outputs hand back with a `!`. */
   byTask: Map<TaskNode, Map<string, { all: TakeBack; shared: TakeBack; handedBack: string[] }>>
   byList: Map<string, TakeBack>
   /** Whether a path is a file, stated once per build: every writer glob asks again. */
   files: Map<string, boolean | undefined>
-  /** The folder `workspaceFiles` names sit in. */
-  root: string | undefined
   /** Every project, and their root-relative dirs once a glob asks. */
   projects: Iterable<{ readonly dir: string }>
   dirs?: Set<string>
@@ -2887,6 +2979,7 @@ function readsOutputs(
         readers,
         field,
         writer: writer.node,
+        source: isRewrittenSource(memo, writer.node, rooted),
         // Every glob that reaches it: `['**/*.js', 'dist/**']` names the
         // ignored `dist` as `{**/*.js,dist/**}` does.
         prefixes: reader.globs.flatMap(parts).map((alt) => rootless(staticPrefix(readerAt + alt))),

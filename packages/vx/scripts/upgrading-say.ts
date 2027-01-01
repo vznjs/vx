@@ -4,6 +4,8 @@
 // history and cannot be edited. tests/site-upgrading.unsafe.test.ts holds every
 // paragraph of the release list to the site's readability rules.
 export const SAY: Readonly<Record<string, string>> = {
+  'feat!: fail a task whose inputs changed while it ran':
+    "A task fails when one of its `inputs` changed while it ran. `vx watch` builds it again instead.\n\nA task that edits its own sources, such as a formatter, declares them: `outputs: { files: ['src/**'], clean: false }`.\n\nTo only warn, set `inputs.stability: { severity: 'warn' }` on the task or in `.vx/workspace.ts`.",
   'feat(cache)!: keep the store in the platform cache folder':
     'Cached tasks miss once after the upgrade. The store moves to `~/.cache/vx/stores`, or `~/Library/Caches/vx/stores` on macOS.\n\nvx does not read or clean the old `~/.vx`: delete it.',
   'fix(sandbox)!: match a glob grant exactly on Linux and macOS':

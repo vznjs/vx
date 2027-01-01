@@ -18,6 +18,14 @@ Pick the vx you run, from `vx --version`. The list keeps only the releases after
 
 <Deeper level="details" title="In the next release">
 
+### Fail a task whose inputs changed while it ran
+
+A task fails when one of its `inputs` changed while it ran. `vx watch` builds it again instead.
+
+A task that edits its own sources, such as a formatter, declares them: `outputs: { files: ['src/**'], clean: false }`.
+
+To only warn, set `inputs.stability: { severity: 'warn' }` on the task or in `.vx/workspace.ts`.
+
 ### Leave outputs kept in git alone before a run
 
 A command that appends to an output kept in git adds its text on each build. Have it write the whole file. A tool that keeps its record in git but not its pages needs `outputs.clean: false`.

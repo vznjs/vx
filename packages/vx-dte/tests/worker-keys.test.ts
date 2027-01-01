@@ -6,23 +6,28 @@ import { readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { CORE_BIN } from './local-e2e-fixture.js'
 import { CACHED, commit, dte, replayed, root, sh, task, workspace } from './worker-fixture.js'
+import { warned } from './warned.js'
 
 const read = (f: string): Promise<string> => readFile(path.join(root, f), 'utf8')
 
-it('saves no result built from a file behind a committed link another task changed', async () => {
-  await workspace({
-    'shared/colors': 'committed\n',
-    'tools/vx.config.mjs': `export default { name: 'tools', tasks: { format: ${task('echo changed > ../shared/colors')} } }`,
-    'app/src/a': 'a',
-    'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
-      'sleep 1; mkdir -p dist && cat src/shared/colors > dist/o',
-      CACHED,
-    )} } }`,
-  })
-  await symlink('../../shared', path.join(root, 'app/src/shared'))
-  await commit()
-  expect(await replayed(['tools#format', 'app#build'])).toBe('committed\n')
-}, 60_000)
+it(
+  'saves no result built from a file behind a committed link another task changed',
+  warned(async () => {
+    await workspace({
+      'shared/colors': 'committed\n',
+      'tools/vx.config.mjs': `export default { name: 'tools', tasks: { format: ${task('echo changed > ../shared/colors')} } }`,
+      'app/src/a': 'a',
+      'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
+        'sleep 1; mkdir -p dist && cat src/shared/colors > dist/o',
+        CACHED,
+      )} } }`,
+    })
+    await symlink('../../shared', path.join(root, 'app/src/shared'))
+    await commit()
+    expect(await replayed(['tools#format', 'app#build'])).toBe('committed\n')
+  }),
+  60_000,
+)
 
 it('saves no result of a test whose dev server’s source another task changed', async () => {
   await workspace({
@@ -61,20 +66,24 @@ it('saves no result that read a dependency’s file changed for a moment, or one
   expect(await read('app/dist/o')).toBe('committed\n')
 }, 90_000)
 
-it('saves no result built from an output two dependencies down another task changed', async () => {
-  await workspace({
-    'lib/src/a': 'a',
-    'lib/vx.config.mjs': `export default { name: 'lib', tasks: { build: ${task('mkdir -p dist && echo built > dist/n', CACHED)}, tweak: ${task('sleep 0.5; echo changed > dist/n', "dependsOn: ['build']")} } }`,
-    'mid/src/a': 'a',
-    'mid/vx.config.mjs': `export default { name: 'mid', tasks: { build: ${task('mkdir -p dist && echo mid > dist/n', `dependsOn: ['lib#build'], ${CACHED}`)} } }`,
-    'app/src/a': 'a',
-    'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
-      'sleep 2; mkdir -p dist && cat ../lib/dist/n > dist/o',
-      `dependsOn: ['mid#build'], ${CACHED}`,
-    )} } }`,
-  })
-  expect(await replayed(['lib#tweak', 'app#build'])).toBe('built\n')
-}, 60_000)
+it(
+  'saves no result built from an output two dependencies down another task changed',
+  warned(async () => {
+    await workspace({
+      'lib/src/a': 'a',
+      'lib/vx.config.mjs': `export default { name: 'lib', tasks: { build: ${task('mkdir -p dist && echo built > dist/n', CACHED)}, tweak: ${task('sleep 0.5; echo changed > dist/n', "dependsOn: ['build']")} } }`,
+      'mid/src/a': 'a',
+      'mid/vx.config.mjs': `export default { name: 'mid', tasks: { build: ${task('mkdir -p dist && echo mid > dist/n', `dependsOn: ['lib#build'], ${CACHED}`)} } }`,
+      'app/src/a': 'a',
+      'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
+        'sleep 2; mkdir -p dist && cat ../lib/dist/n > dist/o',
+        `dependsOn: ['mid#build'], ${CACHED}`,
+      )} } }`,
+    })
+    expect(await replayed(['lib#tweak', 'app#build'])).toBe('built\n')
+  }),
+  60_000,
+)
 
 for (const [as, inputs, kept] of [
   ['by name', "'src/**', 'gen/v']"],
@@ -184,20 +193,24 @@ it('saves no build of a committed file that is on its worker and left out here',
   expect(await read('app/dist/at')).not.toBe(built)
 }, 60_000)
 
-it('saves no build over an uncached one that read a file added while it ran', async () => {
-  await workspace(
-    {
-      'lib/src/a': 'a\n',
-      'lib/vx.config.mjs': `export default { name: 'lib', tasks: { build: ${task('mkdir -p dist; sleep 1; cat src/* > dist/o', "inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }")} } }`,
-      'other/vx.config.mjs': `export default { name: 'other', tasks: { build: ${task('sleep 0.4; echo n > ../lib/src/n')} } }`,
-      'app/src/a': 'a',
-      'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task('mkdir -p dist && cat ../lib/dist/o > dist/o', `dependsOn: ['lib#build'], ${CACHED}`)} } }`,
-    },
-    false,
-    "max: 1, cpu: 4, memory: '4GB'",
-  )
-  expect(await replayed(['app#build', 'other#build'])).toBe('a\n')
-}, 60_000)
+it(
+  'saves no build over an uncached one that read a file added while it ran',
+  warned(async () => {
+    await workspace(
+      {
+        'lib/src/a': 'a\n',
+        'lib/vx.config.mjs': `export default { name: 'lib', tasks: { build: ${task('mkdir -p dist; sleep 1; cat src/* > dist/o', "inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }")} } }`,
+        'other/vx.config.mjs': `export default { name: 'other', tasks: { build: ${task('sleep 0.4; echo n > ../lib/src/n')} } }`,
+        'app/src/a': 'a',
+        'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task('mkdir -p dist && cat ../lib/dist/o > dist/o', `dependsOn: ['lib#build'], ${CACHED}`)} } }`,
+      },
+      false,
+      "max: 1, cpu: 4, memory: '4GB'",
+    )
+    expect(await replayed(['app#build', 'other#build'])).toBe('a\n')
+  }),
+  60_000,
+)
 
 // The first task to end was told as the one that changed the other's new file, so no key that reads it was saved.
 it.each(['build', 'dist'])(

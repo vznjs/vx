@@ -5,6 +5,9 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'bun:test'
 import { addProject, git, gitInitCommit, makeWorkspace } from './helpers/workspace.js'
 import { vxSync } from './helpers/vx.js'
+import { warnOnMove } from './helpers/warn-on-move.js'
+
+warnOnMove()
 
 const TIMEOUT = 60_000
 let root = ''

@@ -306,7 +306,7 @@ export const bytesOf = (body: unknown): number => Buffer.byteLength(JSON.stringi
 export const TRAIL_LOG_BYTES = 256 * 1024
 
 /** The lists a long result sends ahead of its `end`, in parts. */
-export const PART_LISTS = ['violations', 'changed', 'removed', 'folders'] as const
+export const PART_LISTS = ['violations', 'changed', 'changedBefore', 'removed', 'folders'] as const
 export type PartList = (typeof PART_LISTS)[number]
 
 /** A result as JSON carries it: its output stays in the cache entry, and a violation's time is a string. */

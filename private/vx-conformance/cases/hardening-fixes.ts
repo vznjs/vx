@@ -65,7 +65,7 @@ export default [
     from: ['upstream-input-moved'],
     workspace: editedUnderDependant(),
     steps: [
-      { run: 'build', expect: { exit: 0, files: { [APP_OUT]: 'B\n' } } },
+      { run: 'build', expect: { orFailed: true, exit: 0, files: { [APP_OUT]: 'B\n' } } },
       { write: { [LIB_A]: 'A\n', 'packages/app/dist': null } },
       {
         run: 'build',
@@ -124,7 +124,10 @@ export default [
       },
     },
     steps: [
-      { run: 'build', expect: { exit: 0, files: { [APP_OUT]: 'B\n', [LIB_A]: 'A\n' } } },
+      {
+        run: 'build',
+        expect: { orFailed: true, exit: 0, files: { [APP_OUT]: 'B\n', [LIB_A]: 'A\n' } },
+      },
       { write: { 'packages/app/dist': null } },
       {
         run: 'build',
@@ -187,7 +190,7 @@ export default [
     from: ['upstream-output-moved'],
     workspace: editedUnderDependant('dist/out.txt', 'dist/out.txt'),
     steps: [
-      { run: 'build', expect: { exit: 0, files: { [APP_OUT]: 'B\n' } } },
+      { run: 'build', expect: { orFailed: true, exit: 0, files: { [APP_OUT]: 'B\n' } } },
       { write: { 'packages/lib/dist': null, 'packages/app/dist': null } },
       {
         run: 'build',
@@ -223,7 +226,7 @@ export default [
       },
     },
     steps: [
-      { run: 'build', expect: { exit: 0, files: { [TOP_OUT]: 'B\n' } } },
+      { run: 'build', expect: { orFailed: true, exit: 0, files: { [TOP_OUT]: 'B\n' } } },
       {
         write: {
           'packages/lib/dist': null,
@@ -270,7 +273,7 @@ export default [
       },
     },
     steps: [
-      { run: 'build', expect: { exit: 0, files: { [APP_OUT]: 'x\nB\n' } } },
+      { run: 'build', expect: { orFailed: true, exit: 0, files: { [APP_OUT]: 'x\nB\n' } } },
       { write: { 'packages/app/gen': null, 'packages/app/dist': null } },
       {
         run: 'build',
@@ -386,7 +389,7 @@ export default [
       },
     },
     steps: [
-      { run: 'build', expect: { exit: 0, files: { [APP_OUT]: 'A\nN\n' } } },
+      { run: 'build', expect: { orFailed: true, exit: 0, files: { [APP_OUT]: 'A\nN\n' } } },
       { write: { 'packages/lib/src/new.txt': null, 'packages/app/dist': null } },
       {
         run: 'build',

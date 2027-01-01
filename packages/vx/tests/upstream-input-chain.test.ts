@@ -1,8 +1,6 @@
-// A save re-checks each task under it whose project a window may have
-// written since. On a one-project chain every command's window marks every
-// task again, and the shared inputs were lstat'd once per task per save:
-// N² stats, a 10,000-task chain 89 s cold against 33 s with one stat of a
-// file per save.
+// Every save looked at the files of each task under it: on a one-project
+// chain N² stats, a 10,000-task chain 89 s cold. One look at a file answers
+// for every entry of the run whose command had ended by then.
 
 import * as fs from 'node:fs'
 import { lstatSync, writeFileSync } from 'node:fs'
@@ -12,7 +10,8 @@ import path from 'node:path'
 import { afterEach, expect, it, spyOn } from 'bun:test'
 import type { TaskNode } from '../src/graph/index.js'
 import { commandWindows } from '../src/orchestrator/command-windows.js'
-import type { ExecuteArgs } from '../src/orchestrator/execute-task.js'
+import type { Logger } from '../src/report/index.js'
+import type { ExecuteArgs, RunContext } from '../src/orchestrator/execute-task.js'
 import { KeyedTasks } from '../src/orchestrator/upstream-inputs.js'
 
 let root: string | undefined
@@ -22,7 +21,7 @@ afterEach(async () => {
 
 const N = 300
 
-it('a save stats a file its tasks share once, however many read it', async () => {
+it('a file the tasks share is looked at once for all their entries, however many read it', async () => {
   root = await mkdtemp(path.join(os.tmpdir(), 'vx-chain-'))
   const dir = path.join(root, 'a')
   await mkdir(path.join(dir, 'src'), { recursive: true })
@@ -54,19 +53,17 @@ it('a save stats a file its tasks share once, however many read it', async () =>
   const since = lstatSync(file).ctimeMs + 10_000
   const stats = spyOn(fs, 'lstatSync')
   try {
-    let saves = 0
     for (let i = 0; i < N; i++) {
       // The task's command: a window over the project, as each task's is.
       const close = windows.open(`a#t${i}`, dir, 'project')
       keyed.dispatched(args(i))
       keyed.ran(args(i), { facts: [{ path: file, digest: 'A', since }] }, since)
       close()
-      if (i > 0) {
-        expect(await keyed.moved(args(i))).toBeUndefined()
-        saves++
-      }
+      keyed.saved(args(i), `h${i}`, 0)
     }
-    expect(stats.mock.calls.filter(([p]) => p === file).length).toBe(saves)
+    const log = { warn: () => {}, info: () => {}, status: () => {} } as unknown as Logger
+    expect([...(await keyed.sweep(run as unknown as RunContext, log))]).toEqual([])
+    expect(stats.mock.calls.filter(([p]) => p === file).length).toBe(1)
   } finally {
     stats.mockRestore()
   }

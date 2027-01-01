@@ -20,6 +20,7 @@ import {
   measureFsClockLag,
   momentNow,
   onSourceDisk,
+  ownWriteWindowMs,
   racyWindowMs,
   runClockDir,
   setFsClockLag,
@@ -28,6 +29,9 @@ import type { RunSummary } from '../src/orchestrator/index.js'
 import type { Logger } from '../src/report/index.js'
 import { run } from './helpers/orchestrator.js'
 import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
+import { warnOnMove } from './helpers/warn-on-move.js'
+
+warnOnMove()
 
 const TIMEOUT = 30_000
 const MOVED = /changed after its key was taken/
@@ -185,6 +189,15 @@ describe('a lag the measurement calls the kernel tick', () => {
 })
 
 describe('racyWindowMs', () => {
+  // A busy machine read a lag of hundreds of ms, and another process's write
+  // that near a command's end was taken for the command's: a stale entry.
+  it("does not widen what counts as a command's own write", () => {
+    const at = 1_700_000_000_123.4
+    const own = ownWriteWindowMs(at)
+    setFsClockLag(300)
+    expect([racyWindowMs(at, own), ownWriteWindowMs(at)]).toEqual([own + 300, own])
+  })
+
   it('widens every window by the lag, and only by a lag past the clock tick', () => {
     setFsClockLag(LAG_MS)
     expect([racyWindowMs(1_700_000_000_007, 50), racyWindowMs(1_700_000_001_000, 0)]).toEqual([

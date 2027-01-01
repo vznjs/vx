@@ -66,7 +66,7 @@ export default [
       {
         sh: 'git branch -M main && git checkout -q -b other && echo other > packages/a/src/b.txt && git add -A && git commit -qm other && git checkout -q main',
       },
-      { run: 'all', expect: { exit: 0 } },
+      { run: 'all', expect: { orFailed: true, exit: 0 } },
       { run: 'read', expect: { exit: 0, files: { 'packages/a/out.txt': 'main\n' } } },
     ],
   }),

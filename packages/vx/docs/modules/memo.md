@@ -216,6 +216,10 @@ export function setFsClockLag(lagMs: number): void
 // stamp taken beside it, else by how far apart the two clocks were at the measure: when the run began, when a key was
 // taken, and the date a hit's files get are held to file times through it.
 export function onSourceDisk(ms: number): number
+export function offSourceDisk(stampMs: number): number // the other way
+// How near a command's own time a stamp, so turned, still is its write: never
+// wider by the lag, which a busy machine reads too high.
+export function ownWriteWindowMs(stampMs: number): number
 // Before each re-check: a machine clock set back since the measure (NTP, a VM
 // resumed) widens every window by the step, so the bytes decide.
 export function noticeClockStep(): void
@@ -389,13 +393,15 @@ export function linkRelaid(file: string): void // a save made an absolute link r
 export function linkRelaidMs(file: string): number | undefined // the ctime that left
 export function folderMovedMs(
   dir: string,
-  seen: Map<string, number>,
+  seen: { get(dir: string): number | undefined; set(dir: string, ms: number): unknown },
   look?: (dir: string) => Stats | undefined,
 ): number // a folder's last rename
-// Looks at files and the folders they lie in, each once.
+// Looks at files and the folders they lie in, shared by a run: one answers
+// for every command that ended before it, and for no later one.
 export class FileLooks {
   constructor(root: string | undefined) // no folder from `root` up is looked at
-  readonly from: number // no look is older (ms epoch)
+  ended(): number // a command ended: its number
+  since(no: number): FileLooks // the looks that answer for that command
   at(file: string): { ctimeMs: number; writtenMs: number; link: boolean } | undefined // undefined: no file
   writtenThrough(file: string): number | undefined // of a link, what lies behind it too
   folderMovedMs(file: string): number

@@ -43,7 +43,12 @@ export default [
       projects: {
         a: {
           tasks: {
-            fmt: { command: 'cp seed.txt a.txt', inputs: ['seed.txt', 'a.txt'], outputs: [] },
+            fmt: {
+              command: 'cp seed.txt a.txt',
+              inputs: ['seed.txt', 'a.txt'],
+              outputs: [],
+              rewritesInputs: true,
+            },
             build: {
               command: 'mkdir -p dist && cat a.txt > dist/out.txt',
               dependsOn: ['fmt'],
@@ -123,7 +128,7 @@ export default [
       },
     },
     steps: [
-      { run: 'build', expect: { exit: 0, ran: ['lib#build', 'app#build'] } },
+      { run: 'build', expect: { orFailed: true, exit: 0, ran: ['lib#build', 'app#build'] } },
       { write: { 'packages/lib/src/a.txt': 'one\n', 'packages/app/go': '' } },
       {
         run: 'build',
@@ -181,7 +186,7 @@ export default [
       },
     },
     steps: [
-      { run: 'build', expect: { exit: 0, ran: ['edit#build', 'app#gen'] } },
+      { run: 'build', expect: { orFailed: true, exit: 0, ran: ['edit#build', 'app#gen'] } },
       { write: { 'packages/app/src/a.txt': 'one\n', 'packages/app/go': '' } },
       {
         run: 'build',

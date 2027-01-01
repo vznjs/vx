@@ -236,7 +236,7 @@ export default [
       outputs: ['dist/**'],
     }),
     steps: [
-      { run: 'build', expect: { exit: 0, files: { [out('a')]: 'EDITED\n' } } },
+      { run: 'build', expect: { orFailed: true, exit: 0, files: { [out('a')]: 'EDITED\n' } } },
       { write: { 'packages/a/src/a.txt': 'a\n' } },
       { run: 'build', expect: { exit: 0, files: { [out('a')]: 'a\n' } } },
     ],

@@ -382,7 +382,11 @@ goes past (a cycle) falls back to one build per task.
 Whatever the rules, `refuseSelfClean` refuses a task whose own outputs
 take back one of its input entries whole (`src/**` as both): vx removes
 a task's outputs before it runs, so it would delete its own sources. An
-in-place rewriter (a formatter) declares no outputs. With the workspace
+in-place rewriter (a formatter) sets `clean: false` and no `cache`
+(`rewritesSources`): nothing clears its sources, and what it declares
+that its own inputs name whole is no overlap in another task's inputs
+(`isRewrittenSource`). Cached it stays refused: a file git does not track
+yet is under its outputs, so not in its key, and a hit removed it. With the workspace
 root known, `files` is rebased to it and compared with `workspaceFiles`
 both ways (`src/**` read, `app/src/**` written).
 
@@ -611,7 +615,7 @@ interface StartedOutcome extends OutcomeBase {
 interface FailureFacts { // failed only
   timedOut?: true // vx's own `timeout` killed the final attempt
   notReady?: 'timeout' | 'exited' | 'spawn' // failed persistent task: why it never became ready
-  inputMoved?: string // failed by inputs.stability.severity 'error': the input that changed ('' unnamed)
+  inputMoved?: string // failed over a moved input (inputs.stability): the input that changed ('' unnamed)
   outputsMissing?: readonly string[] // failed by vx's exit 1: the output globs an exit 0 left matching nothing
   unstarted?: true // the command never started: vx could not spawn it, or its program is not there
   executorFailed?: true // the plugin's executor threw: exitCode is vx's 1
@@ -681,6 +685,8 @@ export interface ScheduleOptions {
   prepare?: (node: TaskNode, upstream: TaskOutcome[]) => void
   /** Handed the run's `lend`: a task waiting for a download gives its slot to another meanwhile. */
   lends?: (lend: (id: string, download: Promise<unknown>) => Promise<void>) => void
+  /** Asked once all a task depends on is done: what it waits for before it is ready, holding no slot. */
+  clears?: (node: TaskNode, slotFree: () => boolean) => Promise<unknown> | undefined
   /** True for an outcome whose dependents need nothing of what it still owes. */
   trails?: (outcome: TaskOutcome) => boolean
   /** The outcome of an exec-tier task settled in place, or undefined to dispatch it. */

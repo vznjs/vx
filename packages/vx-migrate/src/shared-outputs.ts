@@ -285,6 +285,70 @@ interface Writes {
   readonly workspaceFiles: readonly string[]
 }
 
+/**
+ * Gives each uncached task its outputs that are committed files it also reads:
+ * a formatter's sources, which vx lets it rewrite once declared and, with
+ * `clean: false`, never clears. Its other outputs stay unsaid, as no cache holds
+ * them, and one a cached task writes too is that task's. Last of the passes:
+ * those before it take a task's `outputs` out of what others read.
+ */
+export function declareRewritten(
+  root: string,
+  projects: readonly { readonly dir: string; readonly tasks: readonly GeneratedTask[] }[],
+  tracked: ((rel: string) => { readonly files: readonly string[] }) | undefined,
+): void {
+  if (tracked === undefined) return
+  for (const { dir, tasks } of projects) {
+    const rel = relPosix(root, dir)
+    const kept = tasks.flatMap(({ task }) =>
+      task?.['outputs'] === undefined ? [] : writesOf(task).files,
+    )
+    for (const { task } of tasks) {
+      const exec = task?.['exec'] as { persistent?: unknown } | undefined
+      const inputs = task?.['inputs'] as Record<string, unknown> | undefined
+      const writes = task === null ? undefined : uncachedOutputs.get(task)
+      if (exec === undefined || exec.persistent !== undefined || inputs === undefined) continue
+      if (writes === undefined || task!['outputs'] !== undefined) continue
+      const files = rewritten(writes.files, inputs['files'], () => tracked(rel).files).filter(
+        (o) => o.startsWith('!') || !kept.some((k) => !k.startsWith('!') && coreOverlap(k, o)),
+      )
+      if (files.some((o) => !o.startsWith('!'))) task!['outputs'] = { files, clean: false }
+    }
+  }
+}
+
+/** The entries of `outputs` that name a file of `tracked()` the `inputs` name too, and each `!`. */
+function rewritten(
+  outputs: readonly string[],
+  inputs: unknown,
+  tracked: () => readonly string[],
+): string[] {
+  const named = Array.isArray(inputs) ? inputs.filter((g) => typeof g === 'string') : []
+  const back = named.filter((g) => g.startsWith('!')).map((g) => g.slice(1))
+  const reads = named.filter((g) => !g.startsWith('!'))
+  const covered = (globs: readonly string[], f: string) => globs.some((g) => outputCovers(g, f))
+  // Of an output its inputs name in part (`src/**` of `src/**/*.ts`) only that
+  // part is a source: another task may read no more of it than these inputs hold.
+  return outputs
+    .flatMap((o) =>
+      o.startsWith('!') || outputTakenBack(o, reads)
+        ? [o]
+        : reads.flatMap((g) =>
+            outputTakenBack(g, [o])
+              ? [g]
+              : // Of `src/**` and `**/*.ts`: `src/**/*.ts`.
+                o.endsWith('/**') && g.startsWith('**/')
+                ? [`${o.slice(0, -3)}/${g}`]
+                : [],
+          ),
+    )
+    .filter(
+      (o) =>
+        o.startsWith('!') ||
+        tracked().some((f) => outputCovers(o, f) && covered(reads, f) && !covered(back, f)),
+    )
+}
+
 /** What `task` writes, cached (its `outputs`) or not (`uncachedOutputs`). */
 function writesOf(task: Record<string, unknown>): Writes {
   const o = task['outputs'] as { files?: unknown; workspaceFiles?: unknown } | undefined

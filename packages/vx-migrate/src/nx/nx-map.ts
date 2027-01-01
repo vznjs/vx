@@ -46,6 +46,7 @@ import {
   excludeSiblingOutputs,
   excludeWorkspaceOutputs,
   resolveSharedOutputs,
+  declareRewritten,
   uncachedOutputs,
   resolveSharedWorkspaceOutputs,
   wildcardOutput,
@@ -769,6 +770,7 @@ export async function mapNxWorkspace(
         'and a shell-line task loads only committed ones, so the lock is the same on every machine — ' +
         'commit it, or load it in the command',
     )
+  declareRewritten(root, projects, opts.tracked)
   refuseTaskNames(projects, 'target')
   return { projects, notes, targets: targetsOf }
 }

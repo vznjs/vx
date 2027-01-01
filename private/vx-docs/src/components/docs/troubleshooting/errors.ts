@@ -101,7 +101,7 @@ export const ERRORS: ErrorEntry[] = [
     means: 'A task reads the files it writes.',
     sees: '… is also its own output — vx removes a task’s outputs before it runs',
     prints: ['selects is also its own output', "reads … which matches …'s output"],
-    fix: 'Exclude the outputs from `inputs.files` with a `!` glob. A formatter declares no outputs.',
+    fix: 'Exclude the outputs from `inputs.files` with a `!` glob. A formatter sets `outputs.clean: false` and no `cache`.',
   },
   {
     code: 'VX_E_NESTED_INPUT',

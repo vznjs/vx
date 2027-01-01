@@ -906,6 +906,7 @@ export interface ExecuteResult extends RunResult {
     | { kind: 'deferred'; materialize: () => Promise<void> }
     | { kind: 'trailing'; landed: Promise<void> }
   readonly changed?: readonly string[]
+  readonly changedBefore?: readonly string[]
   readonly lacked?: string
   readonly outputsMissing?: readonly string[]
   readonly outputsMissingFacts?: OutputsMissingFacts

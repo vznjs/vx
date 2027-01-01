@@ -14,6 +14,9 @@ import { KeyedTasks } from '../src/orchestrator/upstream-inputs.js'
 import type { Logger } from '../src/report/index.js'
 import { run } from './helpers/orchestrator.js'
 import { addProject, git, makeWorkspace } from './helpers/workspace.js'
+import { warnOnMove } from './helpers/warn-on-move.js'
+
+warnOnMove()
 
 let root: string
 let marks: string

@@ -389,6 +389,8 @@ export function defaultLogger(
   // A task with no key asked no cache: not a miss.
   let keyFailed = 0
   let saved = 0
+  /** Each pass counted, with whether it saved: one may fail after all at the run's end. */
+  const passed = new Map<TaskNode, boolean>()
   let notSaved = 0
   let skippedCount = 0
   // Each finished task's cache bucket by its key, with a remote: its traffic moves it.
@@ -1299,7 +1301,14 @@ export function defaultLogger(
     // Group tasks (no exec) do no work — no surface prints them, unless one
     // failed: a no-op whose key threw blocked its dependants with no word.
     const quiet = isGroupTask(node) && !isKeyFailed(outcome)
-    if (!quiet) {
+    const passSaved = outcome.status === 'failed' ? passed.get(node) : undefined
+    if (passSaved !== undefined) {
+      passed.delete(node)
+      succeeded--
+      if (passSaved) saved--
+      failed++
+      refresh(true)
+    } else if (!quiet) {
       done++
       if (outcome.status === 'failed') {
         if (outcome.allowed === true) allowedFailed++
@@ -1329,6 +1338,7 @@ export function defaultLogger(
       switch (outcome.status) {
         case 'success':
           succeeded++
+          passed.set(node, outcome.cache?.saved === true)
           if (ranNoCache(outcome)) noCache++
           if (outcome.cache?.saved === true) saved++
           else if (ranUnsaved(outcome)) notSaved++

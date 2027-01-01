@@ -1052,7 +1052,10 @@ is on):
    and a crash leaves nothing behind (the bytes and the rows are one
    transaction in one database file).
 
-**The key is re-checked before the save** (item 743). It was taken
+**The key is re-checked before the save** (item 743). By default a move
+fails the task and the run (`inputs.stability.severity: 'error'`): nothing
+after it starts on a result no key names. Under `'warn'`, and `vx watch`'s
+default, the result stands and is not saved. The key was taken
 before the command ran — at the task's start, or up front by the local
 short-circuit — and the save files the outputs under it, so the inputs
 must still be what it describes. Two checks, in order. The key
@@ -1081,8 +1084,8 @@ The residual: an upstream's write, the describe and an edit by the
 command all inside one tick, which a kernel since 6.13 stamps apart. A symlinked input is also followed again: the key folds the
 content behind it, which an edit changes without touching the link, and
 a different digest there has moved, as has a file there written during
-the command, whatever it holds by the save (an edit put back). When one moved, the task's result stands but no entry is saved,
-one status line names the file (``[vx] app#format: `packages/app/a.ts`
+the command, whatever it holds by the save (an edit put back). When one moved, no entry is saved and the task fails; under `'warn'` its
+result stands. One status line names the file (``[vx] app#format: `packages/app/a.ts`
 changed after its key was taken — …``), and the run forgets what it
 knew about the project, as after an uncached task (§ Cache key
 derivation, step 11). This covers a formatter rewriting its own input
@@ -1158,16 +1161,17 @@ uncached one whose outputs went as its command ended, too. A
 wildcard beside others that matched may match nothing by design, so one
 emptied then is not told apart. Each output is `lstat`ed once
 per dependant's save, and not again for a dependant whose command ended
-before the last check found them held. So are the inputs of every task the key folds, dependencies of
-dependencies too (`inputs.tasks` decides which): an editor's save or a
+before the last check found them held. The inputs of every task the key folds are held too, dependencies of
+dependencies included (`inputs.tasks` decides which): an editor's save or a
 sibling task writing a dependency's source while its dependant runs
 (documenso's `remix#build` rewrites `lib`'s `.po` files) let the
 dependant build from bytes the folded key never saw, and once the edit
-was undone every hit replayed that build. A save re-checks such a task
-only when a command, restore or fetch that may write its project ran
-since its inputs were last found unmoved, so a file is `lstat`ed a few
-times a run, not once per task above it (that took a 9,603-task cold run
-from 120 s to 288 s). One written since that task's key was taken (a
+was undone every hit replayed that build. One shared look judges them
+for every task at once (`orchestrator/upstream-inputs.ts`): it counts for
+each command that ended before it began and for no later one. It is taken
+at the run's end, before an uncached task starts (a deploy cannot be taken
+back, so it does not run over a moved input), and while the run has time
+to spare, so a killed run keeps its work. One written since that task's key was taken (a
 miss: its command's end; a hit: its key), a link whose target was, or a
 file new to its globs since its listing (`cat ../lib/src/*`), withholds
 the entry. A miss that saves nothing, such as an uncached task,
@@ -1187,13 +1191,10 @@ reach changed and git moved `HEAD` or the stash since the key was taken, the
 entry is withheld as for a new file. Inside a submodule its own `HEAD` counts. On an SMB share, whose client moves a
 file's times once by itself about a second after its last writer, a source
 saved just before the run is judged by its bytes for two seconds, and an
-output by its bytes throughout. A write no window covers (a task writing into another project, an
-editor) is found once the graph is done: one sweep `lstat`s every input
-under a save this run made, each file once and all at once on the thread
-pool (one at a time held the site's 9,603-task cold run's end ~105 ms,
-now ~75), and drops each entry built
-over one that moved, naming it. Its remote upload waited for this sweep, so
-it is dropped too. Where git wrote files meanwhile (its index moved: a
+output by its bytes throughout. The look at the run's end drops each entry built over an input that
+moved, naming it, and fails the task when the write came before its command
+ended. A later write only drops the entry. Its remote upload waited for this
+look, so it is dropped too. Where git wrote files meanwhile (its index moved: a
 checkout, a restore, a stash), the same sweep looks at the outputs under each
 save, however deep: a bundler reads its dependency's `dist` and what that
 imports, two and three packages down, where the save checked one. Nothing else
@@ -1231,10 +1232,10 @@ mid-run, so it pays a re-run each time rather than risk a stale entry.
 The status line names the ways out: a file the task generates
 (TanStack Router's committed `routeTree.gen.ts`, rewritten by every
 build) is declared as an output; for a file the key read, also
-`inputs.stability: { strategy: 'mutable' }` below, the one a task that
-rewrites its sources in place takes (a formatter cannot declare them as
-outputs: vx deletes outputs before a run, and `vx lock` refuses an
-output entry that takes back an input entry whole). That holds on CI too: a
+`inputs.stability: { strategy: 'mutable' }` below when its bytes stay the
+same. A task that rewrites its sources to other bytes, such as a
+formatter, declares them as its outputs with `clean: false` and no
+`cache` (`docs/schema.md`): its own outputs are no changed input. That holds on CI too: a
 task of the same project running alongside can change an input and put
 it back. A task that rewrites its own input to identical bytes (tsdown's
 `package.json`) sets `inputs.stability: { strategy: 'mutable' }`, and a write
@@ -1244,7 +1245,7 @@ another command that may write the file ran (`command-windows.ts`: one
 in the same project, or one with a write grant elsewhere in the
 workspace), named on the line as `while <task> ran`. `VX_INPUTS_STABILITY_STRATEGY=mutable`
 makes that the default (2026-10-12); `'unchecked'` skips the
-check, and `severity: 'error'` fails the task instead of warning
+check, and `severity: 'warn'` warns instead of failing the task
 (`docs/schema.md`). A file ADDED under an
 input glob since the listing the key filtered (`addedInput`) withholds
 the save the same way, named on the same line: the listing's

@@ -12,6 +12,9 @@ import type { Logger } from '../src/report/index.js'
 import { run } from './helpers/orchestrator.js'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
 import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
+import { warnOnMove } from './helpers/warn-on-move.js'
+
+warnOnMove()
 
 const available = await sandboxAvailable('added dependency outputs test')
 

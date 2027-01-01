@@ -1,37 +1,36 @@
 ---
-title: 'When an input moves mid-run, vx keeps the result and skips the save'
+title: 'When an input moves mid-run, vx fails the task'
 date: 2026-10-12T17:40:00Z
 authors:
   - vzn
 tags:
   - caching
   - correctness
-excerpt: 'Save a file while a build runs and vx keeps the result but caches nothing, so a later hit never brings back output built from the wrong source.'
+excerpt: 'Save a file while a build runs and vx fails that build, so nothing is cached or deployed from the wrong source.'
 ---
 
-Save a file while a build runs, and vx keeps the result but caches
-nothing. A later hit can never bring back output built from the wrong
-source.
+Save a file while a build runs, and vx fails that build. Nothing is
+cached or deployed from the wrong source.
 
 ```sh frame="terminal"
 $ (sleep 0.5; echo "// saved mid-build" >> packages/a/src/index.ts) &
 $ vx run packages/a#slow
 ┌─ packages/a#slow > $ sleep 1 && mkdir -p gen && cp src/index.ts gen/copy.ts
-[vx] packages/a#slow: `packages/a/src/index.ts` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it; if the task generates it, declare it in outputs; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }
-└─ packages/a#slow ── (1.01s) success
-  tasks     1 success · 1 total
-  cache     1 not saved
+[vx] packages/a#slow: `packages/a/src/index.ts` changed after its key was taken — the result is not saved, and inputs.stability.severity is 'error', so the task fails; if the task generates it, declare it in outputs; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }, or { severity: 'warn' } where the bytes change
+└─ packages/a#slow ── (1.02s) failed (packages/a/src/index.ts changed during the run, exit 1)
+  tasks     1 failed · 1 total
 
 $ vx run packages/a#slow
-└─ packages/a#slow ── (1.01s) success
+└─ packages/a#slow ── (1.02s) success
   cache     local 1↑
 ```
 
-<small>Demo workspace · vx `69617eb` · 2026-10-23</small>
+<small>Demo workspace · vx main · 2027-01-01</small>
 
-The run is green and the output stays. The next run builds again.
+The next run builds your edit. Under `vx watch` nothing fails: it builds
+again by itself.
 
-## Why it skips the save
+## Why it fails
 
 ```mermaid
 sequenceDiagram
@@ -43,12 +42,12 @@ sequenceDiagram
   Note over F: you save an edit
   T-->>vx: done
   vx->>F: lstat: written after the key?
-  vx-->>vx: yes, keep output, save nothing
+  vx-->>vx: yes, save nothing, fail
 ```
 
 The key named the old bytes, and the output came from new ones. Saved
-under that key, a later hit would bring back the wrong output. The
-check costs one `lstat` per input, only on a miss that saves.
+under that key, a later hit would bring back the wrong output. A deploy
+after it would ship bytes no commit holds.
 
 ## Same bytes still count
 
@@ -76,7 +75,7 @@ build: {
 | --- | --- |
 | `strategy: 'mutable'` | compares bytes, not write times |
 | `strategy: 'unchecked'` | no check |
-| `severity: 'error'` | fails the task instead of warning |
+| `severity: 'warn'` | keeps the run green, skips the save |
 
 The env vars `VX_INPUTS_STABILITY_STRATEGY` and
 `VX_INPUTS_STABILITY_SEVERITY` set the default.
@@ -85,10 +84,10 @@ A failed task's line names the file, and `vx last --failed --format
 json` reports `inputMoved`. If the file is generated, declare it as an
 output.
 
-## Downstream skips the save too
+## Downstream fails too
 
-Every task that ran over those outputs saves nothing either. You pay one
-rebuild, and every saved entry means what its inputs say. Details:
+An edit also fails every task running over that file's build, however far
+down the graph. Every saved entry means what its inputs say. Details:
 [Caching](../../caching/).
 
 More at [vznjs.github.io/vx](https://vznjs.github.io/vx/).

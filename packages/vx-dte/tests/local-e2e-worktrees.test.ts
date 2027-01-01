@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, it } from 'bun:test'
 import { local } from './local-adapter.ts'
 import { snapshot } from '../src/tree.ts'
 import { DTE, LOCAL, root, setup, teardown, vx } from './local-e2e-fixture.ts'
+import { warned } from './warned.js'
 
 beforeEach(setup)
 afterEach(teardown)
@@ -95,6 +96,35 @@ it('runs a task whose key reads an uncached dependency’s output', async () => 
   expect(await readFile(path.join(root, 'ud/dist/g.txt'), 'utf8')).toBe('g\n')
 }, 60_000)
 
+// Each worker that builds from a formatter's sources formats its own, and this
+// machine gets them: nothing is built or saved from the old text.
+it('builds from the sources a formatter rewrote, wherever each runs', async () => {
+  const build = (out: string) =>
+    `{ dependsOn: ['format'], exec: { command: 'sleep 0.5; mkdir -p ${out} && cat src/* > ${out}/o' }, inputs: { files: ['src/**'] }, outputs: { files: ['${out}/**'] }, cache: true }`
+  await commitProject(
+    'fm',
+    `export default { name: 'fm', tasks: {
+  format: { exec: { command: 'for f in src/*; do tr a-z A-Z < $f > t && cat t > $f; done; rm t' }, inputs: { files: ['src/**'] }, outputs: { files: ['src/**'], clean: false } },
+  one: ${build('dist/one')}, two: ${build('dist/two')}, three: ${build('dist/three')},
+} }
+`,
+    { 'src/a': 'a\n', 'src/b': 'b\n' },
+  )
+  const all = ['run', 'fm#one', 'fm#two', 'fm#three']
+  const read = (rel: string) => readFile(path.join(root, 'fm', rel), 'utf8')
+  const first = vx(all, 'fmt-1')
+  expect([first.exitCode, first.stdout.toString() + first.stderr.toString()]).toEqual([
+    0,
+    expect.any(String),
+  ])
+  for (const d of ['one', 'two', 'three']) expect(await read(`dist/${d}/o`)).toBe('A\nB\n')
+  expect([await read('src/a'), await read('src/b')]).toEqual(['A\n', 'B\n'])
+  commit()
+  vx(all, 'fmt-2')
+  const again = vx(all, 'fmt-3')
+  expect(again.stdout.toString().match(/> up-to-date/g)).toHaveLength(3)
+}, 90_000)
+
 // A codegen's output was a stray of its dependant's on their worker,
 // untracked or committed: the dependant and every task after it
 // were never saved, where a local run saves them (2026-12-17).
@@ -143,38 +173,46 @@ for (const [name, files] of [
   ['untracked', {}],
   ['committed', { 'src/gen.txt': 'old\n' }],
 ] as const)
-  it(`saves no dependant that rewrote its uncached upstream’s ${name} output`, async () => {
-    await commitProject(
-      'cw',
-      `export default { name: 'cw', tasks: {
+  it(
+    `saves no dependant that rewrote its uncached upstream’s ${name} output`,
+    warned(async () => {
+      await commitProject(
+        'cw',
+        `export default { name: 'cw', tasks: {
   gen: { exec: { command: 'mkdir -p src && cat schema.txt > src/gen.txt' }, inputs: { files: ['schema.txt'] }, outputs: { files: ['src/gen.txt'] } },
   build: { dependsOn: ['gen'], exec: { command: 'echo z >> src/gen.txt && mkdir -p dist && cat src/* > dist/out.txt' }, inputs: { files: ['src/**'], tasks: [] }, outputs: { files: ['dist/**'] }, cache: true },
 } }
 `,
-      { 'schema.txt': 'new\n', ...files },
-    )
-    const first = vx(['run', 'cw#build'], `cw-${name}`)
-    const said = first.stdout.toString() + first.stderr.toString()
-    expect([
-      first.exitCode,
-      /`cw\/src\/gen\.txt` (changed after|is in the checkout)/.test(said),
-    ]).toEqual([0, true])
-  }, 60_000)
+        { 'schema.txt': 'new\n', ...files },
+      )
+      const first = vx(['run', 'cw#build'], `cw-${name}`)
+      const said = first.stdout.toString() + first.stderr.toString()
+      expect([
+        first.exitCode,
+        /`cw\/src\/gen\.txt` (changed after|is in the checkout)/.test(said),
+      ]).toEqual([0, true])
+    }),
+    60_000,
+  )
 
 // A worker saved a task that rewrote its own input under its key: this
 // machine never saw the rewrite, and the next run hit it (2026-10-24).
-it('saves no entry under its key for a task that changed its input on its worker', async () => {
-  const first = vx(['run', 'f#fmt'], 'fmt-1')
-  const said = first.stdout.toString() + first.stderr.toString()
-  // Said once: the verdict taken before its files landed was taken again
-  // after, and the line said twice (2026-12-02).
-  expect([
-    first.exitCode,
-    said.split('`f/in.txt` changed after its key was taken').length - 1,
-  ]).toEqual([0, 1])
-  const again = vx(['run', 'f#fmt'], 'fmt-2')
-  expect([again.exitCode, again.stdout.toString().includes('linux.small#')]).toEqual([0, true])
-}, 60_000)
+it(
+  'saves no entry under its key for a task that changed its input on its worker',
+  warned(async () => {
+    const first = vx(['run', 'f#fmt'], 'fmt-1')
+    const said = first.stdout.toString() + first.stderr.toString()
+    // Said once: the verdict taken before its files landed was taken again
+    // after, and the line said twice (2026-12-02).
+    expect([
+      first.exitCode,
+      said.split('`f/in.txt` changed after its key was taken').length - 1,
+    ]).toEqual([0, 1])
+    const again = vx(['run', 'f#fmt'], 'fmt-2')
+    expect([again.exitCode, again.stdout.toString().includes('linux.small#')]).toEqual([0, true])
+  }),
+  60_000,
+)
 
 // local() took a snapshot of its own at its first worker, after a hit had
 // restored a committed file: another tree, and every worker was refused

@@ -225,7 +225,7 @@ export function taskPolicy(args: ExecuteArgs): TaskPolicy {
         (!retriesSet && cacheable && args.run.knownFlaky !== undefined && !keyless())
       )
     },
-    stability: inputStabilityOf(cfg.inputs, args.run.inputStability),
+    stability: inputStabilityOf(cfg.inputs, args.run),
     get unsaved() {
       return cacheable && ((!remoteOnly && !willSave()) || remoteOff('remoteWrite'))
     },
@@ -238,17 +238,24 @@ export function taskPolicy(args: ExecuteArgs): TaskPolicy {
 /**
  * What a write to an input during the command means, each field highest
  * first: the env var (`layers.run`), the task's `inputs.stability`, the
- * workspace's, then `'immutable'` and `'warn'`: by default any such write
- * withholds the save, on CI too, since a concurrent task can change an
- * input and put it back.
+ * workspace's, then `'immutable'` and `'error'`: by default any such write
+ * fails the task, so nothing after it (a deploy) runs on a result built from
+ * bytes no key names. The default is `'warn'` under `vx watch`, whose next
+ * cycle builds it again, and for a task with no `inputs`, which names nothing
+ * that could move.
  */
 export function inputStabilityOf(
   inputs: InputsConfig | undefined,
-  layers: RunContext['inputStability'],
+  run: Pick<RunContext, 'inputStability' | 'watch'>,
 ): Required<InputStability> {
   const task = inputs?.stability
+  const layers = run.inputStability
   return {
     strategy: layers?.run.strategy ?? task?.strategy ?? layers?.workspace?.strategy ?? 'immutable',
-    severity: layers?.run.severity ?? task?.severity ?? layers?.workspace?.severity ?? 'warn',
+    severity:
+      layers?.run.severity ??
+      task?.severity ??
+      layers?.workspace?.severity ??
+      (run.watch === true || inputs === undefined ? 'warn' : 'error'),
   }
 }

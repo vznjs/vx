@@ -13,6 +13,9 @@ import { GitFilesCache } from '../src/cache/git-inputs.js'
 import type { Logger } from '../src/report/index.js'
 import { run } from './helpers/orchestrator.js'
 import { gitIn, makeWorkspace } from './helpers/workspace.js'
+import { warnOnMove } from './helpers/warn-on-move.js'
+
+warnOnMove()
 
 const BIN = path.resolve(import.meta.dir, 'helpers', 'vx-locked.ts')
 

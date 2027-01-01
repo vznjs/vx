@@ -685,9 +685,10 @@ export interface InputStability {
    */
   strategy?: 'immutable' | 'mutable' | 'unchecked'
   /**
-   * What a withheld entry does to the run. `'warn'` (the default): the
-   * result stands, vx says why, and the run goes on. `'error'`: the task
-   * fails, so the run fails.
+   * What such a write does to the run. `'error'` (the default): the task
+   * fails, so the run fails and nothing after it starts. `'warn'`: the
+   * result stands unsaved, vx says why, and the run goes on. `vx watch`
+   * defaults to `'warn'`: its next cycle builds the edit.
    */
   severity?: 'warn' | 'error'
 }
@@ -781,7 +782,7 @@ export interface InputsConfig {
   /**
    * What a write to an input while the command runs means for the save.
    * Each field, highest first: its env var, this, the workspace's
-   * `inputs.stability`, the default (`'immutable'`, `'warn'`).
+   * `inputs.stability`, the default (`'immutable'`, `'error'`).
    */
   stability?: InputStability
 }

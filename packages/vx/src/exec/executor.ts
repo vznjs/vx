@@ -551,6 +551,12 @@ export interface ExecuteResult extends RunResult {
    */
   readonly changed?: readonly string[]
   /**
+   * Those of `changed` that were so before the command started, as a task
+   * before it there left them. Its result is not saved, yet no input moved
+   * while it ran: `inputs.stability` fails nothing for them.
+   */
+  readonly changedBefore?: readonly string[]
+  /**
    * A file its key folds, from this disk, that the machine which ran it did not
    * have (workspace-relative POSIX): an older run's, in a folder its task
    * keeps. Core does not save the result.

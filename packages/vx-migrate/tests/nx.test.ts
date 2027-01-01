@@ -141,7 +141,10 @@ beforeEach(async () => {
   await writeFile(path.join(root, 'package.json'), JSON.stringify({ name: 'ws', private: true }))
   await writeFile(path.join(root, 'pnpm-workspace.yaml'), 'packages:\n  - "packages/*"\n')
   await writeFile(path.join(root, 'nx.json'), JSON.stringify({ namedInputs: {} }))
-  await writeFile(path.join(root, '.gitignore'), 'dist\nnode_modules\n.vx/cache/\n.nx\nlint.log\n')
+  await writeFile(
+    path.join(root, '.gitignore'),
+    'dist\nnode_modules\n.vx/cache/\n.nx\nlint.log\n*.txt\n',
+  )
   await writeFile(path.join(root, 'graph.json'), JSON.stringify(GRAPH))
   await pkg('lib')
   await pkg('app', { lib: 'workspace:*' })

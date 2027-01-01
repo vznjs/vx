@@ -20,6 +20,7 @@ import {
   ABSENT_INPUT,
   absentOr,
   addedInput,
+  type AnyMove,
   behindLink,
   type Reached,
   workspaceSpelling,
@@ -553,7 +554,7 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
   /** `inputs.upstream` of the dependencies alone, for an executor that lists outputs where it runs a task. */
   upstreamKeys: () => TaskInputs['upstream']
   /** An input file the key did not fold that exists now (see `addedInput`). */
-  added: (quick?: boolean, skip?: (abs: string) => boolean, anyMove?: boolean) => string | undefined
+  added: (quick?: boolean, skip?: (abs: string) => boolean, anyMove?: AnyMove) => string | undefined
   /** The fold up to the files (`foldHead`), for a fold memo's probe. */
   head: () => bigint
 }> {
@@ -979,7 +980,7 @@ export async function inputListingOf(
   keyedAtMs?: number,
 ): Promise<{
   files: readonly string[]
-  added: (quick?: boolean, skip?: (abs: string) => boolean, anyMove?: boolean) => string | undefined
+  added: (quick?: boolean, skip?: (abs: string) => boolean, anyMove?: AnyMove) => string | undefined
   listings: readonly InputListing[]
 }> {
   const cfg = args.node.config.inputs

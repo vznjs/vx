@@ -15,6 +15,9 @@ import {
   TIMEOUT,
 } from './helpers/kept-shared-dist.js'
 import { gitIn } from './helpers/workspace.js'
+import { warnOnMove } from './helpers/warn-on-move.js'
+
+warnOnMove()
 
 removeEach()
 

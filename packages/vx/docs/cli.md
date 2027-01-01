@@ -5210,7 +5210,8 @@ the Nx project does. Give each its own `outputs` there.
 An `inputs` entry selects only the task's own outputs, or another task's.
 For another task's, exclude them with a `!` glob, as the message shows.
 
-A task that rewrites files in place declares no outputs.
+A task that rewrites files in place sets `outputs.clean: false` and is not cached.
+Other tasks may then read those files.
 
 - Its own outputs: vx leaves them out of the inputs. An entry that
   selects nothing else is refused: vx cleans outputs before a run, so the
@@ -6401,8 +6402,8 @@ then one row per task on the run's own grid. It reads as the run did.
   shell's convention. A command that exits 137 itself reads the same.
 - Where the footer gave a reason, the row ends with it instead.
 - `timed out`, `never ready: exited`.
-- `src/a.ts changed during the run`: an `inputs.stability.severity:
-'error'` failure, read from its kept output.
+- `src/a.ts changed during the run`: an input moved while its command ran
+  (`inputs.stability`), read from its kept output.
 - `executor failed` when the plugin it was placed on threw.
 - `2 sandbox violations`; `exited 0, 2 sandbox violations` when they alone
   failed it (its `exitCode` is the command's 0).
@@ -7254,7 +7255,7 @@ VX_RUN_CONCURRENCY=4 vx run build --all
 | `VX_CACHE_CONCURRENCY_RESTORE`    | [`cache.concurrency.restore`](schema.md#settings)  | Local hits restoring outputs at once.                                                                                                                                                                                                                                                                                                                                                            |
 | `VX_CACHE_DOWNLOAD`               | [`cache.download`](schema.md#settings)             | Which outputs of a remotely run task land here: all, only the requested tasks', or none.                                                                                                                                                                                                                                                                                                         |
 | `VX_INPUTS_STABILITY_STRATEGY`    | [`inputs.stability.strategy`](schema.md#settings)  | What a write to an input during the command means for the save, for tasks without their own; the variable beats a task's own.                                                                                                                                                                                                                                                                    |
-| `VX_INPUTS_STABILITY_SEVERITY`    | [`inputs.stability.severity`](schema.md#settings)  | Whether a skipped save warns or fails the task, for tasks without their own; the variable beats a task's own.                                                                                                                                                                                                                                                                                    |
+| `VX_INPUTS_STABILITY_SEVERITY`    | [`inputs.stability.severity`](schema.md#settings)  | Whether an input that changed during its task fails the task or only warns, for tasks without their own; `vx watch` warns unless set; the variable beats a task's own.                                                                                                                                                                                                                           |
 | `VX_CACHE_STORE_EMBEDDINGS`       | [`cache.store.embeddings`](schema.md#settings)     | Keep an entry up to this size inside the cache index, one zstd tar, rather than as files; `false` keeps none.                                                                                                                                                                                                                                                                                    |
 | `VX_CACHE_STORE_DECOMPRESS`       | [`cache.store.decompress`](schema.md#settings)     | Keep a larger entry as its plain files, which a hit copies or clones out; off, as one `.tar.zst`.                                                                                                                                                                                                                                                                                                |
 | `VX_CACHE_ARTIFACT_CEILING`       | [`cache.artifactCeiling`](schema.md#settings)      | The largest entry, unpacked, a remote stores or a hit unpacks; a larger one stays on this machine (not with `store.decompress: false`, which is not cached past it). A remote hit past it is a miss, so every machine sharing a remote needs the same value.                                                                                                                                     |

@@ -1497,6 +1497,7 @@ async function serve(
     }
     // What the run hears of: not what an earlier task there changed and its key does not name.
     const told: string[] = []
+    const before: string[] = []
     const fresh = new Set([...left, ...strays])
     for (const f of changed) {
       const as =
@@ -1508,13 +1509,12 @@ async function serve(
       if (as !== undefined) unkeyed = true
       // A new file another task made, before or beside this uncached one, is told of as that one's.
       const elsewhere = f !== '.' && m.key === undefined && fresh.has(f) && (await anothers(f))
-      if (
-        (as !== undefined && !elsewhere) ||
-        (writtenSince(path.join(opts.root, f), ranFrom) && !(await anothers(f)))
-      )
-        told.push(f)
+      const from = told.length
+      const since = writtenSince(path.join(opts.root, f), ranFrom)
+      if ((as !== undefined && !elsewhere) || (since && !(await anothers(f)))) told.push(f)
       // Behind a committed link: the declaration names it there.
       if (as !== undefined && as !== f) told.push(as)
+      if (!since) before.push(...told.slice(from))
     }
     const clean =
       res.exitCode === 0 &&
@@ -1553,6 +1553,7 @@ async function serve(
         violations: back,
         ...(cpuShare === undefined ? {} : { cpuShare }),
         ...(told.length === 0 ? {} : { changed: told }),
+        ...(before.length === 0 ? {} : { changedBefore: before }),
         ...(removed.length === 0 ? {} : { removed }),
         ...(refoldered.length === 0 ? {} : { folders: refoldered }),
         ...(outputsMissing.length === 0 ? {} : { outputsMissing, outputsMissingFacts: outputsWhy }),
