@@ -9,6 +9,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { kindsOf, revive, runs, starter, type Scenario } from './scenario.ts'
+import { play } from './play.ts'
 import { metrics } from './schedule.ts'
 import { SHAPES } from './shapes.ts'
 import { solve } from './solve.ts'
@@ -67,7 +68,9 @@ if (import.meta.main) {
     for (const factors of variations(ids)) {
       const scale = new Map(ids.map((id, i) => [id, factors[i]!]))
       const v = vary(s, scale, true)
-      const r = solve(v, BUDGET)
+      // The planner's own plays seed it: where tasks share a worker's cores past its size
+      // (each slowed, as the sim runs them) the solver has no move, and a played run may win.
+      const r = solve(v, BUDGET, [play(v), play(vary(s, scale, false))])
       if (!r.exhaustive) {
         console.error(`${s.name}: stopped short of every move, left out`)
         continue
