@@ -130,6 +130,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   trackedRecords(root: string, files: readonly string[]): string | undefined
   noteGitlinks(workspaceRoot: string, gitlinks: Iterable<string>): void
   committedIn(dir: string): (abs: string) => boolean
+  committedUnder(dir: string, gone: ReadonlySet<string>): (abs: string) => boolean
   enumeratedAtMs: number | undefined
     | { at: number | string; files: 'all' | readonly string[]; putBack: boolean }
     | undefined

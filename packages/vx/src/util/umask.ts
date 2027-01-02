@@ -1,7 +1,7 @@
-// The process umask, read when a restore starts.
+// The process umask, read once a run.
 import { readFileSync } from 'node:fs'
 
-let umask = 0
+let umask: number | undefined
 
 /**
  * The umask as it is now. Bun's `process.umask()` reads it by setting 0 and
@@ -22,11 +22,13 @@ export function peekUmask(): number {
   return process.umask()
 }
 
-/** Read the umask again: a restore's modes follow the process's as it is now. */
-export function readUmask(): void {
-  umask = peekUmask()
+/**
+ * Forget the umask: the next mode asked of reads it again. Once a run, not once a
+ * restore: /proc/self/status took up to 0.2 ms each, 5 % of a run that restored 600 tasks.
+ */
+export function forgetUmask(): void {
+  umask = undefined
 }
-readUmask()
 
 /**
  * The permission bits a restore gives a stored `mode`: minus the umask, as
@@ -35,7 +37,7 @@ readUmask()
  * user on the machine.
  */
 export function restoredMode(mode: number): number {
-  return mode & 0o777 & ~umask
+  return mode & 0o777 & ~(umask ??= peekUmask())
 }
 
 /** A file on disk holds the stored `mode`: as saved, or as a restore here leaves it. */

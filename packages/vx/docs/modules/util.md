@@ -2661,7 +2661,8 @@ call.
 ```ts
 // The umask now, never set to read it on Linux.
 export function peekUmask(): number
-export function readUmask(): void
+// Once a run: the next `restoredMode` reads it again.
+export function forgetUmask(): void
 export function restoredMode(mode: number): number
 export function modeMatches(disk: number, stored: number): boolean
 ```

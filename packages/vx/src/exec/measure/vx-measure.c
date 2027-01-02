@@ -14,14 +14,20 @@
  *           with the task's descriptors (SCM_RIGHTS), slot order, those in
  *           the `ignored` mask left out (they get /dev/null)
  *     kill  {2, id, signal, pid, 0, 0}
+ *     free  {3, id, 0, 0, 0, 0}: vx is done with its group
  *   fd 4: a pipe; each write is one record of 40 bytes:
  *     {kind, id, pid, status, maxrss KiB (u64), utime us (u64), stime us (u64)}
  *     kind 0 hello (once, before any request is read), 1 spawned,
- *     2 exited (status as wait4 gives it), 3 declined (vx spawns it itself)
+ *     2 exited (status as wait4 gives it; pid 0 when nothing of its group is
+ *     left), 3 declined (vx spawns it itself)
  *
  * The child leads its own session (as Bun's `detached` made the shell),
  * gets the descriptors at 0..nfds-1 and nothing else, an empty signal mask,
- * the directory, and execs. This process ends when vx closes the socket.
+ * the directory, and execs.
+ *
+ * This process ends when vx closes the socket, and takes with it (SIGKILL)
+ * each group not yet over: a `kill -9` of vx leaves no task running. A group is
+ * over when its shell ended with nothing left in it, or vx freed it.
  *
  * It is each shell's parent, so a task's `kill -TERM $PPID` reaches it, not
  * vx: every signal it can catch is passed on to vx. Like vx it is not
@@ -53,11 +59,11 @@ enum {
 #endif
 
 enum {
-  NR_close_range = 436, SIGCHLD = 17, EINTR = 4, EAGAIN = 11, F_DUPFD_CLOEXEC = 1030,
+  NR_close_range = 436, SIGCHLD = 17, ESRCH = 3, EINTR = 4, EAGAIN = 11, F_DUPFD_CLOEXEC = 1030,
   SIG_BLOCK = 0, SIG_SETMASK = 2, AT_FDCWD = -100, X_OK = 1, O_RDONLY = 0, O_WRONLY = 1,
   O_CLOEXEC = 02000000, SFD_CLOEXEC = 02000000, SFD_NONBLOCK = 04000, WNOHANG = 1,
-  MSG_CMSG_CLOEXEC = 0x40000000, MSG_TRUNC = 0x20, MSG_CTRUNC = 0x8, SOL_SOCKET = 1,
-  SCM_RIGHTS = 1, POLLIN = 1, PR_SET_DUMPABLE = 4,
+  SIGKILL = 9, MSG_CMSG_CLOEXEC = 0x40000000, MSG_TRUNC = 0x20, MSG_CTRUNC = 0x8, SOL_SOCKET = 1,
+  SCM_RIGHTS = 1, POLLIN = 1, PR_SET_DUMPABLE = 4, PR_SET_NAME = 15,
 };
 
 enum { REQ = 3, REPLY = 4, MAX_FDS = 16, MAX_PTRS = 16384, MAX_LIVE = 4096, FD_HIGH = 64 };
@@ -144,8 +150,21 @@ static char *ptrs[MAX_PTRS];
 static struct {
   u32 id;
   int pid;
+  int ended; /* Its shell is reaped; something of its group runs on. */
+  int freed; /* vx is done with it: left alone below. */
 } live[MAX_LIVE];
 static int nlive;
+
+/* vx is gone, or done: what it still held goes too. */
+static void over(void) {
+  for (int i = 0; i < nlive; i++) {
+    if (live[i].freed) continue;
+    S2(NR_kill, -live[i].pid, SIGKILL);
+    /* One not in its own session yet. Once reaped, the number may be another's. */
+    if (!live[i].ended) S2(NR_kill, live[i].pid, SIGKILL);
+  }
+  S1(NR_exit_group, 0);
+}
 
 static void reply(u32 kind, u32 id, int pid, int status, const struct rusage *ru) {
   struct record r = {kind, id, pid, status, 0, 0, 0};
@@ -158,7 +177,7 @@ static void reply(u32 kind, u32 id, int pid, int status, const struct rusage *ru
   long e;
   while ((e = S3(NR_write, REPLY, &r, sizeof r)) == -EINTR) {
   }
-  if (e < 0) S1(NR_exit_group, 0);
+  if (e < 0) over();
 }
 
 static void say(const char *s) {
@@ -175,9 +194,13 @@ static void reap(void) {
     long pid = S4(NR_wait4, -1, &st, WNOHANG, &ru);
     if (pid <= 0) return;
     for (int i = 0; i < nlive; i++)
-      if (live[i].pid == pid) {
-        reply(EXITED, live[i].id, (int)pid, st, &ru);
-        live[i] = live[--nlive];
+      if (live[i].pid == pid && !live[i].ended) {
+        u32 id = live[i].id;
+        /* Refused (a member runs as another user) is not gone. */
+        live[i].ended = S2(NR_kill, -pid, 0) != -ESRCH;
+        int left = live[i].ended ? (int)pid : 0;
+        if (!left || live[i].freed) live[i] = live[--nlive];
+        reply(EXITED, id, left, st, &ru);
         break;
       }
   }
@@ -255,6 +278,7 @@ static void spawn(const u32 *h, long n, const int *got, int ngot) {
   if (pid < 0) return reply(DECLINED, id, 0, 0, 0);
   live[nlive].id = id;
   live[nlive].pid = (int)pid;
+  live[nlive].ended = live[nlive].freed = 0;
   nlive++;
   reply(SPAWNED, id, (int)pid, 0, 0);
 }
@@ -264,8 +288,7 @@ static void request(void) {
   struct msghdr m = {0, 0, 0, &iov, 1, control, sizeof control, 0, 0};
   long n = S3(NR_recvmsg, REQ, &m, MSG_CMSG_CLOEXEC);
   if (n == -EINTR || n == -EAGAIN) return;
-  /* vx closed its end: the run is over. */
-  if (n <= 0) S1(NR_exit_group, 0);
+  if (n <= 0) over();
   int got[MAX_FDS];
   int ngot = 0;
   for (struct cmsghdr *c = (struct cmsghdr *)control;
@@ -290,7 +313,14 @@ static void request(void) {
   /* Only a child not yet reaped: its pid cannot have been reused. */
   if (h[0] == 2)
     for (int i = 0; i < nlive; i++)
-      if (live[i].pid == (int)h[3]) S2(NR_kill, h[3], h[2]);
+      if (live[i].pid == (int)h[3] && !live[i].ended) S2(NR_kill, h[3], h[2]);
+  if (h[0] == 3)
+    for (int i = 0; i < nlive; i++)
+      if (live[i].id == h[1]) {
+        live[i].freed = 1;
+        if (live[i].ended) live[i] = live[--nlive];
+        break;
+      }
 }
 
 static void main_(void) {
@@ -301,6 +331,8 @@ static void main_(void) {
   long sfd = S4(NR_signalfd4, -1, &all, 8, SFD_CLOEXEC | SFD_NONBLOCK);
   if (sfd < 0) S1(NR_exit_group, 1);
   S5(NR_prctl, PR_SET_DUMPABLE, 0, 0, 0, 0);
+  /* Not vx's name: `pkill -9 vx` would end both, and leave the tasks running. */
+  S5(NR_prctl, PR_SET_NAME, "task-measure", 0, 0, 0);
   reply(HELLO, 0, 0, 0, 0);
   /* signalfd_siginfo: ssi_signo first, 128 bytes each. */
   u32 info[32 * 4];

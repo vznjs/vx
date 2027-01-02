@@ -455,6 +455,7 @@
   "mac-log.test.ts": 169,
   "markdown-anchors.test.ts": 43,
   "may-hold-match.test.ts": 134,
+  "measure-guard.test.ts": 2200,
   "measure-helper.test.ts": 396,
   "member-cwd.test.ts": 2615,
   "memo-parts.test.ts": 1,

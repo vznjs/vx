@@ -1163,6 +1163,11 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    * a tracked ancestor.
    */
   committedIn(dir: string): (abs: string) => boolean {
+    return this.committedUnder(dir, new Set())
+  }
+
+  /** `committedIn`; `gone`: folders just found absent, which hold no repository. */
+  committedUnder(dir: string, gone: ReadonlySet<string>): (abs: string) => boolean {
     let listed = false
     let repo: string | undefined
     let lookedMs = 0
@@ -1179,7 +1184,14 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     let outsideMs = 0
     // The topmost folder there that is not on disk: a restore asks of each folder it will make.
     let absent: string | undefined
-    const wasAsked = (at: string): boolean => {
+    const standing = (at: string): string => {
+      if (gone.size > 0)
+        for (let up = at; up.length > dir.length; up = path.dirname(up))
+          if (gone.has(up)) return path.dirname(up)
+      return at
+    }
+    const wasAsked = (folder: string): boolean => {
+      const at = standing(folder)
       if (asked.has(at)) return true
       if (this.top === null || !this.covers(at)) return false
       const now = performance.now()

@@ -1668,6 +1668,7 @@ export function changedUnder(
 export function committedFiles(
   cache: GitFilesCache | undefined,
   dir: string,
+  gone?: ReadonlySet<string>, // folders just found absent: not asked for a repository
 ): (abs: string) => boolean
 
 // What an output file looked like: told apart later by its size, dates and inode.
@@ -2124,6 +2125,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   noteTrackedLater(scopes: readonly string[], absPaths: () => Iterable<string>): void // the same, listed on the first committedIn question
   noteTrackedSorted(scopes: readonly string[], base: string, rels: readonly string[]): void // the enumeration's list, asked by binary search with no set built (the set held a cold run's first wave 19 ms at 38k paths); a set under core.ignorecase
   committedIn(dir: string): (abs: string) => boolean // git tracks it or a gitlink above it, never a link above it: never cleaned (lists an uncovered dir once)
+  committedUnder(dir: string, gone: ReadonlySet<string>): (abs: string) => boolean // the same; `gone`: folders just found absent, which hold no repository
   markWorkspaceOutputsChanged(workspaceRoot: string, relPaths: readonly string[]): void
   invalidateWorkspacePartition(dir?: string): void // after an uncached command in `dir`: the root's names stand for declarations reaching no such folder
   noteRootListed(atMs: number | undefined): void // when the root's listing began

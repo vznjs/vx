@@ -146,8 +146,8 @@ const REMOVALS_MAX = 4096
 
 /** One clear of a task's outputs, as `removalStarted` opened it. */
 export interface Removal {
-  /** Told each file before it goes: only one with another name moves that name's ctime. */
-  readonly going: (file: string) => void
+  /** Told each file before it goes, with what a look just saw of it: only one with another name moves that name's ctime. */
+  readonly going: (file: string, seen?: Stats) => void
   /** They are gone. */
   readonly ended: () => void
 }
@@ -157,9 +157,9 @@ export function removalStarted(): Removal {
   const r = { from: Date.now(), to: Number.POSITIVE_INFINITY, linked: new Set<number>() }
   if (removals.push(r) > REMOVALS_MAX) removals.shift()
   return {
-    going: (file) => {
+    going: (file, seen) => {
       try {
-        const st = lstatOrAbsent(file)
+        const st = seen ?? lstatOrAbsent(file)
         if (st !== undefined && st.nlink > 1 && st.isFile()) r.linked.add(st.ino)
       } catch {
         // Not readable: the remove says so.

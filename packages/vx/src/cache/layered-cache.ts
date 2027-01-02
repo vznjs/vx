@@ -10,7 +10,6 @@
 
 import { rmSync } from 'node:fs'
 import { unlink } from 'node:fs/promises'
-import { randomUUID } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
 import {
@@ -800,7 +799,7 @@ export class LayeredCache implements CacheLayer {
     // held in memory, a run's every artifact would sit there until its end.
     let spilled: string | undefined
     if (packed !== undefined) {
-      const file = path.join(os.tmpdir(), `vx-upload-${process.pid}-${randomUUID()}.tar.zst`)
+      const file = path.join(os.tmpdir(), `vx-upload-${process.pid}-${crypto.randomUUID()}.tar.zst`)
       try {
         await Bun.write(file, packed)
         spilled = file

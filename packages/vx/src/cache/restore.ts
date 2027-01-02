@@ -31,7 +31,6 @@ import {
   networkedDir,
   networksKnown,
   OUT_OF_FDS_HINT,
-  readUmask,
   relPosix,
   renameNew,
   renameOver,
@@ -728,7 +727,6 @@ async function copyTree(
     return made.has(rel) ? rel : undefined
   }
   const roots = [...made].filter((d) => topOf(d) === d)
-  readUmask()
   const plain = restoredMode(0o666)
   // A standing directory of this user's withholding its own write (`chmod 555
   // dist/ro`) gets owner write and search for the copy and its mode back after,
@@ -878,7 +876,12 @@ async function copyTree(
     const copyOne = async (r: OutputFileRow): Promise<void> => {
       if (replaced.has(r.path) ? keptAsIs(r) : goneSince(r.path)) return
       const to = target(r.path)
-      const far = networkedDir(path.dirname(to))
+      // What is staged lies where the staging folder does: each of its new folders was asked of.
+      const far = networkedDir(
+        staging?.dir !== undefined && to.startsWith(staging.dir + path.sep)
+          ? staging.dir
+          : path.dirname(to),
+      )
       const n = await copy(to, r.path, far).catch(written(r.path))
       if (n !== r.size)
         throw new CorruptArtifactError(hash, `${r.path} holds ${n} bytes, recorded ${r.size}`)

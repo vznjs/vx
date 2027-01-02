@@ -75,7 +75,7 @@ describe.skipIf(process.platform !== 'linux' || arch === undefined)('vx-measure'
     expect(r.exitCode).toBe(5)
     expect(r.pid).toBe(pid!)
     expect(ppid).not.toBe(process.pid)
-    expect(readFileSync(`/proc/${ppid}/comm`, 'utf8')).toStartWith('vx-measure')
+    expect(readFileSync(`/proc/${ppid}/comm`, 'utf8')).toStartWith('task-measure')
     // dd's 24 MB buffer, far under this process's own size.
     expect(r.peak!).toBeGreaterThanOrEqual(24 * 1024 * 1024)
     expect(r.peak!).toBeLessThan(40 * 1024 * 1024)

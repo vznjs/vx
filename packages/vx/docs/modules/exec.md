@@ -49,7 +49,9 @@ export function signalThrough(child: Child, fd: number): void
 export function closeSignalChannel(child: Child): void
 export function spawnGuarded(spawn: (guard: number | undefined) => Child): Child // guard: the pipe's fd in the child
 export function guardLine(fd: number): string // the shell line that lists `$$`'s group and closes the pipe
-export function listGroup(pid: number): void // vx lists a child that runs nothing until handed work (a spare shell)
+export function listGroup(pid: number): void // vx lists a child that runs nothing until handed work (a spare shell); nothing to do where `vx-measure` holds it
+export function guardedByHelper(pid: number, free: () => void): void // `vx-measure` forked it and ends its group should vx die
+export function groupEnded(child: Child): void // the helper saw the group empty
 export function groupListed(pid: number): void // the group is on the guard's list from here
 export function releaseGroup(child: Child): void
 export function releaseEmptyGroup(child: Child): void // nothing runs in it: the strike may wait 50 ms for others
@@ -84,6 +86,16 @@ never SIGKILLed the server — vx printed its summary and never exited
 groups are polled every 20 ms, and only while one is left.
 
 ### The group guard: a `kill -9` of vx
+
+On Linux `vx-measure`, which forks each `runCommand` group, holds it from
+the fork: when vx's socket to it ends, it SIGKILLs every group whose shell
+still runs or left something behind, but for those vx has let go
+(`releaseGroup` writes that on the socket from vx's own thread, so a clean
+exit right after leaves a `server &` alone). A group empty at its shell's
+exit is dropped there with no message. So a run of one-shot tasks starts no
+guard: its lines were 7 % of vx's thread over 600 uncached commands
+(`tests/measure-guard.test.ts`). The guard below holds the rest: macOS,
+persistent tasks, the sandbox's session, and a spawn the helper declined.
 
 A `kill -9` of vx, or the OOM killer, runs nothing in vx, so the kill
 has to live outside it. `spawnGuarded` wraps each task spawn and lists

@@ -602,10 +602,21 @@ export class KeyedTasks {
 
   /** What ran here under `node` and no look has passed. */
   private builtUnder(node: TaskNode): Built[] {
-    if (this.builtHere.length === 0) return []
+    // Most runs build nothing anew under their uncached tasks: no walk for those.
+    const open = this.builtHere.filter(({ args: { node: n } }) => {
+      return this.hasDependants(n.id) && !this.passedUnder.has(n.id)
+    })
+    if (open.length === 0) return []
     const under = this.under([node], (n) => n.deps, this.passedUnder)
-    return this.builtHere.filter((b) => under.has(b.args.node.id))
+    return open.filter((b) => under.has(b.args.node.id))
   }
+
+  private hasDependants(id: string): boolean {
+    this.dependedOn ??= new Set([...this.nodes.values()].flatMap((n) => n.deps))
+    return this.dependedOn.has(id)
+  }
+  private dependedOn: ReadonlySet<string> | undefined
+
   /** The tasks a look found in order, with all under them: a later write is in none of them. */
   private readonly passedUnder = new Set<string>()
 
